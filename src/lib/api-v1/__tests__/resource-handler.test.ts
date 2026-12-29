@@ -898,12 +898,18 @@ describe("typed API v1 resource boundary", () => {
       db.env,
       "site-1",
       expect.objectContaining({
-        settings: {
-          respectPrivacySignals: false,
-          trackingStrength: "smart",
-        },
+        siteDomain: "example.test",
+        resolveSettings: expect.any(Function),
       }),
     );
+    const firstPrivacyCall =
+      resourceDependencies.upsertSiteScriptSettings.mock.calls.at(-1)?.[2] as {
+        resolveSettings: (existing: typeof scriptSettings | null) => unknown;
+      };
+    expect(firstPrivacyCall.resolveSettings(null)).toEqual({
+      respectPrivacySignals: false,
+      trackingStrength: "smart",
+    });
   });
 
   it("maps euMode: false safely across trackingStrength states, preserves default v1 response compatibility, and supports opt-in includeDetails", async () => {
@@ -1007,11 +1013,8 @@ describe("typed API v1 resource boundary", () => {
     ];
 
     // Default v1 responses (no includeDetails) omit additive fields for old strict clients.
+    resourceDependencies.readSiteTrackingConfig.mockClear();
     for (const testCase of cases) {
-      resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
-        ...scriptSettings,
-        trackingStrength: testCase.current,
-      });
       resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
         ...scriptSettings,
         trackingStrength: testCase.expectedStrength,
@@ -1039,10 +1042,30 @@ describe("typed API v1 resource boundary", () => {
         expect.anything(),
         "site-1",
         expect.objectContaining({
-          settings: { trackingStrength: testCase.expectedStrength },
+          siteDomain: "example.test",
+          resolveSettings: expect.any(Function),
         }),
       );
+      const lastCall =
+        resourceDependencies.upsertSiteScriptSettings.mock.calls.at(
+          -1,
+        )?.[2] as {
+          resolveSettings: (
+            existing:
+              | (Omit<typeof scriptSettings, "trackingStrength"> & {
+                  trackingStrength: "strong" | "smart" | "weak";
+                })
+              | null,
+          ) => unknown;
+        };
+      expect(
+        lastCall.resolveSettings({
+          ...scriptSettings,
+          trackingStrength: testCase.current,
+        }),
+      ).toEqual({ trackingStrength: testCase.expectedStrength });
     }
+    expect(resourceDependencies.readSiteTrackingConfig).not.toHaveBeenCalled();
 
     // Opt-in includeDetails: true returns trackingStrength, visitorIdentificationMode, and trafficRetentionPolicy.
     resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
@@ -1120,10 +1143,6 @@ describe("typed API v1 resource boundary", () => {
         .success,
     ).toBe(true);
 
-    resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
-      ...scriptSettings,
-      trackingStrength: "smart",
-    });
     resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
       ...scriptSettings,
       trackingStrength: "smart",
@@ -1154,8 +1173,21 @@ describe("typed API v1 resource boundary", () => {
     ).toHaveBeenLastCalledWith(
       expect.anything(),
       "site-1",
-      expect.objectContaining({ settings: { trackingStrength: "smart" } }),
+      expect.objectContaining({
+        siteDomain: "example.test",
+        resolveSettings: expect.any(Function),
+      }),
     );
+    const defaultPatchCall =
+      resourceDependencies.upsertSiteScriptSettings.mock.calls.at(-1)?.[2] as {
+        resolveSettings: (existing: typeof scriptSettings | null) => unknown;
+      };
+    expect(
+      defaultPatchCall.resolveSettings({
+        ...scriptSettings,
+        trackingStrength: "smart",
+      }),
+    ).toEqual({ trackingStrength: "smart" });
 
     // HTTP opt-in: ?includeDetails=true returns extended metadata (accepted by current strict schema, rejected by old strict schema).
     resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({

@@ -1014,26 +1014,24 @@ export function createResourceApplicationService(
         if (operation === "settings.privacy.update") {
           const value =
             input as ApiV1ApplicationOperationMap["settings.privacy.update"]["input"];
-          const currentTrackingStrength =
-            value.trackingStrength === undefined && value.euMode === false
-              ? (
-                  (await readSiteTrackingConfig(env, site.id)) ??
-                  DEFAULT_SITE_SETTINGS
-                ).trackingStrength
-              : DEFAULT_SITE_SETTINGS.trackingStrength;
-          const nextTrackingStrength = resolvePrivacyTrackingStrength(
-            currentTrackingStrength,
-            value,
-          );
           const next = await upsertSiteScriptSettings(env, site.id, {
             siteDomain: site.domain,
-            settings: {
-              ...(value.respectDoNotTrack === undefined
-                ? {}
-                : { respectPrivacySignals: value.respectDoNotTrack }),
-              ...(nextTrackingStrength === undefined
-                ? {}
-                : { trackingStrength: nextTrackingStrength }),
+            resolveSettings: (existing) => {
+              const currentTrackingStrength = (
+                existing ?? DEFAULT_SITE_SETTINGS
+              ).trackingStrength;
+              const nextTrackingStrength = resolvePrivacyTrackingStrength(
+                currentTrackingStrength,
+                value,
+              );
+              return {
+                ...(value.respectDoNotTrack === undefined
+                  ? {}
+                  : { respectPrivacySignals: value.respectDoNotTrack }),
+                ...(nextTrackingStrength === undefined
+                  ? {}
+                  : { trackingStrength: nextTrackingStrength }),
+              };
             },
           });
           return ok(
