@@ -1,6 +1,7 @@
 import type { AiFailure } from "@/lib/ai/chart-explanation";
 import {
   AI_MODELS,
+  aiBackgroundDailyLimit,
   type AiConfig,
   type AiModelDefinition,
   findAiModel,
@@ -24,6 +25,8 @@ export interface AiRequest {
   messages: readonly AiMessage[];
   maxTokens: number;
   timeoutMs: number;
+  /** Ask for one JSON object, with as little variation as possible. */
+  json?: boolean;
 }
 
 export type AiAnswer =
@@ -59,6 +62,14 @@ export function isAiUsable(env: Env, config: AiConfig): boolean {
     config.dailyLimit > 0 &&
     config.userDailyLimit > 0
   );
+}
+
+/** Scheduled work does not depend on the limit per user. */
+export function isBackgroundAiUsable(env: Env, config: AiConfig): boolean {
+  return isAiUsable(env, {
+    ...config,
+    userDailyLimit: aiBackgroundDailyLimit(config),
+  });
 }
 
 /**
@@ -129,8 +140,9 @@ async function callModel(
         model.id,
         {
           messages: request.messages,
-          temperature: 0.2,
+          temperature: request.json ? 0 : 0.2,
           max_tokens: request.maxTokens,
+          ...(request.json ? { response_format: { type: "json_object" } } : {}),
           ...model.options,
         },
         { signal: controller.signal },

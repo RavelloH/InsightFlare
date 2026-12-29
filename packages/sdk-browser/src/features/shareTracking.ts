@@ -1,10 +1,10 @@
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
-import { cleanUrl } from "@insightflare/sdk-core/privacy";
+import { cleanUrl } from "@insightflare/sdk-core/privacy-url";
 import { api, S, settle } from "../kernel";
-import { onLink } from "./linkActivation";
+import { LinkPlace, onLink } from "./linkActivation";
+import { target } from "./linkTarget";
 import { messenger } from "./messengerLinks";
 import { record } from "./record";
-import { target } from "./targets";
 
 declare const cfg: RuntimeConfig;
 const MARK = "data-insightflare-share";
@@ -56,7 +56,7 @@ const send = (channel: string, action: string, path?: string) =>
   cfg.shareTracking!.channels.includes(channel) &&
   record("shareTracking", "#share", { channel, action, path });
 
-onLink("shareTracking", ({ path_, url_ }) => {
+onLink(LinkPlace.shareTracking, "shareTracking", ({ path_, url_ }) => {
   const marked = path_.find((element) => element.hasAttribute(MARK));
   const linked = url_ && channelOf(url_);
   const channel = marked ? known(marked.getAttribute(MARK)!) : linked;

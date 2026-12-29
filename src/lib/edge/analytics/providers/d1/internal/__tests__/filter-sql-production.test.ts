@@ -823,6 +823,39 @@ describe("FSQL-07 ordinary Event Payload through real ScopedDataset SQL", () => 
     }
   });
 
+  it.each([5, 6, 8])(
+    "joins %i OR branches within the compound SELECT limit of D1",
+    async (count) => {
+      const db = sqlitePayloadFixture();
+      const env = { DB: createSqliteD1Database(db) } as never;
+      const raw = parseFilterDsl(
+        [
+          ...Array.from(
+            { length: count - 1 },
+            (_, index) => `session.views gt ${index + 10}`,
+          ),
+          "session.durationMs eq 30",
+        ].join(" OR "),
+        analyticsFilterRegistry,
+      );
+      const plan = createScopedFilterPlan("overview", raw, "session")!;
+      const filters = attachScopedFilterMetadata(raw, {
+        requestedScope: "session",
+        resolvedScope: plan.scope,
+        plan,
+        time: createQueryTime(100, 300, "UTC", 400),
+        siteIds: ["site-a"],
+      });
+      try {
+        await expect(
+          queryOverviewFromD1(env, "site-a", WINDOW, filters),
+        ).resolves.toMatchObject({ sessions: 1, totalDuration: 30 });
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it("returns correct prepared visitor and session Reader rows with no cross-site collisions", async () => {
     const db = sqlitePayloadFixture();
     try {

@@ -26,6 +26,7 @@ import {
   visible,
 } from "./analytics";
 import { boundedMcpCanvasCardReceipt } from "./canvas-card-wire";
+import { argumentSchema } from "./contract";
 import { describeMcpError } from "./errors";
 import {
   discoveryScopes,
@@ -202,6 +203,7 @@ export async function mcp(
           issuer,
         )
       : toolsFor(env, principal, request.signal);
+  let reachedTool = false;
   const handler = createMcpHandler(
     () => {
       const server = new McpServer(
@@ -237,24 +239,24 @@ export async function mcp(
             },
           },
           async (args: unknown) => {
+            reachedTool = true;
             try {
               const result = await execute(name, args);
+              // Sent once, as text. Clients hand text to their model, while
+              // structuredContent is dropped by some and repeated by others.
               const output = {
                 content: [
                   { type: "text" as const, text: JSON.stringify(result) },
                 ],
-                structuredContent: result,
               };
               if (serializedUtf8ByteLength(output) > limit - 1024) {
-                // Keep the exact legacy prose/JSON mirror unless its second
-                // copy alone would exceed the normal MCP transport budget.
+                // Text escapes every quote. Dashboard data that only fits
+                // without the escaping goes in structuredContent instead.
                 const compact =
                   name === "get_resource"
                     ? boundedMcpCanvasCardReceipt(result, limit - 1024)
                     : null;
                 if (compact) return compact;
-                // The text repeats the structured content. A long dashboard
-                // is worth sending once rather than not at all.
                 const once = {
                   content: [
                     {
@@ -276,10 +278,16 @@ export async function mcp(
               }
               return output;
             } catch (error) {
-              const diagnostic = describeMcpError(error, name, args);
+              const diagnostic = describeMcpError(
+                error,
+                name,
+                args,
+                argumentSchema,
+              );
               if (
                 isDashboardResourceCall(name, args) &&
-                diagnostic.code !== "conflict"
+                diagnostic.code !== "conflict" &&
+                diagnostic.code !== "temporarily_unavailable"
               ) {
                 const {
                   message: _message,
@@ -296,7 +304,6 @@ export async function mcp(
               }
               return {
                 isError: true,
-                structuredContent: diagnostic,
                 content: [
                   {
                     type: "text" as const,
@@ -359,14 +366,14 @@ export async function mcp(
     const envelope = JSON.parse(event?.[1] ?? body) as {
       id?: unknown;
       error?: unknown;
-      result?: { isError?: boolean; structuredContent?: unknown };
+      result?: { isError?: boolean };
     };
     // The SDK validates top-level arguments before our callback. Normalize
     // only its failed call result, never bypass its protocol or auth checks.
     if (
+      !reachedTool &&
       envelope.id === requestId &&
       envelope.result?.isError === true &&
-      envelope.result.structuredContent === undefined &&
       call?.method === "tools/call" &&
       typeof tool === "string" &&
       Object.hasOwn(schemas, tool) &&
@@ -376,12 +383,16 @@ export async function mcp(
       const args = call.params?.arguments ?? {};
       const validation = schemas[tool as Tool].safeParse(args);
       if (!validation.success) {
-        const diagnostic = describeMcpError(validation.error, tool, args);
+        const diagnostic = describeMcpError(
+          validation.error,
+          tool,
+          args,
+          argumentSchema,
+        );
         const replacement = JSON.stringify({
           ...envelope,
           result: {
             isError: true,
-            structuredContent: diagnostic,
             content: [{ type: "text", text: JSON.stringify(diagnostic) }],
           },
         });

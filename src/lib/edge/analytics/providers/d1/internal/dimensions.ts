@@ -59,6 +59,12 @@ import {
   scopedDatasetForUnpreparedReader,
 } from "./scoped-dataset";
 import {
+  buildSessionEdgePagesSql,
+  type SessionEdge,
+  type SessionEdgePage,
+  type SessionEdgeSource,
+} from "./session-edges";
+import {
   buildVisitCardsSql,
   type VisitCard,
   type VisitCardSource,
@@ -416,9 +422,20 @@ interface VisitCardGroup {
   readonly entries: PendingVisitCard[];
   timer?: ReturnType<typeof setTimeout>;
 }
+interface SessionEdgeGroup {
+  readonly env: Env;
+  readonly source: SessionEdgeSource;
+  readonly entries: {
+    readonly page: SessionEdgePage;
+    readonly resolve: (rows: DimensionRawRow[] | undefined) => void;
+    readonly reject: (error: unknown) => void;
+  }[];
+  timer?: ReturnType<typeof setTimeout>;
+}
 const dimensionPageBatch = new AsyncLocalStorage<{
   groups: Map<string, DimensionPageGroup>;
   visitCards: Map<string, VisitCardGroup>;
+  sessionEdges: Map<string, SessionEdgeGroup>;
   audience: "api-v1" | "private-dashboard";
   maxVisitCards: number;
   collector?: HotspotCollector;
@@ -440,6 +457,7 @@ export function runWithDimensionPageBatch<T>(
     {
       groups: new Map(),
       visitCards: new Map(),
+      sessionEdges: new Map(),
       audience,
       maxVisitCards,
       collector: currentHotspotCollector(currentInvocationLogger()),
@@ -908,19 +926,12 @@ export function sessionEdgeRankingSql(includeExit: boolean): string {
   );
 }
 
-export async function querySessionPathDimensionFromD1(
-  env: Env,
+function sessionEdgeSource(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
-  limit: number,
-  kind: "entry" | "exit",
-  diagnostics?: D1ReadDiagnostics,
-  search?: string,
-  sortBy: DimensionPageSortKey = "views",
-  sortDirection: "asc" | "desc" = "desc",
-): Promise<DimensionRow[]> {
-  const scopedDataset =
+): SessionEdgeSource {
+  const dataset =
     scopedVisitDataset(siteId, window, filters) ??
     scopedDatasetForUnpreparedReader(
       "dimension",
@@ -929,89 +940,177 @@ export async function querySessionPathDimensionFromD1(
       filters,
       "session",
     );
-  const filter = scopedDataset
-    ? null
-    : buildVisitFilterSql(filters, "visit_source", { window });
-  const effectiveSortBy = dimensionSortKey(sortBy);
-  const effectiveSortDirection = sortDirection === "asc" ? "asc" : "desc";
-  const primary = effectiveSortBy;
-  const secondary = effectiveSortBy === "visitors" ? "views" : null;
-  const limitClause = limit > 0 ? "\nLIMIT ?" : "";
-  const boundaryPath = kind === "entry" ? "pathname" : "last_path";
-  const visitSource = buildVisitSourceCte().replace(
-    "visit_source AS (",
-    "visit_source AS MATERIALIZED (",
-  );
-  const sql = `
-WITH
-${scopedDataset?.ctes ?? visitSource},
-filtered_visits AS MATERIALIZED (
-  SELECT
-    visitor_id,
-    session_id,
-    started_at,
-    visit_id,
-    TRIM(COALESCE(pathname, '')) AS pathname
-  FROM ${scopedDataset?.visitRelation ?? "visit_source"}
-  ${filter?.clause ?? ""}
-),
-ranked_session_visits AS (
-  SELECT
-    vs.session_id,
-    vs.visitor_id,
-    TRIM(COALESCE(vs.pathname, '')) AS pathname,
-    ${sessionEdgeRankingSql(kind === "exit")}
-  FROM filtered_visits vs
-  WHERE vs.session_id != '' AND TRIM(COALESCE(vs.pathname, '')) != ''
-),
-session_edges AS (
-  SELECT session_id, visitor_id, ${boundaryPath} AS value
-  FROM ranked_session_visits
-  WHERE first_rank = 1
-)
-SELECT
-  value,
-  count(*) AS views,
-  count(*) AS sessions,
-  count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
-FROM session_edges
-WHERE TRIM(value) != ''
-${search ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : ""}
-GROUP BY value
-ORDER BY ${primary} ${effectiveSortDirection}, ${secondary ? `${secondary} ${effectiveSortDirection}, ` : ""}value ASC
-${limitClause}
-`;
-  return (
-    await queryD1All<Record<string, unknown>>(
-      env,
-      sql,
-      [
-        ...(scopedDataset
-          ? scopedDataset.bindings.map((binding) => binding.value)
-          : [
-              ...visitSourceBindings(siteId, window),
-              ...(filter?.bindings ?? []),
-            ]),
-        ...(search
+  if (dataset)
+    return {
+      ctes: dataset.ctes,
+      relation: dataset.visitRelation,
+      filterClause: "",
+      bindings: dataset.bindings.map((binding) => binding.value),
+    };
+  const filter = buildVisitFilterSql(filters, "visit_source", { window });
+  return {
+    ctes: buildVisitSourceCte(),
+    relation: "visit_source",
+    filterClause: filter.clause,
+    bindings: [...visitSourceBindings(siteId, window), ...filter.bindings],
+  };
+}
+
+function sessionEdgePage(
+  edge: SessionEdge,
+  limit: number,
+  search: string | undefined,
+  sortBy: DimensionPageSortKey,
+  sortDirection: "asc" | "desc",
+  cursor?: SessionPathDimensionCursor | null,
+): SessionEdgePage {
+  const operator = sortDirection === "asc" ? ">" : "<";
+  const cursorClause = !cursor
+    ? ""
+    : sortBy === "visitors"
+      ? `
+AND (
+  visitors ${operator} ?
+  OR (visitors = ? AND views ${operator} ?)
+  OR (visitors = ? AND views = ? AND value > ?)
+)`
+      : `AND (${sortBy} ${operator} ? OR (${sortBy} = ? AND value > ?))`;
+  const visitors = cursor && (cursor.visitors ?? cursor.views);
+  return {
+    edge,
+    where: `${search ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : ""}
+${cursorClause}`,
+    orderBy: `${sortBy} ${sortDirection}, ${sortBy === "visitors" ? `views ${sortDirection}, ` : ""}value ASC`,
+    limited: limit > 0,
+    bindings: [
+      ...(search
+        ? [
+            `%${search
+              .trim()
+              .toLowerCase()
+              .replaceAll("\\", "\\\\")
+              .replaceAll("%", "\\%")
+              .replaceAll("_", "\\_")}%`,
+          ]
+        : []),
+      ...(!cursor
+        ? []
+        : sortBy === "visitors"
           ? [
-              `%${search
-                .trim()
-                .toLowerCase()
-                .replaceAll("\\", "\\\\")
-                .replaceAll("%", "\\%")
-                .replaceAll("_", "\\_")}%`,
+              visitors!,
+              visitors!,
+              cursor.views,
+              visitors!,
+              cursor.views,
+              cursor.value,
             ]
-          : []),
-        ...(limit > 0 ? [limit] : []),
-      ],
-      diagnostics,
-    )
+          : [cursor.views, cursor.views, cursor.value]),
+      ...(limit > 0 ? [limit] : []),
+    ],
+  };
+}
+
+export async function querySessionPathDimensionFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  limit: number,
+  kind: SessionEdge,
+  diagnostics?: D1ReadDiagnostics,
+  search?: string,
+  sortBy: DimensionPageSortKey = "views",
+  sortDirection: "asc" | "desc" = "desc",
+): Promise<DimensionRow[]> {
+  const { sql, bindings } = buildSessionEdgePagesSql(
+    sessionEdgeSource(siteId, window, filters),
+    [
+      sessionEdgePage(
+        kind,
+        limit,
+        search,
+        dimensionSortKey(sortBy),
+        dimensionSortDirection(sortDirection),
+      ),
+    ],
+  );
+  return (
+    await queryD1All<Record<string, unknown>>(env, sql, bindings, diagnostics)
   ).map((row) => ({
     value: String(row.value ?? ""),
     views: Number(row.views ?? 0),
     sessions: Number(row.sessions ?? 0),
     visitors: Number(row.visitors ?? 0),
   }));
+}
+
+async function flushSessionEdges(
+  { env, source, entries }: SessionEdgeGroup,
+  collector?: HotspotCollector,
+): Promise<void> {
+  const separately = (outcome: DimensionBatchOutcome) => {
+    collector?.recordDimensionBatch(outcome, entries.length);
+    for (const entry of entries) entry.resolve(undefined);
+  };
+  if (entries.length < 2) return separately("singleton");
+  let fallback: DimensionBatchOutcome = "budgetFallback";
+  try {
+    const { sql, bindings } = buildSessionEdgePagesSql(
+      source,
+      entries.map((entry) => entry.page),
+    );
+    assertD1StatementBudget({ sql, bindings });
+    fallback = "queryFallback";
+    const rows = await runWithQueryIdentity(
+      { id: "analytics.dimension", variant: "batch" },
+      () => queryD1All<DimensionRawRow>(env, sql, bindings),
+    );
+    collector?.recordDimensionBatch("merged2", 2);
+    entries.forEach((entry, slot) =>
+      entry.resolve(rows.filter((row) => Number(row.slot) === slot)),
+    );
+  } catch (error) {
+    // Each ranking on its own would ask an overloaded D1 for twice as much.
+    if (isD1Overload(error)) {
+      collector?.recordDimensionBatch(fallback, entries.length);
+      for (const entry of entries) entry.reject(error);
+    } else separately(fallback);
+  }
+}
+
+/** The entry and the exit pages of a request come from the same sessions.
+ * Resolves to undefined when a ranking has to be read alone. */
+function readWithSessionEdges(
+  env: Env,
+  source: SessionEdgeSource,
+  page: SessionEdgePage,
+  audience: QueryAudience,
+): Promise<DimensionRawRow[] | undefined> | undefined {
+  const scope = dimensionPageBatch.getStore();
+  if (!scope || scope.audience !== audience) return undefined;
+  const key = JSON.stringify(source);
+  let group = scope.sessionEdges.get(key);
+  if (group && group.env.DB !== env.DB) {
+    scope.collector?.recordDimensionBatch("dbMismatch");
+    return undefined;
+  }
+  const flush = (current: SessionEdgeGroup) => {
+    clearTimeout(current.timer);
+    scope.sessionEdges.delete(key);
+    void flushSessionEdges(current, scope.collector);
+  };
+  if (!group) {
+    const created: SessionEdgeGroup = { env, source, entries: [] };
+    created.timer = setTimeout(() => flush(created), VISIT_CARDS_WAIT_MS);
+    scope.sessionEdges.set(key, created);
+    group = created;
+  }
+  const { entries } = group;
+  const rows = new Promise<DimensionRawRow[] | undefined>((resolve, reject) => {
+    entries.push({ page, resolve, reject });
+  });
+  if (entries.length === 2) flush(group);
+  return rows;
 }
 
 export async function querySessionPathDimensionPageFromD1(
@@ -1028,124 +1127,24 @@ export async function querySessionPathDimensionPageFromD1(
   sortBy: DimensionPageSortKey = "views",
   sortDirection: "asc" | "desc" = "desc",
 ): Promise<PageResult<DimensionRow>> {
-  const scopedDataset =
-    scopedVisitDataset(siteId, window, filters) ??
-    scopedDatasetForUnpreparedReader(
-      "dimension",
-      siteId,
-      window,
-      filters,
-      "session",
-    );
-  const filter = scopedDataset
-    ? null
-    : buildVisitFilterSql(filters, "visit_source", { window });
   const effectiveSortBy = dimensionSortKey(sortBy);
-  const effectiveSortDirection = sortDirection === "asc" ? "asc" : "desc";
-  const boundaryPath = kind === "entry" ? "pathname" : "last_path";
-  const visitSource = buildVisitSourceCte().replace(
-    "visit_source AS (",
-    "visit_source AS MATERIALIZED (",
+  const effectiveSortDirection = dimensionSortDirection(sortDirection);
+  const source = sessionEdgeSource(siteId, window, filters);
+  const edgePage = sessionEdgePage(
+    kind,
+    limit + 1,
+    search,
+    effectiveSortBy,
+    effectiveSortDirection,
+    cursor,
   );
-  const searchClause = search ? "AND LOWER(value) LIKE ? ESCAPE '\\'" : "";
-  const operator = effectiveSortDirection === "asc" ? ">" : "<";
-  const cursorClause = cursor
-    ? effectiveSortBy === "visitors"
-      ? `
-AND (
-  visitors ${operator} ?
-  OR (visitors = ? AND views ${operator} ?)
-  OR (visitors = ? AND views = ? AND value > ?)
-)`
-      : `AND (${effectiveSortBy} ${operator} ? OR (${effectiveSortBy} = ? AND value > ?))`
-    : "";
-  const orderBy =
-    effectiveSortBy === "visitors"
-      ? `ORDER BY visitors ${effectiveSortDirection}, views ${effectiveSortDirection}, value ASC`
-      : `ORDER BY ${effectiveSortBy} ${effectiveSortDirection}, value ASC`;
-  const sql = `
-WITH
-${scopedDataset?.ctes ?? visitSource},
-filtered_visits AS MATERIALIZED (
-  SELECT visitor_id, session_id, started_at, visit_id,
-    TRIM(COALESCE(pathname, '')) AS pathname
-  FROM ${scopedDataset?.visitRelation ?? "visit_source"}
-  ${filter?.clause ?? ""}
-),
-ranked_session_visits AS (
-  SELECT
-    vs.session_id,
-    vs.visitor_id,
-    TRIM(COALESCE(vs.pathname, '')) AS pathname,
-    ${sessionEdgeRankingSql(kind === "exit")}
-  FROM filtered_visits vs
-  WHERE vs.session_id != '' AND TRIM(COALESCE(vs.pathname, '')) != ''
-),
-session_edges AS (
-  SELECT session_id, visitor_id, ${boundaryPath} AS value
-  FROM ranked_session_visits
-  WHERE first_rank = 1
-),
-session_path_rollup AS (
-  SELECT
-    value,
-    count(*) AS views,
-    count(*) AS sessions,
-    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
-  FROM session_edges
-  WHERE TRIM(value) != ''
-  GROUP BY value
-)
-SELECT
-  value,
-  views,
-  sessions,
-  visitors
-FROM session_path_rollup
-WHERE 1 = 1
-${searchClause}
-${cursorClause}
-${orderBy}
-LIMIT ?
-`;
-  const searchBindings = search
-    ? [
-        `%${search
-          .trim()
-          .toLowerCase()
-          .replaceAll("\\", "\\\\")
-          .replaceAll("%", "\\%")
-          .replaceAll("_", "\\_")}%`,
-      ]
-    : [];
-  const cursorBindings = cursor
-    ? effectiveSortBy === "visitors"
-      ? [
-          cursor.visitors ?? cursor.views,
-          cursor.visitors ?? cursor.views,
-          cursor.views,
-          cursor.visitors ?? cursor.views,
-          cursor.views,
-          cursor.value,
-        ]
-      : [cursor.views, cursor.views, cursor.value]
-    : [];
-  const rows = await queryD1All<Record<string, unknown>>(
-    env,
-    sql,
-    [
-      ...(scopedDataset
-        ? scopedDataset.bindings.map((binding) => binding.value)
-        : [
-            ...visitSourceBindings(siteId, window),
-            ...(filter?.bindings ?? []),
-          ]),
-      ...searchBindings,
-      ...cursorBindings,
-      limit + 1,
-    ],
-    diagnostics,
-  );
+  let rows = diagnostics
+    ? undefined
+    : await readWithSessionEdges(env, source, edgePage, audience);
+  if (!rows) {
+    const { sql, bindings } = buildSessionEdgePagesSql(source, [edgePage]);
+    rows = await queryD1All<DimensionRawRow>(env, sql, bindings, diagnostics);
+  }
   const mapped = rows.map((row) => ({
     value: String(row.value ?? ""),
     views: Number(row.views ?? 0),

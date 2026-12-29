@@ -43,6 +43,9 @@ export function queryErrorResponse(error: AnalyticsDomainError): Response {
   if (error.kind === "internal") {
     return errorResponse(null, 500, "internal", "Internal Server Error");
   }
+  if (error.kind === "not-found") {
+    return errorResponse(null, 404, "not-found", "Not Found");
+  }
   if (error.kind === "range-not-supported") {
     return errorResponse(
       null,

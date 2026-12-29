@@ -42,7 +42,6 @@ import {
 } from "@/lib/dashboard/server/query";
 import type { TeamDashboardSnapshot } from "@/lib/dashboard/team-dashboard-query";
 import { normalizeNotificationPreferencesData } from "@/lib/dashboard-api/client/edge";
-import { fetchPublicSite } from "@/lib/dashboard-api/client/edge";
 import type {
   NotificationMessageData,
   NotificationRuleData,
@@ -54,7 +53,9 @@ import {
   parseFilterUrlForAudience,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { fetchPublicSite } from "@/lib/edge/auth/site-access";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
+import { resolveEdgeRuntime } from "@/lib/edge/runtime";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import {
   enableRequestReadCache,
@@ -696,8 +697,25 @@ export const loadShareSite = createServerFn({ method: "GET" })
   .validator((data: { slug: string }) => data)
   .handler(async ({ data }) => {
     try {
-      const site = await fetchPublicSite(data.slug);
-      return { site, publicSiteId: publicDashboardSiteId(data.slug) };
+      const request = getRequest();
+      const runtime = await resolveEdgeRuntime(request);
+      const site = await fetchPublicSite(
+        runtime.env,
+        new URL(
+          `/api/public/share/${encodeURIComponent(data.slug)}/site`,
+          runtime.url ?? request.url,
+        ),
+      );
+      if (site instanceof Response) return null;
+      return {
+        site: {
+          id: site.id,
+          slug: data.slug,
+          name: site.name,
+          domain: site.domain,
+        },
+        publicSiteId: publicDashboardSiteId(data.slug),
+      };
     } catch {
       return null;
     }

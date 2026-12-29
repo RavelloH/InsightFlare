@@ -1,3 +1,7 @@
+import type {
+  DescribedRule,
+  DescribedSettings,
+} from "@/lib/ai/rule-description";
 import {
   formatUtcOffset,
   timeZoneOffsetMinutes,
@@ -107,6 +111,8 @@ export interface RuleFormState {
   recipientUserIds: string[];
   scheduleKind: ScheduleKind;
   reportType: ReportType;
+  /** Whether reports start with sentences from a model. */
+  aiSummary: boolean;
   time: string;
   timezone: string;
   dayOfWeek: string;
@@ -233,6 +239,7 @@ export const EMPTY_FORM: RuleFormState = {
   recipientUserIds: [],
   scheduleKind: "daily",
   reportType: "daily",
+  aiSummary: false,
   time: "08:00",
   timezone: "UTC",
   dayOfWeek: "1",
@@ -287,6 +294,79 @@ export function formForType(
           siteId: form.siteId || (sites[0]?.id ?? ""),
         }
       : {}),
+  };
+}
+export function hasBlankNumbers(settings: DescribedSettings): boolean {
+  if (settings.type === "threshold" || settings.type === "change")
+    return settings.conditions.some(({ value }) => value === null);
+  if (settings.type === "health") return settings.hours === null;
+  return settings.type === "milestone" && settings.step === null;
+}
+/** Numbers that a sentence did not give stay empty, and have to be filled in. */
+const formText = (value: number | null) =>
+  value === null ? "" : String(value);
+/** The form after a sentence was described; the rest of it stays as it is. */
+export function formFromDescription(
+  form: RuleFormState,
+  { settings, siteId }: DescribedRule,
+  sites: readonly SiteData[],
+): RuleFormState {
+  if (!settings) return form;
+  const next: RuleFormState = {
+    ...form,
+    ...formForType(form, settings.type, sites),
+  };
+  if (siteId && sites.some((site) => site.id === siteId)) next.siteId = siteId;
+  if ("conditions" in settings) {
+    const { type } = settings;
+    return {
+      ...next,
+      combinator: settings.combinator,
+      conditions: settings.conditions.map(
+        ({ window, value, ...condition }, index) => {
+          const isPreset = WINDOW_PRESETS.some((item) => item === window);
+          const defaults = defaultMetricCondition(
+            type,
+            // A filter that is being edited still finds its condition.
+            form.conditions[index]?.id ?? `${nextConditionId([])}-${index}`,
+          );
+          return {
+            ...defaults,
+            ...condition,
+            value: formText(value),
+            window: isPreset ? window : "custom",
+            windowHours: String(
+              rollingHoursFromKey(window) ?? defaults.windowHours,
+            ),
+          };
+        },
+      ),
+    };
+  }
+  if (settings.type === "health")
+    return { ...next, hours: formText(settings.hours) };
+  if (settings.type === "milestone")
+    return {
+      ...next,
+      metric: settings.metric,
+      milestoneStep: formText(settings.step),
+    };
+  const time = settings.time ?? next.time;
+  if (settings.type === "insight")
+    return {
+      ...next,
+      siteId: siteId ? next.siteId : "",
+      time,
+      scheduleKind: settings.time ? "daily" : next.scheduleKind,
+      insight: { ...next.insight, importantOnly: settings.importantOnly },
+    };
+  return {
+    ...next,
+    time,
+    reportType: settings.reportType,
+    scheduleKind: scheduleKindFromReportType(settings.reportType),
+    dayOfWeek: String(settings.dayOfWeek ?? next.dayOfWeek),
+    dayOfMonth: String(settings.dayOfMonth ?? next.dayOfMonth),
   };
 }
 export const TIME_OPTIONS = Array.from({ length: 48 }, (_, index) => {
@@ -661,6 +741,10 @@ export function refusedConditionText(
 export function formConditionError(form: RuleFormState): string | null {
   if (form.type === "insight")
     return readInsightCondition({ ...form.insight }) ? null : "invalid_insight";
+  if (form.type === "milestone")
+    return Number(form.milestoneStep) > 0 ? null : "invalid_value";
+  if (form.type === "health")
+    return Number(form.hours) > 0 ? null : "invalid_value";
   if (!isMetricRuleType(form.type)) return null;
   const read = readMetricRuleCondition(form.type, {
     ...metricRuleCondition(form.type, form),
@@ -745,6 +829,7 @@ export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
     recipientUserIds,
     scheduleKind,
     reportType,
+    aiSummary: rule.condition.aiSummary === true,
     time: String(rule.schedule.time ?? "08:00"),
     timezone: String(rule.schedule.timezone ?? metricRule?.timezone ?? "UTC"),
     dayOfWeek: String(rule.schedule.dayOfWeek ?? "1"),
@@ -880,7 +965,10 @@ export function buildRulePayload(
         };
   const condition =
     form.type === "report"
-      ? { reportType: form.reportType }
+      ? {
+          reportType: form.reportType,
+          ...(form.aiSummary ? { aiSummary: true } : {}),
+        }
       : form.type === "milestone"
         ? {
             metric: form.metric,
@@ -931,8 +1019,8 @@ export function ruleSummaryLines(
       })),
       reportType: form.reportType,
       metric: form.metric,
-      milestoneStep: form.milestoneStep,
-      hours: form.hours,
+      milestoneStep: form.milestoneStep || "-",
+      hours: form.hours || "-",
     }),
   ];
 }

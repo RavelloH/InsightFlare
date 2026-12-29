@@ -669,7 +669,7 @@ function FixedControls({
       : (definition?.shapes ?? []);
   return (
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-      <Label className="grid min-w-0 gap-1.5">
+      <Label className="grid min-w-0 content-start gap-1.5">
         <span>{copy("metric")}</span>
         <Select
           value={query.definitionId}
@@ -747,7 +747,7 @@ function FixedControls({
         // Goals and funnels belong to one site; a team keeps a plain ID.
         if (!siteId)
           return (
-            <Label key={key} className="grid min-w-0 gap-1.5">
+            <Label key={key} className="grid min-w-0 content-start gap-1.5">
               <span>{label}</span>
               <Input
                 value={current}

@@ -16,7 +16,11 @@ import { intlLocale } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
-import { sanitizeHostname, toAbsoluteHttpsUrl } from "./overview-url";
+import {
+  sanitizeHostname,
+  sitePageUrl,
+  toAbsoluteHttpsUrl,
+} from "./overview-url";
 import { type PageCardTab } from "./types";
 const BROWSER_ICON_PREFIX = "browser:";
 const OS_ICON_PREFIX = "os:";
@@ -302,16 +306,15 @@ export function resolvePageCardTargetUrl(params: {
   }
 
   if (tab === "path" || tab === "entry" || tab === "exit") {
-    if (raw.startsWith("/")) {
-      const host = sanitizeHostname(fallbackHostname);
-      if (host.length === 0) return null;
-      try {
-        return new URL(raw, `https://${host}`).toString();
-      } catch {
-        return null;
-      }
+    // Paths come from visitors. Only a rooted one is a page of the site, and
+    // none may name the host to open.
+    const host = sanitizeHostname(fallbackHostname);
+    if (host.length === 0 || !raw.startsWith("/")) return null;
+    try {
+      return sitePageUrl(host, raw).toString();
+    } catch {
+      return null;
     }
-    return toAbsoluteHttpsUrl(raw);
   }
 
   return null;

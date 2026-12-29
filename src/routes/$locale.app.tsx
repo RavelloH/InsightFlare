@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 
 import { DashboardShell } from "@/components/dashboard/shell/dashboard-shell";
+import { startDashboardOpening } from "@/lib/custom-dashboards/route-loader";
 import { createBootstrapHandoff } from "@/lib/dashboard/bootstrap-handoff";
 import { privateSiteIconResolver } from "@/lib/dashboard/client/site-metadata";
 import { loadDashboardBootstrap } from "@/lib/dashboard/route-data";
@@ -30,8 +31,9 @@ async function bootstrapRoute(
   const { matches, preload, location } = options as {
     matches: Array<{ routeId: string; params: Record<string, unknown> }>;
     preload: boolean;
-    location: { href: string };
+    location: { href: string; searchStr: string };
   };
+  startDashboardOpening({ matches, preload, search: location.searchStr });
   const teamMatch = matches.find(
     (match) => match.routeId === "/$locale/app/$teamSlug",
   );

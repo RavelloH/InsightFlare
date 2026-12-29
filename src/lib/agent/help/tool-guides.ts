@@ -186,6 +186,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       page: { limit: 20 },
     },
     notes: [
+      "To follow a visitor or session, use type=event with relatedTo: it lists the pages and events with their paths, newest first.",
       "Maximum seven days, or 366 for orders and with sessionPath. Visitor/session and related events require journey:read. Pass pagination.nextCursor unchanged for the next page.",
       "To read a session of a longer list with get_record or relatedTo, use a range of up to seven days around its startedAt and endedAt.",
     ],
@@ -198,7 +199,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       timeRange: helpRange,
     },
     notes: [
-      "Use the same resolved range as the list. Identity, URLs and payload are excluded.",
+      "Use the same resolved range as the list. Identity, query strings, full referrer addresses and payload are excluded.",
     ],
   },
   query_system: {

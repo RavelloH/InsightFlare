@@ -168,6 +168,26 @@ describe("a message about insights", () => {
     });
     expect(content).toMatchObject({ title: "Saved", summary: "Text" });
   });
+
+  it.each([
+    ["en", "; ", "；"],
+    ["zh", "；", "; "],
+    ["zh-tw", "；", "; "],
+    ["ja", "、", "；"],
+  ] as const)(
+    "joins multi-insight summaries with the %s list separator",
+    (locale, expectedJoiner, forbiddenJoiner) => {
+      const sample = notificationEmailPreviewMessage("insight", locale);
+      const content = buildNotificationContent({
+        type: sample.type,
+        severity: sample.severity,
+        locale,
+        data: sample.data,
+      });
+      expect(content.summary).toContain(expectedJoiner);
+      expect(content.summary).not.toContain(forbiddenJoiner);
+    },
+  );
 });
 
 describe("notification email content", () => {

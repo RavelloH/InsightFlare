@@ -1,6 +1,7 @@
 import { expect, vi } from "vitest";
 
 import type { Env } from "@/lib/edge/types";
+import { toolPayload } from "@/lib/mcp/__tests__/tool-payload";
 
 /** Exercise the authenticated wire surface; public/limited connections never read settings. */
 export async function checkConfiguredSystemEvents({
@@ -70,7 +71,7 @@ export async function checkConfiguredSystemEvents({
     expect(raw).not.toMatch(
       /hidden\.test|privateMarker|toolKeys|maxConcurrent/,
     );
-    const items = JSON.parse(raw).result.structuredContent.items as Array<{
+    const items = toolPayload(JSON.parse(raw).result).items as Array<{
       name: string;
       browserCollection: { configured: string };
       observation: string;
@@ -87,12 +88,14 @@ export async function checkConfiguredSystemEvents({
       items.every((i) => i.browserCollection.configured !== "unknown"),
     ).toBe(true);
     settings.set("s", JSON.stringify({ siteDomain: "example.org" }));
-    const legacy = JSON.parse(
-      await tool("discover", {
-        ...requested,
-        search: "system:#outbound_click",
-      }),
-    ).result.structuredContent;
+    const legacy = toolPayload(
+      JSON.parse(
+        await tool("discover", {
+          ...requested,
+          search: "system:#outbound_click",
+        }),
+      ).result,
+    );
     expect(legacy.items).toMatchObject([
       {
         browserCollection: { configured: "off" },
@@ -100,9 +103,11 @@ export async function checkConfiguredSystemEvents({
       },
     ]);
     settings.delete("s");
-    const unknown = JSON.parse(
-      await tool("discover", { ...requested, search: "system:#404" }),
-    ).result.structuredContent;
+    const unknown = toolPayload(
+      JSON.parse(
+        await tool("discover", { ...requested, search: "system:#404" }),
+      ).result,
+    );
     expect(unknown.items).toMatchObject([
       {
         browserCollection: { configured: "unknown" },

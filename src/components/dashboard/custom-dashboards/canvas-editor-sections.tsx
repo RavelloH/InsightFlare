@@ -354,7 +354,7 @@ export function BasicsSection({
   return (
     <FormSection title={labels.section} section="basics">
       <div className="grid gap-3 sm:grid-cols-2">
-        <Label className="grid gap-1.5">
+        <Label className="grid content-start gap-1.5">
           <span>{labels.title}</span>
           <Input
             value={card.title}
@@ -365,7 +365,7 @@ export function BasicsSection({
             }
           />
         </Label>
-        <Label className="grid gap-1.5">
+        <Label className="grid content-start gap-1.5">
           <span>{copy("descriptionLabel")}</span>
           <Input
             value={card.description}
@@ -378,7 +378,7 @@ export function BasicsSection({
       </div>
       <Reveal id={text ? "text" : "no-text"} empty={!text} pull="-mt-4">
         {text && visual.mode === "preset" ? (
-          <Label className="grid gap-1.5">
+          <Label className="grid content-start gap-1.5">
             <span>{copy("text")}</span>
             <textarea
               className="min-h-28 w-full min-w-0 resize-y border border-input bg-transparent px-2.5 py-2 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none dark:bg-input/30"

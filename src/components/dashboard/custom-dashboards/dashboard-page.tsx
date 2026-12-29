@@ -86,10 +86,7 @@ import {
   type DashboardCardV2,
   type DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import {
-  type CanvasDashboardDetail,
-  type DashboardTransportDetail,
-} from "@/lib/custom-dashboards/contract/resource-v2";
+import { type CanvasDashboardDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
   BASE_LAYOUT_COLUMNS,
   type CardSize,
@@ -117,23 +114,22 @@ import {
   isAutomaticLayout,
 } from "@/lib/custom-dashboards/layout/solver";
 import { withoutCanvasTimeBrush } from "@/lib/custom-dashboards/query/canvas-selection";
+import {
+  currentDashboardOpening,
+  type DashboardOpening,
+  type DashboardOpeningReads,
+  showDashboard,
+} from "@/lib/custom-dashboards/route-loader";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import {
   replaceUrlWithoutNavigation,
   useLiveSearchParams,
 } from "@/lib/dashboard/client/history";
-import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import {
-  DASHBOARD_FILTER_CONTROL_KEYS,
-  serializeDashboardSearchParams,
-} from "@/lib/dashboard/filter-state";
-import {
-  analyticsFilterRegistry,
   attachFilterScopePreference,
-  FILTER_DOCUMENT_VERSION,
   formatFilterDsl,
-  parseFilterDsl,
 } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -176,6 +172,11 @@ import {
   uniqueSiteNames,
   useSourceCatalog,
 } from "./source-catalog";
+import {
+  type ShownPeriod,
+  useCanvasSavedDefaults,
+  useShownPeriod,
+} from "./use-saved-defaults";
 
 const CanvasEditorDialog = lazy(() =>
   import("./canvas-editor-dialog").then(({ CanvasEditorDialog }) => ({
@@ -188,20 +189,6 @@ export interface DashboardPageLinks {
   readonly home: string;
   /** One of this page's own kind, unless the team, or none, is named. */
   readonly dashboard: (id: string, teamId?: string | null) => string;
-}
-
-/** Explicit link filters take precedence over saved defaults; unrelated
- * route state (such as edit) must not suppress the default. */
-function hasExplicitFilter(search: URLSearchParams): boolean {
-  return [...search.keys()].some(
-    (key) =>
-      key.startsWith("filter[") ||
-      key === "scope" ||
-      key === "geoCountry" ||
-      key === "geoRegion" ||
-      key === "geoCity" ||
-      (DASHBOARD_FILTER_CONTROL_KEYS as readonly string[]).includes(key),
-  );
 }
 
 function errorToast(messages: AppMessages, error: unknown) {
@@ -475,58 +462,6 @@ function CopyResourceSelect({
   );
 }
 
-function useCanvasSavedDefaults(
-  dashboardId: string,
-  defaults: DashboardConfigV2["defaults"],
-  searchParams: URLSearchParams,
-  appliedDefaults: { current: string | null },
-) {
-  const { range: currentRange } = useDashboardQuery();
-  const { setRange, setUiFilters, setScopePreference } =
-    useDashboardQueryControls();
-  const defaultRange = defaults.range.preset;
-  const [rangeApplied, setRangeApplied] = useState(
-    () => appliedDefaults.current === dashboardId,
-  );
-  useEffect(() => {
-    if (appliedDefaults.current !== dashboardId) {
-      appliedDefaults.current = dashboardId;
-      if (currentRange !== defaultRange) setRange(defaultRange);
-      if (!hasExplicitFilter(searchParams)) {
-        const { filterDsl, scopePreference } = defaults;
-        try {
-          const filters = filterDsl.trim()
-            ? parseFilterDsl(filterDsl, analyticsFilterRegistry, {
-                audience: "private-dashboard",
-              })
-            : { version: FILTER_DOCUMENT_VERSION, root: null };
-          const scope = filters.root ? scopePreference : "auto";
-          setUiFilters(attachFilterScopePreference(filters, scope), filterDsl);
-          setScopePreference(scope);
-        } catch {
-          // Keep historical configurations editable without inheriting another dashboard's filter.
-          setUiFilters({ version: FILTER_DOCUMENT_VERSION, root: null }, "");
-          setScopePreference("auto");
-        }
-      }
-    }
-    setRangeApplied(true);
-    // The ref guard applies defaults once per dashboard; later runs (new
-    // search params, setters, defaults after a save) only confirm the range.
-  }, [
-    appliedDefaults,
-    currentRange,
-    defaults,
-    dashboardId,
-    defaultRange,
-    searchParams,
-    setRange,
-    setScopePreference,
-    setUiFilters,
-  ]);
-  return rangeApplied;
-}
-
 function DashboardBody({
   dashboard,
   userId,
@@ -534,7 +469,8 @@ function DashboardBody({
   messages,
   catalog,
   links,
-  reads,
+  opening,
+  openedPeriod,
   appliedDefaults,
 }: {
   readonly dashboard: CanvasDashboardDetail;
@@ -543,7 +479,9 @@ function DashboardBody({
   readonly messages: AppMessages;
   readonly catalog: SourceCatalog;
   readonly links: DashboardPageLinks;
-  readonly reads?: DeferredPrivateReads | null;
+  /** First cards read ahead; undefined until that is known. */
+  readonly opening: DashboardOpeningReads | null | undefined;
+  readonly openedPeriod: ShownPeriod;
   readonly appliedDefaults: { current: string | null };
 }) {
   const copy = messages.customDashboards;
@@ -711,6 +649,8 @@ function DashboardBody({
     dashboard.config.defaults,
     searchParams,
     appliedDefaults,
+    opening,
+    openedPeriod,
   );
 
   const liveSearch = useLiveSearchParams().toString();
@@ -1204,13 +1144,13 @@ function DashboardBody({
             {copy.empty}
           </p>
         ) : (
-          // SSR planned card reads for the default range; hand them over only
-          // once that range is applied so the first render matches them.
+          // The first cards were read for the default range; hand them over
+          // only once that range is applied, so the first render matches them.
           <DashboardReadTransportProvider
             ready={rangeApplied}
             reads={
               !hasRefreshed && rangeApplied && currentRange === defaultRange
-                ? reads
+                ? opening?.reads
                 : null
             }
           >
@@ -1596,10 +1536,50 @@ function DashboardBody({
   return content;
 }
 
+/** How long the page waits for what was started ahead; it then reads the rest
+ * itself. The server gives up earlier, so only a lost connection takes this
+ * long. */
+const OPENING_LIMIT_MS = 20_000;
+
+function useOpeningReads(
+  opening: DashboardOpening | null,
+): DashboardOpeningReads | null | undefined {
+  const [started, setStarted] = useState<
+    DashboardOpeningReads | null | undefined
+  >(opening ? undefined : null);
+  useEffect(() => {
+    if (!opening) return;
+    let current = true;
+    // One limit for the answer and for every card in it.
+    const limit = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), OPENING_LIMIT_MS);
+    });
+    void Promise.race([opening.reads.catch(() => null), limit]).then(
+      (value) => {
+        if (!current) return;
+        setStarted(
+          value && {
+            ...value,
+            reads: Object.fromEntries(
+              Object.entries(value.reads).map(([key, read]) => [
+                key,
+                Promise.race([read, limit]),
+              ]),
+            ),
+          },
+        );
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [opening]);
+  return started;
+}
+
 export function CustomDashboardPage({
   dashboardId,
-  deferred,
-  reads,
+  opening: routeOpening,
   userId,
   locale,
   messages,
@@ -1607,12 +1587,8 @@ export function CustomDashboardPage({
   links,
 }: {
   readonly dashboardId: string;
-  /** SSR snapshot of the config; null on client navigation. */
-  readonly deferred?: Promise<{
-    dashboard: DashboardTransportDetail;
-  } | null> | null;
-  /** First-screen card reads streamed by SSR. */
-  readonly reads?: DeferredPrivateReads | null;
+  /** The config and first cards from SSR; null on client navigation. */
+  readonly opening?: DashboardOpening | null;
   readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -1622,8 +1598,19 @@ export function CustomDashboardPage({
 }) {
   const copy = messages.customDashboards;
   const appliedDefaults = useRef<string | null>(null);
+  const [opening] = useState(
+    () => routeOpening ?? currentDashboardOpening(dashboardId),
+  );
+  useEffect(() => showDashboard(dashboardId, opening), [dashboardId, opening]);
+  const openingReads = useOpeningReads(opening);
+  const [openedPeriod] = useState(useShownPeriod());
   const query = useQuery(
-    canvasDashboardDetailQueryOptions(userId, dashboardId, deferred),
+    canvasDashboardDetailQueryOptions(
+      userId,
+      dashboardId,
+      opening?.deferred,
+      opening?.startedAt,
+    ),
   );
   const teamId = query.data?.dashboard.teamId;
   const catalogTeams = useMemo(
@@ -1650,8 +1637,14 @@ export function CustomDashboardPage({
           messages={messages}
           catalog={catalog}
           links={links}
-          reads={reads}
+          opening={
+            openingReads &&
+            openingReads.revision !== query.data.dashboard.revision
+              ? null
+              : openingReads
+          }
           appliedDefaults={appliedDefaults}
+          openedPeriod={openedPeriod}
         />
       ) : state === "loading" ? (
         <div className="flex min-h-64 items-center justify-center">

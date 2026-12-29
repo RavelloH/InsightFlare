@@ -11,6 +11,7 @@ import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 import type { RealtimeEvent, RealtimeVisit } from "@/schemas/realtime";
 
 import type { FunnelProgressionScope, FunnelStepV2 } from "./funnel-config";
+import type { QueryLimitExceeded } from "./query-limit";
 import type { ScopedFilterPlan } from "./scoped-filter";
 /** Branded primitives keep protocol strings and unvalidated numbers out of the domain layer. */
 export type Brand<T, Name extends string> = T & {
@@ -242,7 +243,11 @@ export interface InputIssue {
 export type AnalyticsDomainError =
   | { readonly kind: "request-cancelled" }
   | { readonly kind: "deadline-exceeded" }
-  | { readonly kind: "query-cost-exceeded"; readonly cost: number }
+  | {
+      readonly kind: "query-cost-exceeded";
+      readonly cost: number;
+      readonly exceeded?: QueryLimitExceeded;
+    }
   | { readonly kind: "invalid-input"; readonly issues: readonly InputIssue[] }
   | { readonly kind: "invalid-cursor"; readonly cursorKind: string }
   | {
@@ -261,7 +266,12 @@ export type AnalyticsDomainError =
   | { readonly kind: "comparison-alignment-mismatch" }
   | { readonly kind: "dimension-not-supported"; readonly dimension: string }
   | { readonly kind: "data-unavailable"; readonly retryable: boolean }
-  | { readonly kind: "internal"; readonly operation: QueryOperation };
+  | {
+      readonly kind: "internal";
+      readonly operation: QueryOperation;
+      /** D1 refused the query because it is overloaded, which passes. */
+      readonly overloaded?: true;
+    };
 export type AnalyticsResult<T> =
   | { readonly ok: true; readonly data: T; readonly meta: QueryResultMeta }
   | { readonly ok: false; readonly error: AnalyticsDomainError };
@@ -351,6 +361,10 @@ export interface ComparisonBreakdownQuery extends ComparisonQuery {
     readonly by: ComparisonBreakdownSortBy;
     readonly direction: SortDirection;
   };
+  /** The values as the pages, referrers and channels views have them, of a
+   * site, and only one page of them read. Allows a search. */
+  readonly list?: boolean;
+  readonly search?: string;
 }
 export type ComparisonMetricValue = number | null;
 export interface ComparisonMetricDelta {

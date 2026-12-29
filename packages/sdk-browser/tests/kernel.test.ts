@@ -430,6 +430,162 @@ describe("developer hooks", () => {
     expect(records[0].identity.kind).toBe("standalone");
   });
 
+  it.each([
+    ["null", () => null],
+    ["false", () => false],
+    ["undefined", () => undefined],
+    [
+      "unpermitted edit",
+      (record: Record<string, any>) => ({
+        ...record,
+        context: { ...record.context, pathname: "/tampered" },
+      }),
+    ],
+    [
+      "thrown error",
+      () => {
+        throw new Error("veto");
+      },
+    ],
+  ] as const)(
+    "beforeSend vetoing an initial pageview (%s) still allows subsequent SPA route pageviews",
+    async (_label, veto) => {
+      for (const allowPageUrlHook of [false, true]) {
+        const t = load(["pageview", "spa"], {
+          url: "https://example.com/admin",
+          config: { allowPageUrlHook },
+          options: {
+            beforeSend: (record: Record<string, any>) =>
+              record.kind === "pageview" && record.context.pathname === "/admin"
+                ? veto(record)
+                : record,
+          },
+        });
+        expect(t.api().getVisitId()).toBeNull();
+        expect(await t.records()).toEqual([]);
+
+        t.win.history.pushState({}, "", "/dashboard");
+        vi.advanceTimersByTime(300);
+        t.win.history.pushState({}, "", "/pricing");
+        vi.advanceTimersByTime(300);
+
+        const records = await t.records();
+        expect(records.map((r) => [r.kind, r.context.pathname])).toEqual([
+          ["pageview", "/dashboard"],
+          ["pageview", "/pricing"],
+        ]);
+        expect(records[0].visitId).toMatch(/^[\da-f-]{36}$/);
+        expect(records[1].visitId).toMatch(/^[\da-f-]{36}$/);
+        expect(records[1].visitId).not.toBe(records[0].visitId);
+        expect(records[0].previousVisitId).toBeUndefined();
+        expect(records[1].previousVisitId).toBe(records[0].visitId);
+        for (const entry of t.sent) {
+          expect(validateCollectBatchV1(entry.body, Date.now()).ok).toBe(true);
+        }
+      }
+    },
+  );
+
+  it("beforeSend vetoing a later SPA route clears S.visit_ so events emit standalone with the current pathname", async () => {
+    const t = load(["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend: (record: Record<string, any>) =>
+          record.kind === "pageview" &&
+          record.context.pathname === "/private/secret"
+            ? null
+            : record,
+      },
+    });
+    const publicVisitId = t.api().getVisitId();
+    expect(publicVisitId).toMatch(/^[\da-f-]{36}$/);
+
+    t.win.history.pushState({}, "", "/private/secret");
+    // track() immediately settles the pending SPA route before capturing.
+    expect(t.api().track("secret_action")).toBe(true);
+    expect(t.api().getVisitId()).toBeNull();
+
+    t.win.history.pushState({}, "", "/after");
+    vi.advanceTimersByTime(300);
+
+    const records = await t.records();
+    expect(records.map((r) => [r.kind, r.context.pathname])).toEqual([
+      ["pageview", "/public"],
+      ["event", "/private/secret"],
+      ["pageview", "/after"],
+    ]);
+    expect(records[1]).toMatchObject({
+      kind: "event",
+      name: "secret_action",
+      identity: { kind: "standalone" },
+      context: { pathname: "/private/secret" },
+    });
+    expect(records[2].previousVisitId).toBeUndefined();
+    for (const entry of t.sent) {
+      expect(validateCollectBatchV1(entry.body, Date.now()).ok).toBe(true);
+    }
+  });
+
+  it("revoking consent inside beforeSend keeps S.hadVisit_ false and blocks SPA routes until consent returns", async () => {
+    let revokeOnce = true;
+    const options: Record<string, unknown> = {
+      mode: "active",
+      beforeSend: (record: Record<string, any>) => {
+        if (record.kind === "pageview" && revokeOnce) {
+          revokeOnce = false;
+          options.mode = "disabled";
+          return null;
+        }
+        return record;
+      },
+    };
+    const t = load(["pageview", "spa"], {
+      url: "https://example.com/admin",
+      options,
+    });
+    expect(t.api().getMode()).toBe("disabled");
+    expect(await t.records()).toEqual([]);
+
+    t.win.history.pushState({}, "", "/dashboard");
+    vi.advanceTimersByTime(300);
+    expect(await t.records()).toEqual([]);
+
+    options.mode = "active";
+    t.api().setMode("active");
+    const records = await t.records();
+    expect(
+      records.map((r) => [r.kind, r.navigation, r.context.pathname]),
+    ).toEqual([["pageview", "initial", "/dashboard"]]);
+  });
+
+  it("re-entrant api.page() inside beforeSend does not clear the active visit", async () => {
+    let recurse = true;
+    const t = load(["pageview", "spa"], {
+      url: "https://example.com/public",
+      options: {
+        beforeSend: (record: Record<string, any>) => {
+          if (record.kind === "event" && recurse) {
+            recurse = false;
+            t.api().page();
+          }
+          return record;
+        },
+      },
+    });
+    const visitId = t.api().getVisitId();
+    expect(visitId).toMatch(/^[\da-f-]{36}$/);
+    expect(t.api().track("first")).toBe(true);
+    expect(t.api().getVisitId()).toBe(visitId);
+    expect(t.api().track("second")).toBe(true);
+    const records = await t.records();
+    expect(records.map((r) => [r.kind, r.name ?? null])).toEqual([
+      ["pageview", null],
+      ["event", "first"],
+      ["event", "second"],
+    ]);
+    expect(records[2].identity).toEqual({ kind: "visit", visitId });
+  });
+
   it("passes a cleaned page URL copy to transformUrl once per accepted Visit", async () => {
     const hook = vi.fn((url: URL, ctx: Readonly<{ type: string }>) => {
       expect(Object.isFrozen(ctx)).toBe(true);

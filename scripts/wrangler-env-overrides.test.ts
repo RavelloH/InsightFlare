@@ -258,7 +258,14 @@ describe("Worker deployment and instance initialization", () => {
   const id = "01234567-89ab-cdef-0123-456789abcdef";
   const db = { binding: "DB", database_name: "custom", database_id: id };
   const route = { custom_domain: true, pattern: "stats.example.org" };
-  const config = { route, d1_databases: [db] };
+  const config = {
+    route,
+    d1_databases: [db],
+    durable_objects: {
+      bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+    },
+    migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+  };
   let root: string, generated: string;
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "insightflare-wrangler-"));
@@ -267,7 +274,15 @@ describe("Worker deployment and instance initialization", () => {
     fs.writeFileSync(generated, JSON.stringify(config));
     fs.writeFileSync(
       path.join(root, "wrangler.toml"),
-      BASE_CONFIG.replace("YOUR_D1_ID", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+      `${BASE_CONFIG.replace("YOUR_D1_ID", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")}
+[[durable_objects.bindings]]
+name = "TASK_RUNNER_DO"
+class_name = "TaskRunner"
+
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["TaskRunner"]
+`,
     );
     for (const key of [
       "INSIGHTFLARE_D1_DATABASE",

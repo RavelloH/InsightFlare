@@ -250,18 +250,25 @@ export function analyticCatalog(
         COMPARED,
       );
     }
-    input(
-      comparisonBreakdownMetric.options,
+    for (const query of [
       "traffic.breakdown",
-      "params.metrics[]",
-      COMPARED,
-    );
-    result(
-      comparisonBreakdownMetric.options,
-      "traffic.breakdown",
-      "data.items[].current / reference",
-      COMPARED,
-    );
+      "traffic.pages",
+      "traffic.referrers",
+      "traffic.channels",
+    ] as const) {
+      input(
+        comparisonBreakdownMetric.options,
+        query,
+        "params.metrics[]",
+        COMPARED,
+      );
+      result(
+        comparisonBreakdownMetric.options,
+        query,
+        "data.items[].current / reference",
+        COMPARED,
+      );
+    }
     input(performanceMetric.options, "performance.breakdown", "params.metric");
     for (const [query, path] of [
       ["performance.summary", "data.metrics"],

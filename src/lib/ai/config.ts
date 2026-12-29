@@ -31,6 +31,10 @@ export const AI_MODELS: readonly [AiModelDefinition, ...AiModelDefinition[]] = [
 export const DEFAULT_AI_DAILY_LIMIT = 8000;
 export const DEFAULT_AI_USER_DAILY_LIMIT = 2000;
 export const MAX_AI_DAILY_LIMIT = 10_000_000;
+export const AI_REPORT_FEATURE = "report_summary";
+/** Stands for scheduled work in the ledger, where nobody asked for it. */
+export const AI_BACKGROUND_USER_ID = "background";
+const MAX_AI_BACKGROUND_DAILY_LIMIT = 2000;
 
 export interface AiConfig {
   enabled: boolean;
@@ -102,6 +106,16 @@ export function defaultAiConfig(): AiConfig {
     model: AI_MODELS[0].id,
     updatedAt: 0,
   };
+}
+
+/**
+ * Neurons per UTC day for all scheduled work together. As with every limit,
+ * requests are let in by their estimate, which is a cautious one.
+ */
+export function aiBackgroundDailyLimit({
+  dailyLimit,
+}: Pick<AiConfig, "dailyLimit">): number {
+  return Math.min(MAX_AI_BACKGROUND_DAILY_LIMIT, dailyLimit / 4);
 }
 
 export function findAiModel(id: string): AiModelDefinition | undefined {

@@ -77,6 +77,7 @@ import {
   mapOverviewAggregate,
   percentChange,
   queryD1All,
+  queryPrimaryD1All,
   timeBucketCase,
   timeBucketTimestamp,
   visitSourceBindingsForSites,
@@ -146,7 +147,11 @@ export function scopedDatasetsForSites(
   window: QueryWindow,
   filters: FilterDocument,
   reservedBindings = 0,
-  options?: { readonly visitReportOnly?: boolean; readonly maxShards?: number },
+  options?: {
+    readonly visitReportOnly?: boolean;
+    readonly maxShards?: number;
+    readonly eventTargets?: readonly EventTargetInput[];
+  },
 ): Array<{
   readonly siteIds: string[];
   readonly dataset: ReturnType<typeof compileScopedDatasetSql>;
@@ -157,27 +162,38 @@ export function scopedDatasetsForSites(
   }
   if (siteIds.length === 0) return [];
 
-  const compile = (ids: readonly string[]) =>
-    compileScopedDatasetSql({
-      filters,
-      plan: metadata.plan,
-      siteIds: ids,
-      window,
-      visitReportOnly: options?.visitReportOnly,
-    });
-  const oneSite = compile(siteIds.slice(0, 1));
-  // Measure how often the CTE bundle binds each site ID. Visit-only plans
-  // can omit Event reads, while temporal DSL domains may add bindings.
-  const perSite =
-    siteIds.length > 1
-      ? compile(siteIds.slice(0, 2)).bindings.length - oneSite.bindings.length
-      : 1;
-  const remaining =
-    D1_MAX_BOUND_PARAMETERS - oneSite.bindings.length - reservedBindings;
-  const maxSitesPerQuery = Math.min(
-    MAX_SITE_IDS_PER_D1_QUERY - reservedBindings,
-    1 + Math.floor(remaining / Math.max(1, perSite)),
-  );
+  const planFor = (eventTargets?: readonly EventTargetInput[]) => {
+    const compile = (ids: readonly string[]) =>
+      compileScopedDatasetSql({
+        filters,
+        plan: metadata.plan,
+        siteIds: ids,
+        window,
+        visitReportOnly: options?.visitReportOnly,
+        eventTargets,
+      });
+    const oneSite = compile(siteIds.slice(0, 1));
+    // Measure how often the CTE bundle binds each site ID. Visit-only plans
+    // can omit Event reads, while temporal DSL domains may add bindings.
+    const perSite =
+      siteIds.length > 1
+        ? compile(siteIds.slice(0, 2)).bindings.length - oneSite.bindings.length
+        : 1;
+    const remaining =
+      D1_MAX_BOUND_PARAMETERS - oneSite.bindings.length - reservedBindings;
+    const maxSitesPerQuery = Math.min(
+      MAX_SITE_IDS_PER_D1_QUERY - reservedBindings,
+      1 + Math.floor(remaining / Math.max(1, perSite)),
+    );
+    return { compile, remaining, maxSitesPerQuery };
+  };
+  // Reading only some events takes two more bindings. They must not split a
+  // query, since not every measure can be merged from its parts.
+  const targeted = options?.eventTargets && planFor(options.eventTargets);
+  const { compile, remaining, maxSitesPerQuery } =
+    targeted && siteIds.length <= targeted.maxSitesPerQuery
+      ? targeted
+      : planFor();
   if (remaining < 0 || maxSitesPerQuery < 1) {
     throw new Error("team_dashboard_filter_binding_limit");
   }
@@ -1214,7 +1230,10 @@ export async function assertAuthorizedEventTargetKnown(
   let known = false;
   for (const sites of chunks) {
     guard();
-    const [row] = await queryD1All<{ sites: number; registered: number }>(
+    const [row] = await queryPrimaryD1All<{
+      sites: number;
+      registered: number;
+    }>(
       env,
       `SELECT count(*) AS sites, count(n.id) AS registered FROM sites s
          LEFT JOIN site_identities i ON i.site_id=s.id
@@ -1324,7 +1343,8 @@ SELECT (SELECT count(*) FROM allowed) AS sites, (SELECT count(*) FROM event_keys
   (SELECT count(*) FROM matched) AS events,
   (SELECT count(*) FROM cohort) AS observed,
   (SELECT count(*) FROM converted) AS converted`;
-        const [row] = await queryD1All<{
+        // It checks who owns the sites, which only the primary knows for sure.
+        const [row] = await queryPrimaryD1All<{
           sites: number;
           registered: number;
           pages: number;

@@ -1724,7 +1724,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       changeStart.run(2);
       local.db
         .prepare(
-          `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<20001)
+          `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<50001)
         INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname)
         SELECT 1,'site-1','cap-'||v,' ','','complete',?,?,'/','example.test' FROM n`,
         )
@@ -3161,7 +3161,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
 
       local.db
         .prepare(
-          `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<20001)
+          `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<50001)
         INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname)
         SELECT 1,'site-1','budget-'||v,' ','','complete',?,?,'/','example.test' FROM n`,
         )
@@ -3860,6 +3860,43 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
         ],
       },
     });
+    // A comparison period that is too long is the one to shorten.
+    const day = 86_400_000;
+    const referenceTime = createQueryTime(
+      twoDays.nowMs - 91 * day,
+      twoDays.nowMs,
+      "UTC",
+      twoDays.nowMs,
+    );
+    for (const overrides of [
+      {},
+      {
+        source: "visit",
+        grain: "visit",
+        dimensions: [],
+        measures: [{ id: "n", operation: "metric", metric: "views" }],
+      },
+      {
+        source: "session",
+        grain: undefined,
+        dimensions: [],
+        measures: [{ id: "n", operation: "metric", metric: "views" }],
+      },
+    ])
+      expect(
+        await runtime.execute(
+          "explore",
+          teamEvent(ids, {
+            ...overrides,
+            comparison: { referenceTime },
+          } as Partial<EventExploreQuery>),
+        ),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          exceeded: { resource: "days", actual: 91, reference: true },
+        },
+      });
     f.trace.preparedSql.length = 0;
     const empty = await runtime.execute(
       "explore",
@@ -3891,9 +3928,9 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
       { key: "custom:b", events: 10 },
     ]);
     for (const [size, counts] of [
-      [47, [51, 98]],
-      [48, [52, 100]],
-      [49, [52, 100, 5, 6]],
+      [47, [49, 98]],
+      [48, [50, 100]],
+      [49, [50, 100, 3, 6]],
     ] as const) {
       const ids = selected(f.ids, size);
       f.trace.bindings.length = 0;
@@ -4625,7 +4662,7 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
   it("enforces cumulative raw Event limits across individually legal shards", async () => {
     f.db
       .prepare(
-        `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+        `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<25000)
       INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes)
       SELECT sites.site_pk,'extra-fixture-'||n,CASE sites.site_pk WHEN 1 THEN ? ELSE ? END,?,?,'server',1,2
       FROM (SELECT 1 AS site_pk UNION ALL SELECT 99) sites CROSS JOIN seq

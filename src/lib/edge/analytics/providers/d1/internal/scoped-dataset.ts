@@ -17,6 +17,7 @@ import {
   scopedFilterMetadata,
   type ScopedFilterPlan,
 } from "@/lib/edge/analytics/contract";
+import type { EventTargetInput } from "@/lib/edge/analytics/contract/event-identity";
 import {
   SITE_PK_FROM_SITE_ID_SQL,
   sitePksFromSiteIdsSql,
@@ -33,6 +34,8 @@ import {
   buildEventAnalyticsSourceCte,
   buildVisitSourceCte,
   EVENT_IDENTITY_COLUMNS_SQL,
+  EVENT_NAMES_SQL,
+  eventNamesBindings,
   VISIT_SOURCE_COLUMNS,
 } from "./core-sources";
 import type { QueryWindow } from "./core-types";
@@ -70,8 +73,11 @@ export interface ScopedDatasetSql {
   readonly materializedEventFacts?: boolean;
   /** Canonical primary-key observations, with no amplifying qualification joins. */
   readonly uniqueObservationIds?: boolean;
+  /** It reads no events but the requested targets. */
+  readonly readsOnlyEventTargets?: boolean;
 }
 import { buildScopedFactsCtes, type ScopedFactKind } from "./scoped-facts";
+import { unionSelects } from "./union-rows";
 type ScopedDatasetTarget = {
   readonly type: "session" | "visitor";
   readonly value: string;
@@ -93,6 +99,23 @@ export interface ScopedDatasetCompilerInput {
   readonly inlineVisitEvidence?: boolean;
   /** The reader consumes only visitRelation, never the Event/entity projections. */
   readonly visitReportOnly?: boolean;
+  /** The reader keeps only these events. The dataset still has others wherever
+   * the filter needs them. */
+  readonly eventTargets?: readonly EventTargetInput[];
+}
+
+/** Whether each event qualifies by itself, so that a reader of some events
+ * needs no other: not when it takes a whole session or visitor to tell. */
+export function eventTargetsDecideRows(
+  filters: FilterDocument,
+  plan: ScopedFilterPlan,
+): boolean {
+  return (
+    filters.root === null ||
+    (plan.scope === "event" &&
+      plan.mode === "observation" &&
+      !filterDocumentUsesAdvancedExpressions(filters))
+  );
 }
 
 export function scopedDatasetFor(
@@ -346,6 +369,7 @@ function eventSource(
   siteIds: readonly string[],
   compatibility = false,
   target?: ScopedDatasetTarget,
+  onlyNamed = false,
 ): string {
   // Custom events are windowed by occurred_at. The linked visit supplies
   // identity and context even when that visit started outside the window.
@@ -409,7 +433,9 @@ function eventSource(
     .replace("scope_raw_events AS (", "scope_raw_events AS MATERIALIZED (")
     .replace(
       `ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}`,
-      `ce.site_pk IN ${siteIdsSql(siteIds)}`,
+      `ce.site_pk IN ${siteIdsSql(siteIds)}${
+        onlyNamed ? ` AND ce.event_name_id ${EVENT_NAMES_SQL}` : ""
+      }`,
     );
 }
 function entityColumn(entityKind: "session" | "visitor"): string {
@@ -1305,7 +1331,10 @@ ${name} AS (
           name,
           `
 ${name} AS (
-  ${children.map((child) => `SELECT site_pk, entity_id FROM ${child}`).join("\n  UNION\n  ")}
+${unionSelects(
+  children.map((child) => `  SELECT site_pk, entity_id FROM ${child}`),
+  "UNION",
+)}
 )`,
         ),
       );
@@ -2187,6 +2216,16 @@ scope_final_events AS (
     !domains &&
     qualification.kind === "entity" &&
     qualification.ctes.some((cte) => cte.name === "scope_membership_evidence");
+  const eventNames =
+    input.eventTargets && eventTargetsDecideRows(input.filters, input.plan)
+      ? eventNamesBindings(input.siteIds, input.eventTargets)
+      : [];
+  const rawEvents = eventSource(
+    input.siteIds,
+    input.compatibilityEventSource,
+    target,
+    eventNames.length > 0,
+  );
   const definitions: BoundCteDefinition[] = [
     boundCte(
       "scope_raw_visits",
@@ -2213,19 +2252,16 @@ scope_final_events AS (
       omitEventFacts
         ? emptyEventSourceCte()
         : allowSourceInlining
-          ? eventSource(
-              input.siteIds,
-              input.compatibilityEventSource,
-              target,
-            ).replace(
+          ? rawEvents.replace(
               "scope_raw_events AS MATERIALIZED (",
               "scope_raw_events AS (",
             )
-          : eventSource(input.siteIds, input.compatibilityEventSource, target),
+          : rawEvents,
       omitEventFacts
         ? []
         : [
             ...input.siteIds,
+            ...eventNames,
             input.window.startMs,
             input.window.endExclusiveMs,
             ...(target ? [target.value] : []),
@@ -2300,6 +2336,7 @@ scope_final_visitors AS (
     visitorRelation: "scope_final_visitors",
     scope: input.plan.scope,
     ...(input.visitReportOnly ? { visitReadsEventFacts: !omitEventFacts } : {}),
+    ...(eventNames.length ? { readsOnlyEventTargets: true } : {}),
     // Canonical raw Visits and Events have unique primary/source IDs.
     // Observation qualification projects those IDs with WHERE predicates;
     // matching Visit IDs use UNION. Entity membership leaves deduplicate

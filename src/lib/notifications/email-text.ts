@@ -24,6 +24,7 @@ import {
   notificationReportDate,
   reportChange,
   reportNumbers,
+  reportOverview,
   reportPeriod,
 } from "./report-content";
 
@@ -100,12 +101,20 @@ function renderReportText(input: RenderNotificationEmailTextInput): string {
         })
       : [messages.common.noReferrerData];
   const colon = usesFullwidthPunctuation(input.locale) ? "：" : ":";
+  const overview = reportOverview(data);
 
   return [
     input.content.title,
     "",
     `${messages.common.date}${colon} ${notificationReportDate(input.locale, data)}`,
     "",
+    ...(overview.length > 0
+      ? [
+          `${messages.report.overview}${colon}`,
+          ...overview.map((sentence) => `- ${sentence}`),
+          "",
+        ]
+      : []),
     `${messages.common.coreMetrics}${colon}`,
     line("visitors"),
     line("views"),

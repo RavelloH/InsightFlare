@@ -119,7 +119,10 @@ function trustedErrorSignal(
       severity: "error",
     };
   }
-  if (message === "scheduled.failed") {
+  if (
+    message === "scheduled.failed" ||
+    message === "scheduled_task.start_failed"
+  ) {
     return {
       category: "infrastructure",
       code: "scheduled_failed",
@@ -496,14 +499,33 @@ export interface InvocationLogger {
   emitWhenComplete(): Promise<InvocationLogRecord>;
 }
 
+export type D1OverloadTelemetryMode = "normal" | "retry" | "ignore";
+export type D1OverloadTelemetryResolution = "retried" | "failed";
+
+export interface D1OverloadTelemetryScope {
+  readonly mode: D1OverloadTelemetryMode;
+  readonly onRetryableOverload?: (
+    resolve: (outcome: D1OverloadTelemetryResolution) => void,
+  ) => void;
+}
+
+const DEFAULT_D1_OVERLOAD_TELEMETRY: D1OverloadTelemetryScope = Object.freeze({
+  mode: "normal",
+});
+
 const invocationLoggerContext = new AsyncLocalStorage<
   InvocationLogger | undefined
 >();
 const d1OperationContext = new AsyncLocalStorage<string | undefined>();
+const d1OverloadTelemetryContext = new AsyncLocalStorage<
+  D1OverloadTelemetryScope | undefined
+>();
 
 function outsideInvocationContext<T>(action: () => T): T {
   return invocationLoggerContext.run(undefined, () =>
-    d1OperationContext.run(undefined, action),
+    d1OperationContext.run(undefined, () =>
+      d1OverloadTelemetryContext.run(undefined, action),
+    ),
   );
 }
 
@@ -524,6 +546,18 @@ export function runWithD1Operation<T>(operation: string, action: () => T): T {
 
 export function currentD1Operation(): string | undefined {
   return d1OperationContext.getStore();
+}
+
+export function runWithD1OverloadTelemetry<T>(
+  policy: D1OverloadTelemetryMode | D1OverloadTelemetryScope,
+  action: () => T,
+): T {
+  const scope = typeof policy === "string" ? { mode: policy } : policy;
+  return d1OverloadTelemetryContext.run(scope, action);
+}
+
+export function currentD1OverloadTelemetry(): D1OverloadTelemetryScope {
+  return d1OverloadTelemetryContext.getStore() ?? DEFAULT_D1_OVERLOAD_TELEMETRY;
 }
 
 export async function measureCurrentExternalFetch(

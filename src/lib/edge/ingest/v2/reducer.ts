@@ -137,6 +137,27 @@ function recordRevision(
   (visit.revisions ??= {})[key] = revision;
 }
 
+function advancesVisibilityWatermark(
+  visit: VisitState,
+  r: NormalizedVisibility,
+): boolean {
+  return (
+    r.revision !== undefined ||
+    visit.visibilityAt === null ||
+    r.eventAt > visit.visibilityAt
+  );
+}
+
+function appliesHiddenActivity(
+  visit: VisitState,
+  r: NormalizedVisibility,
+): boolean {
+  return (
+    visit.lastActivityAt < r.eventAt ||
+    (visit.hiddenAt === null && visit.lastActivityAt === r.eventAt)
+  );
+}
+
 /** Shared admission rule for visibility; cold active Visits still require promotion. */
 export function canApplyVisibility(
   visit: VisitState | undefined,
@@ -144,18 +165,27 @@ export function canApplyVisibility(
 ): visit is VisitState {
   if (!visit || (visit.status !== "open" && visit.status !== "hidden_pending"))
     return false;
-  if (visit.visibilityAt !== null && r.eventAt < visit.visibilityAt)
+  if (!revisionIsCurrent(visit.revisions?.vis, r.revision)) return false;
+  const revisionOrdered =
+    visit.revisions?.vis !== undefined && r.revision !== undefined;
+  if (
+    !revisionOrdered &&
+    visit.visibilityAt !== null &&
+    r.eventAt < visit.visibilityAt
+  )
     return false;
+  if (r.visibilityState === "visible" && visit.status === "open")
+    return advancesVisibilityWatermark(visit, r);
   if (r.visibilityState === "hidden")
     return (
       visit.status === "open" ||
-      visit.lastActivityAt < r.eventAt ||
-      (visit.hiddenAt === null && visit.lastActivityAt === r.eventAt)
+      appliesHiddenActivity(visit, r) ||
+      advancesVisibilityWatermark(visit, r)
     );
   return (
     visit.status === "hidden_pending" &&
     (visit.hiddenAt === null ||
-      (r.eventAt >= visit.hiddenAt &&
+      ((revisionOrdered || r.eventAt >= visit.hiddenAt) &&
         r.eventAt - visit.hiddenAt <= HIDDEN_LEAVE_GRACE_MS))
   );
 }
@@ -349,8 +379,20 @@ function applyVisibility(
   const r = line.r;
   const visit = state.visits.get(r.visitId);
   if (!canApplyVisibility(visit, r)) return;
-  if (!revisionIsCurrent(visit.revisions?.vis, r.revision)) return;
   recordRevision(visit, "vis", r.revision);
+  const watermarkOnly =
+    (r.visibilityState === "visible" && visit.status === "open") ||
+    (r.visibilityState === "hidden" &&
+      visit.status === "hidden_pending" &&
+      !appliesHiddenActivity(visit, r));
+  if (watermarkOnly) {
+    visit.visibilityAt =
+      visit.visibilityAt === null
+        ? r.eventAt
+        : Math.max(visit.visibilityAt, r.eventAt);
+    result.changed = true;
+    return;
+  }
   if (r.visibilityState === "hidden") {
     if (visit.status === "open") {
       adjustOpenCount(state, visit, -1);
@@ -365,7 +407,10 @@ function applyVisibility(
     visit.hiddenAt = null;
   }
   visit.lastActivityAt = Math.max(visit.lastActivityAt, r.eventAt);
-  visit.visibilityAt = r.eventAt;
+  visit.visibilityAt =
+    visit.visibilityAt === null
+      ? r.eventAt
+      : Math.max(visit.visibilityAt, r.eventAt);
   visit.lastSeq = line.s;
   result.effects.push({
     kind: "visibility",

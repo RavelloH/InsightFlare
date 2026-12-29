@@ -119,10 +119,10 @@ export function NotificationEmail({
   images,
   links = {},
 }: NotificationEmailProps) {
-  const { common } = NOTIFICATION_EMAIL_MESSAGES[locale];
+  const { common, report } = NOTIFICATION_EMAIL_MESSAGES[locale];
   const textStyles = createEmailTextStyles();
   const { content, lead, figures, note, picture, conditions } = detail;
-  const { rankings, insights, more, ruleName } = detail;
+  const { overview, rankings, insights, more, ruleName } = detail;
   const image = picture ? images.get(picture) : undefined;
   return (
     <EmailLayout
@@ -146,6 +146,19 @@ export function NotificationEmail({
         <h1 style={textStyles.heading}>{content.title}</h1>
         {lead ? (
           <p style={{ ...textStyles.body, whiteSpace: "pre-line" }}>{lead}</p>
+        ) : null}
+        {overview.length > 0 ? (
+          <>
+            <p style={textStyles.sectionTitle}>{report.overview}</p>
+            {overview.map((sentence) => (
+              <p
+                key={sentence}
+                style={{ ...textStyles.body, ...emailBreakTextStyle }}
+              >
+                {sentence}
+              </p>
+            ))}
+          </>
         ) : null}
         {figures.length > 0 ? (
           <EmailMetricGrid>

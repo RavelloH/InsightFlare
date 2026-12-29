@@ -22,6 +22,7 @@ import {
   saveInsightHandling,
   saveInsightSettings,
 } from "@/lib/dashboard/client/data/insights";
+import type { Locale } from "@/lib/i18n/config";
 import { getMessages } from "@/lib/i18n/messages";
 import type { InsightPage, InsightSettings } from "@/lib/insights/api";
 import { insightDayAt } from "@/lib/insights/calendar";
@@ -740,5 +741,147 @@ describe("the insight settings of a site", () => {
     await act(async () => state.edit({ enabled: false }));
     await act(async () => state.save());
     expect(state.dirty).toBe(true);
+  });
+
+  it.each([
+    ["en", "Schedule", "Time of analysis", "(UTC)"],
+    ["zh", "分析计划", "分析时间", "（UTC）"],
+    ["zh-tw", "分析排程", "分析時間", "（UTC）"],
+    ["ja", "スケジュール", "分析時刻", "（UTC）"],
+  ] as const)(
+    "localizes schedule headings and time zone parentheses in %s",
+    async (locale, scheduleTitle, timeLabel, expectedZone) => {
+      const localeMessages = getMessages(locale);
+      function LocalizedSettings() {
+        const localState = useInsightSettings(SITE, localeMessages);
+        return localState.status === "ready" ? (
+          <InsightsSection
+            state={localState}
+            disabled={false}
+            locale={locale}
+            messages={localeMessages}
+          />
+        ) : null;
+      }
+      await render(<LocalizedSettings />);
+      await shows(scheduleTitle);
+      expect(container.textContent).toContain(timeLabel);
+      expect(scheduleTitle).not.toBe(timeLabel);
+      expect(container.textContent).toContain(expectedZone);
+      if (locale !== "en") {
+        expect(container.textContent).not.toContain("(UTC)");
+      }
+    },
+  );
+});
+
+describe("insights localization edge cases", () => {
+  it("avoids honorific on generic fallback in ja", async () => {
+    const base = demoInsightPage(SITE, { category: "traffic" }).items[0]!;
+    answer({
+      items: [
+        {
+          ...base,
+          handling: "ignored",
+          handledBy: null,
+          handledAt: Date.UTC(2026, 5, 10, 12),
+        },
+      ],
+    });
+    const jaMessages = getMessages("ja");
+    await render(
+      <InsightsClientPage
+        locale="ja"
+        messages={jaMessages}
+        siteId={SITE}
+        sitePath="/ja/app/t/s"
+        canManage
+      />,
+    );
+    await shows(jaMessages.insights.detail.show);
+    await act(async () => button(jaMessages.insights.detail.show).click());
+    await shows("チームメンバーが");
+    expect(container.textContent).not.toContain("チームメンバーさん");
+  });
+
+  it.each([
+    ["zh", "Alice 于 "],
+    ["zh-tw", "Alice 於 "],
+  ] as const)(
+    "uses symmetric spacing around handledBy in %s",
+    async (locale, expected) => {
+      const base = demoInsightPage(SITE, { category: "traffic" }).items[0]!;
+      answer({
+        items: [
+          {
+            ...base,
+            handling: "ignored",
+            handledBy: "Alice",
+            handledAt: Date.UTC(2026, 5, 10, 12),
+          },
+        ],
+      });
+      const localeMessages = getMessages(locale);
+      await render(
+        <InsightsClientPage
+          locale={locale}
+          messages={localeMessages}
+          siteId={SITE}
+          sitePath={`/${locale}/app/t/s`}
+          canManage
+        />,
+      );
+      await shows(localeMessages.insights.detail.show);
+      await act(async () =>
+        button(localeMessages.insights.detail.show).click(),
+      );
+      await shows(expected);
+    },
+  );
+
+  it("shows before header when every signal uses the month window", async () => {
+    const base = demoInsightPage(SITE, { category: "traffic" }).items[0]!;
+    const monthSignal = {
+      ...base.signals[0]!,
+      window: "month" as const,
+    };
+    answer({
+      items: [{ ...base, status: "trend", signals: [monthSignal] }],
+    });
+    await page();
+    await shows(copy.detail.show);
+    await act(async () => button(copy.detail.show).click());
+    await shows(copy.detail.signals);
+    const monthHeaders = Array.from(container.querySelectorAll("th")).map(
+      (th) => th.textContent,
+    );
+    expect(monthHeaders).toContain(copy.detail.before);
+    expect(monthHeaders).not.toContain(copy.detail.expected);
+  });
+
+  it("falls back to expected header for mixed-window signals", async () => {
+    const base = demoInsightPage(SITE, { category: "traffic" }).items[0]!;
+    const monthSignal = {
+      ...base.signals[0]!,
+      window: "month" as const,
+    };
+    const daySignal = {
+      ...base.signals[0]!,
+      metric: "page" as const,
+      name: "/pricing",
+      window: "day" as const,
+    };
+    answer({
+      items: [{ ...base, status: "trend", signals: [monthSignal, daySignal] }],
+    });
+    await page();
+    await shows(copy.detail.show);
+    await act(async () => button(copy.detail.show).click());
+    await shows(copy.detail.signals);
+    const mixedHeaders = Array.from(container.querySelectorAll("th")).map(
+      (th) => th.textContent,
+    );
+    expect(mixedHeaders).toContain(copy.detail.expected);
+    expect(mixedHeaders).not.toContain(copy.detail.before);
   });
 });

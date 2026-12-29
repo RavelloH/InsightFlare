@@ -98,8 +98,12 @@ import type {
   TimeWindow,
 } from "@/lib/dashboard/query-state";
 import { resolveTimeWindow } from "@/lib/dashboard/query-state";
+import { isD1Overload } from "@/lib/db/d1-overload-error";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
-import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
+import type {
+  AnalyticsDomainError,
+  AnalyticsResult,
+} from "@/lib/edge/analytics/contract";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import {
@@ -142,6 +146,17 @@ export type DashboardQueryInput = {
   params?: Record<string, unknown>;
 };
 export type DashboardQuery = (input: DashboardQueryInput) => Promise<unknown>;
+/** The code of a read that failed. Codes a reader can act on are kept. */
+function fixedReadFailure(error: unknown): string {
+  const code = error instanceof Error ? error.message : undefined;
+  return code === "query_too_expensive" || code === "query-cost-exceeded"
+    ? "query_budget_exceeded"
+    : code === "capability-denied" || code === "temporarily_unavailable"
+      ? code
+      : isD1Overload(error)
+        ? "temporarily_unavailable"
+        : "data_unavailable";
+}
 type RawFixedViewsSetInput = Pick<DashboardQueryInput, "timeRange"> & {
   readonly siteIds: readonly string[];
   readonly scopePreference: "auto" | "event";
@@ -640,6 +655,7 @@ export async function readDashboardCardData(
           Partial<Record<OperandKey, number | null>>
         >();
         let failed = false;
+        let overloaded = false;
         for (const key of formula.operands) {
           const operand = params.data.operands[key];
           if (
@@ -685,6 +701,7 @@ export async function readDashboardCardData(
           );
           if (!result || result.status !== "ok") {
             failed = true;
+            overloaded ||= result?.reason === "temporarily_unavailable";
             operands[key] = {
               status: result?.status ?? "error",
               reason: result?.reason ?? "data_unavailable",
@@ -732,7 +749,9 @@ export async function readDashboardCardData(
           results.push({
             ...common,
             status: "error",
-            reason: "operand_unavailable",
+            reason: overloaded
+              ? "temporarily_unavailable"
+              : "operand_unavailable",
           });
           continue;
         }
@@ -781,11 +800,11 @@ export async function readDashboardCardData(
             rangeIgnored: true,
             filterIgnored: true,
           });
-        } catch {
+        } catch (error) {
           results.push({
             ...identity,
             status: "error",
-            reason: "data_unavailable",
+            reason: fixedReadFailure(error),
           });
         }
         continue;
@@ -864,7 +883,7 @@ export async function readDashboardCardData(
                   throw Error(
                     grouped.error.kind === "query-cost-exceeded"
                       ? "query_too_expensive"
-                      : grouped.error.kind,
+                      : exploreFailure(grouped.error),
                   );
                 results.push({
                   ...scopedIdentity,
@@ -954,10 +973,7 @@ export async function readDashboardCardData(
           results.push({
             ...identity,
             status: "error",
-            reason:
-              error instanceof Error && error.message === "query_too_expensive"
-                ? "query_budget_exceeded"
-                : "data_unavailable",
+            reason: fixedReadFailure(error),
           });
         }
         continue;
@@ -1040,10 +1056,7 @@ export async function readDashboardCardData(
           results.push({
             ...identity,
             status: "error",
-            reason:
-              error instanceof Error && error.message === "query_too_expensive"
-                ? "query_budget_exceeded"
-                : "data_unavailable",
+            reason: fixedReadFailure(error),
           });
         }
         continue;
@@ -1105,11 +1118,7 @@ export async function readDashboardCardData(
             results.push({
               ...identity,
               status: "error",
-              reason:
-                error instanceof Error &&
-                error.message === "query_too_expensive"
-                  ? "query_budget_exceeded"
-                  : "data_unavailable",
+              reason: fixedReadFailure(error),
             });
           }
           continue;
@@ -1226,10 +1235,7 @@ export async function readDashboardCardData(
           results.push({
             ...identity,
             status: "error",
-            reason:
-              error instanceof Error && error.message === "query_too_expensive"
-                ? "query_budget_exceeded"
-                : "data_unavailable",
+            reason: fixedReadFailure(error),
           });
         }
         continue;
@@ -1475,10 +1481,7 @@ export async function readDashboardCardData(
         results.push({
           ...identity,
           status: "error",
-          reason:
-            error instanceof Error && error.message === "query_too_expensive"
-              ? "query_budget_exceeded"
-              : "data_unavailable",
+          reason: fixedReadFailure(error),
         });
       }
     }
@@ -1828,6 +1831,12 @@ function prepareCanvasExplorePage(
   };
 }
 
+function exploreFailure(error: AnalyticsDomainError): string {
+  return error.kind === "internal" && error.overloaded
+    ? "temporarily_unavailable"
+    : error.kind;
+}
+
 /** The reference is binned on the current period's edges. */
 function pinnedDefinition<T extends object>(
   definition: T,
@@ -2056,7 +2065,7 @@ async function exploreCanvasQuery(
         (scoped || isEntityExplore(input)) &&
         result.error.kind === "invalid-input"
           ? (result.error.issues[0]?.code ?? result.error.kind)
-          : result.error.kind,
+          : exploreFailure(result.error),
       ...(result.error.kind === "invalid-input" && result.error.issues[0]
         ? { path: result.error.issues[0].path }
         : {}),
@@ -2141,7 +2150,7 @@ async function exploreCanvasQuery(
         page.error.kind === "request-cancelled"
       )
         return { queryId: query.id, status: "error", code: page.error.kind };
-      continuationReason = page.error.kind;
+      continuationReason = exploreFailure(page.error);
       break;
     }
     if (
@@ -2545,11 +2554,7 @@ async function readCanvasCardQueries(
         ? timeLimit.aborted
           ? "deadline-exceeded"
           : "request-cancelled"
-        : error instanceof Error && error.message === "query_too_expensive"
-          ? "query_budget_exceeded"
-          : error instanceof Error && error.message === "capability-denied"
-            ? "capability-denied"
-            : "data_unavailable";
+        : fixedReadFailure(error);
   if (demand?.native) {
     const native = demand.native;
     const ready = demand.editorParity

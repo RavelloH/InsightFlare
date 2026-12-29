@@ -140,7 +140,10 @@ export async function queryRevenueDiagnostics(
       FROM refunds r LEFT JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
         AND json_extract(p.properties_json, '$.orderId') = r.order_id
     ), orders AS (
-      SELECT order_id, event_id, max(occurred_at) AS occurred_at FROM refunds
+      SELECT order_id, currency, event_id, max(occurred_at) AS occurred_at
+      FROM matched
+      WHERE purchase IS NOT NULL
+        AND json_extract(purchase, '$.currency') = currency
       GROUP BY order_id
     ), over_refunded AS (
       SELECT o.order_id, o.event_id, o.occurred_at,
@@ -153,6 +156,7 @@ export async function queryRevenueDiagnostics(
       FROM orders o
       JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
         AND json_extract(p.properties_json, '$.orderId') = o.order_id
+        AND json_extract(p.properties_json, '$.currency') = o.currency
     )`;
   const bindings = [
     window.sitePk,

@@ -1,7 +1,8 @@
 import { normalizeTimeZone } from "@/lib/analytics/time-zone";
-import { createDatabaseRuntime, D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
+import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import { type StoredRollupRow } from "@/lib/edge/analytics/contract/hourly-rollup";
 import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-registry";
+import { catchUpReplicaReads } from "@/lib/edge/observability/bindings";
 import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { ONE_HOUR_MS, resolveSessionWindowMinutes } from "@/lib/edge/utils";
@@ -38,6 +39,7 @@ import {
   REALTIME_LOW_CARDINALITY_MAX_KEYS,
 } from "@/lib/realtime/types";
 
+import { analyticsReader } from "./core-sources";
 import {
   buildTimeBuckets,
   type TimeBucket,
@@ -312,7 +314,7 @@ async function queryAggregationStates(
     const result = await runWithStaticSqlTemplate(
       { id: "analytics.rollup.aggregation_state", variant: "rollup" },
       () =>
-        createDatabaseRuntime(env.DB).all<AggregationStateRow>({
+        analyticsReader(env).all<AggregationStateRow>({
           sql: `
       SELECT site_id AS siteId, aggregated_until_hour AS aggregatedUntilHour
       FROM visit_hourly_aggregation_state
@@ -388,7 +390,7 @@ async function queryDetailAccumulatorsForSites(
     const result = await runWithStaticSqlTemplate(
       { id: "analytics.rollup.visit_details", variant: "raw.unfiltered" },
       () =>
-        createDatabaseRuntime(env.DB).all<OverviewDetailVisitRow>({
+        analyticsReader(env).all<OverviewDetailVisitRow>({
           sql: `
       SELECT
         site_id AS siteId,
@@ -427,7 +429,7 @@ async function queryStoredRollupsForSites(
     const result = await runWithStaticSqlTemplate(
       { id: "analytics.rollup.hourly_rows", variant: "rollup" },
       () =>
-        createDatabaseRuntime(env.DB).all<RollupReadRow>({
+        analyticsReader(env).all<RollupReadRow>({
           sql: `
       SELECT
         site_id AS siteId,
@@ -817,7 +819,7 @@ async function queryDetailVisitBatchesForSites(
     const result = await runWithStaticSqlTemplate(
       { id: "analytics.rollup.trend_visit_details", variant: "raw.unfiltered" },
       () =>
-        createDatabaseRuntime(env.DB).all<DetailVisitRow>({
+        analyticsReader(env).all<DetailVisitRow>({
           sql: `
       SELECT
         site_id AS siteId,
@@ -920,9 +922,12 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
     interval && canUseHourlyRollupsForTrend(buckets)
       ? new Map<string, SiteTrendRow[]>()
       : null;
+  const requestedTail = options?.viewsBaselineTailFromMs;
+  // The browser continues these numbers with the visits that it receives live,
+  // and takes for granted that the ones before those are all in here.
+  if (requestedTail !== undefined) catchUpReplicaReads(env);
   const states = await queryAggregationStates(env, siteIds, diagnostics);
   let viewsBaseline: RealtimeViewsBaseline | undefined;
-  const requestedTail = options?.viewsBaselineTailFromMs;
 
   for (const group of groupSitesByRollupWindow(siteIds, states, window)) {
     // The tail must be wholly inside the already-read raw suffix. Never

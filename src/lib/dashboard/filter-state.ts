@@ -6,6 +6,7 @@ import {
   analyticsFilterRegistry,
   attachFilterScopePreference,
   type CanonicalJsonPath,
+  DEFAULT_FILTER_LIMITS,
   FILTER_DOCUMENT_VERSION,
   type FilterCondition,
   type FilterDocument,
@@ -337,9 +338,10 @@ export function setDashboardFilterValue(
   key: DashboardFilterControlKey,
   rawValue: string | null | undefined,
 ): FilterDocument {
+  // The value is compared as a whole, so a shortened one would match nothing.
   const value = String(rawValue ?? "")
     .trim()
-    .slice(0, 240);
+    .slice(0, DEFAULT_FILTER_LIMITS.maxValueLength);
   const base = withoutDashboardFilter(document, key);
   if (!value) return base;
   const expression =

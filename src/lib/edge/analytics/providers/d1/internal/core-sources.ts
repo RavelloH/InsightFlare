@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
+  createDatabaseReader,
   createDatabaseRuntime,
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
+  type DatabaseReader,
 } from "@/lib/db";
 import { scopedFilterMetadata } from "@/lib/edge/analytics/contract";
 import {
@@ -20,6 +22,7 @@ import {
   runWithStaticSqlTemplate,
   type StaticSqlTemplateId,
 } from "@/lib/edge/analytics-engine/query-registry";
+import { replicaDatabase } from "@/lib/edge/observability/bindings";
 import {
   currentD1Operation,
   currentInvocationLogger,
@@ -88,6 +91,23 @@ export const EVENT_RELATION_SQL = `events ce
   LEFT JOIN visits v
     ON v.site_pk = ce.site_pk
    AND v.visit_id = ce.visit_id`;
+/** Restricts events to the ordinary and the system events of these names, which
+ * an index finds by site, name and time. */
+export const EVENT_NAMES_SQL = `IN (SELECT id FROM event_names
+  WHERE owner_scope IN (SELECT 0 UNION ALL SELECT site_pk FROM site_identities
+      WHERE site_id IN (SELECT value FROM json_each(?)))
+    AND name IN (SELECT value FROM json_each(?)))`;
+
+export function eventNamesBindings(
+  siteIds: readonly string[],
+  targets: readonly EventTargetInput[],
+): [string, string] {
+  return [
+    JSON.stringify(siteIds),
+    JSON.stringify([...new Set(targets.map(eventTargetName))].sort()),
+  ];
+}
+
 /** Scalar JSON node count, matching the legacy value_count meaning. */
 export function eventValueCountSql(propertiesColumn: string): string {
   return `(SELECT count(*) FROM json_tree(${propertiesColumn}) WHERE type NOT IN ('object', 'array'))`;
@@ -319,6 +339,8 @@ export function buildEventFilteredSourceCte(
      * events as separate identities; only ordinary-name consumers set this.
      */
     ordinaryOnly?: boolean;
+    /** The only events that the caller keeps. */
+    eventTargets?: readonly EventTargetInput[];
   },
 ): {
   cte: string;
@@ -332,6 +354,7 @@ export function buildEventFilteredSourceCte(
       siteIds: [siteId],
       window,
       inlineVisitEvidence: options?.inlineVisitEvidence,
+      eventTargets: options?.eventTargets,
     });
     const eventNameClause = eventName
       ? `WHERE es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
@@ -495,13 +518,34 @@ function withInvocationSlot<T>(run: () => Promise<T>): Promise<T> {
   }
   return slots(run);
 }
+/** Reads recorded facts, which may come from a replica. */
+export function analyticsReader(env: Env): DatabaseReader {
+  return createDatabaseReader(replicaDatabase(env));
+}
+type D1AllInput =
+  Parameters<typeof runD1All> extends [unknown, ...infer Input] ? Input : never;
+/** Rows of recorded facts: visits, events and what is aggregated from them. */
 export function queryD1All<T extends object>(
-  ...input: Parameters<typeof runD1All>
+  env: Env,
+  ...input: D1AllInput
 ): Promise<T[]> {
-  return withInvocationSlot(() => runD1All<T>(...input));
+  return withInvocationSlot(() => runD1All<T>(analyticsReader(env), ...input));
+}
+/**
+ * Rows that must be as they are now, from the primary: what somebody has saved
+ * and expects to find, like a goal, and which sites a team owns. A statement
+ * that checks the owner while it reads facts belongs here as well.
+ */
+export function queryPrimaryD1All<T extends object>(
+  env: Env,
+  ...input: D1AllInput
+): Promise<T[]> {
+  return withInvocationSlot(() =>
+    runD1All<T>(createDatabaseRuntime(env.DB), ...input),
+  );
 }
 async function runD1All<T extends object>(
-  env: Env,
+  database: DatabaseReader,
   sql: string,
   bindings: Array<string | number | null>,
   diagnostics?: D1ReadDiagnostics,
@@ -514,7 +558,7 @@ async function runD1All<T extends object>(
   const operation = currentD1Operation();
   const startedAt = globalThis.performance?.now() ?? Date.now();
   const execute = () =>
-    createDatabaseRuntime(env.DB).all<T>({
+    database.all<T>({
       sql,
       bindings,
       tag: operation ?? "analytics.query.all",
@@ -570,7 +614,7 @@ export function readD1Pair<A, B>(
   diagnostics?: D1ReadDiagnostics,
 ): Promise<[A, B]> {
   return withInvocationSlot(async () => {
-    const [current, other] = (await createDatabaseRuntime(env.DB).batch(
+    const [current, other] = (await analyticsReader(env).batch(
       [first, second].map(({ sql, bindings, template }) => ({
         sql,
         bindings,

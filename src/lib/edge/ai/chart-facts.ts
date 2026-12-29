@@ -48,14 +48,14 @@ function halvesChange(current: number, previous: number): Fact {
 }
 
 /** Control characters and line breaks never belong in a name. */
-function cleanName(value: string): string {
+export function cleanName(value: string): string {
   return value
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function dateFormatter(timeZone: string, withTime: boolean) {
+export function dateFormatter(timeZone: string, withTime: boolean) {
   const format = new Intl.DateTimeFormat("en-GB", {
     timeZone,
     year: "numeric",

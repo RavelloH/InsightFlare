@@ -70,8 +70,21 @@ export function supportsCardData(
     (definitionId === "realtime.active-visitors" && shape === "scalar")
   );
 }
-/** Private Web/Demo can use the established overview-tab reports. Their
- * row-vs-aggregate permission boundary is not part of public REST/MCP. */
+/** The filter field that shows the same values as a category. Whoever may not
+ * use the field may not read the category either. */
+export function categoryField(dimension: string): string {
+  const fields: Record<string, string> = {
+    "page.entry": "session.entryPath",
+    "page.exit": "session.exitPath",
+    "source.domain": "referrer.domain",
+    "source.link": "referrer.url",
+    "source.channel": "traffic.channel",
+    "geo.timezone": "geo.timeZone",
+  };
+  return fields[dimension] ?? dimension;
+}
+/** The established overview-tab reports of the dashboard page. The host still
+ * decides which of them its viewer may read. */
 export function privateCanvasDataDimensions(
   definitionId: string,
   source: DataSourceKind,
@@ -115,9 +128,13 @@ export const CARD_DATA_LIMITS = {
   retentionMaxDays: 90,
 } as const;
 
-/** One static catalog projection for Help and discovery. Target authorization
- * and per-request restrictions still apply to every data read. */
-export function describeCardDefinition(definition: DataDefinition) {
+/** One catalog projection for Help and discovery. Target authorization and
+ * per-request restrictions still apply to every data read. `fields` limits the
+ * category dimensions to those a caller may read. */
+export function describeCardDefinition(
+  definition: DataDefinition,
+  fields?: ReadonlySet<string>,
+) {
   const shapesBySource = Object.fromEntries(
     definition.sources.map((source) => [
       source,
@@ -135,15 +152,7 @@ export function describeCardDefinition(definition: DataDefinition) {
       definition.sources.map((source) => [
         source,
         definition.shapes.filter((shape) =>
-          supportsCanvasFixedCardData(definition.id, shape, source),
-        ),
-      ]),
-    ),
-    mcpDataRead: Object.fromEntries(
-      definition.sources.map((source) => [
-        source,
-        definition.shapes.filter((shape) =>
-          supportsCardData(definition.id, shape, source),
+          supportsCanvasFixedCardData(definition.id, shape, source, true),
         ),
       ]),
     ),
@@ -167,13 +176,10 @@ export function describeCardDefinition(definition: DataDefinition) {
                 source,
               )
                 ? ["site"]
-                : cardDataDimensions(definition.id, source),
-            ]),
-          ),
-          mcpDataReadDimensions: Object.fromEntries(
-            definition.sources.map((source) => [
-              source,
-              cardDataDimensions(definition.id, source),
+                : privateCanvasDataDimensions(definition.id, source).filter(
+                    (dimension) =>
+                      !fields || fields.has(categoryField(dimension)),
+                  ),
             ]),
           ),
         }

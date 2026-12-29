@@ -354,7 +354,10 @@ describe("thin Hono route modules", () => {
     );
 
     expect(openapiHead.status).toBe(200);
-    expect((await openapi.json()) as unknown).toBeTruthy();
+    expect(
+      ((await openapi.json()) as { servers: Array<{ url: string }> }).servers[0]
+        ?.url,
+    ).toBe("https://app.test");
     expect(skillsHead.status).toBe(200);
     expect(skills.headers.get("content-type")).toContain("application/json");
     expect(skills.headers.get("access-control-allow-origin")).toBe("*");
@@ -363,8 +366,77 @@ describe("thin Hono route modules", () => {
     expect(securityHead.status).toBe(200);
     expect(await security.text()).toContain("Contact:");
     expect(changePassword.status).toBe(302);
+    expect(changePassword.headers.get("location")).toBe("/app");
     expect(health.status).toBe(302);
+    expect(health.headers.get("location")).toBe("/healthz");
     expect(publicMiss.status).toBe(404);
+  });
+
+  it("ignores spoofed forwarded headers across all well-known endpoints and prevents skills.json injection", async () => {
+    const spoofedHeaders = {
+      "x-forwarded-host": "untrusted.example",
+      "x-forwarded-proto": "http",
+    };
+
+    const openapi = await wellKnownRoutes.fetch(
+      new Request("https://app.example.com/.well-known/openapi.json", {
+        headers: spoofedHeaders,
+      }),
+      env as never,
+    );
+    expect(openapi.status).toBe(200);
+    expect(
+      ((await openapi.json()) as { servers: Array<{ url: string }> }).servers[0]
+        ?.url,
+    ).toBe("https://app.example.com");
+
+    const operation = await wellKnownRoutes.fetch(
+      new Request(
+        "https://app.example.com/.well-known/api-operations/site.analytics.overview.json",
+        { headers: spoofedHeaders },
+      ),
+      env as never,
+    );
+    expect(operation.status).toBe(200);
+    expect(
+      ((await operation.json()) as { servers: Array<{ url: string }> })
+        .servers[0]?.url,
+    ).toBe("https://app.example.com");
+
+    const skills = await wellKnownRoutes.fetch(
+      new Request("https://app.example.com/.well-known/skills.json", {
+        headers: {
+          "x-forwarded-host": 'untrusted.example","injected":true,"x":"',
+          "x-forwarded-proto": "https",
+        },
+      }),
+      env as never,
+    );
+    expect(skills.status).toBe(200);
+    const parsedSkills = JSON.parse(await skills.text()) as {
+      baseUrl: string;
+      injected?: unknown;
+    };
+    expect(parsedSkills.baseUrl).toBe("https://app.example.com");
+    expect(parsedSkills.injected).toBeUndefined();
+
+    const changePassword = await wellKnownRoutes.fetch(
+      new Request("https://app.example.com/.well-known/change-password", {
+        headers: spoofedHeaders,
+      }),
+      env as never,
+    );
+    expect(changePassword.status).toBe(302);
+    expect(changePassword.headers.get("location")).toBe("/app");
+
+    const health = await wellKnownRoutes.fetch(
+      new Request("https://app.example.com/.well-known/health", {
+        headers: spoofedHeaders,
+      }),
+      env as never,
+    );
+    expect(health.status).toBe(302);
+    expect(health.headers.get("location")).toBe("/healthz");
   });
 
   it("defers OpenAPI loading on cold HEAD and non-.json misses and shares one build across concurrent first GETs", async () => {
@@ -439,19 +511,19 @@ describe("thin Hono route modules", () => {
 
       const concurrentGets = Promise.all([
         coldWellKnownRoutes.fetch(
-          request("/.well-known/openapi.json", {
+          new Request("https://lazy-a.example.test/.well-known/openapi.json", {
             headers: {
-              "x-forwarded-host": "lazy-a.example.test",
+              "x-forwarded-host": "untrusted.example",
               "x-forwarded-proto": "http",
             },
           }),
           env as never,
         ),
         coldWellKnownRoutes.fetch(
-          request("/.well-known/openapi.json", {
+          new Request("https://lazy-b.example.test/.well-known/openapi.json", {
             headers: {
-              "x-forwarded-host": "lazy-b.example.test",
-              "x-forwarded-proto": "https",
+              "x-forwarded-host": "untrusted.example",
+              "x-forwarded-proto": "http",
             },
           }),
           env as never,
@@ -461,12 +533,15 @@ describe("thin Hono route modules", () => {
           env as never,
         ),
         coldWellKnownRoutes.fetch(
-          request("/.well-known/api-operations/site.analytics.overview.json", {
-            headers: {
-              "x-forwarded-host": "ops.example.test",
-              "x-forwarded-proto": "https",
+          new Request(
+            "https://ops.example.test/.well-known/api-operations/site.analytics.overview.json",
+            {
+              headers: {
+                "x-forwarded-host": "untrusted.example",
+                "x-forwarded-proto": "http",
+              },
             },
-          }),
+          ),
           env as never,
         ),
       ]);
@@ -498,7 +573,7 @@ describe("thin Hono route modules", () => {
       const specBodyA = (await specResponseA.json()) as {
         servers: Array<{ url: string }>;
       };
-      expect(specBodyA.servers[0]?.url).toBe("http://lazy-a.example.test");
+      expect(specBodyA.servers[0]?.url).toBe("https://lazy-a.example.test");
 
       const specBodyB = (await specResponseB.json()) as {
         servers: Array<{ url: string }>;

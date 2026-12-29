@@ -40,7 +40,14 @@ describe("orders outside the revenue page", () => {
     };
 
   it("lists an order in its session and shows its extra properties", () => {
-    const order = orders.find((item) => item.identity === "visit")!;
+    // The demo data changes every day. A session at an edge of the window has
+    // events outside it, which the list leaves out, so take one from inside.
+    const order = orders.find(
+      (item) =>
+        item.identity === "visit" &&
+        item.occurredAt > window.from + 86_400_000 &&
+        item.occurredAt < window.to - 86_400_000,
+    )!;
     const { events, session } = generateDemoSessionDetail(siteId, {
       ...window,
       sessionId: order.sessionId!,

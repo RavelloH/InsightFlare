@@ -4,6 +4,10 @@ export type AgentIssue = {
   reason: string;
   /** Compiler-authored remediation only; never forward input or provider text. */
   suggestion?: string;
+  /** What the public contract takes at this path. */
+  expected?: string;
+  /** Position in a DSL expression, counted like a JavaScript string index. */
+  offset?: number;
 };
 export class AgentValidationError extends Error {
   constructor(

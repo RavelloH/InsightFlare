@@ -34,6 +34,7 @@ import {
   notificationReportDate,
   reportChange,
   reportNumbers,
+  reportOverview,
   reportPeriod,
 } from "./report-content";
 
@@ -94,6 +95,8 @@ export interface NotificationDetail {
   readonly content: NotificationContent;
   /** The sentence below the title, unless the rest already says it. */
   readonly lead: string | null;
+  /** Sentences that a model wrote about a report. */
+  readonly overview: readonly string[];
   readonly figures: readonly NotificationFigure[];
   readonly note: string | null;
   readonly picture: NotificationPicture | null;
@@ -123,6 +126,7 @@ type Shown = Partial<
   Pick<
     NotificationDetail,
     | "lead"
+    | "overview"
     | "figures"
     | "note"
     | "picture"
@@ -251,6 +255,7 @@ function reportDetail(reader: Reader, data: Data): Shown {
   });
   return {
     lead: notificationReportDate(locale, data) || null,
+    overview: reportOverview(data),
     figures,
     note: figures.some(({ change }) => change)
       ? formatI18nTemplate(messages.report.compared, { period: before })
@@ -485,6 +490,7 @@ export function notificationDetail(
   return {
     content,
     lead: isPlain ? content.bodyText : content.summary,
+    overview: [],
     figures: [],
     note: null,
     picture: null,

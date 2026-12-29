@@ -1,3 +1,7 @@
+import {
+  REPORT_SUMMARY_TIME_MS,
+  type ReportSummaryTime,
+} from "@/lib/edge/ai/report-summary";
 import type { queryOverviewAggregate } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import type { NotificationEmailConfig } from "@/lib/notifications/email-config";
 import type { NotificationPlaces } from "@/lib/notifications/links";
@@ -29,6 +33,7 @@ export interface NotificationInvocationCache {
   lastSeenAt: Map<string, Promise<number | null>>;
   emailConfig: Promise<NotificationEmailConfig> | null;
   places: Map<string, Promise<NotificationPlaces>>;
+  reportSummaryTime: ReportSummaryTime;
 }
 
 export function createNotificationInvocationCache(): NotificationInvocationCache {
@@ -42,6 +47,7 @@ export function createNotificationInvocationCache(): NotificationInvocationCache
     lastSeenAt: new Map(),
     emailConfig: null,
     places: new Map(),
+    reportSummaryTime: { leftMs: REPORT_SUMMARY_TIME_MS },
   };
 }
 

@@ -13,7 +13,7 @@ export const toolDetails = {
     ],
     parameters: {},
     result:
-      "authentication, current scopes and access mode (or API-key team/site restriction). The reauthorization guidance field describes how to edit connection permissions; ordinary edits do not require reauthorization.",
+      "authentication, current scopes and access mode (or API-key team/site restriction). The reauthorization guidance field describes how to edit connection permissions; ordinary edits do not require reauthorization. Its everyCall scopes apply to every call, and furtherScopes lists what an operation needs besides them.",
     limitations: [
       "Connection scope is not target permission. Use discover for a specific site or team.",
     ],
@@ -46,7 +46,7 @@ export const toolDetails = {
       limit: "Bound the page; use items or sites/teams as documented.",
     },
     result:
-      "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
+      "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. For an OAuth connection, everySite holds the teamId and effective scopes shared by all sites on that page; one that differs between them is on each site instead. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
     limitations: [
       "Static definitions and visible tools are not proof that every operation or binding is authorized. Registered event identifiers are not evidence of site enablement, occurrences, or write permission.",
       "Metric/dimension entries distinguish selectable input identifiers from result-only fields in uses. Use queryType to avoid mixing namespaces. Consult each use meaning, field path and grain; generic metric IDs may have different semantics in different queries. Additive only over disjoint observations; never sum unique counts across overlapping groups.",
@@ -87,12 +87,12 @@ export const toolDetails = {
       params:
         "Inputs of the type and view, listed in the tool description; item=<type>.<view> with detail=schema has the exact schema.",
       compareTo:
-        "Optional {timeRange, filter?} to answer with current, reference and change. Omit its filter to use the same one, null for none. Supported by traffic.summary, traffic.timeseries and traffic.breakdown, which then take other params, and by the revenue views, goal.summary, attribution.report and session_paths.",
+        "Optional {timeRange, filter?} to answer with current, reference and change. timeRange {kind:previous} is the same length just before the range of the query. Omit its filter to use the same one, null for none. Supported by traffic.summary, timeseries, breakdown, pages, referrers and channels, which then take other params, and by the revenue views, goal.summary, attribution.report and session_paths.",
       resultFields:
         "Optional array of up to 16 unique exact top-level data field names from the executed response; [] omits data fields except pagination. Not JSON paths or wildcards. Omit for the full result. Selection happens after authorization and query execution, not in the provider. Pagination and meta are retained; unknown fields fail on execution.",
     },
     result:
-      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
+      "data contains operation-specific results. meta includes queryType (type and view), operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, capturedAtMs (when the data was read), filterRange, filterRangeEmpty, readRange and fullHistory if a filter evaluates or reads another range than the report, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
     limitations: [
       "Do not infer causation from a breakdown or sum distinct counts across buckets.",
     ],
@@ -188,7 +188,7 @@ export const toolDetails = {
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
       "For Dashboard view=data, use cardId or up to four unique cardIds. For view=both, use cardId. Omit includeConfig for either data view.",
-      "Dashboard MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
+      "Dashboard MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the result in structuredContent.data; status partial with metadata.rowsOmitted on a table means that rows were left out to fit. If it is a dashboard_reference, a long dashboard was sent once: read structuredContent. See dashboard/data for limits and statuses.",
     ],
   },
   save_resource: {
@@ -317,23 +317,25 @@ export const toolDetails = {
       page: "page.limit 1–100 (default 20) and page.cursor from pagination.nextCursor.",
     },
     result:
-      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Orders, newest first, expose eventId/orderId/occurredAt/currency/exponent/amountMinor/refundedMinor (all refunds so far)/kind/link/channel/referrer/campaign/device and, with convertTo, converted (null without a rate); amounts are text in minor units. Use actual returned IDs and range.",
+      "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt. Related events, newest first, expose id/kind/eventName/occurredAt/pathname, where kind=pageview is a page view and custom any other event. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views and referrerHost of their first page in the range and country/deviceType of their latest; sessions expose sessionId/startedAt/endedAt/durationMs/views/events and entryPath/referrerHost/country/deviceType of their first page. Unknown values are null, as is the referrerHost of a direct visit. Orders, newest first, expose eventId/orderId/occurredAt/currency/exponent/amountMinor/refundedMinor (all refunds so far)/kind/link/channel/referrer/campaign/device and, with convertTo, converted (null without a rate); amounts are text in minor units. Use actual returned IDs and range.",
     limitations: [
-      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
+      "Visitor/session/related activity requires journey:read. Paths have no query string or fragment. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
     ],
   },
   get_record: {
-    useCases: ["Read one known permitted event, session or visitor summary."],
+    useCases: [
+      "Read one known permitted event, page view, session or visitor summary.",
+    ],
     parameters: {
       subject: "Authorized site.",
-      type: "Match the searched record type.",
+      type: "Match the searched record type; event also for a page view of a related list.",
       includeRelated:
         "Optional; requires journey:read. Includes anonymous session and visitor IDs for an event or visitor ID for a session when present.",
       id: "Returned record ID.",
       timeRange: "Use the same resolved range, maximum seven days.",
     },
     result:
-      "data record summary and resolved range. Event details include the event name; includeRelated adds anonymous IDs only, never real identity, URLs or payload.",
+      "data record summary and resolved range. Event details include the event name and, with journey:read, the pathname. Visitors and sessions have the fields of search_records, for their activity in the range. includeRelated adds anonymous IDs only. Real identity, city, query strings, full referrer addresses and payload are never returned.",
     limitations: ["Do not identify pseudonymous visitors."],
   },
   query_system: {

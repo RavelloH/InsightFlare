@@ -68,6 +68,7 @@ export async function createWithReceipt(
     db.first<Receipt>({
       sql: "SELECT payload_hash,resource_id,status FROM mcp_resource_create_receipts WHERE id=? AND grant_id IS ? AND api_key_id IS ? AND site_id IS ? AND kind=?",
       bindings: [...identity, context.siteId, context.kind],
+      tag: "resource_receipts.first",
     });
   let receipt = await prior();
   if (!receipt) {
@@ -84,6 +85,7 @@ export async function createWithReceipt(
             resourceId,
             options.initialize ? "pending" : "ready",
           ],
+          tag: "resource_receipts.insert",
         },
       ]);
       for (const result of results) assertSingleMutation(result.meta.changes);
@@ -112,6 +114,7 @@ export async function createWithReceipt(
     const result = await db.run({
       sql: "UPDATE mcp_resource_create_receipts SET status='ready' WHERE id=? AND grant_id IS ? AND api_key_id IS ? AND payload_hash=? AND resource_id=?",
       bindings: [...identity, hash, resourceId],
+      tag: "resource_receipts.finish",
     });
     assertSingleMutation(result.meta.changes);
   }

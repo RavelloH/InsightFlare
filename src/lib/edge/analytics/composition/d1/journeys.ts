@@ -223,6 +223,7 @@ export function registerJourneyProviders(
           options.siteId,
           stringField(request, "visitorId"),
           stringField(request, "timeZone", "UTC"),
+          request.withinWindow ? timeWindow(request.time) : undefined,
         );
         return { value: detail ? stripVisitorDetailCollections(detail) : null };
       }),
@@ -235,6 +236,7 @@ export function registerJourneyProviders(
           options.env,
           options.siteId,
           stringField(request, "sessionId"),
+          request.withinWindow ? timeWindow(request.time) : undefined,
         );
         return { value: detail ? stripSessionDetailCollections(detail) : null };
       }),

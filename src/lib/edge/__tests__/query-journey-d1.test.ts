@@ -654,7 +654,7 @@ describe("edge journey detail D1 queries", () => {
   });
 
   it("constrains visitor and session details to an explicit half-open query window", async () => {
-    const { env, calls } = createD1Env([[], []]);
+    const { env, calls } = createD1Env([[], [], [], []]);
     const window = {
       startMs: baseMs,
       endExclusiveMs: baseMs + 60_000,
@@ -682,7 +682,15 @@ describe("edge journey detail D1 queries", () => {
       baseMs,
       baseMs + 60_000,
     ]);
+    // Events without a visit are read on their own, in the same window.
+    expect(calls[1]?.sql).toContain("ce.visit_id IS NULL");
     expect(calls[1]?.bindings).toEqual([
+      siteId,
+      "visitor-outside",
+      baseMs,
+      baseMs + 60_000,
+    ]);
+    expect(calls[2]?.bindings).toEqual([
       siteId,
       "session-outside",
       baseMs,
@@ -691,6 +699,13 @@ describe("edge journey detail D1 queries", () => {
       baseMs,
       baseMs + 60_000,
     ]);
+    expect(calls[3]?.bindings).toEqual([
+      siteId,
+      "session-outside",
+      baseMs,
+      baseMs + 60_000,
+    ]);
+    expect(calls).toHaveLength(4);
   });
 
   it("uses target-visit and target-event indexes from the shared detail source", async () => {

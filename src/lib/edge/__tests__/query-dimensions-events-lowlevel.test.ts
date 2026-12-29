@@ -218,17 +218,15 @@ describe("edge query dimensions low-level coverage", () => {
     ]);
 
     expect(calls).toHaveLength(2);
-    expect(calls[0].sql).toContain("ranked_session_visits AS");
-    expect(calls[0].sql).toContain("ROW_NUMBER() OVER");
-    expect(calls[0].sql).toContain("LAST_VALUE(");
-    expect(calls[0].sql).toContain("last_path AS value");
-    expect(calls[0].sql).toContain(
-      "ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING",
-    );
-    expect(calls[1].sql).toContain("first_rank = 1");
-    expect(calls[1].sql).not.toContain("LAST_VALUE(");
+    expect(calls[0].sql).toContain("session_edges AS");
+    expect(calls[0].sql).toContain("GROUP BY session_id");
+    expect(calls[0].sql).toContain("exit AS value");
+    expect(calls[0].sql).not.toContain("LAST_VALUE(");
+    expect(calls[1].sql).toContain("entry AS value");
+    // Only a ranking of exits needs the last visit too.
+    expect(calls[1].sql).not.toContain("last_visit");
     expect(calls[0].sql).not.toContain("SELECT COALESCE(fv2.pathname");
-    expect(calls[0].sql).toContain("WHERE TRIM(value) != ''");
+    expect(calls[0].sql).toContain("WHERE TRIM(exit) != ''");
     expect(calls[0].bindings).toEqual([
       ...visitBindings(),
       "Chrome",
@@ -345,7 +343,7 @@ describe("edge query dimensions low-level coverage", () => {
         .prepare(`EXPLAIN QUERY PLAN ${calls[0]?.sql ?? "SELECT 1"}`)
         .all(...(calls[0]?.bindings ?? [])) as Array<{ detail: string }>;
       const planDetails = plan.map((row) => row.detail).join("\n");
-      expect(planDetails).toContain("MATERIALIZE filtered_visits");
+      expect(planDetails.match(/(SEARCH|SCAN) visits/g)).toHaveLength(1);
       expect(planDetails).toContain("idx_visits_site_pk_started_at");
       expect(planDetails).not.toContain("CORRELATED SCALAR SUBQUERY");
     } finally {
@@ -1794,7 +1792,7 @@ describe("edge paginated dimensions low-level coverage", () => {
       items: [{ value: "/landing" }],
       pagination: { hasMore: true, nextCursor: expect.any(String) },
     });
-    expect(first.calls[0].sql).toContain("first_rank");
+    expect(first.calls[0].sql).toContain("entry AS value");
     expect(first.calls[0].sql).toContain("LOWER(value) LIKE");
 
     const cursor = await decodeSessionPathDimensionCursor(
@@ -1823,6 +1821,6 @@ describe("edge paginated dimensions low-level coverage", () => {
       items: [],
       pagination: { returned: 0, hasMore: false, nextCursor: null },
     });
-    expect(exit.calls[0].sql).toContain("last_path AS value");
+    expect(exit.calls[0].sql).toContain("exit AS value");
   });
 });

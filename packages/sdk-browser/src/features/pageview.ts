@@ -6,6 +6,9 @@ S.auto_ = true;
 const ok = () => allowed() && !off("pageview") && !S.hadVisit_;
 let pending: [epoch: number, at: number, href: string] | undefined;
 let armed: number | undefined;
+/** False if this generation's page view is noted already. */
+const note = (epoch: number) =>
+  pending?.[0] != epoch && (pending = [epoch, Date.now(), location.href]);
 const flush = (forEpoch?: number) => {
   const next = pending;
   if (!next || (forEpoch !== undefined && next[0] != forEpoch)) return;
@@ -18,8 +21,7 @@ const start = () => {
   syncMode();
   if (!ok()) return;
   const epoch = S.epoch_;
-  if (!pending || pending[0] != epoch)
-    pending = [epoch, Date.now(), location.href];
+  note(epoch);
   // No Visit exists yet: the referrer defaults to document.referrer. A
   // route taken meanwhile is still pending in SPA (300 ms > 200 ms wait).
   if (S.ready_) {
@@ -32,15 +34,8 @@ hideHooks.push((unload) => {
   if (unload) flush();
 });
 S.modes_.push(() => {
-  if (!ok()) {
-    pending = armed = undefined;
-    return;
-  }
-  const epoch = S.epoch_;
-  if (document.readyState == "loading") {
-    if (!pending || pending[0] != epoch) {
-      pending = [epoch, Date.now(), location.href];
-      document.addEventListener("DOMContentLoaded", start, { once: true });
-    }
-  } else start();
+  if (!ok()) return void (pending = armed = undefined);
+  if (document.readyState != "loading") start();
+  else if (note(S.epoch_))
+    document.addEventListener("DOMContentLoaded", start, { once: true });
 });

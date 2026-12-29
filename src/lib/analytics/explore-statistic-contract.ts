@@ -95,6 +95,8 @@ export type ExploreStatistic<F> = (
       /** Exactly one of edges (explicit) or bins (auto, shared across groups). */
       readonly edges?: readonly number[];
       readonly bins?: number;
+      /** Set with the edges that auto bins resolve to, never by a request. */
+      readonly spacing?: "widening";
     }
   | {
       readonly operation: "histogram_2d";
@@ -251,6 +253,8 @@ export const exploreStatisticValueSchema = z.discriminatedUnion("operation", [
     inRange: count,
     underflow: count,
     overflow: count,
+    /** Auto bins that grow wider away from zero, instead of even ones. */
+    spacing: z.literal("widening").optional(),
     bins: z.array(oneDimensionalBin).max(EXPLORE_MAX_1D_EDGES - 1),
   }),
   z.strictObject({
