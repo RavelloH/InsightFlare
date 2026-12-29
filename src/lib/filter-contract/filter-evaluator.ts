@@ -1696,6 +1696,121 @@ function conditionMatchesValue(
           : false;
 }
 
+type JsonLeafValueType = 0 | 1 | 2 | 3 | 4 | 5;
+
+function jsonLeafValueType(value: unknown): JsonLeafValueType | null {
+  if (value === null) return 0;
+  if (typeof value === "string") return 1;
+  if (typeof value === "number" && Number.isFinite(value)) return 2;
+  if (typeof value === "boolean") return 3;
+  if (Array.isArray(value)) return 5;
+  if (typeof value === "object") return 4;
+  return null;
+}
+
+function jsonPayloadLeafMatches(
+  leaf: unknown,
+  condition: FilterCondition,
+  scopedFrame: RuntimeFrame,
+  context: RuntimeContext,
+): boolean {
+  const leafType = jsonLeafValueType(leaf);
+  if (leafType === null) return false;
+  const op = condition.operator;
+  if (op === "isNull") return leafType === 0;
+  if (op === "notNull") return leafType !== 0;
+  if (op === "isEmpty" || op === "notEmpty") {
+    const empty =
+      (leafType === 1 && leaf === "") ||
+      (leafType === 5 && (leaf as readonly unknown[]).length === 0) ||
+      (leafType === 4 &&
+        Object.keys(leaf as Record<string, unknown>).length === 0);
+    return op === "isEmpty" ? empty : !empty;
+  }
+  const valueItems = Array.isArray(condition.value)
+    ? condition.value
+    : condition.value === undefined
+      ? []
+      : [condition.value];
+  if (op === "in" || op === "notIn") {
+    // Missing is excluded by the caller; containers are not JSON scalar values.
+    if (leafType > 3) return false;
+    const found = valueItems.some((expected) => {
+      const expectedType = jsonLeafValueType(expected);
+      if (expectedType === null || expectedType > 3) return false;
+      if (leafType !== expectedType) return false;
+      return leafType === 0 ? true : leaf === expected;
+    });
+    return op === "in" ? found : !found;
+  }
+  if (op === "between") {
+    if (valueItems.length < 2) return false;
+    const lowerValue = isTargetExpression(valueItems[0])
+      ? targetValue(valueItems[0], scopedFrame, context)
+      : valueItems[0];
+    const upperValue = isTargetExpression(valueItems[1])
+      ? targetValue(valueItems[1], scopedFrame, context)
+      : valueItems[1];
+    const lowerType = jsonLeafValueType(lowerValue);
+    const upperType = jsonLeafValueType(upperValue);
+    if (
+      lowerType === null ||
+      lowerType === 0 ||
+      lowerType > 3 ||
+      lowerType !== upperType ||
+      leafType !== lowerType
+    )
+      return false;
+    const leafScalar = leaf as string | number | boolean;
+    const lowerScalar = lowerValue as string | number | boolean;
+    const upperScalar = upperValue as string | number | boolean;
+    return (
+      compareScalar(leafScalar, lowerScalar) >= 0 &&
+      compareScalar(leafScalar, upperScalar) <= 0
+    );
+  }
+  const expectedTarget = isTargetExpression(condition.value)
+    ? targetValue(condition.value, scopedFrame, context)
+    : valueItems[0];
+  if (op === "contains" || op === "startsWith" || op === "endsWith") {
+    if (leafType !== 1 || typeof expectedTarget !== "string") return false;
+    const text = leaf as string;
+    return op === "contains"
+      ? text.includes(expectedTarget)
+      : op === "startsWith"
+        ? text.startsWith(expectedTarget)
+        : text.endsWith(expectedTarget);
+  }
+  const expectedType = jsonLeafValueType(expectedTarget);
+  if (expectedType === null || expectedType > 3) return false;
+  if (expectedType === 0) {
+    return op === "eq" ? leafType === 0 : op === "neq" ? leafType !== 0 : false;
+  }
+  if (op === "neq") {
+    // Matches D1: present non-null JSON scalars of another type or unequal
+    // value satisfy neq; explicit null and containers remain outside the domain.
+    if (leafType < 1 || leafType > 3) return false;
+    return leafType !== expectedType || leaf !== expectedTarget;
+  }
+  if (op === "eq") {
+    return leafType === expectedType && leaf === expectedTarget;
+  }
+  if (leafType !== expectedType) return false;
+  const order = compareScalar(
+    leaf as string | number | boolean,
+    expectedTarget as string | number | boolean,
+  );
+  return op === "gt"
+    ? order > 0
+    : op === "gte"
+      ? order >= 0
+      : op === "lt"
+        ? order < 0
+        : op === "lte"
+          ? order <= 0
+          : false;
+}
+
 function conditionMatchesOnEntity(
   condition: FilterCondition,
   entity: FilterEvaluationEntity | undefined,
@@ -1718,38 +1833,11 @@ function conditionMatchesOnEntity(
       payloadEntity?.kind === "event"
         ? payloadPathValues(payloadEntity.payload, condition.target.path)
         : [];
-    if (resolved.length === 0) {
-      return conditionMatchesValue(
-        MISSING,
-        condition,
-        entity,
-        scopedFrame,
-        context,
-        legacy,
-      );
-    }
-    const expected = context.analysis.expectedTargetTypes.get(condition.target);
-    if (condition.operator === "notExists") {
-      return resolved.every((value) =>
-        conditionMatchesValue(
-          narrowPayloadValue(value, expected),
-          condition,
-          entity,
-          scopedFrame,
-          context,
-          legacy,
-        ),
-      );
-    }
-    return resolved.some((value) =>
-      conditionMatchesValue(
-        narrowPayloadValue(value, expected),
-        condition,
-        entity,
-        scopedFrame,
-        context,
-        legacy,
-      ),
+    if (condition.operator === "exists") return resolved.length > 0;
+    if (condition.operator === "notExists") return resolved.length === 0;
+    if (resolved.length === 0) return false;
+    return resolved.some((leaf) =>
+      jsonPayloadLeafMatches(leaf, condition, scopedFrame, context),
     );
   }
   const actual = targetValue(condition.target, scopedFrame, context);

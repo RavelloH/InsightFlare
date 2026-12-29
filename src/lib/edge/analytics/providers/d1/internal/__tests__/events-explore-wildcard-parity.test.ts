@@ -25,8 +25,10 @@ import type {
 } from "@/lib/edge/analytics/contract/operations/events";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
+import { compileExactJsonPointerPredicate } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer";
 import { compileJsonPointerValue } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer-value";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
+import { evaluateFilterDocument } from "@/lib/filter-contract/filter-evaluator";
 
 import { insertFixtureEvent, M3_EVENT_FIXTURE_DDL } from "./m3-event-fixture";
 
@@ -194,7 +196,10 @@ vi.mock("@/lib/demo/realtime/canvas-events", async (importOriginal) => {
 
 import { executeDemoEventExplore } from "@/lib/demo/runtime/event-explore";
 
-function createD1Fixture(trace?: SqliteD1Trace) {
+function createD1Fixture(
+  trace?: SqliteD1Trace,
+  events: readonly ParityEventFixture[] = SHARED_EVENTS,
+) {
   const db = new DatabaseSync(":memory:");
   db.exec(`
     CREATE TABLE sites(id TEXT PRIMARY KEY, created_at INTEGER);
@@ -218,7 +223,7 @@ function createD1Fixture(trace?: SqliteD1Trace) {
       VALUES (1, '${SITE_ID}', 'v1', 's1', 'u1', '/shop', ${FROM + 1_000});
     INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'cart');
   `);
-  for (const event of SHARED_EVENTS) {
+  for (const event of events) {
     insertFixtureEvent(db, {
       sitePk: 1,
       eventId: event.eventId,
@@ -253,9 +258,22 @@ async function runParityCase(spec: {
   readonly dimensions?: EventExploreQuery["dimensions"];
   readonly measures: EventExploreQuery["measures"];
   readonly filterDsl?: string;
+  readonly events?: readonly ParityEventFixture[];
 }) {
+  const activeEvents = spec.events ?? SHARED_EVENTS;
+  const previousEvents = mockDemoState.events;
+  if (spec.events) {
+    mockDemoState.events = activeEvents.map((event): DemoCanvasEvent => ({
+      eventId: event.eventId,
+      eventName: "cart",
+      occurredAt: event.occurredAt,
+      source: "browser",
+      properties: event.properties as DemoCanvasEvent["properties"],
+      visit: SHARED_VISIT,
+    }));
+  }
   const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
-  const { db, env } = createD1Fixture(trace);
+  const { db, env } = createD1Fixture(trace, activeEvents);
   try {
     const filters = spec.filterDsl
       ? parseFilterDsl(spec.filterDsl, analyticsFilterRegistry)
@@ -317,6 +335,7 @@ async function runParityCase(spec: {
     expect(demoRows).toEqual(d1Rows);
     return { rows: d1Rows, trace };
   } finally {
+    mockDemoState.events = previousEvents;
     db.close();
   }
 }
@@ -710,5 +729,228 @@ describe("Demo vs D1 Event Explore wildcard projection parity and SQL budgets", 
         measures: { events: 2 },
       },
     ]);
+  });
+
+  it("matches Demo Explore and D1 SQLite for terminal [], {}, null, and scalar leaves across exists/notExists/isEmpty/notEmpty/neq/in/notIn", async () => {
+    const containerEvents: readonly ParityEventFixture[] = [
+      {
+        eventId: "c-arr-empty",
+        occurredAt: FROM + 10_000,
+        properties: { caseId: "arr-empty", items: [{ sku: [] }] },
+      },
+      {
+        eventId: "c-arr-nonempty",
+        occurredAt: FROM + 15_000,
+        properties: { caseId: "arr-nonempty", items: [{ sku: [1] }] },
+      },
+      {
+        eventId: "c-obj-empty",
+        occurredAt: FROM + 20_000,
+        properties: { caseId: "obj-empty", items: [{ sku: {} }] },
+      },
+      {
+        eventId: "c-obj-nonempty",
+        occurredAt: FROM + 25_000,
+        properties: { caseId: "obj-nonempty", items: [{ sku: { q: 1 } }] },
+      },
+      {
+        eventId: "c-null",
+        occurredAt: FROM + 30_000,
+        properties: { caseId: "null", items: [{ sku: null }] },
+      },
+      {
+        eventId: "c-empty-str",
+        occurredAt: FROM + 35_000,
+        properties: { caseId: "empty-str", items: [{ sku: "" }] },
+      },
+      {
+        eventId: "c-str-a",
+        occurredAt: FROM + 40_000,
+        properties: { caseId: "str-a", items: [{ sku: "A" }] },
+      },
+      {
+        eventId: "c-str-b",
+        occurredAt: FROM + 45_000,
+        properties: { caseId: "str-b", items: [{ sku: "B" }] },
+      },
+      {
+        eventId: "c-num",
+        occurredAt: FROM + 50_000,
+        properties: { caseId: "num", items: [{ sku: 1 }] },
+      },
+      {
+        eventId: "c-bool",
+        occurredAt: FROM + 55_000,
+        properties: { caseId: "bool", items: [{ sku: false }] },
+      },
+      {
+        eventId: "c-mixed-container-null",
+        occurredAt: FROM + 60_000,
+        properties: {
+          caseId: "mixed-container-null",
+          items: [{ sku: { q: 1 } }, { sku: null }],
+        },
+      },
+      {
+        eventId: "c-mixed-empty-str-a",
+        occurredAt: FROM + 65_000,
+        properties: {
+          caseId: "mixed-empty-str-a",
+          items: [{ sku: [] }, { sku: "A" }],
+        },
+      },
+      {
+        eventId: "c-missing-leaf",
+        occurredAt: FROM + 70_000,
+        properties: { caseId: "missing-leaf", items: [{ other: 1 }] },
+      },
+      {
+        eventId: "c-empty-items",
+        occurredAt: FROM + 75_000,
+        properties: { caseId: "empty-items", items: [] },
+      },
+    ];
+
+    const expressions = [
+      'event.payload("/items/*/sku") exists',
+      'event.payload("/items/*/sku") notExists',
+      'event.payload("/items/*/sku") isNull',
+      'event.payload("/items/*/sku") notNull',
+      'event.payload("/items/*/sku") isEmpty',
+      'event.payload("/items/*/sku") notEmpty',
+      'event.payload("/items/*/sku") eq "A"',
+      'event.payload("/items/*/sku") neq "A"',
+      'event.payload("/items/*/sku") neq 1',
+      'event.payload("/items/*/sku") in ["A"]',
+      'event.payload("/items/*/sku") in [null]',
+      'event.payload("/items/*/sku") in [null, "A"]',
+      'event.payload("/items/*/sku") in [false, "A", 1]',
+      'event.payload("/items/*/sku") notIn ["A"]',
+      'event.payload("/items/*/sku") notIn [null]',
+      'event.payload("/items/*/sku") notIn [null, "A"]',
+      'event.payload("/items/*/sku") notIn ["A", 1, false]',
+      'event.payload("/items/*/sku") gt 0',
+      'event.payload("/items/*/sku") between [0, 2]',
+      'event.payload("/items/*/sku") contains "A"',
+    ] as const;
+
+    // 1. Direct evaluateFilterDocument vs compileExactJsonPointerPredicate on real Node SQLite.
+    const { db } = createD1Fixture(undefined, containerEvents);
+    try {
+      const dataset = {
+        pages: [
+          {
+            kind: "page" as const,
+            id: SHARED_VISIT.visitId,
+            time: SHARED_VISIT.startedAt,
+            visitId: SHARED_VISIT.visitId,
+            sessionId: SHARED_VISIT.sessionId,
+            visitorId: SHARED_VISIT.visitorId,
+            fields: { "page.path": SHARED_VISIT.pathname },
+          },
+        ],
+        events: containerEvents.map((e) => ({
+          kind: "event" as const,
+          id: e.eventId,
+          time: e.occurredAt,
+          visitId: SHARED_VISIT.visitId,
+          sessionId: SHARED_VISIT.sessionId,
+          visitorId: SHARED_VISIT.visitorId,
+          fields: { "event.name": "cart", "event.key": "cart" },
+          payload: e.properties,
+        })),
+        coverageRange: { startMs: FROM, endExclusiveMs: NOW },
+      };
+
+      for (const expression of expressions) {
+        const doc = parseFilterDsl(expression, analyticsFilterRegistry);
+        if (!doc.root || doc.root.kind !== "condition") {
+          throw new TypeError("Expected filter condition.");
+        }
+        const compiled = compileExactJsonPointerPredicate(doc.root, "e");
+        const sql = `SELECT e.event_id FROM events e WHERE ${compiled.sql} ORDER BY e.event_id`;
+        expect(() =>
+          assertD1StatementBudget({ sql, bindings: [...compiled.bindings] }),
+        ).not.toThrow();
+        expect(countExpandedD1Selects(sql)).toBeLessThanOrEqual(
+          D1_MAX_EXPANDED_SELECTS,
+        );
+        const sqliteIds = (
+          db.prepare(sql).all(...compiled.bindings) as { event_id: string }[]
+        ).map((row) => row.event_id);
+
+        const demoIds = [
+          ...evaluateFilterDocument(doc, dataset, {
+            scope: "event",
+            candidateRange: { startMs: FROM, endExclusiveMs: NOW },
+            reportingTimeZone: "UTC",
+            capturedAtMs: NOW,
+          }).matchingEventIds,
+        ].sort();
+
+        expect(demoIds, expression).toEqual(sqliteIds);
+      }
+    } finally {
+      db.close();
+    }
+
+    // 2. Full end-to-end Demo Event Explore vs D1 Event Explore across key container/null operators.
+    for (const filterDsl of [
+      'event.payload("/items/*/sku") exists',
+      'event.payload("/items/*/sku") notExists',
+      'event.payload("/items/*/sku") isEmpty',
+      'event.payload("/items/*/sku") notEmpty',
+      'event.payload("/items/*/sku") neq "A"',
+      'event.payload("/items/*/sku") in [null, "A"]',
+      'event.payload("/items/*/sku") notIn ["A"]',
+      'event.payload("/items/*/sku") notIn [null, "A"]',
+    ]) {
+      const result = await runParityCase({
+        events: containerEvents,
+        dimensions: [
+          {
+            id: "caseId",
+            field: { kind: "property", path: "/caseId", valueType: "string" },
+          },
+        ],
+        measures: [{ id: "events", operation: "count", entity: "event" }],
+        filterDsl,
+      });
+      const matchedCases = result.rows
+        .map((row) =>
+          row.dimensions.caseId?.kind === "value"
+            ? String(row.dimensions.caseId.value)
+            : "",
+        )
+        .sort();
+      if (filterDsl === 'event.payload("/items/*/sku") exists') {
+        expect(matchedCases).toContain("arr-empty");
+        expect(matchedCases).toContain("obj-empty");
+        expect(matchedCases).toContain("obj-nonempty");
+        expect(matchedCases).toContain("null");
+        expect(matchedCases).not.toContain("missing-leaf");
+        expect(matchedCases).not.toContain("empty-items");
+      } else if (filterDsl === 'event.payload("/items/*/sku") notExists') {
+        expect(matchedCases).toEqual(["empty-items", "missing-leaf"]);
+      } else if (filterDsl === 'event.payload("/items/*/sku") isEmpty') {
+        expect(matchedCases).toEqual([
+          "arr-empty",
+          "empty-str",
+          "mixed-empty-str-a",
+          "obj-empty",
+        ]);
+      } else if (filterDsl === 'event.payload("/items/*/sku") neq "A"') {
+        expect(matchedCases).toEqual(["bool", "empty-str", "num", "str-b"]);
+      } else if (filterDsl === 'event.payload("/items/*/sku") notIn ["A"]') {
+        expect(matchedCases).toEqual([
+          "bool",
+          "empty-str",
+          "mixed-container-null",
+          "null",
+          "num",
+          "str-b",
+        ]);
+      }
+    }
   });
 });
