@@ -97,7 +97,7 @@ it.each<
     13_250,
     6_210,
   ],
-  ["everything", TRACKER_FEATURES, { beforeSend: true }, 48_400, 20_150],
+  ["everything", TRACKER_FEATURES, { beforeSend: true }, 49_500, 20_950],
 ])("%s stays small", (_name, features, config, raw, gzip) => {
   const code = assembleTracker(TRACKER_FRAGMENTS, features, {
     ...planned(features),

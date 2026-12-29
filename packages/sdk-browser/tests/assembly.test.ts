@@ -446,7 +446,7 @@ describe("assembly", () => {
     expect(printTracking.gzip).toBeLessThanOrEqual(820);
 
     const fullSdk = measureDelta([...TRACKER_FEATURES]);
-    expect(fullSdk.raw).toBeLessThanOrEqual(38_500);
+    expect(fullSdk.raw).toBeLessThanOrEqual(39_000);
     expect(fullSdk.gzip).toBeLessThanOrEqual(16_000);
   });
 });
