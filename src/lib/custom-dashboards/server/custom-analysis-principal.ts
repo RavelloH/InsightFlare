@@ -31,6 +31,7 @@ import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition
 import {
   createQueryTime,
   type QueryContext,
+  type QueryOperation,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
 import {
@@ -50,6 +51,7 @@ import {
 import { executeCanvasFixed, mergeCanvasFixed } from "./canvas-fixed";
 import {
   canvasExploreExecutor,
+  fixedCanvasDomainOperations,
   fixedSiteOperations,
   restrictCanvasProjectQueries,
 } from "./canvas-host";
@@ -63,6 +65,7 @@ export async function resolvePrincipalAnalysisProject(
   env: Env,
   principal: AnalyticsPrincipal,
   siteId: string,
+  mcpAllowedOperations?: ReadonlySet<QueryOperation>,
 ) {
   if (
     siteId.startsWith("public:") ||
@@ -80,14 +83,42 @@ export async function resolvePrincipalAnalysisProject(
     tag: "custom-analysis.authorize-project",
   });
   if (!site) return null;
-  const fixed = createApiV1SiteQueryContext(principal, siteId);
+  const sitePolicy = createApiV1SiteQueryContext(principal, siteId);
   const explore = explorePrincipalContext(principal, siteId);
-  const identity = explorePrincipalIdentity(principal);
   const credentials = {
     kind: "kind" in principal ? ("oauth" as const) : ("apiKey" as const),
     scopes: principal.scopes,
   };
   const fixedFields = analyticsFilterFieldsForPrincipal(credentials);
+  // The MCP dispatcher derives this authority from its existing standalone
+  // query registry. Only the four site aggregate operations used by these
+  // cards can cross from that policy into project Canvas.
+  const mcpDomainOperations = fixedCanvasDomainOperations.filter((operation) =>
+    mcpAllowedOperations?.has(operation),
+  );
+  const fixed = sitePolicy.ok
+    ? {
+        ok: true as const,
+        context: {
+          ...sitePolicy.context,
+          policy: {
+            ...sitePolicy.context.policy,
+            revision: mcpDomainOperations.length
+              ? sitePolicy.context.policy.revision + ":mcp-canvas-domain-v1"
+              : sitePolicy.context.policy.revision,
+            allowedFilters: fixedFields,
+            allowedOperations: new Set([
+              ...sitePolicy.context.policy.allowedOperations,
+              ...mcpDomainOperations,
+            ]),
+          },
+        },
+      }
+    : sitePolicy;
+  const identity = [
+    ...explorePrincipalIdentity(principal),
+    mcpDomainOperations,
+  ];
   const authorizeQuery: CanvasCardReadOptions["authorize"] = async (intent) => {
     if (intent.kind === "explore") {
       if (
@@ -112,10 +143,7 @@ export async function resolvePrincipalAnalysisProject(
           fixedSiteOperations[type],
         ) ||
         (isCanvasDomainOperation(type) &&
-          !canvasDomainRequestAllowed(intent.input, {
-            ...fixed.context,
-            policy: { ...fixed.context.policy, allowedFilters: fixedFields },
-          })) ||
+          !canvasDomainRequestAllowed(intent.input, fixed.context)) ||
         (type === "breakdown" &&
           !fixedFields.has(categoryField(String(params?.dimension)))) ||
         !filters
@@ -171,7 +199,6 @@ export async function resolvePrincipalAnalysisProject(
     authorizeQuery,
     explore,
     fixed,
-    credentials,
   };
 }
 
@@ -349,13 +376,7 @@ export async function readPrincipalAnalysisCards(
   const siteId = access.site.id;
   const project = { kind: "site", siteId, revision } as const;
   const context = access.explore.context;
-  const fixedContext = {
-    ...access.fixed.context,
-    policy: {
-      ...access.fixed.context.policy,
-      allowedFilters: analyticsFilterFieldsForPrincipal(access.credentials),
-    },
-  };
+  const fixedContext = access.fixed.context;
   const current = applyCanvasCardSelection(config, selection);
   const reference = parseCanvasCardReference(selection.reference);
   if (reference === null || !access.authorizeConfig(current))

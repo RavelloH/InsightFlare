@@ -3,14 +3,22 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { z } from "zod";
+import { z } from "zod";
 
 import type { DatasetValue, TypedDataset } from "@/lib/analytics/dataset";
 import { handlePlannedSiteAttributionReport } from "@/lib/api-v1/analytics/attribution";
 import { handlePlannedSiteRevenueSummary } from "@/lib/api-v1/analytics/revenue";
 import { handlePlannedSiteSessionPaths } from "@/lib/api-v1/analytics/session-paths";
+import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
+import {
+  AnalyticsAttributionReportResponseSchema,
+  AnalyticsRevenueSummaryResponseSchema,
+  AnalyticsSessionPathsResponseSchema,
+} from "@/lib/api-v1/contract/wire";
+import { handleApiV1CustomAnalysis } from "@/lib/api-v1/resources/custom-analyses-handler";
 import {
   type DashboardCardV2,
+  dashboardCardV2Schema,
   dashboardConfigV2Schema,
   normalizeDashboardConfig,
   serializeDashboardConfigV2,
@@ -175,7 +183,7 @@ function analysis(
             bindings: { time: [ref("time")], value: [ref("value")] },
           }
         : { presetId: "metric", bindings: { value: [ref("value")] } };
-  const card = {
+  const card = dashboardCardV2Schema.parse({
     id: "domain",
     title: "",
     description: "",
@@ -200,7 +208,7 @@ function analysis(
       options: {},
       ...chart,
     },
-  } as DashboardCardV2;
+  });
   const config = makeConfig(card, options.filter, options.compare);
   return { card: config.cards[0]!, config };
 }
@@ -233,11 +241,12 @@ function queryRequest(body: object) {
     body: JSON.stringify({ timeRange, ...body }),
   });
 }
-async function api(
+async function api<T>(
   handle:
     | typeof handlePlannedSiteRevenueSummary
     | typeof handlePlannedSiteAttributionReport
     | typeof handlePlannedSiteSessionPaths,
+  schema: z.ZodType<T>,
   body: object,
 ) {
   const runtime = createEdgeSiteAnalyticsRuntime({
@@ -253,7 +262,7 @@ async function api(
   );
   const payload = await response.json();
   expect(response.status, JSON.stringify(payload)).toBe(200);
-  return payload;
+  return schema.parse(payload);
 }
 const mcp = (type: string, params: object, view?: string) =>
   toolsFor(
@@ -344,9 +353,13 @@ describe("canonical domain cards", () => {
       type: "integer",
     });
     expect(result.queriesExecuted).toBe(2);
-    const summary = await api(handlePlannedSiteRevenueSummary, {
-      currency: "USD",
-    });
+    const summary = await api(
+      handlePlannedSiteRevenueSummary,
+      AnalyticsRevenueSummaryResponseSchema,
+      {
+        currency: "USD",
+      },
+    );
     const agent = await mcp("revenue", { currency: "USD" });
     expect(summary).toMatchObject({
       data: {
@@ -431,10 +444,14 @@ describe("canonical domain cards", () => {
       lookbackDays: 30,
     });
     const { model, kind: _kind, ...request } = domain;
-    const summary = await api(handlePlannedSiteAttributionReport, {
-      ...request,
-      models: [model],
-    });
+    const summary = await api(
+      handlePlannedSiteAttributionReport,
+      AnalyticsAttributionReportResponseSchema,
+      {
+        ...request,
+        models: [model],
+      },
+    );
     expect(summary.data.groups[0]).toMatchObject({
       conversions: 1,
       attributed: 1,
@@ -453,11 +470,15 @@ describe("canonical domain cards", () => {
       { ...request, conversion: noFilter, models: [model] },
       "report",
     );
-    const eventSummary = await api(handlePlannedSiteAttributionReport, {
-      ...request,
-      conversion: noFilter,
-      models: [model],
-    });
+    const eventSummary = await api(
+      handlePlannedSiteAttributionReport,
+      AnalyticsAttributionReportResponseSchema,
+      {
+        ...request,
+        conversion: noFilter,
+        models: [model],
+      },
+    );
     expect(agent).toMatchObject({ data: eventSummary.data });
     const eventTrend = await read(
       analysis(
@@ -467,6 +488,20 @@ describe("canonical domain cards", () => {
       ),
     );
     expect(values(eventTrend.datasets[0])).toEqual([1, 1]);
+    const noConversions = {
+      kind: "attribution",
+      conversion: { kind: "page", path: "/none" },
+    } as const;
+    const measured = await read(
+      analysis("attribution.conversion-rate", noConversions),
+    );
+    expect(values(measured.datasets[0])).toEqual([0]);
+    const noDenominator = await read(
+      analysis("attribution.conversion-rate", noConversions, {
+        filter: 'geo.country eq "DE"',
+      }),
+    );
+    expect(values(noDenominator.datasets[0])).toEqual([null]);
   });
 
   it("keeps ordered path identities, Other, directional anchors and both session populations", async () => {
@@ -497,16 +532,218 @@ describe("canonical domain cards", () => {
     const { kind: _kind, ...params } = domain;
     const [first, other] = result.datasets[0]!.rows;
     expect(unwrap(other?.key[0])).toBe("other");
-    const summary = await api(handlePlannedSiteSessionPaths, params);
-    const direct = await api(handlePlannedSiteSessionPaths, {
-      ...params,
-      filter: { type: "dsl", expression: 'geo.country eq "JP"' },
-    });
+    const summary = await api(
+      handlePlannedSiteSessionPaths,
+      AnalyticsSessionPathsResponseSchema,
+      params,
+    );
+    const direct = await api(
+      handlePlannedSiteSessionPaths,
+      AnalyticsSessionPathsResponseSchema,
+      {
+        ...params,
+        filter: { type: "dsl", expression: 'geo.country eq "JP"' },
+      },
+    );
     const agent = await mcp("session_paths", params);
     expect(agent).toMatchObject({ data: { sessions: summary.data.sessions } });
-    const { steps, more } = direct.data.paths[0];
+    const { steps, more } = direct.data.paths[0]!;
     expect(JSON.parse(String(unwrap(first?.key[0])))).toEqual([steps, more]);
     expect(unwrap(first?.values.more)).toBe(more);
+  });
+
+  it("reads the same saved domain cards over REST and an existing MCP OAuth grant", async () => {
+    const clauses = [
+      analysis("revenue.net", { kind: "revenue", currency: "USD" }),
+      analysis("attribution.conversions", {
+        kind: "attribution",
+        conversion: { kind: "event", eventKey: "custom:signup" },
+        model: "linear",
+      }),
+      analysis("path.sessions", { kind: "path" }),
+    ];
+    const cards = clauses.map(({ card }) => ({
+      ...card,
+      id:
+        card.queries[0]!.kind === "fixed"
+          ? card.queries[0]!.definitionId.replace(".", "-")
+          : card.id,
+    }));
+    const config = dashboardConfigV2Schema.parse({
+      version: 2,
+      defaults: {},
+      layout: {
+        baseColumns: 6,
+        items: cards.map(({ id }) => ({ cardId: id, size: "fat" })),
+      },
+      cards,
+    });
+    let createCount = 0;
+    const action = async (
+      name: "create" | "preview" | "data",
+      body: object,
+      id?: string,
+    ) => {
+      const route = apiV1CustomAnalysisRoutes.find(
+        ({ action }) => action === name,
+      )!;
+      const response = await handleApiV1CustomAnalysis(
+        new Request("https://local.test/analysis", {
+          method: route.method,
+          headers: {
+            "Content-Type": "application/json",
+            ...(name === "create"
+              ? { "Idempotency-Key": "cf1-save-" + ++createCount }
+              : {}),
+          },
+          body: JSON.stringify(body),
+        }),
+        env,
+        name === "create"
+          ? { ...principal, scopes: [...principal.scopes, "analysis:write"] }
+          : principal,
+        route,
+        source.siteId,
+        id,
+      );
+      const payload = await response.json();
+      expect(response.status, JSON.stringify(payload)).toBe(
+        name === "create" ? 201 : 200,
+      );
+      return payload;
+    };
+    const payload = { cardIds: cards.map(({ id }) => id), timeRange };
+    const preview = await action("preview", { ...payload, config });
+    const {
+      data: { id },
+    } = z
+      .object({ data: z.object({ id: z.string() }) })
+      .parse(await action("create", { name: "Site reports", config }));
+    const saved = await action("data", payload, id);
+    const actor = {
+      kind: "oauth" as const,
+      teamId: "team",
+      siteIds: [source.siteId],
+      scopes: ["analytics:read", "analysis:read"],
+      grantId: "grant",
+      userId: "u",
+    };
+    const readMcp = (
+      subject: string = source.siteId,
+      scopes = actor.scopes,
+      targetId = id,
+    ) =>
+      toolsFor(
+        env,
+        { ...actor, scopes },
+        new AbortController().signal,
+        NOW,
+      )("get_resource", {
+        type: "custom_analysis",
+        id: targetId,
+        subject: { type: "site", id: subject },
+        view: "data",
+        ...payload,
+      });
+    const managed = await readMcp();
+    const rows = [[(BigInt(LARGE) * 2n - 1n).toString()], [2], [3]];
+    const expected = cards.map(({ id: cardId }, index) => ({
+      cardId,
+      data: {
+        datasets: [
+          {
+            rows: rows[index]!.map((value) => ({
+              values: { value: { kind: "value", value } },
+            })),
+          },
+        ],
+      },
+    }));
+    for (const response of [preview, saved, managed])
+      expect(response).toMatchObject({ data: { cards: expected } });
+
+    await expect(readMcp("outside")).rejects.toThrow(/unavailable|denied/);
+    await expect(readMcp(source.siteId, ["analytics:read"])).rejects.toThrow(
+      /denied|unavailable/,
+    );
+    await expect(readMcp(source.siteId, ["analysis:read"])).rejects.toThrow(
+      /denied|unavailable/,
+    );
+
+    const ordinary = await resolvePrincipalAnalysisProject(
+      env,
+      actor,
+      source.siteId,
+    );
+    expect(
+      ordinary?.fixed.ok &&
+        ordinary.fixed.context.policy.allowedOperations.has("revenue-report"),
+    ).toBe(false);
+    const bounded = await resolvePrincipalAnalysisProject(
+      env,
+      actor,
+      source.siteId,
+      new Set(["revenue-report", "session-detail"]),
+    );
+    expect(
+      bounded?.fixed.ok &&
+        bounded.fixed.context.policy.allowedOperations.has("revenue-report"),
+    ).toBe(true);
+    expect(
+      bounded?.fixed.ok &&
+        bounded.fixed.context.policy.allowedOperations.has("session-detail"),
+    ).toBe(false);
+
+    const condition = analysis("attribution.conversions", {
+      kind: "attribution",
+      conversion: {
+        kind: "filter",
+        expression: 'event.payload("/plan") eq "pro"',
+      },
+    });
+    const deniedConfig = z.object({ data: z.object({ id: z.string() }) }).parse(
+      await action("create", {
+        name: "Restricted predicate",
+        config: condition.config,
+      }),
+    );
+    const readRestricted = (scopes: string[]) =>
+      toolsFor(
+        env,
+        { ...actor, scopes },
+        new AbortController().signal,
+        NOW,
+      )("get_resource", {
+        type: "custom_analysis",
+        id: deniedConfig.data.id,
+        subject: { type: "site", id: source.siteId },
+        view: "data",
+        cardId: condition.card.id,
+        timeRange,
+      });
+    await expect(readRestricted(actor.scopes)).rejects.toThrow("invalid_input");
+    await expect(
+      readRestricted([...actor.scopes, "event_schema:read"]),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      readRestricted([
+        ...actor.scopes,
+        "event_schema:read",
+        "analytics_detail:read",
+      ]),
+    ).resolves.toMatchObject({
+      data: {
+        cards: [
+          {
+            data: {
+              datasets: [
+                { rows: [{ values: { value: { kind: "value", value: 1 } } }] },
+              ],
+            },
+          },
+        ],
+      },
+    });
   });
 
   it("persists a normal preset config and admits only the bound project's authorized report", async () => {

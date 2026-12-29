@@ -371,6 +371,9 @@ export function projectCanvasAttribution(
   const incomplete =
     unconvertedCurrencies.length > 0 ||
     projected.currencyConversion?.provisionalRates;
+  const conversionRate =
+    group?.conversionRate ??
+    (!group && projected.data.visitors && !incomplete ? 0 : null);
   const facts = {
     ...projected.currencyConversion,
     unconvertedCurrencies,
@@ -382,7 +385,7 @@ export function projectCanvasAttribution(
     visitors: projected.data.visitors,
     attributed: group?.attributed ?? 0,
     convertedVisitors: group?.convertedVisitors ?? 0,
-    conversionRate: group?.conversionRate ?? null,
+    conversionRate,
   };
   const field =
     ATTRIBUTION_FIELDS[read.definitionId as keyof typeof ATTRIBUTION_FIELDS];
@@ -428,7 +431,7 @@ export function projectCanvasAttribution(
   if (read.shape === "scalar") {
     const value =
       field === "conversionRate"
-        ? (group?.conversionRate ?? null)
+        ? conversionRate
         : money
           ? (group?.netMinor ?? (incomplete ? null : "0"))
           : (group?.conversions ?? (incomplete ? null : 0));

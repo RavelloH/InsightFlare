@@ -223,8 +223,7 @@ export function describeMcpDiscovery(
           ...describeCardDefinition(
             entry,
             cardFields,
-            principal.kind !== "oauth" &&
-              principal.scopes.includes("analytics:read"),
+            principal.scopes.includes("analytics:read"),
           ),
           help: { topic: "dashboard", item: "definitions" },
           availability:

@@ -1466,6 +1466,9 @@ export function toolsFor(
         env,
         actor,
         target.id,
+        principal.kind === "oauth"
+          ? new Set(allowedTypes.map((type) => registry[type].operation))
+          : undefined,
       );
       if (!project) throw Error("unavailable");
       signal.throwIfAborted();

@@ -206,6 +206,13 @@ export const fixedSiteOperations = {
   Record<DashboardQueryInput["type"], QueryOperation>
 >;
 
+export const fixedCanvasDomainOperations = [
+  fixedSiteOperations.revenue_report,
+  fixedSiteOperations.revenue_currency_breakdown,
+  fixedSiteOperations.attribution_report,
+  fixedSiteOperations.session_paths,
+] as const;
+
 function restrictSiteQueries(
   policy: Extract<CanvasProjectPolicy, { kind: "site" }>,
   authorize: CanvasCardReadOptions["authorize"],
