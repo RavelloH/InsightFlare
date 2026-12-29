@@ -518,12 +518,16 @@ export function generateDemoSessionDetail(
           return occurredAt >= from && occurredAt < to;
         })
       : allEvents;
+  const sessionWithEvents = {
+    ...session,
+    events: events.filter((event) => event.kind === "custom").length,
+  };
   const locationPoints = createDemoJourneyLocationPoints(detailVisits);
 
   return {
     ok: true,
     data: {
-      session,
+      session: sessionWithEvents,
       locationPoints,
       events,
       visitedPages: summarizeDemoVisitedPages(events),

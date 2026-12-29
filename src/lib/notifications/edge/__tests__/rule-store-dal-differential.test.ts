@@ -765,12 +765,9 @@ describe("notification rule Typed DAL differential checks", () => {
       "admin-1",
       "role-owner",
     ]);
-    // The Typed DAL compiler wraps each logical relation in an output alias.
     // Keep sorting as the terminal relation operation so no projection sits
     // outside the order clause.
-    expect(trace.preparedSql[adminBefore]).toMatch(
-      /ORDER BY .+ ASC\) AS "q\d+"$/,
-    );
+    expect(trace.preparedSql[adminBefore]).toMatch(/ORDER BY .+ ASC$/);
     expect(trace.preparedSql[adminBefore]).toContain("created_at");
     expect(trace.preparedSql).toHaveLength(adminBefore + 1);
 

@@ -120,42 +120,53 @@ describe("team dashboard query helpers", () => {
   });
 
   it("fills missing buckets without clearing the previous snapshot data", () => {
+    const threeDayWindow = {
+      ...window,
+      to: Date.UTC(2026, 0, 4),
+    };
+    const thirdDay = Date.UTC(2026, 0, 3);
     const trend = [
       {
         bucket: 0,
-        timestampMs: window.from,
+        timestampMs: threeDayWindow.from,
         sites: [{ siteId: "site-1", views: 12, visitors: 8 }],
       },
       {
         bucket: 2,
-        timestampMs: window.to,
+        timestampMs: thirdDay,
         sites: [{ siteId: "site-2", views: 4, visitors: 3 }],
       },
     ];
 
-    expect(buildTeamAggregateTrend(trend, window)).toEqual([
+    expect(buildTeamAggregateTrend(trend, threeDayWindow)).toEqual([
       {
-        timestampMs: window.from,
+        timestampMs: threeDayWindow.from,
         sites: [{ siteId: "site-1", views: 12, visitors: 8 }],
       },
       { timestampMs: Date.UTC(2026, 0, 2), sites: [] },
       {
-        timestampMs: window.to,
+        timestampMs: thirdDay,
         sites: [{ siteId: "site-2", views: 4, visitors: 3 }],
       },
     ]);
-    expect(buildTeamSiteTrends(["site-1", "site-2"], trend, window)).toEqual({
+    expect(
+      buildTeamSiteTrends(["site-1", "site-2"], trend, threeDayWindow),
+    ).toEqual({
       "site-1": [
-        { timestampMs: window.from, views: 12, visitors: 8 },
+        { timestampMs: threeDayWindow.from, views: 12, visitors: 8 },
         { timestampMs: Date.UTC(2026, 0, 2), views: 0, visitors: 0 },
-        { timestampMs: window.to, views: 0, visitors: 0 },
+        { timestampMs: thirdDay, views: 0, visitors: 0 },
       ],
       "site-2": [
-        { timestampMs: window.from, views: 0, visitors: 0 },
+        { timestampMs: threeDayWindow.from, views: 0, visitors: 0 },
         { timestampMs: Date.UTC(2026, 0, 2), views: 0, visitors: 0 },
-        { timestampMs: window.to, views: 4, visitors: 3 },
+        { timestampMs: thirdDay, views: 4, visitors: 3 },
       ],
     });
+    expect(buildTeamAggregateTrend([], window)).toEqual([
+      { timestampMs: Date.UTC(2026, 0, 1), sites: [] },
+      { timestampMs: Date.UTC(2026, 0, 2), sites: [] },
+    ]);
   });
 
   it("normalizes aggregate counts and ignores sites outside the requested set", () => {

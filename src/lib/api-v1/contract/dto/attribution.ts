@@ -15,6 +15,7 @@ import {
   revenueCurrencyShape,
   SiteAnalyticsQueryBaseDtoSchema,
 } from "./analytics";
+import { publicRule } from "./public-rule";
 
 export const AttributionConversionDtoSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -26,7 +27,13 @@ export const AttributionConversionDtoSchema = z.discriminatedUnion("kind", [
     eventKey: z
       .string()
       .max(200)
-      .refine((key) => Boolean(eventTargetFromKey(key)), "invalid event key"),
+      .refine(
+        (key) => Boolean(eventTargetFromKey(key)),
+        publicRule(
+          "Use custom:<name> or system:<registered name>",
+          "invalid event key",
+        ),
+      ),
   }),
   z.strictObject({
     kind: z.literal("page"),
@@ -58,7 +65,7 @@ export const attributionReportShape = {
     .max(ATTRIBUTION_MODELS.length)
     .refine(
       (models) => new Set(models).size === models.length,
-      "duplicate models",
+      publicRule("Use each model once", "duplicate models"),
     )
     .default([ATTRIBUTION_MODELS[0]]),
   creditedTo: z
@@ -86,7 +93,9 @@ const currencyOfOrders = [
     !hasCurrencyWithoutOrders(input),
   {
     path: ["conversion"],
-    message: "currency and convertTo are only for the conversion purchase",
+    ...publicRule(
+      "currency and convertTo are only for the conversion purchase",
+    ),
   },
 ] satisfies [unknown, unknown];
 

@@ -55,14 +55,16 @@ export function buildEmptyTrendData(
   visitors: number;
 }> {
   const starts: number[] = [];
-  const end = startOfZonedInterval(window.to, window.interval, window.timeZone);
   let current = startOfZonedInterval(
     window.from,
     window.interval,
     window.timeZone,
   );
+  const endExclusive = Number.isFinite(window.to)
+    ? Math.max(current, window.to)
+    : current;
   const hardLimit = 2000;
-  for (let index = 0; index < hardLimit && current <= end; index += 1) {
+  for (let index = 0; index < hardLimit && current < endExclusive; index += 1) {
     starts.push(current);
     let next = addZonedInterval(current, window.interval, window.timeZone);
     if (!Number.isFinite(next) || next <= current) {
@@ -122,7 +124,9 @@ export function normalizeTrendData(
     window.interval,
     window.timeZone,
   );
-  const end = startOfZonedInterval(window.to, window.interval, window.timeZone);
+  const endExclusive = Number.isFinite(window.to)
+    ? Math.max(start, window.to)
+    : start;
 
   for (const point of points) {
     const bucket = startOfZonedInterval(
@@ -130,7 +134,7 @@ export function normalizeTrendData(
       window.interval,
       window.timeZone,
     );
-    if (!Number.isFinite(bucket) || bucket < start || bucket > end) {
+    if (!Number.isFinite(bucket) || bucket < start || bucket >= endExclusive) {
       continue;
     }
     const prev = byBucket.get(bucket) ?? { views: 0, visitors: 0 };
@@ -148,7 +152,7 @@ export function normalizeTrendData(
   const hardLimit = 2000;
   for (
     let index = 0, bucket = start;
-    index < hardLimit && bucket <= end;
+    index < hardLimit && bucket < endExclusive;
     index += 1
   ) {
     const value = byBucket.get(bucket);
