@@ -7,6 +7,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import { createBuilder } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SUPPORTED_LOCALES } from "../../src/lib/i18n/config";
 import { buildWorker, prebuildArgs } from "../build";
 import {
   checkEnvironmentVariables,
@@ -32,7 +33,12 @@ import {
   shouldPrecheck,
 } from "../prebuild";
 import { deployArgs, publishWorker } from "../publish";
-import { createRuntime, parseCommonOptions } from "../shared/deploy-runtime";
+import {
+  createRuntime,
+  generatedArtifactProvenancePath,
+  parseCommonOptions,
+  writeGeneratedArtifactProvenance,
+} from "../shared/deploy-runtime";
 import { ROOT_DIR } from "../shared/paths";
 
 const STRONG_SECRET = "a9F#2kL8mQ!4vX7zP1wR6nT0bY5cH3jU";
@@ -1225,6 +1231,1051 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     }
   });
 
+  it("binds dist/server/wrangler.json to the exact custom .toml/.jsonc source target, rejects stale/mismatched same-env artifacts, preserves explicit flattened artifacts and --public-origin, and integrates #403 TaskRunner checks", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-custom-source-config-"),
+    );
+    try {
+      fs.writeFileSync(
+        path.join(root, "index.html"),
+        "<!doctype html><html><body></body></html>\n",
+      );
+      fs.writeFileSync(
+        path.join(root, "worker.ts"),
+        'export class TaskRunner {}\nexport default { fetch() { return new Response("ok"); } };\n',
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const defaultWrangler = path.join(root, "wrangler.toml");
+      const alphaToml = path.join(root, "wrangler.alpha.toml");
+      const betaJsonc = path.join(root, "wrangler.beta.jsonc");
+      const missingTaskRunnerToml = path.join(
+        root,
+        "wrangler.missing-task-runner.toml",
+      );
+      const disabledCronJsonc = path.join(root, "wrangler.disabled-cron.jsonc");
+      const externalFlattened = path.join(
+        root,
+        "release",
+        "server",
+        "wrangler.json",
+      );
+      const missingConfig = path.join(root, "does-not-exist.toml");
+      fs.mkdirSync(path.dirname(externalFlattened), { recursive: true });
+
+      const buildRealArtifact = async (
+        sourceConfig: string,
+        envName: string | undefined,
+        target: "cf" | "demo" = "cf",
+        writeProvenance = true,
+      ) => {
+        vi.stubEnv("CLOUDFLARE_ENV", envName);
+        const builder = await createBuilder({
+          configFile: false,
+          logLevel: "silent",
+          plugins: [
+            cloudflare({
+              configPath: sourceConfig,
+              viteEnvironment: { name: "server" },
+            }),
+          ],
+          root,
+        });
+        await builder.buildApp();
+        if (writeProvenance) {
+          writeGeneratedArtifactProvenance({
+            artifactPath: generated,
+            envName,
+            sourceConfigPath: sourceConfig,
+            target,
+          });
+        }
+      };
+
+      fs.writeFileSync(
+        defaultWrangler,
+        [
+          'name = "insightflare-default"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[env.staging]",
+          'name = "insightflare-default-staging"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-staging-db"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          "[[env.staging.routes]]",
+          'pattern = "default-staging.example.org"',
+          "custom_domain = true",
+        ].join("\n") + "\n",
+      );
+
+      // Target A (.toml): staging -> insightflare-alpha-staging / alpha-staging-db / alpha-staging.example.org
+      const alphaTomlContent =
+        [
+          'name = "insightflare-alpha"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "alpha-db"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          "[[routes]]",
+          'pattern = "alpha.example.org"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "insightflare-alpha-staging"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "alpha-staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+          "[[env.staging.routes]]",
+          'pattern = "alpha-staging.example.org"',
+          "custom_domain = true",
+        ].join("\n") + "\n";
+      fs.writeFileSync(alphaToml, alphaTomlContent);
+
+      // Target B (.jsonc): SAME env name "staging", DIFFERENT Worker, DB, and custom domain
+      fs.writeFileSync(
+        betaJsonc,
+        `{
+  // Custom source JSONC config with distinct staging target
+  "name": "insightflare-beta",
+  "main": "worker.ts",
+  "compatibility_date": "2026-03-01",
+  "durable_objects": {
+    "bindings": [{ "name": "TASK_RUNNER_DO", "class_name": "TaskRunner" }]
+  },
+  "migrations": [{ "tag": "v5", "new_sqlite_classes": ["TaskRunner"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "beta-db",
+      "database_id": "11111111-1111-1111-1111-111111111111"
+    }
+  ],
+  "routes": [{ "pattern": "beta.example.org", "custom_domain": true }],
+  "env": {
+    "staging": {
+      "name": "insightflare-beta-staging",
+      "durable_objects": {
+        "bindings": [{ "name": "TASK_RUNNER_DO", "class_name": "TaskRunner" }]
+      },
+      "migrations": [{ "tag": "v5", "new_sqlite_classes": ["TaskRunner"] }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "beta-staging-db",
+          "database_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        }
+      ],
+      "routes": [
+        { "pattern": "beta-staging.example.org", "custom_domain": true }
+      ]
+    }
+  }
+}\n`,
+      );
+
+      // Target C (.toml): same env name "staging", missing TASK_RUNNER_DO (#403)
+      fs.writeFileSync(
+        missingTaskRunnerToml,
+        [
+          'name = "insightflare-no-runner"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[env.staging]",
+          'name = "insightflare-no-runner-staging"',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "no-runner-staging-db"',
+          'database_id = "cccccccc-cccc-cccc-cccc-cccccccccccc"',
+          "[[env.staging.routes]]",
+          'pattern = "no-runner-staging.example.org"',
+          "custom_domain = true",
+        ].join("\n") + "\n",
+      );
+
+      // Target D (.jsonc): same env name "staging", DISABLE_CRON_TASKS = "1" (#403 opt-out)
+      fs.writeFileSync(
+        disabledCronJsonc,
+        `{
+  "name": "insightflare-cron-off",
+  "main": "worker.ts",
+  "compatibility_date": "2026-03-01",
+  "env": {
+    "staging": {
+      "name": "insightflare-cron-off-staging",
+      "vars": { "DISABLE_CRON_TASKS": "1" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "cron-off-staging-db",
+          "database_id": "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        }
+      ],
+      "routes": [
+        { "pattern": "cron-off-staging.example.org", "custom_domain": true }
+      ]
+    }
+  }
+}\n`,
+      );
+
+      fs.writeFileSync(
+        externalFlattened,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+              database_name: "release-db",
+            },
+          ],
+          definedEnvironments: ["staging"],
+          durable_objects: {
+            bindings: [{ class_name: "TaskRunner", name: "TASK_RUNNER_DO" }],
+          },
+          main: "./index.js",
+          migrations: [{ new_sqlite_classes: ["TaskRunner"], tag: "v5" }],
+          name: "insightflare-release-staging",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "release.example.org" }],
+          targetEnvironment: "staging",
+          topLevelName: "insightflare-release",
+        }),
+      );
+
+      // 1. Build real artifact from alphaToml (staging)
+      await buildRealArtifact(alphaToml, "staging");
+
+      // Direct deploy against matching alphaToml succeeds via both --config and INSIGHTFLARE_WRANGLER_CONFIG
+      for (const selector of ["cli", "env"] as const) {
+        vi.stubEnv("CLOUDFLARE_ENV", undefined);
+        vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+        const argv =
+          selector === "env"
+            ? (vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", alphaToml),
+              ["--target", "cf", "--env", "staging"])
+            : (vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined),
+              ["--target", "cf", "--config", alphaToml, "--env", "staging"]);
+        const calls: Array<{
+          args: string[];
+          cloudflareEnv: string | undefined;
+        }> = [];
+        await deployWorker(
+          argv,
+          {
+            logFilePath: path.join(root, `alpha-${selector}.log`),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args, env) => {
+              calls.push({
+                args: args.slice(1),
+                cloudflareEnv: env.CLOUDFLARE_ENV,
+              });
+            },
+          },
+          root,
+        );
+        expect(calls[0]).toEqual({
+          args: ["deploy", "--config", generated],
+          cloudflareEnv: undefined,
+        });
+        expect(calls[0]?.args).not.toContain("--minify");
+        expect(calls[1]?.args.slice(0, -1)).toEqual([
+          "d1",
+          "execute",
+          "DB",
+          "--config",
+          generated,
+          "--remote",
+          "--command",
+        ]);
+        expect(calls[1]?.args.at(-1)).toContain(
+          Buffer.from("https://alpha-staging.example.org").toString("hex"),
+        );
+      }
+
+      // 2. Direct deploy with --public-origin overrides seeded origin while staying bound to alphaToml
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+      const overrideOriginCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          alphaToml,
+          "--env",
+          "staging",
+          "--public-origin",
+          "https://override-alpha.example.org",
+        ],
+        {
+          logFilePath: path.join(root, "alpha-public-origin.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            overrideOriginCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(overrideOriginCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://override-alpha.example.org").toString("hex"),
+      );
+
+      // 3. WRONG-TARGET REGRESSION GUARD: betaJsonc has SAME env name "staging" but different Worker/DB/origin.
+      // Must be rejected BEFORE any deploy or D1 seed side effect!
+      for (const selector of ["cli", "env"] as const) {
+        vi.stubEnv("CLOUDFLARE_ENV", undefined);
+        vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+        const argv =
+          selector === "env"
+            ? (vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", betaJsonc),
+              ["--target", "cf", "--env", "staging"])
+            : (vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined),
+              ["--target", "cf", "--config", betaJsonc, "--env", "staging"]);
+        const wrongTargetCalls: string[][] = [];
+        await expect(
+          deployWorker(
+            argv,
+            {
+              logFilePath: path.join(root, `beta-wrong-target-${selector}.log`),
+              rlog: { info: vi.fn() },
+              runCommand: async (_, args) => {
+                wrongTargetCalls.push(args);
+              },
+            },
+            root,
+          ),
+        ).rejects.toThrow(/was built from/);
+        expect(wrongTargetCalls).toHaveLength(0);
+      }
+
+      // Default deploy (no --config) while dist/server/wrangler.json belongs to alphaToml must also fail closed
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+      const implicitDefaultCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--env", "staging"],
+          {
+            logFilePath: path.join(root, "implicit-default-mismatch.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              implicitDefaultCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/was built from/);
+      expect(implicitDefaultCalls).toHaveLength(0);
+
+      // #403 integration: missingTaskRunnerToml against alphaToml's artifact fails for wrong source (not silently accepting alphaToml's TASK_RUNNER_DO)
+      const wrongSourceRunnerCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            missingTaskRunnerToml,
+            "--env",
+            "staging",
+          ],
+          {
+            logFilePath: path.join(root, "wrong-source-runner.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              wrongSourceRunnerCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/was built from/);
+      expect(wrongSourceRunnerCalls).toHaveLength(0);
+
+      // 4. Stale artifact: editing alphaToml after build rejects before any side effect
+      fs.writeFileSync(
+        alphaToml,
+        alphaTomlContent.replace(
+          "alpha-staging.example.org",
+          "alpha-edited.example.org",
+        ),
+      );
+      const staleCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--config", alphaToml, "--env", "staging"],
+          {
+            logFilePath: path.join(root, "stale-source.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              staleCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/changed after/);
+      expect(staleCalls).toHaveLength(0);
+      fs.writeFileSync(alphaToml, alphaTomlContent);
+
+      // 5. Missing provenance metadata rejects before any side effect
+      fs.rmSync(generatedArtifactProvenancePath(generated));
+      const noProvenanceCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--config", alphaToml, "--env", "staging"],
+          {
+            logFilePath: path.join(root, "no-provenance.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              noProvenanceCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/no build provenance/);
+      expect(noProvenanceCalls).toHaveLength(0);
+
+      // 6. Build real artifact from betaJsonc (staging) -> betaJsonc deploys and seeds beta-staging.example.org, alphaToml is rejected!
+      await buildRealArtifact(betaJsonc, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const betaCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "cf", "--config", betaJsonc, "--env", "staging"],
+        {
+          logFilePath: path.join(root, "beta-ok.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            betaCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(betaCalls[0]).toEqual(["deploy", "--config", generated]);
+      expect(betaCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://beta-staging.example.org").toString("hex"),
+      );
+      expect(betaCalls[1]?.at(-1)).not.toContain(
+        Buffer.from("https://alpha-staging.example.org").toString("hex"),
+      );
+
+      const alphaRejectedAfterBetaCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--config", alphaToml, "--env", "staging"],
+          {
+            logFilePath: path.join(root, "alpha-rejected-after-beta.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              alphaRejectedAfterBetaCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/was built from/);
+      expect(alphaRejectedAfterBetaCalls).toHaveLength(0);
+
+      // 7. #403 integration on matching custom artifacts: missing TASK_RUNNER_DO fails closed; DISABLE_CRON_TASKS = "1" passes
+      await buildRealArtifact(missingTaskRunnerToml, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const missingRunnerCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            missingTaskRunnerToml,
+            "--env",
+            "staging",
+          ],
+          {
+            logFilePath: path.join(root, "missing-runner-matching.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              missingRunnerCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(
+        /TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/,
+      );
+      expect(missingRunnerCalls).toHaveLength(0);
+
+      await buildRealArtifact(disabledCronJsonc, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const cronOffCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "cf", "--config", disabledCronJsonc, "--env", "staging"],
+        {
+          logFilePath: path.join(root, "cron-off-matching.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            cronOffCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(cronOffCalls[0]).toEqual(["deploy", "--config", generated]);
+      expect(cronOffCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://cron-off-staging.example.org").toString("hex"),
+      );
+
+      // 8. Explicit prebuilt flattened JSON artifact still overrides dist/server/wrangler.json and honors --public-origin
+      const overrideCalls: Array<{
+        args: string[];
+        cloudflareEnv: string | undefined;
+      }> = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          externalFlattened,
+          "--env",
+          "staging",
+          "--public-origin",
+          "https://release-override.example.org",
+        ],
+        {
+          logFilePath: path.join(root, "explicit-flattened-override.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args, env) => {
+            overrideCalls.push({
+              args: args.slice(1),
+              cloudflareEnv: env.CLOUDFLARE_ENV,
+            });
+          },
+        },
+        root,
+      );
+      expect(overrideCalls[0]).toEqual({
+        args: ["deploy", "--config", externalFlattened],
+        cloudflareEnv: undefined,
+      });
+      expect(overrideCalls[1]?.args.at(-1)).toContain(
+        Buffer.from("https://release-override.example.org").toString("hex"),
+      );
+
+      // 9. End-to-end publishWorker (Stage 1 buildWorker -> Stage 2 deployWorker) for both .toml and .jsonc with --public-origin
+      vi.stubEnv("WORKERS_CI", "1");
+      for (const [label, sourceConfig, expectedOrigin] of [
+        ["toml", alphaToml, "https://publish-alpha.example.org"],
+        ["jsonc", betaJsonc, "https://publish-beta.example.org"],
+      ] as const) {
+        const wranglerCalls: string[][] = [];
+        const publishBase = createRuntime("publish", "Publish");
+        await publishWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            sourceConfig,
+            "--env",
+            "staging",
+            "--public-origin",
+            expectedOrigin,
+          ],
+          {
+            ...publishBase,
+            runCommand: async (_command, args) => {
+              const scriptPath = args[1] ?? "";
+              if (scriptPath.endsWith(path.join("scripts", "build.ts"))) {
+                const buildBase = createRuntime("build", "Build");
+                await buildWorker(
+                  [...args.slice(2), "--skip-packages", "--skip-prebuild"],
+                  {
+                    ...buildBase,
+                    runCommand: async (_cmd, buildCmdArgs, buildCmdEnv) => {
+                      if (
+                        buildCmdArgs.some((arg) =>
+                          arg.endsWith(path.join("bin", "vite.js")),
+                        )
+                      ) {
+                        const cfg =
+                          buildCmdEnv?.CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH ??
+                          sourceConfig;
+                        const envName = buildCmdEnv?.CLOUDFLARE_ENV;
+                        await buildRealArtifact(cfg, envName, "cf", false);
+                        const assetsDir = path.join(
+                          root,
+                          "dist",
+                          "client",
+                          "assets",
+                        );
+                        fs.mkdirSync(assetsDir, { recursive: true });
+                        for (const locale of SUPPORTED_LOCALES) {
+                          fs.writeFileSync(
+                            path.join(assetsDir, `locale-${locale}-test.js`),
+                            "export default {};\n",
+                          );
+                        }
+                      }
+                    },
+                  },
+                  {},
+                  root,
+                );
+              } else if (
+                scriptPath.endsWith(path.join("scripts", "deploy.ts"))
+              ) {
+                vi.stubEnv("CLOUDFLARE_ENV", undefined);
+                vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+                await deployWorker(
+                  args.slice(2),
+                  {
+                    logFilePath: path.join(root, `publish-deploy-${label}.log`),
+                    rlog: { info: vi.fn() },
+                    runCommand: async (_cmd, deployCmdArgs) => {
+                      wranglerCalls.push(deployCmdArgs.slice(1));
+                    },
+                  },
+                  root,
+                );
+              }
+            },
+          },
+          {},
+          root,
+        );
+        expect(wranglerCalls[0]).toEqual(["deploy", "--config", generated]);
+        expect(wranglerCalls[1]?.at(-1)).toContain(
+          Buffer.from(expectedOrigin).toString("hex"),
+        );
+      }
+
+      // Invalid --public-origin in publishWorker fails before Stage 1 (build/migrations)
+      const invalidOriginCalls: string[][] = [];
+      const invalidPublishBase = createRuntime("publish", "Publish");
+      await expect(
+        publishWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            alphaToml,
+            "--public-origin",
+            "http://not-https.example.org",
+          ],
+          {
+            ...invalidPublishBase,
+            runCommand: async (_command, args) => {
+              invalidOriginCalls.push(args);
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Expected --public-origin https:\/\/hostname/);
+      expect(invalidOriginCalls).toHaveLength(0);
+
+      // 10. Missing --config path must not fall back to dist/server/wrangler.json
+      const missingCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "cf", "--config", missingConfig, "--env", "staging"],
+          {
+            logFilePath: path.join(root, "missing-config.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              missingCalls.push(args.slice(1));
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow();
+      expect(missingCalls).toHaveLength(0);
+
+      const missingDryRunCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          missingConfig,
+          "--env",
+          "staging",
+          "--dry-run",
+        ],
+        {
+          logFilePath: path.join(root, "missing-config-dry.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            missingDryRunCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(missingDryRunCalls).toEqual([
+        [
+          "deploy",
+          "--config",
+          missingConfig,
+          "--env",
+          "staging",
+          "--dry-run",
+          "--minify",
+        ],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("supports genuine Vite build -> stubbed deploy for named environments inheriting root route/routes and explicit env routes:[] override", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-route-inherit-vite-"),
+    );
+    try {
+      fs.writeFileSync(
+        path.join(root, "index.html"),
+        "<!doctype html><html><body></body></html>\n",
+      );
+      fs.writeFileSync(
+        path.join(root, "worker.ts"),
+        'export class TaskRunner {}\nexport default { fetch() { return new Response("ok"); } };\n',
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const inheritedRoutesToml = path.join(
+        root,
+        "wrangler.inherited-routes.toml",
+      );
+      const inheritedSingleRouteToml = path.join(
+        root,
+        "wrangler.inherited-route.toml",
+      );
+      const emptyRoutesOverrideJsonc = path.join(
+        root,
+        "wrangler.empty-routes.jsonc",
+      );
+      const inheritedMissingRunnerToml = path.join(
+        root,
+        "wrangler.inherited-no-runner.toml",
+      );
+
+      const buildRealArtifact = async (
+        sourceConfig: string,
+        envName: string | undefined,
+      ) => {
+        vi.stubEnv("CLOUDFLARE_ENV", envName);
+        const builder = await createBuilder({
+          configFile: false,
+          logLevel: "silent",
+          plugins: [
+            cloudflare({
+              configPath: sourceConfig,
+              viteEnvironment: { name: "server" },
+            }),
+          ],
+          root,
+        });
+        await builder.buildApp();
+        writeGeneratedArtifactProvenance({
+          artifactPath: generated,
+          envName,
+          sourceConfigPath: sourceConfig,
+          target: "cf",
+        });
+      };
+
+      // 1. Root routes inherited by env.staging (env.staging omits routes)
+      fs.writeFileSync(
+        inheritedRoutesToml,
+        [
+          'name = "insightflare-inherit"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[[routes]]",
+          'pattern = "staging.example.com"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "staging-worker"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+        ].join("\n") + "\n",
+      );
+
+      // 2. Root single `route` inherited by env.staging (env.staging omits route)
+      fs.writeFileSync(
+        inheritedSingleRouteToml,
+        [
+          'name = "insightflare-inherit-single"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          'route = { pattern = "single-staging.example.com", custom_domain = true }',
+          "[env.staging]",
+          'name = "staging-single-worker"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-single-db"',
+          'database_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"',
+        ].join("\n") + "\n",
+      );
+
+      // 3. Root routes overridden by explicit env.staging.routes = []
+      fs.writeFileSync(
+        emptyRoutesOverrideJsonc,
+        `{
+  "name": "insightflare-empty-override",
+  "main": "worker.ts",
+  "compatibility_date": "2026-03-01",
+  "routes": [{ "pattern": "staging.example.com", "custom_domain": true }],
+  "env": {
+    "staging": {
+      "name": "staging-worker",
+      "routes": [],
+      "durable_objects": {
+        "bindings": [{ "name": "TASK_RUNNER_DO", "class_name": "TaskRunner" }]
+      },
+      "migrations": [{ "tag": "v5", "new_sqlite_classes": ["TaskRunner"] }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "staging-db",
+          "database_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        }
+      ]
+    }
+  }
+}\n`,
+      );
+
+      // 4. Inherited root routes but missing TASK_RUNNER_DO (#403 must still reject)
+      fs.writeFileSync(
+        inheritedMissingRunnerToml,
+        [
+          'name = "insightflare-inherit-no-runner"',
+          'main = "worker.ts"',
+          'compatibility_date = "2026-03-01"',
+          "[[routes]]",
+          'pattern = "staging.example.com"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "staging-no-runner-worker"',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+        ].join("\n") + "\n",
+      );
+
+      // Build + stubbed deploy for inherited root routes
+      await buildRealArtifact(inheritedRoutesToml, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const inheritedArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
+      expect(inheritedArtifact.routes).toEqual([
+        { custom_domain: true, pattern: "staging.example.com" },
+      ]);
+
+      const inheritedCalls: Array<{
+        args: string[];
+        cloudflareEnv: string | undefined;
+      }> = [];
+      await deployWorker(
+        ["--target", "cf", "--config", inheritedRoutesToml, "--env", "staging"],
+        {
+          logFilePath: path.join(root, "inherited-routes.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args, env) => {
+            inheritedCalls.push({
+              args: args.slice(1),
+              cloudflareEnv: env.CLOUDFLARE_ENV,
+            });
+          },
+        },
+        root,
+      );
+      expect(inheritedCalls[0]).toEqual({
+        args: ["deploy", "--config", generated],
+        cloudflareEnv: undefined,
+      });
+      expect(inheritedCalls[1]?.args.at(-1)).toContain(
+        Buffer.from("https://staging.example.com").toString("hex"),
+      );
+
+      // Mismatched provenance/target (emptyRoutesOverrideJsonc against inheritedRoutesToml artifact) still fails closed
+      const mismatchCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            emptyRoutesOverrideJsonc,
+            "--env",
+            "staging",
+          ],
+          {
+            logFilePath: path.join(root, "inherited-mismatch.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              mismatchCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/was built from/);
+      expect(mismatchCalls).toHaveLength(0);
+
+      // Build + stubbed deploy for inherited root `route` (singular)
+      await buildRealArtifact(inheritedSingleRouteToml, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const singleRouteCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          inheritedSingleRouteToml,
+          "--env",
+          "staging",
+        ],
+        {
+          logFilePath: path.join(root, "inherited-single-route.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            singleRouteCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(singleRouteCalls[0]).toEqual(["deploy", "--config", generated]);
+      expect(singleRouteCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://single-staging.example.com").toString("hex"),
+      );
+
+      // Build + stubbed deploy for explicit env.staging.routes = [] override
+      await buildRealArtifact(emptyRoutesOverrideJsonc, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const emptyOverrideArtifact = JSON.parse(
+        fs.readFileSync(generated, "utf8"),
+      );
+      expect(emptyOverrideArtifact.routes).toEqual([]);
+
+      const emptyOverrideCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          emptyRoutesOverrideJsonc,
+          "--env",
+          "staging",
+        ],
+        {
+          logFilePath: path.join(root, "empty-routes-override.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            emptyOverrideCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      // Explicit routes: [] suppresses inherited custom domain, so only wrangler deploy runs (no D1 origin seed)
+      expect(emptyOverrideCalls).toEqual([["deploy", "--config", generated]]);
+
+      // Explicit --public-origin still seeds D1 even when env.staging.routes = []
+      const emptyWithPublicOriginCalls: string[][] = [];
+      await deployWorker(
+        [
+          "--target",
+          "cf",
+          "--config",
+          emptyRoutesOverrideJsonc,
+          "--env",
+          "staging",
+          "--public-origin",
+          "https://explicit-staging.example.com",
+        ],
+        {
+          logFilePath: path.join(root, "empty-routes-public-origin.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            emptyWithPublicOriginCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(emptyWithPublicOriginCalls[0]).toEqual([
+        "deploy",
+        "--config",
+        generated,
+      ]);
+      expect(emptyWithPublicOriginCalls[1]?.at(-1)).toContain(
+        Buffer.from("https://explicit-staging.example.com").toString("hex"),
+      );
+
+      // #403 binding check still fails closed on an inherited-routes config missing TASK_RUNNER_DO
+      await buildRealArtifact(inheritedMissingRunnerToml, "staging");
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      const missingRunnerCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          [
+            "--target",
+            "cf",
+            "--config",
+            inheritedMissingRunnerToml,
+            "--env",
+            "staging",
+          ],
+          {
+            logFilePath: path.join(root, "inherited-missing-runner.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              missingRunnerCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(
+        /TASK_RUNNER_DO[\s\S]*class_name = "TaskRunner"[\s\S]*v5/,
+      );
+      expect(missingRunnerCalls).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("resets inherited CLOUDFLARE_ENV on direct --env= in deployWorker while failing closed on missing --env values", async () => {
     const root = fs.mkdtempSync(
       path.join(os.tmpdir(), "insightflare-deploy-env-reset-"),
@@ -1895,7 +2946,7 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     }
   }, 60_000);
 
-  it("forwards --config and --database in publish.ts deployArgs when explicitly supplied via CLI or env", () => {
+  it("forwards --config, --database, and --public-origin in publish.ts deployArgs when explicitly supplied via CLI or env", () => {
     const cliArgv = [
       "--target",
       "cf",
@@ -1903,6 +2954,8 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
       "custom.toml",
       "--database",
       "custom-db",
+      "--public-origin",
+      "https://analytics.example.org",
       "--env",
       "staging",
     ];
@@ -1916,7 +2969,23 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     expect(cliForwarded[cliForwarded.indexOf("--database") + 1]).toBe(
       "custom-db",
     );
+    expect(cliForwarded).toContain("--public-origin");
+    expect(cliForwarded[cliForwarded.indexOf("--public-origin") + 1]).toBe(
+      "https://analytics.example.org",
+    );
     expect(cliForwarded).toContain("--env");
+
+    const equalsArgv = [
+      "--target",
+      "cf",
+      "--public-origin=https://equals.example.org",
+    ];
+    const equalsOptions = parseCommonOptions(equalsArgv);
+    const equalsForwarded = deployArgs(equalsOptions, equalsArgv, {});
+    expect(equalsForwarded).toContain("--public-origin");
+    expect(
+      equalsForwarded[equalsForwarded.indexOf("--public-origin") + 1],
+    ).toBe("https://equals.example.org");
 
     const envArgv = ["--target", "cf"];
     const envOptions = parseCommonOptions(envArgv);
@@ -1928,6 +2997,7 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     expect(envForwarded[envForwarded.indexOf("--config") + 1]).toBe("env.toml");
     expect(envForwarded).toContain("--database");
     expect(envForwarded[envForwarded.indexOf("--database") + 1]).toBe("env-db");
+    expect(envForwarded).not.toContain("--public-origin");
   });
 });
 

@@ -2,6 +2,7 @@ import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
+import type { BindableField } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
 import { CanvasLegacyFormulaControl } from "@/components/dashboard/custom-dashboards/canvas-legacy-formula-control";
 import { CanvasTransformControls } from "@/components/dashboard/custom-dashboards/canvas-transform-controls";
 import type { CanvasTransform } from "@/lib/analytics/canvas-transforms-schema";
@@ -24,10 +25,12 @@ vi.mock("@insightflare/ui/select", async () => {
     Select: ({
       children,
       value,
+      disabled,
       onValueChange,
     }: {
       children: ReactNode;
       value: string;
+      disabled?: boolean;
       onValueChange: (value: string) => void;
     }) => {
       const [label, put] = useState("");
@@ -36,6 +39,7 @@ vi.mock("@insightflare/ui/select", async () => {
           <select
             aria-label={label}
             value={value}
+            disabled={disabled}
             onChange={(event) => onValueChange(event.target.value)}
           >
             {children}
@@ -88,11 +92,16 @@ async function harness(
     click: (text: string, index?: number) => Promise<void>;
     choose: (label: string, value: string, index?: number) => Promise<void>;
     fill: (label: string, value: string, index?: number) => Promise<void>;
+    optionsOf: (label: string, index?: number) => string[];
+    isDisabled: (label: string, index?: number) => boolean;
+    hasInput: (label: string, index?: number) => boolean;
     contents: () => string;
     result: () => CanvasTransform[];
   }) => Promise<void>,
   starting: CanvasTransform[] = [],
   withQueries = true,
+  extraFields: readonly BindableField[] = [],
+  replaceDefaultFields = false,
 ) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -108,51 +117,56 @@ async function harness(
           transforms,
         }}
         locale="en"
-        fields={[
-          {
-            datasetId: "q",
-            column: {
-              id: "value",
-              label: "Views",
-              type: "integer",
-              role: "measure",
-              unit: null,
-              nullable: false,
-              aggregation: null,
-              additivity: "additive",
-              semanticType: null,
-            },
-          },
-          {
-            datasetId: "q",
-            column: {
-              id: "page",
-              label: "Page",
-              type: "string",
-              role: "dimension",
-              unit: null,
-              nullable: false,
-              aggregation: null,
-              additivity: "unknown",
-              semanticType: null,
-            },
-          },
-          {
-            datasetId: "q",
-            column: {
-              id: "at",
-              label: "Time",
-              type: "instant",
-              role: "dimension",
-              unit: "epoch-ms",
-              nullable: false,
-              aggregation: null,
-              additivity: "unknown",
-              semanticType: "time-bucket",
-              timeInterval: "day",
-            },
-          },
-        ]}
+        fields={
+          replaceDefaultFields
+            ? extraFields
+            : [
+                {
+                  datasetId: "q",
+                  column: {
+                    id: "value",
+                    label: "Views",
+                    type: "integer",
+                    role: "measure",
+                    unit: null,
+                    nullable: false,
+                    aggregation: null,
+                    additivity: "additive",
+                    semanticType: null,
+                  },
+                },
+                {
+                  datasetId: "q",
+                  column: {
+                    id: "page",
+                    label: "Page",
+                    type: "string",
+                    role: "dimension",
+                    unit: null,
+                    nullable: false,
+                    aggregation: null,
+                    additivity: "unknown",
+                    semanticType: null,
+                  },
+                },
+                {
+                  datasetId: "q",
+                  column: {
+                    id: "at",
+                    label: "Time",
+                    type: "instant",
+                    role: "dimension",
+                    unit: "epoch-ms",
+                    nullable: false,
+                    aggregation: null,
+                    additivity: "unknown",
+                    semanticType: "time-bucket",
+                    timeInterval: "day",
+                  },
+                },
+                ...extraFields,
+              ]
+        }
         onChange={(next) => {
           saved = next;
           set(next);
@@ -199,6 +213,19 @@ async function harness(
           input.dispatchEvent(new Event("input", { bubbles: true }));
         });
       },
+      optionsOf: (label, index = 0) => {
+        const select = find<HTMLSelectElement>(
+          `select[aria-label="${label}"]`,
+          index,
+        );
+        return Array.from(select.options).map((option) => option.value);
+      },
+      isDisabled: (label, index = 0) =>
+        find<HTMLSelectElement>(`select[aria-label="${label}"]`, index)
+          .disabled,
+      hasInput: (label, index = 0) =>
+        host.querySelectorAll(`input[aria-label="${label}"]`)[index] !==
+        undefined,
       contents: () => host.textContent ?? "",
       result: () => saved,
     });
@@ -865,6 +892,515 @@ describe("Canvas calculations", () => {
       },
       [],
       false,
+    );
+  });
+
+  it("distinguishes additive vs equal-weight averageable columns and prevents raw ID fallback when a known schema has zero eligible columns", async () => {
+    const nonAdditiveFields: readonly BindableField[] = [
+      {
+        datasetId: "q",
+        column: {
+          id: "visitors",
+          label: "Visitors",
+          type: "integer",
+          role: "measure",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.visitors",
+          additivity: "non-additive",
+          semanticType: "count",
+        },
+      },
+      {
+        datasetId: "q",
+        column: {
+          id: "bounceRate",
+          label: "Bounce rate",
+          type: "number",
+          role: "measure",
+          unit: "ratio",
+          nullable: true,
+          aggregation: "ratio",
+          additivity: "non-additive",
+          semanticType: "ratio",
+        },
+      },
+      {
+        datasetId: "q",
+        column: {
+          id: "avgDuration",
+          label: "Avg duration",
+          type: "number",
+          role: "measure",
+          unit: "ms",
+          nullable: true,
+          aggregation: "avg",
+          additivity: "non-additive",
+          semanticType: "duration",
+        },
+      },
+    ];
+
+    await harness(
+      async ({ click, choose, optionsOf, hasInput }) => {
+        // WindowParameters: sums require additive columns; equal-weight averages
+        // allow additive columns and per-row distinct counts while hiding ratios/averages.
+        await click("Add calculation");
+        await choose("Calculation", "window");
+        await choose("Input data", "q");
+        for (const operation of ["rollingSum", "cumulativeSum"]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual(["value"]);
+        }
+        for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual(["value", "visitors"]);
+        }
+        // Other window operations keep all columns.
+        for (const operation of ["difference", "rateOfChange", "lag"]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual([
+            "value",
+            "page",
+            "at",
+            "visitors",
+            "bounceRate",
+            "avgDuration",
+          ]);
+        }
+
+        // GroupParameters: sum, ratioOfSums, and additive companion fields expose
+        // only additive columns; avg exposes additive + per-row distinct counts.
+        await choose("Calculation", "group");
+        await choose("Summarize as", "sum");
+        expect(optionsOf("Field 1")).toEqual(["value"]);
+        await choose("Summarize as", "avg");
+        expect(optionsOf("Field 1")).toEqual(["value", "visitors"]);
+        await choose("Summarize as", "ratioOfSums");
+        expect(optionsOf("Field 1")).toEqual(["value"]);
+        expect(optionsOf("Divide by 1")).toEqual(["value"]);
+
+        await choose("Summarize as", "weightedAvg");
+        expect(optionsOf("Field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "visitors",
+          "bounceRate",
+          "avgDuration",
+        ]);
+        expect(optionsOf("Weight by 1")).toEqual(["value"]);
+
+        await choose("Summarize as", "pooledVariance");
+        expect(optionsOf("Field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "visitors",
+          "bounceRate",
+          "avgDuration",
+        ]);
+        expect(optionsOf("Average of the same field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "visitors",
+          "bounceRate",
+          "avgDuration",
+        ]);
+        expect(optionsOf("Known values of the same field 1")).toEqual([
+          "value",
+        ]);
+
+        await choose("Summarize as", "min");
+        expect(optionsOf("Field 1")).toEqual([
+          "value",
+          "page",
+          "at",
+          "visitors",
+          "bounceRate",
+          "avgDuration",
+        ]);
+
+        // Before input columns are known, field selection remains editable by raw field ID.
+        await choose("Input data", "prev");
+        await choose("Summarize as", "avg");
+        expect(hasInput("Field 1")).toBe(true);
+        await choose("Calculation", "window");
+        await choose("Input data", "prev");
+        await choose("Calculation", "rollingAvg", 1);
+        expect(hasInput("Field")).toBe(true);
+      },
+      [
+        {
+          id: "prev",
+          kind: "filter",
+          inputs: ["q"],
+          params: {
+            mode: "all",
+            predicates: [{ fieldId: "value", operator: "isPresent" }],
+          },
+        },
+      ],
+      true,
+      nonAdditiveFields,
+    );
+
+    // Known schema with zero eligible columns must NOT fall back to raw ID text input.
+    const onlyRatios: readonly BindableField[] = [
+      {
+        datasetId: "q",
+        column: {
+          id: "at",
+          label: "Date",
+          type: "instant",
+          role: "dimension",
+          unit: "epoch-ms",
+          nullable: false,
+          aggregation: null,
+          additivity: "unknown",
+          semanticType: "time-bucket",
+          timeInterval: "day",
+        },
+      },
+      nonAdditiveFields[1]!,
+      nonAdditiveFields[2]!,
+    ];
+    await harness(
+      async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+        await click("Add calculation");
+        await choose("Calculation", "window");
+        await choose("Input data", "q");
+        for (const operation of [
+          "rollingAvg",
+          "cumulativeAvg",
+          "rollingSum",
+          "cumulativeSum",
+        ]) {
+          await choose("Calculation", operation, 1);
+          expect(hasInput("Field")).toBe(false);
+          expect(optionsOf("Field")).toEqual([]);
+          expect(isDisabled("Field")).toBe(true);
+        }
+
+        await choose("Calculation", "group");
+        for (const operator of ["sum", "avg", "ratioOfSums"]) {
+          await choose("Summarize as", operator);
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        }
+        expect(hasInput("Divide by 1")).toBe(false);
+        expect(optionsOf("Divide by 1")).toEqual([]);
+        expect(isDisabled("Divide by 1")).toBe(true);
+
+        await choose("Summarize as", "weightedAvg");
+        expect(hasInput("Weight by 1")).toBe(false);
+        expect(optionsOf("Weight by 1")).toEqual([]);
+        expect(isDisabled("Weight by 1")).toBe(true);
+      },
+      [],
+      true,
+      onlyRatios,
+      true,
+    );
+
+    // Shifted (lag/lead) outputs preserve equal-weight average eligibility in
+    // the editor for qualifying counts without offering shifted rates/durations
+    // or making shifted columns additive for sums.
+    for (const shiftOp of ["lag", "lead"] as const) {
+      const shiftedMixedFields: readonly BindableField[] = [
+        {
+          datasetId: "shifted",
+          column: {
+            id: "at",
+            label: "Date",
+            type: "instant",
+            role: "dimension",
+            unit: "epoch-ms",
+            nullable: false,
+            aggregation: null,
+            additivity: "unknown",
+            semanticType: "time-bucket",
+            timeInterval: "day",
+          },
+        },
+        {
+          datasetId: "shifted",
+          column: {
+            id: "shiftedVisitors",
+            label: "Shifted visitors",
+            type: "integer",
+            role: "measure",
+            unit: "count",
+            nullable: true,
+            aggregation: `result:${shiftOp}`,
+            additivity: "non-additive",
+            semanticType: "count",
+            equalWeightAverageable: true,
+          },
+        },
+        {
+          datasetId: "shifted",
+          column: {
+            id: "shiftedBounceRate",
+            label: "Shifted bounce rate",
+            type: "number",
+            role: "measure",
+            unit: "ratio",
+            nullable: true,
+            aggregation: `result:${shiftOp}`,
+            additivity: "non-additive",
+            semanticType: "ratio",
+          },
+        },
+        {
+          datasetId: "shifted",
+          column: {
+            id: "shiftedAvgDuration",
+            label: "Shifted average duration",
+            type: "number",
+            role: "measure",
+            unit: "ms",
+            nullable: true,
+            aggregation: `result:${shiftOp}`,
+            additivity: "non-additive",
+            semanticType: "duration",
+          },
+        },
+      ];
+
+      await harness(
+        async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+          await click("Add calculation");
+          await choose("Calculation", "window");
+          await choose("Input data", "shifted");
+
+          for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+            await choose("Calculation", operation, 1);
+            expect(optionsOf("Field")).toEqual(["shiftedVisitors"]);
+            expect(isDisabled("Field")).toBe(false);
+          }
+
+          // Shifted columns remain non-additive -> known schema with zero additive fields stays disabled.
+          for (const operation of ["rollingSum", "cumulativeSum"]) {
+            await choose("Calculation", operation, 1);
+            expect(hasInput("Field")).toBe(false);
+            expect(optionsOf("Field")).toEqual([]);
+            expect(isDisabled("Field")).toBe(true);
+          }
+
+          await choose("Calculation", "group");
+          await choose("Input data", "shifted");
+          await choose("Summarize as", "avg");
+          expect(optionsOf("Field 1")).toEqual(["shiftedVisitors"]);
+          expect(isDisabled("Field 1")).toBe(false);
+
+          await choose("Summarize as", "sum");
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        },
+        [
+          {
+            id: "shifted",
+            kind: "window",
+            inputs: ["q"],
+            params: {
+              operation: shiftOp,
+              fieldId: "visitors",
+              as: "shiftedVisitors",
+              offset: 1,
+              partitionBy: [],
+              order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+              warmup: "null",
+              gap: "availableOnly",
+              ties: "competition",
+            },
+          },
+        ],
+        true,
+        shiftedMixedFields,
+        true,
+      );
+
+      // Known schema with only shifted rates/durations keeps known-empty disabled selector.
+      const shiftedOnlyIneligible = shiftedMixedFields.filter(
+        ({ column }) => column.id !== "shiftedVisitors",
+      );
+      await harness(
+        async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+          await click("Add calculation");
+          await choose("Calculation", "window");
+          await choose("Input data", "shifted");
+          for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+            await choose("Calculation", operation, 1);
+            expect(hasInput("Field")).toBe(false);
+            expect(optionsOf("Field")).toEqual([]);
+            expect(isDisabled("Field")).toBe(true);
+          }
+          await choose("Calculation", "group");
+          await choose("Input data", "shifted");
+          await choose("Summarize as", "avg");
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        },
+        [
+          {
+            id: "shifted",
+            kind: "window",
+            inputs: ["q"],
+            params: {
+              operation: shiftOp,
+              fieldId: "bounceRate",
+              as: "shiftedBounceRate",
+              offset: 1,
+              partitionBy: [],
+              order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+              warmup: "null",
+              gap: "availableOnly",
+              ties: "competition",
+            },
+          },
+        ],
+        true,
+        shiftedOnlyIneligible,
+        true,
+      );
+    }
+
+    // Estimated gapFill outputs (previous/next/linear) retain their source
+    // aggregation name (e.g. traffic.visitors / traffic.sessions) but carry
+    // explicit equalWeightAverageable: false provenance, so the editor must
+    // exclude them from equal-weight average selectors (with disabled Pick and
+    // no raw input fallback when zero eligible fields remain), while preserving
+    // empty gapFill columns.
+    const estimatedGapFillFields: readonly BindableField[] = [
+      {
+        datasetId: "filled",
+        column: {
+          id: "at",
+          label: "Date",
+          type: "instant",
+          role: "dimension",
+          unit: "epoch-ms",
+          nullable: false,
+          aggregation: null,
+          additivity: "unknown",
+          semanticType: "time-bucket",
+          timeInterval: "day",
+        },
+      },
+      {
+        datasetId: "filled",
+        column: {
+          id: "visitors",
+          label: "Visitors",
+          type: "integer",
+          role: "measure",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.visitors",
+          additivity: "non-additive",
+          semanticType: "count",
+          equalWeightAverageable: false,
+        },
+      },
+      {
+        datasetId: "filled",
+        column: {
+          id: "sessions",
+          label: "Sessions",
+          type: "number",
+          role: "measure",
+          unit: "count",
+          nullable: true,
+          aggregation: "traffic.sessions",
+          additivity: "non-additive",
+          semanticType: "count",
+          equalWeightAverageable: false,
+        },
+      },
+    ];
+
+    for (const missing of ["previous", "next", "linear"] as const) {
+      await harness(
+        async ({ click, choose, optionsOf, isDisabled, hasInput }) => {
+          await click("Add calculation");
+          await choose("Calculation", "window");
+          await choose("Input data", "filled");
+
+          for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+            await choose("Calculation", operation, 1);
+            expect(hasInput("Field")).toBe(false);
+            expect(optionsOf("Field")).toEqual([]);
+            expect(isDisabled("Field")).toBe(true);
+          }
+
+          await choose("Calculation", "group");
+          await choose("Input data", "filled");
+          await choose("Summarize as", "avg");
+          expect(hasInput("Field 1")).toBe(false);
+          expect(optionsOf("Field 1")).toEqual([]);
+          expect(isDisabled("Field 1")).toBe(true);
+        },
+        [
+          {
+            id: "filled",
+            kind: "gapFill",
+            inputs: ["q"],
+            params: { timeField: "at", missing },
+          },
+        ],
+        true,
+        estimatedGapFillFields,
+        true,
+      );
+    }
+
+    const emptyGapFillFields: readonly BindableField[] =
+      estimatedGapFillFields.map((entry) =>
+        entry.column.role === "measure"
+          ? {
+              ...entry,
+              column: {
+                ...entry.column,
+                equalWeightAverageable: undefined,
+              },
+            }
+          : entry,
+      );
+
+    await harness(
+      async ({ click, choose, optionsOf, isDisabled }) => {
+        await click("Add calculation");
+        await choose("Calculation", "window");
+        await choose("Input data", "filled");
+
+        for (const operation of ["rollingAvg", "cumulativeAvg"]) {
+          await choose("Calculation", operation, 1);
+          expect(optionsOf("Field")).toEqual(["visitors", "sessions"]);
+          expect(isDisabled("Field")).toBe(false);
+        }
+
+        await choose("Calculation", "group");
+        await choose("Input data", "filled");
+        await choose("Summarize as", "avg");
+        expect(optionsOf("Field 1")).toEqual(["visitors", "sessions"]);
+        expect(isDisabled("Field 1")).toBe(false);
+      },
+      [
+        {
+          id: "filled",
+          kind: "gapFill",
+          inputs: ["q"],
+          params: { timeField: "at", missing: "empty" },
+        },
+      ],
+      true,
+      emptyGapFillFields,
+      true,
     );
   });
 });

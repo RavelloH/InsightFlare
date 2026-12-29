@@ -1,8 +1,17 @@
 import type { FormAttemptResult } from "../client";
 import { api, S, settle, type Visit } from "../kernel";
-import { visited } from "./elementsCore";
+import { isPrivate, visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import { formOf, identify, since, type FormIdentity } from "./forms";
+import {
+  formOf,
+  formWatcher,
+  identify,
+  now,
+  onInput,
+  SEARCH,
+  since,
+  type FormIdentity,
+} from "./forms";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -21,6 +30,13 @@ interface Use {
   last_?: string;
 }
 const forms = new Map<HTMLFormElement, Use>();
+const watchForm = formWatcher((records) => records.length, ["role", "type"]);
+const isOpen = (use?: Use | null) => use?.started_ != null && !use.sent_;
+const reset = () => {
+  forms.clear();
+  watchForm();
+  clearInput();
+};
 
 function useOf(element: Element) {
   const form = formOf(element);
@@ -49,6 +65,7 @@ const send = (
 function attempt(use: Use) {
   use.sent_ = true;
   use.focused_ = undefined;
+  clearInput();
   return send(use, "attempt");
 }
 
@@ -61,30 +78,51 @@ function touched(event: Event) {
 
 listen("focusin", FEATURE, (event) => {
   const use = touched(event);
-  if (use) use.focused_ ??= performance.now();
+  if (use) use.focused_ ??= now();
 });
 
-for (const type of ["input", "change"])
-  listen(type, FEATURE, (event) => {
-    const use = touched(event);
-    if (!use) return;
-    // Changing it again after it was sent is another try.
-    if (use.started_ == null || use.sent_) {
-      use.sent_ = use.open_ = false;
-      record(
-        FEATURE,
-        "#form_start",
-        { ...use.form_, hesitationMs: since(use.focused_) },
-        use.visit_,
-      );
-      use.started_ = performance.now();
+const clearInput = onInput(
+  FEATURE,
+  (event, target, form) => {
+    if (!visited(event)) return;
+    settle();
+    let use = form && forms.get(form);
+    if (isOpen(use) && use!.visit_ == S.visit_) {
+      if (
+        watchForm(form!, 0)
+          ? form!.closest(SEARCH) ||
+            (!form!.contains(target) && isPrivate(form!))
+          : !formOf(target)
+      )
+        return;
+    } else {
+      use = useOf(target);
+      if (!use) return;
+      // Changing it again after it was sent is another try.
+      if (!isOpen(use)) {
+        use.sent_ = use.open_ = false;
+        record(
+          FEATURE,
+          "#form_start",
+          { ...use.form_, hesitationMs: since(use.focused_) },
+          use.visit_,
+        );
+        use.started_ = now();
+      }
     }
-    use.last_ = nameOf(event.target as Element) ?? use.last_;
-  });
+    if (form) watchForm(form);
+    use!.last_ = nameOf(target) ?? use!.last_;
+    return use!.visit_;
+  },
+  true,
+);
 
 listen("submit", FEATURE, (event) => {
   const use = touched(event);
-  if (use) use.open_ = attempt(use);
+  if (use) {
+    watchForm(event.target as HTMLFormElement, 1);
+    use.open_ = attempt(use);
+  }
 });
 
 // Pages can check a form at any time. Only a check that follows a button is
@@ -109,20 +147,18 @@ listen("invalid", FEATURE, (event) => {
 
 onLeave(() => {
   const left = [...forms.values()];
-  forms.clear();
+  reset();
   for (const use of left)
-    if (use.started_ != null && !use.sent_)
-      send(use, "abandon", { lastField: use.last_ });
+    if (isOpen(use)) send(use, "abandon", { lastField: use.last_ });
 });
-S.modes_.push((mode) => {
-  if (mode != "active") forms.clear();
-});
+S.modes_.push((mode) => mode != "active" && reset());
 
 api.beginFormAttempt = (form) => {
   settle();
   const use = form instanceof window.Element ? useOf(form) : undefined;
   // The browser's own submission of this form is already recorded.
   if (!use || !(use.open_ || attempt(use))) return;
+  watchForm(form as HTMLFormElement, 1);
   use.open_ = false;
   const epoch = S.epoch_;
   let done = false;
@@ -138,7 +174,7 @@ api.beginFormAttempt = (form) => {
     return send(use, outcome, {
       reason:
         outcome == "failure" &&
-        ["validation", "network", "server", "unknown"].includes(reason!)
+        /^(?:validation|network|server|unknown)$/.test(reason!)
           ? reason
           : undefined,
     });

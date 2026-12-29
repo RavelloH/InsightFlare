@@ -1006,9 +1006,10 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
           },
         ],
       );
-      expect(
-        literal.ok && literal.datasets.get("mean")?.rows[0]?.values.avg,
-      ).toEqual(datasetValue(0.5));
+      expect(literal).toMatchObject({
+        ok: false,
+        issue: { code: "unsupported_shape" },
+      });
       const unproven = executeInternalScopedMetricDag(dual, [
         {
           id: "copy",
@@ -1253,9 +1254,10 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
           },
         ],
       );
-      expect(
-        literal.ok && literal.datasets.get("ordinary")?.rows[0]?.values.average,
-      ).toEqual(datasetValue(60));
+      expect(literal).toMatchObject({
+        ok: false,
+        issue: { code: "unsupported_shape" },
+      });
       expect(
         executeInternalScopedMetricDag(proof, [
           { ...node, params: { fieldId: "bounceRate", as: "wrong" } },

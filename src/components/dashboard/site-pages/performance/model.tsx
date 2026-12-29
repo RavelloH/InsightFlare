@@ -607,17 +607,15 @@ export function buildScoreTrend(
     dataWindow.interval,
     dataWindow.timeZone,
   );
-  const endBucket = startOfZonedInterval(
-    dataWindow.to,
-    dataWindow.interval,
-    dataWindow.timeZone,
-  );
+  const endExclusive = Number.isFinite(dataWindow.to)
+    ? Math.max(startBucket, dataWindow.to)
+    : startBucket;
   const rows: ChartPoint[] = [];
 
   const hardLimit = 2000;
   for (
     let index = 0, bucket = startBucket;
-    index < hardLimit && bucket <= endBucket;
+    index < hardLimit && bucket < endExclusive;
     index += 1
   ) {
     const metricPoints = PERFORMANCE_METRICS.map((metric) => ({
@@ -685,17 +683,15 @@ export function buildMetricTrend(
     dataWindow.interval,
     dataWindow.timeZone,
   );
-  const endBucket = startOfZonedInterval(
-    dataWindow.to,
-    dataWindow.interval,
-    dataWindow.timeZone,
-  );
+  const endExclusive = Number.isFinite(dataWindow.to)
+    ? Math.max(startBucket, dataWindow.to)
+    : startBucket;
   const filled: ChartPoint[] = [];
 
   const hardLimit = 2000;
   for (
     let index = 0, bucket = startBucket;
-    index < hardLimit && bucket <= endBucket;
+    index < hardLimit && bucket < endExclusive;
     index += 1
   ) {
     const row = byBucket.get(bucket);
