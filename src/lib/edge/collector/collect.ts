@@ -11,6 +11,7 @@ import {
   systemEventRegistry,
 } from "@insightflare/sdk-core/registry";
 
+import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import {
   BLOCKING_FIELD_IDS,
   type BlockingFieldId,
@@ -47,7 +48,7 @@ import {
   normalizeHostnameForComparison,
   safeHostname,
 } from "@/lib/edge/utils";
-import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
+import { BODY_SIZE_LIMITS, payloadTooLargeResponse } from "@/lib/form-helpers";
 import {
   compileOrdinaryEventRules,
   type PreparedOrdinaryRules,
@@ -915,10 +916,6 @@ export async function handleCollectRequest(
   url = new URL(request.url),
   logger?: InvocationLogger,
 ): Promise<Response> {
-  // Body 大小限制检查
-  const sizeError = assertContentSize(request, BODY_SIZE_LIMITS.COLLECT);
-  if (sizeError) return sizeError;
-
   const requestWithCf = request;
   const origin = parseOrigin(requestWithCf);
   const trace: IngestTracePayload = {
@@ -927,11 +924,29 @@ export async function handleCollectRequest(
     acceptedAt: Date.now(),
   };
 
-  const body = logger
-    ? await logger.measure("collect.request_body_read", () =>
-        requestWithCf.text(),
-      )
-    : await requestWithCf.text();
+  let bodyResult: Awaited<ReturnType<typeof readBoundedBody>>;
+  try {
+    bodyResult = logger
+      ? await logger.measure("collect.request_body_read", () =>
+          readBoundedBody(requestWithCf, BODY_SIZE_LIMITS.COLLECT),
+        )
+      : await readBoundedBody(requestWithCf, BODY_SIZE_LIMITS.COLLECT);
+  } catch {
+    logger?.warn("collect.rejected.invalid_json");
+    return jsonError(origin, "Invalid JSON payload", 400);
+  }
+  if (!bodyResult.ok && bodyResult.reason === "too_large") {
+    return payloadTooLargeResponse(BODY_SIZE_LIMITS.COLLECT);
+  }
+  let body = "";
+  if (bodyResult.ok) {
+    try {
+      body = new TextDecoder("utf-8", { fatal: true }).decode(bodyResult.bytes);
+    } catch {
+      logger?.warn("collect.rejected.invalid_json");
+      return jsonError(origin, "Invalid JSON payload", 400);
+    }
+  }
   let payload: TrackerClientPayload | null = null;
   if (body) {
     try {

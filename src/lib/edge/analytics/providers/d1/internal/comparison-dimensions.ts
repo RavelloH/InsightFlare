@@ -14,6 +14,7 @@ import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import {
+  appendSqlConditions,
   buildEventFilteredSourceCte,
   buildVisitFilterSql,
   buildVisitSourceCte,
@@ -68,7 +69,8 @@ interface ComparisonDimensionSide {
   readonly ctes: string;
   readonly relation: string;
   readonly filterClause: string;
-  readonly bindings: readonly (string | number | null)[];
+  readonly cteBindings: readonly (string | number | null)[];
+  readonly filterBindings: readonly (string | number | null)[];
 }
 
 function renamedScopedDataset(
@@ -84,7 +86,8 @@ function renamedScopedDataset(
     ctes: rename(dataset.ctes),
     relation: rename(dataset.visitRelation),
     filterClause: "",
-    bindings: dataset.bindings.map((binding) => binding.value),
+    cteBindings: dataset.bindings.map((binding) => binding.value),
+    filterBindings: [],
   };
 }
 
@@ -105,7 +108,8 @@ function comparisonSide(
     ctes: buildVisitSourceCte().replace("visit_source", relation),
     relation,
     filterClause: filter.clause,
-    bindings: [...visitSourceBindings(siteId, window), ...filter.bindings],
+    cteBindings: visitSourceBindings(siteId, window),
+    filterBindings: filter.bindings,
   };
 }
 
@@ -128,7 +132,8 @@ function eventComparisonSide(
     ctes: `${relation} AS (${source.cte} SELECT * FROM filtered_events)`,
     relation,
     filterClause: "",
-    bindings: source.bindings,
+    cteBindings: source.bindings,
+    filterBindings: [],
   };
 }
 export const EVENT_COMPARISON_DIMENSIONS = {
@@ -472,8 +477,10 @@ LIMIT ?
     env,
     sql,
     [
-      ...currentSide.bindings,
-      ...referenceSide.bindings,
+      ...currentSide.cteBindings,
+      ...referenceSide.cteBindings,
+      ...currentSide.filterBindings,
+      ...referenceSide.filterBindings,
       ...searchBindings,
       ...cursorBindings,
       limit + 1,
@@ -619,6 +626,18 @@ export async function queryComparisonSessionPathPageFromD1(
         : "reference_views";
   const changeRelative = relativeSql(currentColumn, referenceColumn);
   const changeClass = `CASE WHEN ${referenceColumn} = 0 AND ${currentColumn} > 0 THEN 1 ELSE 0 END`;
+  const sessionPathPredicates = [
+    "session_id != ''",
+    "TRIM(COALESCE(pathname, '')) != ''",
+  ];
+  const currentWhereClause = appendSqlConditions(
+    currentSide.filterClause,
+    sessionPathPredicates,
+  );
+  const referenceWhereClause = appendSqlConditions(
+    referenceSide.filterClause,
+    sessionPathPredicates,
+  );
   const sql = `
 WITH
 ${currentSide.ctes},
@@ -630,8 +649,7 @@ current_ranked AS (
       ORDER BY started_at ${kind === "entry" ? "ASC" : "DESC"}, visit_id ${kind === "entry" ? "ASC" : "DESC"}
     ) AS ${rank}
   FROM ${currentSide.relation}
-  ${currentSide.filterClause}
-  WHERE session_id != '' AND TRIM(COALESCE(pathname, '')) != ''
+  ${currentWhereClause}
 ),
 reference_ranked AS (
   SELECT session_id, visitor_id, TRIM(COALESCE(pathname, '')) AS pathname,
@@ -640,8 +658,7 @@ reference_ranked AS (
       ORDER BY started_at ${kind === "entry" ? "ASC" : "DESC"}, visit_id ${kind === "entry" ? "ASC" : "DESC"}
     ) AS ${rank}
   FROM ${referenceSide.relation}
-  ${referenceSide.filterClause}
-  WHERE session_id != '' AND TRIM(COALESCE(pathname, '')) != ''
+  ${referenceWhereClause}
 ),
 current_rollup AS (
   SELECT pathname AS key, count(*) AS current_views, count(*) AS current_sessions,
@@ -666,7 +683,9 @@ joined AS (
   LEFT JOIN reference_rollup r ON r.key = keys.key
 ),
 projected AS (
-  SELECT *, ${changeRelative} AS change_relative, ${changeClass} AS change_class
+  SELECT *,
+    COALESCE(${changeRelative}, 0.0) AS change_relative,
+    ${changeClass} AS change_class
   FROM joined
 )
 SELECT * FROM projected
@@ -706,8 +725,10 @@ LIMIT ?
     env,
     sql,
     [
-      ...currentSide.bindings,
-      ...referenceSide.bindings,
+      ...currentSide.cteBindings,
+      ...referenceSide.cteBindings,
+      ...currentSide.filterBindings,
+      ...referenceSide.filterBindings,
       ...searchBindings,
       ...cursorBindings,
       limit + 1,
