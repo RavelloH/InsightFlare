@@ -75,8 +75,9 @@ function sargablePath(path: string): boolean {
   return (
     path.startsWith("/") &&
     path.length <= OBSERVATION_LIMITS.maxPathLength &&
-    // "~2" is the array wildcard extension; scalar indexes cannot cover it.
-    !/~2/.test(path)
+    // "~2" (rollup) and "*" (query) are array wildcards; scalar indexes cannot cover them.
+    !/~2/.test(path) &&
+    !path.split("/").slice(1).includes("*")
   );
 }
 

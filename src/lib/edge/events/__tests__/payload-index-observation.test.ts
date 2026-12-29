@@ -81,6 +81,10 @@ describe("extractPayloadFilterShapes", () => {
           cond("/flag", "eq", true),
           cond("/mixed", "in", ["a", 1]),
           cond("/items/~2/sku", "eq", "x"),
+          cond("/items/*/sku", "eq", "x"),
+          cond("/items/*", "eq", "x"),
+          cond("/*", "eq", "x"),
+          cond("/items/sku*1", "eq", "x"),
           cond("/name", "contains", "x"),
           cond("/n", "eq", null),
           cond("no-slash", "eq", "x"),
@@ -98,6 +102,7 @@ describe("extractPayloadFilterShapes", () => {
     expect(shapes).toEqual([
       { path: "/plan", valueType: 1, operatorClass: "equality" },
       { path: "/amount", valueType: 2, operatorClass: "range" },
+      { path: "/items/sku*1", valueType: 1, operatorClass: "equality" },
       { path: "/country", valueType: 1, operatorClass: "equality" },
     ]);
     expect(extractPayloadFilterShapes(null)).toEqual([]);

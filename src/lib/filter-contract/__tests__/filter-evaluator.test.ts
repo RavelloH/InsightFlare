@@ -2761,4 +2761,84 @@ describe("filter evaluator", () => {
       ),
     ).toThrow("filter_sequence_match_limit_exceeded");
   });
+
+  it("evaluates '*' array wildcards, literal '*' object keys, and negated operators with D1/Demo parity", () => {
+    const dataset: FilterEvaluationDataset = {
+      pages: [page("v1", 10, "s1", "u1", "/shop")],
+      coverageRange: { startMs: 0, endExclusiveMs: 100 },
+      events: [
+        event("e-ab", "purchase", 20, "s1", "u1", {
+          "*": "literal-star",
+          items: [
+            { sku: "A", qty: 1, "*": "asterisk-key" },
+            { sku: "B", qty: 4 },
+          ],
+          orders: [{ items: [{ sku: "C" }, { sku: "D" }] }],
+        }),
+        event("e-xy", "purchase", 30, "s1", "u1", {
+          items: [
+            { sku: "X", qty: 2 },
+            { sku: "Y", qty: 5 },
+          ],
+        }),
+        event("e-a-only", "purchase", 40, "s1", "u1", {
+          items: [{ sku: "A", qty: 3 }],
+        }),
+        event("e-empty", "purchase", 50, "s1", "u1", {
+          items: [],
+        }),
+      ],
+    };
+    const matchIds = (dsl: string) =>
+      [
+        ...evaluateFilterDocument(
+          parseFilterDsl(dsl, analyticsFilterRegistry),
+          dataset,
+          {
+            scope: "event",
+            candidateRange: { startMs: 0, endExclusiveMs: 100 },
+            reportingTimeZone: "UTC",
+            capturedAtMs: 90,
+          },
+        ).matchingEventIds,
+      ].sort();
+
+    expect(matchIds('event.payload("/items/*/sku") exists')).toEqual([
+      "e-a-only",
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notExists')).toEqual([
+      "e-empty",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") eq "B"')).toEqual(["e-ab"]);
+    expect(matchIds('event.payload("/items/*/qty") gte 4')).toEqual([
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/orders/*/items/*/sku") eq "D"')).toEqual([
+      "e-ab",
+    ]);
+    expect(matchIds('event.payload("/*") eq "literal-star"')).toEqual(["e-ab"]);
+    expect(matchIds('event.payload("/*") eq "A"')).toEqual([]);
+    expect(matchIds('event.payload("/items/0/*") eq "asterisk-key"')).toEqual([
+      "e-ab",
+    ]);
+    expect(matchIds('event.payload("/items/01/sku") exists')).toEqual([]);
+    expect(matchIds('event.payload("/items/*/sku") neq "A"')).toEqual([
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notIn ["A", "B"]')).toEqual([
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notIn ["A"]')).toEqual([
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('NOT (event.payload("/items/*/sku") eq "A")')).toEqual([
+      "e-empty",
+      "e-xy",
+    ]);
+  });
 });

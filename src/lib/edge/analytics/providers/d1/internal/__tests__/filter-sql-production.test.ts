@@ -441,15 +441,33 @@ describe("FSQL-07 ordinary Event Payload through real ScopedDataset SQL", () => 
     }
   });
 
-  it("uses exact array offsets, escaped keys and literal star, never dictionary wildcard", () => {
+  it("uses exact array offsets, array wildcards, escaped keys and literal star on objects", () => {
     const db = sqlitePayloadFixture();
     try {
       expect(matched(db, 'event.payload("/items/0/sku") eq "A"')).toEqual(a);
       expect(matched(db, 'event.payload("/items/1/sku") eq "B"')).toEqual(a);
       expect(matched(db, 'event.payload("/items/0/sku") eq "B"')).toEqual([]);
       expect(matched(db, 'event.payload("/items/1/sku") eq "Y"')).toEqual(b);
-      expect(matched(db, 'event.payload("/items/*/sku") eq "A"')).toEqual([]);
+      expect(matched(db, 'event.payload("/items/*/sku") eq "A"')).toEqual(a);
+      expect(matched(db, 'event.payload("/items/*/sku") eq "B"')).toEqual(a);
+      expect(matched(db, 'event.payload("/items/*/sku") eq "Y"')).toEqual(b);
+      expect(matched(db, 'event.payload("/items/*/sku") exists')).toEqual([
+        ...a,
+        ...b,
+      ]);
+      expect(matched(db, 'event.payload("/items/*/sku") notExists')).toEqual([
+        ...signup,
+        ...view,
+      ]);
+      expect(matched(db, 'event.payload("/items/*/sku") neq "A"')).toEqual([
+        ...a,
+        ...b,
+      ]);
+      expect(
+        matched(db, 'event.payload("/items/*/sku") notIn ["A", "B"]'),
+      ).toEqual(b);
       expect(matched(db, 'event.payload("/*") eq "literal-star"')).toEqual(a);
+      expect(matched(db, 'event.payload("/*") eq "literal-zero"')).toEqual([]);
       expect(matched(db, 'event.payload("/0") eq "literal-zero"')).toEqual(a);
       expect(matched(db, 'event.payload("/nested/a~1b") eq 7')).toEqual(a);
       expect(matched(db, 'event.payload("/nested/~0tag") eq 8')).toEqual(a);

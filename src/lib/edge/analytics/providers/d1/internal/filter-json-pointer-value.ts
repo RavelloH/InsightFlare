@@ -11,9 +11,10 @@ export interface SqlJsonValueRef {
 }
 
 /**
- * Fetch one exact JSON pointer node from properties_json: arrays use numeric
- * indexes and object members their literal keys. Containers have a
- * value_type and are not Missing.
+ * Fetch one JSON pointer node from properties_json: arrays use numeric indexes
+ * or `*` wildcards (resolving deterministically to the first matching element),
+ * and object members use their literal keys. Containers have a value_type and
+ * are not Missing.
  */
 export function compileJsonPointerValue(
   eventAlias: string,

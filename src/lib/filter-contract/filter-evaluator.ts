@@ -511,24 +511,42 @@ function createRuntimeContext(
 }
 
 function decodePointer(path: string): string[] {
+  if (path === "/") return [];
   return path
     .slice(1)
     .split("/")
     .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
 }
 
-function payloadPath(payload: unknown, path: string): RuntimeValue {
-  let current: unknown = payload;
+function payloadPathValues(payload: unknown, path: string): unknown[] {
+  if (payload === undefined) return [];
+  let currentNodes: unknown[] = [payload];
   for (const segment of decodePointer(path)) {
-    if (
-      current === null ||
-      typeof current !== "object" ||
-      !Object.prototype.hasOwnProperty.call(current, segment)
-    )
-      return MISSING;
-    current = (current as Record<string, unknown>)[segment];
+    const nextNodes: unknown[] = [];
+    for (const node of currentNodes) {
+      if (node === null || typeof node !== "object") continue;
+      if (Array.isArray(node)) {
+        if (segment === "*") {
+          nextNodes.push(...node);
+        } else if (/^(?:0|[1-9][0-9]*)$/.test(segment)) {
+          const index = Number(segment);
+          if (Number.isSafeInteger(index) && index < node.length) {
+            nextNodes.push(node[index]);
+          }
+        }
+      } else if (Object.prototype.hasOwnProperty.call(node, segment)) {
+        nextNodes.push((node as Record<string, unknown>)[segment]);
+      }
+    }
+    if (nextNodes.length === 0) return [];
+    currentNodes = nextNodes;
   }
-  return current;
+  return currentNodes;
+}
+
+function payloadPath(payload: unknown, path: string): RuntimeValue {
+  const values = payloadPathValues(payload, path);
+  return values.length > 0 ? values[0] : MISSING;
 }
 
 function fieldValue(
@@ -1620,17 +1638,14 @@ function resolveConditionSubjects(
   return { mode: "direct", subjects: [current] };
 }
 
-function conditionMatchesOnEntity(
+function conditionMatchesValue(
+  actual: RuntimeValue,
   condition: FilterCondition,
   entity: FilterEvaluationEntity | undefined,
-  frame: RuntimeFrame,
+  scopedFrame: RuntimeFrame,
   context: RuntimeContext,
   legacy: boolean,
 ): boolean {
-  const scopedFrame = entity
-    ? { ...frame, current: entity, legacyFieldEvaluation: legacy }
-    : frame;
-  const actual = targetValue(condition.target, scopedFrame, context);
   const op = condition.operator;
   const valueItems = Array.isArray(condition.value)
     ? condition.value
@@ -1705,6 +1720,73 @@ function conditionMatchesOnEntity(
         : op === "lte"
           ? order <= 0
           : false;
+}
+
+function conditionMatchesOnEntity(
+  condition: FilterCondition,
+  entity: FilterEvaluationEntity | undefined,
+  frame: RuntimeFrame,
+  context: RuntimeContext,
+  legacy: boolean,
+): boolean {
+  const scopedFrame = entity
+    ? { ...frame, current: entity, legacyFieldEvaluation: legacy }
+    : frame;
+  if (
+    condition.target.kind === "event-payload" ||
+    condition.target.kind === "current-payload"
+  ) {
+    const payloadEntity =
+      condition.target.kind === "event-payload"
+        ? currentEntity(scopedFrame)
+        : currentEntityBinding(scopedFrame);
+    const resolved =
+      payloadEntity?.kind === "event"
+        ? payloadPathValues(payloadEntity.payload, condition.target.path)
+        : [];
+    if (resolved.length === 0) {
+      return conditionMatchesValue(
+        MISSING,
+        condition,
+        entity,
+        scopedFrame,
+        context,
+        legacy,
+      );
+    }
+    const expected = context.analysis.expectedTargetTypes.get(condition.target);
+    if (condition.operator === "notExists") {
+      return resolved.every((value) =>
+        conditionMatchesValue(
+          narrowPayloadValue(value, expected),
+          condition,
+          entity,
+          scopedFrame,
+          context,
+          legacy,
+        ),
+      );
+    }
+    return resolved.some((value) =>
+      conditionMatchesValue(
+        narrowPayloadValue(value, expected),
+        condition,
+        entity,
+        scopedFrame,
+        context,
+        legacy,
+      ),
+    );
+  }
+  const actual = targetValue(condition.target, scopedFrame, context);
+  return conditionMatchesValue(
+    actual,
+    condition,
+    entity,
+    scopedFrame,
+    context,
+    legacy,
+  );
 }
 
 function fieldIdFor(

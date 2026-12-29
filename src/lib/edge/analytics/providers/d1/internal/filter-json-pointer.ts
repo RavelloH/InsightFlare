@@ -12,13 +12,15 @@ export interface JsonPointerPredicateSql {
 }
 
 /**
- * Decode *exact* RFC 6901 member tokens. Array steps are only canonical
- * nonnegative decimal indices; for an Object parent even '*' and '01' remain
- * literal member names.
+ * Decode RFC 6901 member tokens. Array steps accept canonical nonnegative
+ * decimal indices or `*` as an array wildcard; for an Object parent even '*'
+ * and '01' remain literal member names.
  */
-export function jsonPointerSegments(
-  pointer: string,
-): readonly { readonly member: string; readonly arrayIndex: number | null }[] {
+export function jsonPointerSegments(pointer: string): readonly {
+  readonly member: string;
+  readonly arrayIndex: number | null;
+  readonly arrayWildcard: boolean;
+}[] {
   if (pointer === "/") return [];
   if (!pointer.startsWith("/")) {
     throw new TypeError("Invalid JSON pointer: missing leading slash.");
@@ -35,6 +37,7 @@ export function jsonPointerSegments(
       return {
         member,
         arrayIndex: Number.isSafeInteger(index) ? index : null,
+        arrayWildcard: member === "*",
       };
     });
 }
@@ -58,10 +61,11 @@ function scalarColumn(type: number): string {
 }
 
 /**
- * Recursive CTE resolving an exact RFC 6901 pointer inside the Event's
- * properties_json. Segments are bound as JSON; no path text reaches SQL.
- * Each step reads only the current container's direct members. Scalar
- * values are returned in SQL form (text, number, 1/0 for booleans).
+ * Recursive CTE resolving an RFC 6901 pointer (with `*` array wildcard
+ * expansion) inside the Event's properties_json. Segments are bound as JSON;
+ * no path text reaches SQL. Each step reads only the current container's direct
+ * members. Scalar values are returned in SQL form (text, number, 1/0 for
+ * booleans).
  */
 export function jsonPointerNodesCte(alias: string): string {
   return `pointer_nodes(depth, value, value_type) AS (
@@ -80,7 +84,10 @@ export function jsonPointerNodesCte(alias: string): string {
       WHERE (parent.value_type = 4
           AND child.key = json_extract(segment.value, '$.member'))
         OR (parent.value_type = 5
-          AND child.key = json_extract(segment.value, '$.arrayIndex'))
+          AND (
+            json_extract(segment.value, '$.arrayWildcard') = 1
+            OR child.key = json_extract(segment.value, '$.arrayIndex')
+          ))
     )`;
 }
 

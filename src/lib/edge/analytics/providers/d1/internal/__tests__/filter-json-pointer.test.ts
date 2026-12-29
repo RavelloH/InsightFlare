@@ -72,21 +72,21 @@ function matchedEventPks(database: DatabaseSync, expression: string): number[] {
 }
 
 describe("P2 exact event JSON Pointer in SQLite", () => {
-  it("decodes RFC 6901 tokens and only accepts canonical array subscripts", () => {
+  it("decodes RFC 6901 tokens, marks '*' array wildcards, and only accepts canonical array subscripts", () => {
     expect(jsonPointerSegments("/")).toEqual([]);
     expect(jsonPointerSegments("/items/0/a~1b/~0tag/01/*")).toEqual([
-      { member: "items", arrayIndex: null },
-      { member: "0", arrayIndex: 0 },
-      { member: "a/b", arrayIndex: null },
-      { member: "~tag", arrayIndex: null },
-      { member: "01", arrayIndex: null },
-      { member: "*", arrayIndex: null },
+      { member: "items", arrayIndex: null, arrayWildcard: false },
+      { member: "0", arrayIndex: 0, arrayWildcard: false },
+      { member: "a/b", arrayIndex: null, arrayWildcard: false },
+      { member: "~tag", arrayIndex: null, arrayWildcard: false },
+      { member: "01", arrayIndex: null, arrayWildcard: false },
+      { member: "*", arrayIndex: null, arrayWildcard: true },
     ]);
     expect(() => jsonPointerSegments("/bad~2escape")).toThrow();
     expect(() => jsonPointerSegments("not-a-pointer")).toThrow();
   });
 
-  it("distinguishes distinct array positions, escaped object keys, and literal '*'", () => {
+  it("distinguishes array wildcards, distinct array positions, escaped object keys, and literal '*'", () => {
     const db = databaseWithExpandedPayloads();
     try {
       expect(
@@ -103,7 +103,16 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       ).toEqual([]);
       expect(
         matchedEventPks(db, 'event.payload("/items/*/sku") exists'),
-      ).toEqual([]);
+      ).toEqual([101, 201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") eq "B"'),
+      ).toEqual([101]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") eq "Y"'),
+      ).toEqual([201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/orders/*/items/*/sku") eq "D"'),
+      ).toEqual([101]);
       expect(
         matchedEventPks(db, 'event.payload("/items/0/0") eq "numeric-key"'),
       ).toEqual([101]);
@@ -116,6 +125,9 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       expect(
         matchedEventPks(db, 'event.payload("/*") eq "literal-star"'),
       ).toEqual([101]);
+      expect(
+        matchedEventPks(db, 'event.payload("/*") eq "literal-zero"'),
+      ).toEqual([]);
       expect(matchedEventPks(db, 'event.payload("/nested/a~1b") eq 7')).toEqual(
         [101],
       );
@@ -125,6 +137,54 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       expect(
         matchedEventPks(db, 'event.payload("/orders/0/items/1/sku") eq "D"'),
       ).toEqual([101]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("handles empty arrays, missing paths, and negated operators across wildcard paths", () => {
+    const db = databaseWithExpandedPayloads();
+    try {
+      db.prepare("INSERT INTO events VALUES (?, ?, ?)").run(
+        301,
+        1,
+        JSON.stringify({ items: [{ sku: "A" }] }),
+      );
+      db.prepare("INSERT INTO events VALUES (?, ?, ?)").run(
+        401,
+        1,
+        JSON.stringify({ items: [] }),
+      );
+      // Empty arrays and missing paths return zero matches for positive predicates and match notExists.
+      expect(
+        matchedEventPks(db, 'event.payload("/empty/*/sku") exists'),
+      ).toEqual([]);
+      expect(
+        matchedEventPks(db, 'event.payload("/empty/*/sku") eq "A"'),
+      ).toEqual([]);
+      expect(
+        matchedEventPks(db, 'event.payload("/empty/*/sku") notExists'),
+      ).toEqual([101, 201, 301, 401]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") notExists'),
+      ).toEqual([401]);
+      expect(
+        matchedEventPks(db, 'event.payload("/missing/*/sku") exists'),
+      ).toEqual([]);
+      expect(
+        matchedEventPks(db, 'event.payload("/missing/*/sku") notExists'),
+      ).toEqual([101, 201, 301, 401]);
+      // Negated operators follow existential parity with Demo mode:
+      // 101 has [A, B], 201 has [X, Y], 301 has [A], 401 has [].
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") neq "A"'),
+      ).toEqual([101, 201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") notIn ["A", "B"]'),
+      ).toEqual([201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") notIn ["A"]'),
+      ).toEqual([101, 201]);
     } finally {
       db.close();
     }
