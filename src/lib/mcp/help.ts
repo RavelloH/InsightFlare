@@ -382,13 +382,7 @@ function describeHelp(
       "compare" in guide
         ? {
             params: guide.compare,
-            compareTo: {
-              timeRange: {
-                kind: "preset",
-                preset: "last_month",
-                timeZone: "UTC",
-              },
-            },
+            compareTo: { timeRange: { kind: "previous" } },
           }
         : undefined;
     return {

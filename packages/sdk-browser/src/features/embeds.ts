@@ -1,7 +1,7 @@
 // Players of other sites, which answer messages about what they are playing.
 // Their own scripts are not needed for that.
 import { cleanText } from "@insightflare/sdk-core/privacy-text";
-import { allowed, S, syncMode } from "../kernel";
+import { allowed, off, S, syncMode } from "../kernel";
 import { isPrivate } from "./elementsCore";
 import { nameOf } from "./elementsName";
 import { MASKED } from "./elementsText";
@@ -22,56 +22,40 @@ export interface Embed extends Player {
   silent_: boolean;
 }
 
-const embeds = new WeakMap<HTMLIFrameElement, Embed>();
-const visits: Array<(frame: HTMLIFrameElement) => void> = [];
-
-/** The page does not see a click on a player, only that it lost the focus, and
- * not even that when the visitor goes on to another player. */
-let looking: ReturnType<typeof setTimeout> | undefined;
-function look() {
-  looking = undefined;
-  syncMode();
-  if (!allowed()) return;
-  const frame = document.activeElement;
-  if (frame?.localName != "iframe") return;
-  for (const visit of visits) visit(frame as HTMLIFrameElement);
-  if (allowed()) looking = setTimeout(look, 1000);
-}
-
-S.modes_.push(() => {
-  if (allowed()) return;
-  clearTimeout(looking);
-  looking = undefined;
-});
-
-/** `src` matches the address of a player and finds the ID in it. */
-export function watchEmbeds(
+type Provider = [
   feature: "youtube" | "vimeo",
   src: RegExp,
   receive: (embed: Embed, message: Record<string, unknown>) => void,
-  /** The visitor has clicked on a player that has not sent anything yet. */
   clicked: (embed: Embed) => void,
-) {
-  function embedOf(frame: HTMLIFrameElement) {
-    const id = src.exec(frame.src);
+];
+
+export const [watchEmbeds, post, showing] = (() => {
+  const cache = new WeakMap<object, Embed>();
+  const providers: Provider[] = [];
+
+  function embedOf(
+    [feature, src]: Provider,
+    frame: HTMLIFrameElement,
+  ): Embed | undefined {
+    const url = frame.src;
+    const id = src.exec(url);
     if (!id || isPrivate(frame)) return;
-    let embed = embeds.get(frame);
-    if (embed && embed.src_ != frame.src) {
+    let embed = cache.get(frame);
+    if (embed && embed.src_ != url) {
       finish(embed);
       embed = undefined;
     }
     if (!embed)
-      embeds.set(
+      cache.set(
         frame,
         (embed = {
           feature_: feature,
           frame_: frame,
-          src_: frame.src,
+          src_: url,
           id_: id[1],
           silent_:
-            /[?&]background=1/.test(frame.src) ||
-            (/[?&]autoplay=1/.test(frame.src) &&
-              /[?&]mute[d]?=1/.test(frame.src)),
+            /[?&]background=1/.test(url) ||
+            (/[?&]autoplay=1/.test(url) && /[?&]mute[d]?=1/.test(url)),
           describe_: () => ({
             provider: feature,
             type: "video",
@@ -87,61 +71,135 @@ export function watchEmbeds(
     return embed;
   }
 
-  listen("message", feature, (event) => {
-    const { origin, source, data } = event as MessageEvent;
-    if (!src.test(origin + "/")) return;
-    const frame = Array.from(document.querySelectorAll("iframe")).find(
-      (item) =>
-        item.contentWindow == source && item.src.startsWith(origin + "/"),
-    );
-    const embed = frame && embedOf(frame);
-    if (!embed) return;
-    let message: unknown = data;
+  /** The page does not see a click on a player, only that it lost the focus, and
+   * not even that when the visitor goes on to another player. */
+  let looking: ReturnType<typeof setTimeout> | undefined;
+  let polledFrame: HTMLIFrameElement | undefined;
+  let polledSrc: string | undefined;
+  let polledProvider: Provider | undefined;
+  let polledDone: boolean | undefined;
+  let polls = 0;
+
+  const ready = () => allowed() && providers.some((p) => !off(p[0]));
+
+  function stop() {
+    clearTimeout(looking);
+    looking = polledFrame = undefined;
+  }
+
+  function look() {
+    looking = undefined;
+    syncMode();
+    const frame = document.activeElement as HTMLIFrameElement | null;
+    if (!ready() || frame?.localName != "iframe") return stop();
+    const url = frame.src;
+    const changed = frame != polledFrame || url != polledSrc;
+    if (changed) {
+      polledFrame = frame;
+      polledSrc = url;
+      polls = 0;
+      polledDone = !(polledProvider = providers.find((p) => p[1].test(url)));
+    }
+    if (!polledDone && (changed || polls >= 5) && !off(polledProvider![0])) {
+      const embed = embedOf(polledProvider!, frame);
+      if (embed) {
+        if (!embed.heard_ && !embed.asked_) {
+          embed.asked_ = true;
+          polledProvider![3](embed);
+        }
+        polledDone = embed.heard_ || embed.asked_;
+      }
+    }
+    if (ready()) looking = setTimeout(look, ++polls < 5 ? 1e3 : 5e3);
+    else stop();
+  }
+  S.modes_.push(() => {
+    if (!allowed()) stop();
+  });
+
+  listen("message", "embeds", (event) => {
+    let { origin, source, data } = event as MessageEvent;
+    const prefix = origin + "/";
+    const provider =
+      source && providers.find((p) => !off(p[0]) && p[1].test(prefix));
+    if (!provider) return;
     try {
-      if (typeof data == "string") message = JSON.parse(data);
+      if (typeof data == "string") data = JSON.parse(data);
     } catch {
       return;
     }
-    if (!message || typeof message != "object") return;
+    if (!data || typeof data != "object") return;
+    const match = (item: HTMLIFrameElement) =>
+      item.contentWindow == source && item.src.startsWith(prefix);
+    let embed = cache.get(source!);
+    if (embed) {
+      const frame = embed.frame_;
+      const url = frame.src;
+      if (frame.isConnected && embed.src_ == url && match(frame)) {
+        if (isPrivate(frame)) return;
+      } else {
+        cache.delete(source!);
+        if (
+          embed.src_ != url &&
+          cache.get(frame) == embed &&
+          !isPrivate(frame)
+        ) {
+          finish(embed);
+          cache.delete(frame);
+        }
+        embed = undefined;
+      }
+    }
+    if (!embed) {
+      const frame = [...document.querySelectorAll("iframe")].find(match);
+      if (!(embed = frame && embedOf(provider, frame))) return;
+      cache.set(source!, embed);
+    }
     embed.heard_ = true;
-    receive(embed, message as Record<string, unknown>);
+    provider[2](embed, data as Record<string, unknown>);
   });
 
-  visits.push((frame) => {
-    const embed = embedOf(frame);
-    if (!embed || embed.heard_ || embed.asked_) return;
-    embed.asked_ = true;
-    clicked(embed);
+  listen("blur", "embeds", (event) => {
+    if (event.target != window) return;
+    stop();
+    if (ready()) looking = setTimeout(look);
   });
-  listen("blur", feature, (event) => {
-    if (event.target != window || looking) return;
-    looking = setTimeout(look);
-  });
-}
 
-/** The player shows this video now. */
-export function showing(embed: Embed, id: unknown) {
-  if (id == null || String(id) == embed.id_) return;
-  finish(embed);
-  embed.id_ = String(id);
-  embed.title_ = embed.duration_ = undefined;
-  embed.failed_ = false;
-}
+  /** `src` matches the address of a player and finds the ID in it. */
+  const watchEmbeds = (...provider: Provider) => providers.push(provider);
 
-export const post = (embed: Embed, message: object) => {
-  syncMode();
-  if (!allowed() || embed.frame_.src != embed.src_ || isPrivate(embed.frame_))
-    return false;
-  try {
-    const target = embed.frame_.contentWindow;
-    if (!target) return false;
-    target.postMessage(
-      JSON.stringify(message),
-      new URL(embed.frame_.src).origin,
-    );
-    return true;
-  } catch {
-    // Frame src may be cleared or invalid during SPA unmount.
+  function post(embed: Embed, message: object) {
+    syncMode();
+    const frame = embed.frame_;
+    const target =
+      allowed() &&
+      frame.src == embed.src_ &&
+      !isPrivate(frame) &&
+      frame.contentWindow;
+    if (target) {
+      try {
+        target.postMessage(JSON.stringify(message), new URL(embed.src_).origin);
+        return true;
+      } catch {
+        // Frame src may be cleared or invalid during SPA unmount.
+      }
+    }
+    if (!embed.heard_) {
+      embed.asked_ = false;
+      if (frame == polledFrame) polledDone = false;
+    }
     return false;
   }
-};
+
+  /** The player shows this video now. */
+  function showing(embed: Embed, id: unknown) {
+    if (id != null && (id = "" + id) != embed.id_) {
+      finish(embed);
+      embed.id_ = id as string;
+      embed.title_ = embed.duration_ = undefined;
+      embed.failed_ = false;
+    }
+  }
+
+  return [watchEmbeds, post, showing] as const;
+})();

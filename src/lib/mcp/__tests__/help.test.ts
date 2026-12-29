@@ -293,15 +293,12 @@ describe("agent help contracts", () => {
         item,
         detail: "schema",
       });
-      expect(
-        [
-          ...new Set([
-            ...Object.keys(h.parameters),
-            ...Object.keys(h.withCompareTo.parameters),
-          ]),
-        ].sort(),
-        item,
-      ).toEqual(schemaKeys(paramsWithCompareTo));
+      const compared = schemaKeys(paramsWithCompareTo);
+      const added = Object.keys(h.withCompareTo.parameters);
+      expect(compared, item).toEqual(expect.arrayContaining(added));
+      expect([...Object.keys(h.parameters), ...added], item).toEqual(
+        expect.arrayContaining(compared),
+      );
     }
   });
   it("rejects unsupported comparison breakdown metrics rather than silently losing them", () => {

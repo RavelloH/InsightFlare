@@ -218,12 +218,14 @@ export function Pick({
   value,
   options,
   placeholder,
+  disabled,
   onChange,
 }: {
   readonly label: string;
   readonly value: string;
   readonly options: readonly Option[];
   readonly placeholder?: string;
+  readonly disabled?: boolean;
   readonly onChange: (value: string) => void;
 }) {
   // A value the list no longer offers stays visible rather than blank.
@@ -234,8 +236,12 @@ export function Pick({
   return (
     <Label className="grid min-w-0 content-start gap-1.5">
       <span>{label}</span>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label} className="w-full">
+      <Select value={value} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger
+          aria-label={label}
+          className="w-full"
+          disabled={disabled}
+        >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
