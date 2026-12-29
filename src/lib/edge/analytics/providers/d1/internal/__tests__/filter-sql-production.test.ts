@@ -2159,6 +2159,131 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
+  it("preserves total_views in mixed-sort filtered api-v1 dimension batches", async () => {
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const collector = registerHotspotCollector(logger);
+    const db = sqlitePayloadFixture();
+    try {
+      db.exec(
+        "UPDATE visits SET country='US', browser='Chrome' WHERE site_pk=1 AND visit_id IN ('v-new','v-docs')",
+      );
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const env = instrumentEnv(
+        {
+          DB: createSqliteD1Database(db, trace),
+          DAILY_SALT_SECRET: "test-secret",
+        } as never,
+        logger,
+      );
+      const doc = parseFilterDsl(
+        'geo.country eq "US"',
+        analyticsFilterRegistry,
+      );
+      const plan = createScopedFilterPlan("dimension", doc, "session")!;
+      const filters = attachScopedFilterMetadata(doc, {
+        requestedScope: "session",
+        resolvedScope: plan.scope,
+        plan,
+        time: createQueryTime(100, 300, "UTC", 400),
+        siteIds: ["site-a"],
+      });
+      const request = (
+        expression: string,
+        limit: number,
+        options: {
+          sortBy?: "views" | "sessions" | "visitors";
+          sortDirection?: "asc" | "desc";
+          includeTotalViews?: boolean;
+          search?: string;
+        },
+      ) =>
+        queryDimensionPageFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          filters,
+          limit,
+          expression,
+          { excludeEmpty: false, ...options },
+          null,
+          undefined,
+          "api-v1",
+          {},
+        );
+      const allPathnames = await request("pathname", 100, {});
+      const expectedTotalViews = allPathnames.items.reduce(
+        (sum, row) => sum + row.views,
+        0,
+      );
+      const baseline = await Promise.all([
+        request("pathname", 1, {
+          sortBy: "views",
+          sortDirection: "desc",
+          includeTotalViews: true,
+        }),
+        request("country", 2, {
+          sortBy: "sessions",
+          sortDirection: "asc",
+          includeTotalViews: false,
+        }),
+        request("browser", 3, {
+          search: "chr",
+          sortBy: "visitors",
+          sortDirection: "desc",
+        }),
+      ]);
+      expect(baseline[0]!.items).toHaveLength(1);
+      expect(baseline[0]!.totalViews).toBe(expectedTotalViews);
+      expect(baseline[0]!.totalViews).toBeGreaterThan(
+        baseline[0]!.items[0]!.views,
+      );
+      expect(baseline[1]!.totalViews).toBeUndefined();
+      expect(baseline[2]!.totalViews).toBeUndefined();
+
+      trace.preparedSql.length = 0;
+      const merged = await runWithInvocationLogger(logger, () =>
+        runWithDimensionPageBatch(() =>
+          Promise.all([
+            request("pathname", 1, {
+              sortBy: "views",
+              sortDirection: "desc",
+              includeTotalViews: true,
+            }),
+            request("country", 2, {
+              sortBy: "sessions",
+              sortDirection: "asc",
+              includeTotalViews: false,
+            }),
+            request("browser", 3, {
+              search: "chr",
+              sortBy: "visitors",
+              sortDirection: "desc",
+            }),
+          ]),
+        ),
+      );
+      expect(merged).toEqual(baseline);
+      expect(merged[0]!.totalViews).toBe(expectedTotalViews);
+      expect(merged[1]!.totalViews).toBeUndefined();
+      expect(merged[2]!.totalViews).toBeUndefined();
+      expect(trace.preparedSql).toHaveLength(1);
+      expect(trace.preparedSql[0]).toContain(
+        "SELECT slot, value, views, sessions, visitors, total_views FROM (",
+      );
+      expect(trace.preparedSql[0]).toContain(
+        "CASE slot WHEN 0 THEN -views WHEN 1 THEN sessions",
+      );
+      expect(collector.snapshot().dimensionBatch).toEqual({
+        merged3: { events: 1, items: 3 },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("falls back before issuing a combined statement above the D1 binding budget", async () => {
     const logger = createInvocationLogger({
       source: "worker",

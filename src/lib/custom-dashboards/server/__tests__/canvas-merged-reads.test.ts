@@ -9,11 +9,22 @@ import {
   canvasSavedCardRequest,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
+import {
+  type CategorySeries,
+  categorySlices,
+} from "@/lib/custom-dashboards/query/category";
+import {
+  executeCanvasFixed,
+  mergeCanvasFixed,
+} from "@/lib/custom-dashboards/server/canvas-fixed";
+import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
   createSqliteD1Database,
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
+import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import type { Env } from "@/lib/edge/types";
 import { waitForAllSharedReads } from "@/test/shared-reads";
 
@@ -31,6 +42,7 @@ interface CardInput {
   readonly definitionId: string;
   readonly shape: Shape;
   readonly filterDsl?: string;
+  readonly scopePreference?: "auto" | "event" | "session" | "visitor";
   readonly sourceParams?: Record<string, string>;
   readonly semanticParams?: Record<string, string>;
 }
@@ -63,7 +75,13 @@ const card = ({ definitionId, shape, ...input }: CardInput, index: number) => ({
       id: "q",
       kind: "fixed",
       source: { type: "site", siteId: "a" },
-      context: { filterMode: "inherit", filterDsl: input.filterDsl ?? "" },
+      context: {
+        filterMode: "inherit",
+        filterDsl: input.filterDsl ?? "",
+        ...(input.scopePreference
+          ? { scopePreference: input.scopePreference }
+          : {}),
+      },
       definitionId,
       shape,
       sourceParams: input.sourceParams ?? {},
@@ -301,5 +319,160 @@ describe("cards of a dashboard that share their reads", () => {
         event("count", "time-series"),
       ]),
     ).resolves.toEqual({ batch: 1, alone: 4 });
+  });
+
+  it("keeps filtered mixed-sort api-v1 views breakdowns in parity with private-dashboard", async () => {
+    const visit =
+      db.prepare(`INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms,device_type,browser,country,status,last_activity_at,hostname)
+      VALUES (1,'a',?1,?2,?3,?4,?5,100,'desktop',?6,'CA','complete',?5,'demo.test')`);
+    // 25 distinct pathnames under country='CA': /p00 has 5 views, /p01..p24 have 1 view each.
+    // Total filtered views = 29; categoryRows limit (20) returns 24 views, leaving 5 for __other.
+    let seq = 0;
+    for (let p = 0; p < 25; p++) {
+      const count = p === 0 ? 5 : 1;
+      for (let c = 0; c < count; c++) {
+        const at = now - 2 * DAY + seq * 60_000;
+        visit.run(
+          "ca-v" + seq,
+          "ca-s" + seq,
+          "ca-u" + (seq % 11),
+          `/p${String(p).padStart(2, "0")}`,
+          at,
+          ["Chrome", "Safari", "Edge"][seq % 3]!,
+        );
+        seq++;
+      }
+    }
+
+    const filterDsl = 'geo.country eq "CA"';
+    const cards = [
+      card(
+        {
+          definitionId: "traffic.views",
+          shape: "category-series",
+          filterDsl,
+          scopePreference: "session",
+          semanticParams: { dimension: "page.path" },
+        },
+        0,
+      ),
+      card(
+        {
+          definitionId: "traffic.visitors",
+          shape: "category-series",
+          filterDsl,
+          scopePreference: "session",
+          semanticParams: { dimension: "client.browser" },
+        },
+        1,
+      ),
+    ];
+    const config = dashboardConfigV2Schema.parse({
+      version: 2,
+      defaults: { comparison: { mode: "off" } },
+      layout: {
+        baseColumns: 6,
+        items: cards.map(({ id }) => ({ cardId: id, size: "fat" })),
+        overrides: {},
+      },
+      cards,
+    });
+    const timeRange = {
+      kind: "absolute" as const,
+      from: new Date(now - 4 * DAY).toISOString(),
+      to: new Date(now).toISOString(),
+      timeZone: "UTC",
+    };
+
+    const runBatch = async (audience: "private-dashboard" | "api-v1") => {
+      trace.preparedSql.length = 0;
+      const scheduler = createCanvasRequestScheduler();
+      const results = await Promise.all(
+        config.cards.map((item) =>
+          readCanvasCardData(config, item, {
+            nowMs: now,
+            privateDashboard: true,
+            timeRange,
+            scheduler,
+            authorize: async () => [audience, "a"],
+            executeFixed: (query, signal) =>
+              executeCanvasFixed(env, siteQueryContext("a", audience), query, {
+                signal,
+                nowMs: now,
+              }),
+            mergeFixed: mergeCanvasFixed(audience),
+          }),
+        ),
+      );
+      return { results, sql: facts() };
+    };
+
+    const privateRead = await runBatch("private-dashboard");
+    const apiV1Read = await runBatch("api-v1");
+
+    expect(privateRead.sql).toHaveLength(1);
+    expect(apiV1Read.sql).toHaveLength(1);
+    expect(apiV1Read.sql[0]).toContain(
+      "SELECT slot, value, views, sessions, visitors, total_views FROM (",
+    );
+
+    const extractViewsDataset = (
+      read: Awaited<ReturnType<typeof runBatch>>,
+    ) => {
+      const viewsCard = read.results[0]!;
+      expect(viewsCard.status).toBe("partial");
+      const dataset = viewsCard.datasets[0]!;
+      const categoryShare = dataset.metadata?.categoryShare;
+      const provider = dataset.metadata?.provider as
+        { shareBasis?: string } | undefined;
+      const totalViews =
+        categoryShare?.basis === "all-views"
+          ? categoryShare.denominator
+          : undefined;
+      const cellValue = (
+        cell: (typeof dataset.rows)[number]["values"][string] | undefined,
+      ) => (cell?.kind === "value" ? cell.value : undefined);
+      const series: CategorySeries = {
+        dimension: "page.path",
+        items: dataset.rows.map((entry) => ({
+          key: String(cellValue(entry.values.category) ?? ""),
+          label: String(cellValue(entry.values.label) ?? ""),
+          value: Number(cellValue(entry.values.value) ?? 0),
+        })),
+        truncated: dataset.metadata?.truncated === true,
+        ...(totalViews === undefined ? {} : { totalViews }),
+      };
+      return {
+        rows: dataset.rows,
+        categoryShare,
+        shareBasis: provider?.shareBasis,
+        totalViews,
+        slices: categorySlices(series, 20, "Other"),
+      };
+    };
+
+    const privateViews = extractViewsDataset(privateRead);
+    const apiV1Views = extractViewsDataset(apiV1Read);
+
+    expect(apiV1Views).toEqual(privateViews);
+    expect(apiV1Views.totalViews).toBe(29);
+    expect(apiV1Views.shareBasis).toBe("all-views");
+    expect(apiV1Views.categoryShare).toEqual({
+      basis: "all-views",
+      denominator: 29,
+    });
+    expect(apiV1Views.slices[0]).toMatchObject({
+      key: "/p00",
+      value: 5,
+      synthetic: false,
+      share: 5 / 29,
+    });
+    expect(apiV1Views.slices.at(-1)).toEqual({
+      key: "__other",
+      label: "Other",
+      value: 5,
+      synthetic: true,
+      share: 5 / 29,
+    });
   });
 });
