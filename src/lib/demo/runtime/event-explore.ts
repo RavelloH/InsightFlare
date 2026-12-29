@@ -70,6 +70,7 @@ import type {
 import { normalizeFilterDocument, parseFilterDsl } from "@/lib/filter-contract";
 import { evaluateFilterDocument } from "@/lib/filter-contract/filter-evaluator";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
+import { projectJsonPointerValue } from "@/lib/filter-contract/json-pointer";
 
 import { demoFactLimit } from "./explore-budget";
 import {
@@ -117,20 +118,12 @@ function project(
     const index = findDemoTimeBucketIndex(buckets, e.occurredAt);
     return index === null ? missing : value(buckets[index]!.timestampMs);
   }
-  let v: unknown = "sequence" in e ? demoEventRecordPayload(e) : e.properties;
-  for (const segment of field.path
-    .slice(1)
-    .split("/")
-    .map((s) => s.replaceAll("~1", "/").replaceAll("~0", "~"))) {
-    if (
-      !v ||
-      typeof v !== "object" ||
-      !Object.prototype.hasOwnProperty.call(v, segment)
-    )
-      return missing;
-    if (Array.isArray(v) && !/^(0|[1-9][0-9]*)$/.test(segment)) return missing;
-    v = (v as Record<string, unknown>)[segment];
-  }
+  const projected = projectJsonPointerValue(
+    "sequence" in e ? demoEventRecordPayload(e) : e.properties,
+    field.path,
+  );
+  if (!projected.found) return missing;
+  const v = projected.value;
   if (v === null) return nil;
   if (
     typeof v !== field.valueType ||

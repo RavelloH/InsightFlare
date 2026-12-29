@@ -4,9 +4,15 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import {
+  assertD1StatementBudget,
+  countExpandedD1Selects,
+  D1_MAX_EXPANDED_SELECTS,
+} from "@/lib/db";
+import {
   compileExactJsonPointerPredicate,
   jsonPointerSegments,
 } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer";
+import { compileJsonPointerValue } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer-value";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
@@ -185,6 +191,39 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       expect(
         matchedEventPks(db, 'event.payload("/items/*/sku") notIn ["A"]'),
       ).toEqual([101, 201]);
+
+      // Verify compiled wildcard filter and value projection statements stay within #425 SQL budgets.
+      for (const expression of [
+        'event.payload("/items/*/sku") eq "B"',
+        'event.payload("/orders/*/items/*/sku") eq "D"',
+        'event.payload("/items/*/sku") notIn ["A", "B"]',
+        'event.payload("/items/*/sku") notExists',
+      ]) {
+        const doc = parseFilterDsl(expression, analyticsFilterRegistry);
+        if (!doc.root || doc.root.kind !== "condition") {
+          throw new TypeError("Expected filter condition.");
+        }
+        const compiled = compileExactJsonPointerPredicate(doc.root, "e");
+        const sql = `SELECT e.event_pk FROM events e WHERE ${compiled.sql}`;
+        expect(() =>
+          assertD1StatementBudget({ sql, bindings: [...compiled.bindings] }),
+        ).not.toThrow();
+        expect(countExpandedD1Selects(sql)).toBeLessThanOrEqual(
+          D1_MAX_EXPANDED_SELECTS,
+        );
+      }
+
+      const valueRef = compileJsonPointerValue("e", "/orders/*/items/*/sku");
+      const valueSql = `SELECT ${valueRef.sql} AS v FROM events e`;
+      expect(() =>
+        assertD1StatementBudget({
+          sql: valueSql,
+          bindings: [...valueRef.bindings],
+        }),
+      ).not.toThrow();
+      expect(countExpandedD1Selects(valueSql)).toBeLessThanOrEqual(
+        D1_MAX_EXPANDED_SELECTS,
+      );
     } finally {
       db.close();
     }

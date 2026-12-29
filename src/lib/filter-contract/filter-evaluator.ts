@@ -46,6 +46,10 @@ import {
   isLegacyFilterTarget,
   normalizeFilterDocument,
 } from "./filters";
+import {
+  projectJsonPointerValue,
+  resolveJsonPointerValues,
+} from "./json-pointer";
 import type { FilterScope } from "./scope-preference";
 
 export type FilterEvaluationEntityKind =
@@ -510,43 +514,13 @@ function createRuntimeContext(
   };
 }
 
-function decodePointer(path: string): string[] {
-  if (path === "/") return [];
-  return path
-    .slice(1)
-    .split("/")
-    .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
-}
-
 function payloadPathValues(payload: unknown, path: string): unknown[] {
-  if (payload === undefined) return [];
-  let currentNodes: unknown[] = [payload];
-  for (const segment of decodePointer(path)) {
-    const nextNodes: unknown[] = [];
-    for (const node of currentNodes) {
-      if (node === null || typeof node !== "object") continue;
-      if (Array.isArray(node)) {
-        if (segment === "*") {
-          nextNodes.push(...node);
-        } else if (/^(?:0|[1-9][0-9]*)$/.test(segment)) {
-          const index = Number(segment);
-          if (Number.isSafeInteger(index) && index < node.length) {
-            nextNodes.push(node[index]);
-          }
-        }
-      } else if (Object.prototype.hasOwnProperty.call(node, segment)) {
-        nextNodes.push((node as Record<string, unknown>)[segment]);
-      }
-    }
-    if (nextNodes.length === 0) return [];
-    currentNodes = nextNodes;
-  }
-  return currentNodes;
+  return resolveJsonPointerValues(payload, path);
 }
 
 function payloadPath(payload: unknown, path: string): RuntimeValue {
-  const values = payloadPathValues(payload, path);
-  return values.length > 0 ? values[0] : MISSING;
+  const projected = projectJsonPointerValue(payload, path);
+  return projected.found ? projected.value : MISSING;
 }
 
 function fieldValue(
