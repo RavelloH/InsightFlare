@@ -3,7 +3,10 @@ import {
   type AnalyticsProviderRegistry,
   typedQueryProviderFor,
 } from "@/lib/edge/analytics/application/provider-registry";
-import type { ComparisonTrendQuery } from "@/lib/edge/analytics/contract";
+import type {
+  ComparisonBreakdownQuery,
+  ComparisonTrendQuery,
+} from "@/lib/edge/analytics/contract";
 import {
   type ComparisonBreakdownSortKey,
   comparisonBreakdownSortKey,
@@ -80,12 +83,21 @@ export function registerComparisonQueryProviders(
     "comparison-breakdown",
     typedQueryProviderFor("comparison-breakdown", async (input, execution) => {
       const page = input.page;
-      if (!page)
-        return executeComparisonBreakdown(
-          input,
-          runtime.providers.breakdown,
-          execution?.signal,
-        );
+      const { breakdown, list } = runtime.providers;
+      if (input.list && !list) throw new Error("data-unavailable");
+      const read = (
+        query: ComparisonBreakdownQuery,
+        after?: ComparisonBreakdownSortKey | null,
+      ) =>
+        input.list
+          ? list!(query, after)
+          : executeComparisonBreakdown(
+              query,
+              breakdown,
+              execution?.signal,
+              after,
+            );
+      if (!page) return read(input);
       if (!secrets) throw new Error("data-unavailable");
       const binding = await paginationBinding([
         "comparison-breakdown-page-v1",
@@ -96,6 +108,9 @@ export function registerComparisonQueryProviders(
         input.sort,
         input.metrics,
         input.scopePreference ?? "auto",
+        ...(input.list
+          ? ["list", input.search?.trim().toLowerCase() ?? ""]
+          : []),
         {
           range: input.current.time.range,
           zone: input.current.time.reportingTimeZone,
@@ -124,12 +139,7 @@ export function registerComparisonQueryProviders(
         "comparison-breakdown",
         decodeComparisonKey,
       );
-      const result = await executeComparisonBreakdown(
-        { ...input, limit: page.limit + 1 },
-        runtime.providers.breakdown,
-        execution?.signal,
-        cursor,
-      );
+      const result = await read({ ...input, limit: page.limit + 1 }, cursor);
       if (!result.value.complete)
         throw new ComparisonDomainError({
           kind: "query-cost-exceeded",

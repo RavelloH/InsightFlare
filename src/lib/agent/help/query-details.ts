@@ -18,6 +18,15 @@ const COMPARED_NOTES = [
   "Relative change is a ratio; +0.2 means +20%. Nonzero current over zero reference has undefined relative change (null). Do not describe growth from zero as infinite.",
   "Rates are ratios, average duration is ms. Compare same filters and scope when investigating time changes.",
 ];
+const COMPARED_LIST_PARAMETERS = {
+  metrics: "views, sessions and visitors; default all three.",
+  sort: "Optional {by, direction}. by is current.<metric>, reference.<metric>, change.<metric>.absolute, change.<metric>.relative or key, the name of the row; default change.views.absolute descending, the largest gains first.",
+  cursor: "Continue with the same params, ranges and filters.",
+};
+const COMPARED_LIST_NOTES = [
+  "Rows of either range are listed. A 0 is a counted zero, not a row beyond the limit. A row that the reference does not have has a null relative change, and null sorts last in either direction.",
+  "A page of rows is not exhaustive: sort with direction asc for the largest losses. Do not sum distinct visitors or sessions over rows.",
+];
 const GOAL_EXPRESSION =
   'Instead of goalId: filter DSL for single visits or events, such as event.name eq "signup". It is not saved; event.payload may require more permissions.';
 export const queryDetails = {
@@ -108,6 +117,15 @@ export const queryDetails = {
     interpretation: [
       "Use pathname to compare page paths. Do not assume a full URL, unique visitors or dwell time is returned.",
     ],
+    withCompareTo: {
+      parameters: { ...COMPARED_LIST_PARAMETERS },
+      resultFields: {
+        "data.items[]":
+          "pathname, current/reference metric projections and per-metric change.",
+        "data.pagination": "Continuation.",
+      },
+      interpretation: COMPARED_LIST_NOTES,
+    },
   },
   "traffic.referrers": {
     parameters: {
@@ -124,6 +142,18 @@ export const queryDetails = {
     interpretation: [
       "MCP does not request full referring URLs. Referrer classification may be incomplete and is not an attribution model.",
     ],
+    withCompareTo: {
+      parameters: {
+        ...COMPARED_LIST_PARAMETERS,
+        search: "Optional text search, maximum 96 characters.",
+      },
+      resultFields: {
+        "data.items[]":
+          'referrer ("" without one), current/reference metric projections and per-metric change.',
+        "data.pagination": "Continuation.",
+      },
+      interpretation: COMPARED_LIST_NOTES,
+    },
   },
   filter_values: {
     parameters: {
@@ -636,6 +666,15 @@ export const queryDetails = {
     interpretation: [
       "Top rows may not cover all channels. No cursor in this query type. Do not claim the channel caused a conversion.",
     ],
+    withCompareTo: {
+      parameters: { ...COMPARED_LIST_PARAMETERS },
+      resultFields: {
+        "data.items[]":
+          "channel, current/reference metric projections and per-metric change.",
+        "data.pagination": "Continuation.",
+      },
+      interpretation: COMPARED_LIST_NOTES,
+    },
   },
   retention: {
     parameters: {

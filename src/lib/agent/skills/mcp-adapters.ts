@@ -39,9 +39,16 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
   site_traffic_comparison: {
     tools: ["query"],
     steps: [
-      "Compare current and reference ranges with compareTo; use it with traffic.breakdown to investigate changes.",
+      "Compare current and reference ranges with compareTo; use it with traffic.breakdown, pages, referrers and channels to investigate changes.",
     ],
-    queries: ["traffic.summary", "traffic.timeseries", "traffic.breakdown"],
+    queries: [
+      "traffic.summary",
+      "traffic.timeseries",
+      "traffic.breakdown",
+      "traffic.pages",
+      "traffic.referrers",
+      "traffic.channels",
+    ],
   },
   team_traffic_comparison: {
     tools: ["query"],

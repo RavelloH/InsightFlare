@@ -76,8 +76,9 @@ export function querySignatures() {
             written,
           )
         : {};
+      // What it adds, or takes in another form.
       const more = Object.entries(compared)
-        .filter(([name]) => !Object.hasOwn(own, name))
+        .filter(([name, text]) => own[name] !== text)
         .map(([, text]) => text);
       return (
         `${type}: ${Object.values(own).join(", ") || "none"}` +

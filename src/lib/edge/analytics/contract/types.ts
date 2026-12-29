@@ -361,6 +361,10 @@ export interface ComparisonBreakdownQuery extends ComparisonQuery {
     readonly by: ComparisonBreakdownSortBy;
     readonly direction: SortDirection;
   };
+  /** The values as the pages, referrers and channels views have them, of a
+   * site, and only one page of them read. Allows a search. */
+  readonly list?: boolean;
+  readonly search?: string;
 }
 export type ComparisonMetricValue = number | null;
 export interface ComparisonMetricDelta {
