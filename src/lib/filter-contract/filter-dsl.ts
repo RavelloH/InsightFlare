@@ -1,4 +1,4 @@
-import { analyzeFilterDocument } from "./filter-semantics";
+import { assertFilterSemantics } from "./filter-semantics";
 import {
   assertFilterAudience,
   type CanonicalJsonPath,
@@ -1587,7 +1587,11 @@ export function parseFilterDsl(
       registry,
     );
     if (options.validateSemantics !== false)
-      analyzeFilterDocument(normalized, registry);
+      assertFilterSemantics(
+        normalized,
+        { version: FILTER_DSL_VERSION, root },
+        registry,
+      );
     if (options.audience)
       assertFilterAudience(normalized, registry, options.audience);
   } catch (error) {

@@ -324,7 +324,7 @@ export const query = z.strictObject({
     .max(16)
     .refine(
       (fields) => new Set(fields).size === fields.length,
-      publicRule("duplicate result fields"),
+      publicRule("Use each field once", "duplicate result fields"),
     )
     .optional(),
 });

@@ -170,6 +170,63 @@ describe("filter errors", () => {
       });
   });
 
+  it.each([
+    '$.name eq "x" AND geo.country eq "JP"',
+    'geo.country eq "JP" AND $.name eq "x"',
+  ])("keeps the place of an error in %s", async (expression) => {
+    expect(await query({ filter: dsl(expression) })).toMatchObject({
+      issues: [
+        {
+          reason: "invalid_context_member",
+          offset: expression.indexOf("$.name"),
+        },
+      ],
+    });
+    const name = {
+      kind: "condition",
+      target: {
+        kind: "member",
+        object: { kind: "context-root", context: "current" },
+        member: "name",
+      },
+      operator: "eq",
+      value: "x",
+    };
+    const country = {
+      kind: "condition",
+      target: { kind: "field", field: "geo.country" },
+      operator: "eq",
+      value: "JP",
+    };
+    const children = expression.startsWith("$")
+      ? [name, country]
+      : [country, name];
+    const { issues } = await query({
+      filter: { type: "inline", expression: { kind: "and", children } },
+    });
+    expect(issues?.[0]?.path.slice(0, 4)).toEqual([
+      "filter",
+      "expression",
+      "children",
+      children.indexOf(name),
+    ]);
+  });
+
+  it.each([
+    // Unwrapping the first group changes which condition is refused.
+    ['OR(time gt @now) AND time eq @now AND geo.country eq "JP"', "eq @now"],
+    ["PAGE eq 1 AND OR(time gt @now)", "PAGE eq 1"],
+    // The same condition is fine at the top and refused inside OR.
+    ['(geo.country eq "JP" OR time gt @now) AND time gt @now', "time gt @now)"],
+    [
+      'geo.country eq "US" AND geo.country eq "JP" AND NOT NOT $.name eq "x"',
+      "$.name",
+    ],
+  ])("finds the refused condition of %s", async (expression, place) => {
+    const { issues } = await query({ filter: dsl(expression) });
+    expect(issues).toMatchObject([{ offset: expression.indexOf(place) }]);
+  });
+
   it("names the fields that the connection may not use", async () => {
     expect(
       await query({
@@ -228,6 +285,36 @@ describe("parameter errors", () => {
         path: ["params", "start"],
         reason: "custom",
         expected: "page:/path or event:custom:name",
+      },
+    ],
+    [
+      { resultFields: ["views", "views"] },
+      {
+        path: ["resultFields"],
+        reason: "custom",
+        expected: "Use each field once",
+      },
+    ],
+    [
+      {
+        filter: {
+          type: "inline",
+          expression: {
+            kind: "condition",
+            target: {
+              kind: "reducer",
+              reducer: "nth",
+              index: 0,
+              input: { kind: "entity-root", entity: "page" },
+            },
+            operator: "exists",
+          },
+        },
+      },
+      {
+        path: ["filter", "expression", "target", "index"],
+        reason: "too_small",
+        expected: "integer at least 1",
       },
     ],
     [
