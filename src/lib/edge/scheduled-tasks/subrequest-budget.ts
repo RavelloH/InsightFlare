@@ -1,10 +1,21 @@
 import { PREPARE_TAGGED } from "@/lib/db/d1-runtime";
 import type { Env } from "@/lib/edge/types";
 
-/** Cloudflare Workers Free allows 50 subrequests per invocation; Paid allows 1,000. */
+/**
+ * Application-level soft per-invocation subrequest guard for `site_insights`.
+ * Distinct from Cloudflare Workers platform limits (Free: 50 external / 1,000
+ * internal; Paid: 10,000 default). Defaults to 50 to stay within the strictest
+ * Free external ceiling; raise via `TASK_SUBREQUEST_LIMIT` on Paid deployments.
+ */
 export const DEFAULT_SUBREQUEST_LIMIT = 50;
-/** Reserved for buffered log flush, run-finish updates, claim release, and safety margin. */
-export const DEFAULT_SUBREQUEST_RESERVE = 10;
+/**
+ * Reserved for finalization after a task yields or throws:
+ * - Full buffered log flush (500 entries / 50 per batch = 10 batch calls)
+ * - `scheduled_task_runs` finish/error update (1 call)
+ * - `scheduled_task_schedule_state` claim release (1 call)
+ * - Safety margin for concurrent claim renewal (2 calls)
+ */
+export const DEFAULT_SUBREQUEST_RESERVE = 14;
 
 export function isSubrequestLimitError(error: unknown): boolean {
   const message =

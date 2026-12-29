@@ -1623,6 +1623,345 @@ describe("the insight task", () => {
       lastDay: YESTERDAY,
     });
   });
+
+  it("reserves finalization budget for a full 500-entry log flush, run finish, and claim release", async () => {
+    const nowSec = Math.trunc(NOW / 1000);
+    const claimToken = "claim-full-log-flush";
+    db.prepare(
+      `INSERT INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_anchor_at, claim_token, claim_expires_at)
+       VALUES ('site_insights', 1, ?, ?, ?, ?)`,
+    ).run(nowSec, nowSec, claimToken, nowSec + 600);
+
+    const baseDb = createSqliteD1Database(db);
+    let totalCalls = 0;
+    const rawMap = new WeakMap<object, D1PreparedStatement>();
+    const wrap = (stmt: D1PreparedStatement): D1PreparedStatement => {
+      const proxy = new Proxy(stmt, {
+        get(target, prop, receiver) {
+          if (prop === "bind") {
+            return (...args: unknown[]) => wrap(target.bind(...args));
+          }
+          if (
+            prop === "all" ||
+            prop === "first" ||
+            prop === "run" ||
+            prop === "raw"
+          ) {
+            return (...args: unknown[]) => {
+              totalCalls += 1;
+              if (totalCalls > 50) {
+                throw new Error(`Too many subrequests (${totalCalls} > 50)`);
+              }
+              return (
+                target[prop] as (...values: unknown[]) => Promise<unknown>
+              )(...args);
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      rawMap.set(proxy, stmt);
+      return proxy;
+    };
+    const countingDb = {
+      prepare: (sql: string) => wrap(baseDb.prepare(sql)),
+      batch: (statements: D1PreparedStatement[]) => {
+        totalCalls += 1;
+        if (totalCalls > 50) {
+          throw new Error(`Too many subrequests (${totalCalls} > 50)`);
+        }
+        return baseDb.batch(statements.map((item) => rawMap.get(item) ?? item));
+      },
+    } as unknown as D1Database;
+
+    const budget = createSubrequestBudget();
+    expect(budget.limit).toBe(50);
+    expect(budget.reserve).toBe(14);
+    const trackedEnv = withSubrequestBudget(
+      { DB: countingDb, MAIN_SECRET: "test-secret" } as unknown as Env,
+      budget,
+    );
+    const observability = createInvocationLogger({
+      source: "do",
+      trigger: "scheduled",
+    });
+    const result = await runClaimedTask(
+      trackedEnv,
+      {
+        taskKey: "site_insights",
+        claimToken,
+        triggerType: "cron",
+        scheduledTime: NOW,
+        subrequestBudget: budget,
+        shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+        handler: async (taskCtx) => {
+          // Fill the entire 500-entry log buffer (requiring 10 batch calls to flush).
+          for (let index = 0; index < 500; index += 1) {
+            await taskCtx.logger.info("log_fill", `Entry ${index}`, { index });
+          }
+          // Consume active budget right up to the soft threshold.
+          while (!taskCtx.shouldStop?.()) {
+            await taskCtx.env.DB.prepare("SELECT 1 AS ok").first();
+          }
+          expect(taskCtx.shouldStop?.()).toBe("subrequest_limit");
+          return { status: "success", stopped: "subrequest_limit" };
+        },
+      },
+      observability,
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      outcome: { status: "success", stopped: "subrequest_limit" },
+    });
+    // 36 active + 10 log-flush batches + 1 run-finish + 1 claim-release = 48 <= 50.
+    expect(totalCalls).toBeLessThanOrEqual(50);
+    const runRow = db
+      .prepare(
+        "SELECT id, status FROM scheduled_task_runs WHERE task_key = 'site_insights'",
+      )
+      .get() as { id: string; status: string };
+    expect(runRow.status).toBe("success");
+    const flushedLogs = Number(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM scheduled_task_run_logs WHERE run_id = ?",
+        )
+        .get(runRow.id)!.n,
+    );
+    expect(flushedLogs).toBe(500);
+    expect(
+      db
+        .prepare(
+          "SELECT claim_token FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+        )
+        .get(),
+    ).toEqual({ claim_token: null });
+  });
+
+  it("checkpoints refreshed days for a high-visit paginated site across continuations and preserves late-event refresh on future runs", async () => {
+    const startDay = YESTERDAY - 3;
+    const storedSummary = JSON.stringify({
+      visitors: 10,
+      visits: 10,
+      sessions: 10,
+      bounces: 10,
+      durationMs: 1000,
+      counts: { source: {}, page: {}, country: {}, campaign: {}, event: {} },
+      clients: {},
+      windows: Array.from({ length: 48 }, () => [0, 0]),
+    });
+    // Pre-populate stored days up to YESTERDAY - 1 (lastDay = YESTERDAY - 3, due = YESTERDAY).
+    // Day YESTERDAY is missing; recent refresh targets are [YESTERDAY - 3, YESTERDAY - 1, YESTERDAY].
+    const insertDay = db.prepare(
+      `INSERT INTO site_insight_days
+         (site_id, day, time_zone, data_json, goals_json, schema_version)
+       VALUES (?, ?, 'UTC', ?, '{}', 1)`,
+    );
+    for (let day = startDay - 20; day <= YESTERDAY - 1; day += 1) {
+      insertDay.run(SITE, day, storedSummary);
+    }
+    db.prepare(
+      `INSERT INTO site_insight_settings
+         (site_id, enabled, time_zone, run_slot, pending, first_day, last_day, updated_at)
+       VALUES (?, 1, 'UTC', 4, NULL, ?, ?, ?)`,
+    ).run(SITE, startDay - 20, startDay, NOW - 3 * DAY_MS);
+
+    // Mock D1 pagination on `insights.days.read_visits`: each day requires 10 full
+    // 5,000-row pages + 1 terminating empty page (11 visit calls + 1 events call = 12/day).
+    // Each day fits in one invocation (14 calls incl. fixed chunk overhead), but all 3
+    // days [YESTERDAY-3, YESTERDAY-1, YESTERDAY] exceed one 36-call active budget.
+    const baseDb = createSqliteD1Database(db);
+    const pagesPerDay = 10;
+    const dayReadStarts = new Map<number, number>();
+    const makePageRows = (endMs: number, pageIndex: number) =>
+      Array.from({ length: 5000 }, (_, idx) => ({
+        at: endMs - 60_000 + (idx % 10),
+        id: pageIndex * 5000 + idx + 1,
+        visitor: `v-${pageIndex}-${idx % 20}`,
+        session: `s-${pageIndex}-${idx % 20}`,
+        durationMs: 1000,
+        host: "example.com",
+        page: "/",
+        referrer: "",
+        country: "US",
+        campaign: "",
+        browser: "Chrome",
+        os: "Linux",
+        timeZone: "UTC",
+      }));
+
+    const paginatedDb = {
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql);
+        if (
+          !sql.includes("FROM visits") ||
+          !sql.includes("ORDER BY started_at, rowid LIMIT")
+        ) {
+          return stmt;
+        }
+        return {
+          ...stmt,
+          bind(...bindings: unknown[]) {
+            const afterId = Number(bindings[2] ?? 0);
+            const endMs = Number(bindings[3] ?? 0);
+            const day = insightDayAt(endMs - 1, "UTC");
+            const pageIndex = Math.floor(afterId / 5000);
+            return {
+              ...stmt.bind(...bindings),
+              async all() {
+                if (afterId === 0) {
+                  dayReadStarts.set(day, (dayReadStarts.get(day) ?? 0) + 1);
+                }
+                if (pageIndex < pagesPerDay) {
+                  return {
+                    results: makePageRows(endMs, pageIndex),
+                    meta: { rows_read: 5000 },
+                  };
+                }
+                return { results: [], meta: { rows_read: 0 } };
+              },
+            } as unknown as D1PreparedStatement;
+          },
+        } as unknown as D1PreparedStatement;
+      },
+      batch: (statements: D1PreparedStatement[]) => baseDb.batch(statements),
+    } as unknown as D1Database;
+
+    const paginatedEnv = {
+      DB: paginatedDb,
+      MAIN_SECRET: "test-secret",
+    } as unknown as Env;
+
+    let checkpoint: Record<string, unknown> | undefined = { phase: "daily" };
+    let invocations = 0;
+    const seenCheckpoints: Array<Record<string, unknown> | undefined> = [];
+    for (;;) {
+      invocations += 1;
+      expect(invocations).toBeLessThanOrEqual(5);
+      const budget = createSubrequestBudget(50, 14);
+      const trackedEnv = withSubrequestBudget(paginatedEnv, budget);
+      const outcome = await runInsightTask({
+        env: trackedEnv,
+        logger: { error: errors, warn: vi.fn() },
+        subrequestBudget: budget,
+        checkpoint,
+        shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+      } as unknown as ScheduledTaskContext);
+      expect(outcome.status).toBe("success");
+      expect(budget.used()).toBeLessThanOrEqual(45);
+      seenCheckpoints.push(outcome.checkpoint);
+      if (!outcome.stopped) break;
+      expect(outcome.stopped).toBe("subrequest_limit");
+      checkpoint = outcome.checkpoint;
+    }
+
+    // Completed across continuations (not stuck for 51 invocations) with checkpointed refreshedDays.
+    expect(invocations).toBeGreaterThan(1);
+    expect(invocations).toBeLessThanOrEqual(4);
+    expect(
+      seenCheckpoints.some(
+        (cp) =>
+          cp &&
+          typeof cp.dailySite === "object" &&
+          Array.isArray(
+            (cp.dailySite as { refreshedDays?: number[] }).refreshedDays,
+          ) &&
+          (cp.dailySite as { refreshedDays: number[] }).refreshedDays.length >
+            0,
+      ),
+    ).toBe(true);
+    expect(await settings()).toMatchObject({ lastDay: YESTERDAY });
+    // Each of the 3 target days was counted exactly once (no redundant rewrites).
+    expect(dayReadStarts.get(YESTERDAY - 3)).toBe(1);
+    expect(dayReadStarts.get(YESTERDAY - 1)).toBe(1);
+    expect(dayReadStarts.get(YESTERDAY)).toBe(1);
+
+    // Future regular run (fresh cycle with no checkpoint) still recalculates late-event days.
+    vi.setSystemTime(NOW + DAY_MS);
+    dayReadStarts.clear();
+    let regularCheckpoint: Record<string, unknown> | undefined = {
+      phase: "daily",
+    };
+    for (let step = 0; step < 5; step += 1) {
+      const budget = createSubrequestBudget(50, 14);
+      const trackedEnv = withSubrequestBudget(paginatedEnv, budget);
+      const outcome = await runInsightTask({
+        env: trackedEnv,
+        logger: { error: errors, warn: vi.fn() },
+        subrequestBudget: budget,
+        checkpoint: regularCheckpoint,
+        shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+      } as unknown as ScheduledTaskContext);
+      if (!outcome.stopped) break;
+      regularCheckpoint = outcome.checkpoint;
+    }
+    expect(await settings()).toMatchObject({ lastDay: YESTERDAY + 1 });
+    expect(dayReadStarts.get(YESTERDAY)).toBe(1);
+    expect(dayReadStarts.get(YESTERDAY + 1)).toBe(1);
+  });
+
+  it("does not misclassify non-quota D1 errors as subrequest_limit on either side of the budget threshold", async () => {
+    const runAtUsedBeforeRead = async (
+      usedBeforeRead: number,
+      errorMessage: string,
+    ) => {
+      const budget = createSubrequestBudget(50, 14); // activeLimit = 36
+      budget.consume(usedBeforeRead);
+      const baseDb = createSqliteD1Database(db);
+      const failingDb = {
+        prepare(sql: string) {
+          const stmt = baseDb.prepare(sql);
+          if (
+            sql.includes("FROM site_insight_settings\n      WHERE enabled = 1")
+          ) {
+            return {
+              ...stmt,
+              all: async () => {
+                throw new Error(errorMessage);
+              },
+            } as unknown as D1PreparedStatement;
+          }
+          return stmt;
+        },
+        batch: (statements: D1PreparedStatement[]) => baseDb.batch(statements),
+      } as unknown as D1Database;
+      const trackedEnv = withSubrequestBudget(
+        { DB: failingDb, MAIN_SECRET: "test-secret" } as unknown as Env,
+        budget,
+      );
+      return runInsightTask({
+        env: trackedEnv,
+        logger: { error: errors, warn: vi.fn() },
+        subrequestBudget: budget,
+        checkpoint: { phase: "daily" },
+        shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+      } as unknown as ScheduledTaskContext);
+    };
+
+    // Call 35 of 36 active (below threshold): non-quota D1 error throws for real retry.
+    await expect(
+      runAtUsedBeforeRead(34, "D1_ERROR: database unavailable"),
+    ).rejects.toThrow("D1_ERROR: database unavailable");
+
+    // Call 36 of 36 active (exact threshold where consume(1) makes budget.exhausted() true):
+    // identical non-quota D1 error must STILL throw instead of becoming status=success/stopped=subrequest_limit.
+    await expect(
+      runAtUsedBeforeRead(35, "D1_ERROR: database unavailable"),
+    ).rejects.toThrow("D1_ERROR: database unavailable");
+
+    // Confirmed Cloudflare subrequest quota error at threshold DOES yield a cooperative continuation.
+    await expect(
+      runAtUsedBeforeRead(35, "Too many subrequests"),
+    ).resolves.toMatchObject({
+      status: "success",
+      stopped: "subrequest_limit",
+      checkpoint: { phase: "daily" },
+      summary: { failed: 0 },
+    });
+  });
 });
 
 describe("reading insights", () => {

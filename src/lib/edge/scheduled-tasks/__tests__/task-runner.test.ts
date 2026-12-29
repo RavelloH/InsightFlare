@@ -57,8 +57,13 @@ describe("TaskRunner", () => {
     vi.useRealTimers();
   });
 
-  const start = (taskKey: "visit_hourly_rollup" | "notification_tick") =>
-    runners.instance(taskKey).runner.start({ taskKey, ...cron });
+  const start = (
+    taskKey:
+      | "visit_hourly_rollup"
+      | "notification_tick"
+      | "site_insights"
+      | "database_maintenance",
+  ) => runners.instance(taskKey).runner.start({ taskKey, ...cron });
 
   it("runs a due task once and moves its schedule", async () => {
     d1.seed(HOURLY, SECONDS);
@@ -238,8 +243,8 @@ describe("TaskRunner", () => {
     expect(triggers().every((trigger) => trigger === "cron")).toBe(true);
   });
 
-  it("reports subrequest_limit once the per-invocation budget is exhausted", async () => {
-    d1.seed(HOURLY, SECONDS);
+  it("reports subrequest_limit once the per-invocation budget is exhausted for site_insights", async () => {
+    d1.seed("site_insights", SECONDS);
     runScheduledTask.mockImplementationOnce(async (...args) => {
       const [trackedEnv, , , , , shouldStop, budget] = args as [
         { DB: D1Database },
@@ -251,7 +256,7 @@ describe("TaskRunner", () => {
         NonNullable<ScheduledTaskContext["subrequestBudget"]>,
       ];
       expect(budget.limit).toBe(50);
-      expect(budget.reserve).toBe(10);
+      expect(budget.reserve).toBe(14);
       expect(shouldStop()).toBeNull();
       while (budget.remaining() > 0) {
         await trackedEnv.DB.prepare(
@@ -261,13 +266,13 @@ describe("TaskRunner", () => {
       expect(shouldStop()).toBe("subrequest_limit");
       return { stopped: "subrequest_limit" };
     });
-    await start(HOURLY);
+    await start("site_insights");
     await runners.settle();
     expect(triggers()).toEqual(["cron", "cron"]);
   });
 
-  it("respects TASK_SUBREQUEST_LIMIT when raising the per-invocation ceiling", async () => {
-    d1.seed(HOURLY, SECONDS);
+  it("respects TASK_SUBREQUEST_LIMIT when raising the per-invocation ceiling for site_insights", async () => {
+    d1.seed("site_insights", SECONDS);
     const attached = runners.attach(d1);
     attached.TASK_SUBREQUEST_LIMIT = "1000";
     runScheduledTask.mockImplementationOnce(async (...args) => {
@@ -275,13 +280,46 @@ describe("TaskRunner", () => {
         ScheduledTaskContext["subrequestBudget"]
       >;
       expect(budget.limit).toBe(1000);
-      expect(budget.reserve).toBe(10);
+      expect(budget.reserve).toBe(14);
       expect(budget.remaining()).toBeGreaterThan(950);
       return { status: "success" };
     });
-    await start(HOURLY);
+    await start("site_insights");
     await runners.settle();
     expect(triggers()).toEqual(["cron"]);
+  });
+
+  it("scopes the subrequest soft guard to site_insights without throttling sibling workloads", async () => {
+    const siblingKeys = [
+      "visit_hourly_rollup",
+      "database_maintenance",
+      "notification_tick",
+    ] as const;
+    for (const taskKey of siblingKeys) {
+      d1.seed(taskKey, SECONDS);
+      runScheduledTask.mockImplementationOnce(async (...args) => {
+        const [taskEnv, , , , , shouldStop, budget] = args as [
+          { DB: D1Database },
+          unknown,
+          unknown,
+          unknown,
+          unknown,
+          NonNullable<ScheduledTaskContext["shouldStop"]>,
+          ScheduledTaskContext["subrequestBudget"],
+        ];
+        expect(budget).toBeUndefined();
+        for (let index = 0; index < 60; index += 1) {
+          await taskEnv.DB.prepare(
+            "SELECT task_key FROM scheduled_task_schedule_state",
+          ).all();
+        }
+        expect(shouldStop()).toBeNull();
+        return { status: "success" };
+      });
+      await start(taskKey);
+    }
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(siblingKeys.length);
   });
 
   it("persists checkpoints across continuations, DO cold restarts, and retries, and clears on completion", async () => {

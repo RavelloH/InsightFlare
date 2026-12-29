@@ -163,12 +163,11 @@ export class TaskRunner extends DurableObject<Env> {
   }
 
   private async runNext(env: Env, logger: InvocationLogger): Promise<void> {
-    const budget = createSubrequestBudget(resolveSubrequestLimit(env));
-    const trackedEnv = withSubrequestBudget(env, budget);
     const state = await this.read();
     let job = state.pending;
+    const recoveredCalls = state.active ? 2 : 0;
     if (state.active) {
-      const retry = await this.recover(trackedEnv, state.active, logger);
+      const retry = await this.recover(env, state.active, logger);
       job ??= retry;
       await this.schedule(job);
     }
@@ -179,6 +178,15 @@ export class TaskRunner extends DurableObject<Env> {
     }
 
     const { taskKey, trigger, scheduledTime = 0 } = job;
+    // Scope the application soft subrequest guard to `site_insights` so
+    // unrelated sibling tasks (maintenance, rollups, notifications) are not
+    // throttled by the 50-call soft cap.
+    const budget =
+      taskKey === "site_insights"
+        ? createSubrequestBudget(resolveSubrequestLimit(env))
+        : undefined;
+    if (budget && recoveredCalls > 0) budget.consume(recoveredCalls);
+    const trackedEnv = budget ? withSubrequestBudget(env, budget) : env;
     const row = (await loadScheduleStates(trackedEnv)).find(
       (item) => item.taskKey === taskKey,
     );
@@ -223,12 +231,12 @@ export class TaskRunner extends DurableObject<Env> {
         scheduledTime: job.scheduledTime,
         nextRunAt: active.nextRunAt,
         requestedBy: job.requestedBy,
-        subrequestBudget: budget,
+        ...(budget ? { subrequestBudget: budget } : {}),
         checkpoint: job.checkpoint,
         shouldStop: () => {
           if (this.stopRequested) return "requested";
           if (Date.now() >= deadline) return "time_limit";
-          if (budget.exhausted()) return "subrequest_limit";
+          if (budget?.exhausted()) return "subrequest_limit";
           return null;
         },
       },

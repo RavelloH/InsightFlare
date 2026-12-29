@@ -65,44 +65,35 @@ function liveSiteOf(settings: InsightSettingsRow, now: number): LiveSite {
   return { settings, moment, endMs };
 }
 
-async function countNow(
+async function countPage(
   env: Env,
   sites: readonly LiveSite[],
   now: number,
-  shouldStop: ScheduledTaskContext["shouldStop"],
 ): Promise<LiveCounts[]> {
-  const counted: LiveCounts[] = [];
-  for (let start = 0; start < sites.length; start += SITES_PER_BATCH) {
-    if (shouldStop?.()) break;
-    const results = await createDatabaseRuntime(env.DB).batch(
-      sites
-        .slice(start, start + SITES_PER_BATCH)
-        .map(({ settings, endMs }) => ({
-          sql: `SELECT
-            COUNT(DISTINCT CASE WHEN started_at >= ?3 AND started_at < ?4
-              THEN visitor_id END) AS one,
-            COUNT(DISTINCT CASE WHEN started_at < ?4
-              THEN visitor_id END) AS three,
-            MAX(started_at) AS last
-          FROM visits
-          WHERE site_pk = ${SITE_PK_SQL}
-            AND started_at >= ?2 AND started_at <= ?5
-            AND NOT ${IS_LOCAL_HOST_SQL}`,
-          bindings: [
-            settings.siteId,
-            endMs - WINDOW_LOOKBACK_MS,
-            endMs - HOUR_MS,
-            endMs,
-            now,
-          ],
-          tag: "insights.live.count",
-        })),
-    );
-    counted.push(
-      ...results.map(({ results: [row] }) => row as unknown as LiveCounts),
-    );
-  }
-  return counted;
+  if (sites.length === 0) return [];
+  const results = await createDatabaseRuntime(env.DB).batch(
+    sites.map(({ settings, endMs }) => ({
+      sql: `SELECT
+          COUNT(DISTINCT CASE WHEN started_at >= ?3 AND started_at < ?4
+            THEN visitor_id END) AS one,
+          COUNT(DISTINCT CASE WHEN started_at < ?4
+            THEN visitor_id END) AS three,
+          MAX(started_at) AS last
+        FROM visits
+        WHERE site_pk = ${SITE_PK_SQL}
+          AND started_at >= ?2 AND started_at <= ?5
+          AND NOT ${IS_LOCAL_HOST_SQL}`,
+      bindings: [
+        settings.siteId,
+        endMs - WINDOW_LOOKBACK_MS,
+        endMs - HOUR_MS,
+        endMs,
+        now,
+      ],
+      tag: "insights.live.count",
+    })),
+  );
+  return results.map(({ results: [row] }) => row as unknown as LiveCounts);
 }
 
 /** Null without one, or when only a developer has been there for long. */
@@ -274,7 +265,11 @@ export async function runLiveInsights(
     env,
     logger,
     shouldStop,
-  }: Pick<ScheduledTaskContext, "env" | "logger" | "shouldStop">,
+    subrequestBudget,
+  }: Pick<
+    ScheduledTaskContext,
+    "env" | "logger" | "shouldStop" | "subrequestBudget"
+  >,
   options?: { readonly afterSiteId?: string },
 ): Promise<LiveInsightsResult> {
   let changes = 0;
@@ -303,55 +298,74 @@ export async function runLiveInsights(
       ...(lastSiteId ? { lastSiteId } : {}),
     };
   }
-  if (shouldStop?.()) {
-    return {
-      changes,
-      failed,
-      done: false,
-      ...(lastSiteId ? { lastSiteId } : {}),
-    };
-  }
-  const counts = await countNow(env, sites, now, shouldStop);
-  if (counts.length === 0 || shouldStop?.()) {
-    return {
-      changes,
-      failed,
-      done: false,
-      ...(lastSiteId ? { lastSiteId } : {}),
-    };
-  }
-  const followed = await readSitesWithLiveInsights(
-    env,
-    sites.slice(0, counts.length).map(({ settings }) => settings.siteId),
-  );
-  let stoppedEarly = counts.length < sites.length;
-  for (const [index, site] of sites.entries()) {
-    const count = counts[index];
-    if (!count || shouldStop?.()) {
+  let stoppedEarly = false;
+  let processedSites = 0;
+  for (let start = 0; start < sites.length; start += SITES_PER_BATCH) {
+    if (shouldStop?.()) {
       stoppedEarly = true;
       break;
     }
-    const { siteId } = site.settings;
+    // Avoid starting another page fetch (countPage + readSitesWithLiveInsights)
+    // once we have already made progress and lack budget to check its sites.
+    if (
+      processedSites > 0 &&
+      subrequestBudget &&
+      subrequestBudget.remaining() <= 2
+    ) {
+      stoppedEarly = true;
+      break;
+    }
+    const pageSites = sites.slice(start, start + SITES_PER_BATCH);
+    let counts: LiveCounts[];
+    let followed: Set<string>;
     try {
-      changes += await checkSite(env, site, count, followed.has(siteId), now);
-      lastSiteId = siteId;
+      counts = await countPage(env, pageSites, now);
+      if (shouldStop?.()) {
+        stoppedEarly = true;
+        break;
+      }
+      followed = await readSitesWithLiveInsights(
+        env,
+        pageSites.map(({ settings }) => settings.siteId),
+      );
     } catch (error) {
       if (isSubrequestLimitError(error)) {
         stoppedEarly = true;
         break;
       }
-      failed += 1;
-      lastSiteId = siteId;
-      await logger.error(
-        "live_site_failed",
-        "The last hours of a site could not be checked",
-        {
-          siteId,
-          error:
-            error instanceof Error ? error.message.slice(0, 500) : "unknown",
-        },
-      );
+      throw error;
     }
+    for (const [index, site] of pageSites.entries()) {
+      const count = counts[index];
+      if (!count || shouldStop?.()) {
+        stoppedEarly = true;
+        break;
+      }
+      const { siteId } = site.settings;
+      try {
+        changes += await checkSite(env, site, count, followed.has(siteId), now);
+        lastSiteId = siteId;
+        processedSites += 1;
+      } catch (error) {
+        if (isSubrequestLimitError(error)) {
+          stoppedEarly = true;
+          break;
+        }
+        failed += 1;
+        lastSiteId = siteId;
+        processedSites += 1;
+        await logger.error(
+          "live_site_failed",
+          "The last hours of a site could not be checked",
+          {
+            siteId,
+            error:
+              error instanceof Error ? error.message.slice(0, 500) : "unknown",
+          },
+        );
+      }
+    }
+    if (stoppedEarly) break;
   }
   return {
     changes,

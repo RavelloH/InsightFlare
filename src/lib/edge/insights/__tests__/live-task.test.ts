@@ -510,6 +510,143 @@ describe("the last hours of a site", () => {
     ).resolves.toBe(0);
     expect(messages()).toHaveLength(sentBefore);
   });
+
+  it("processes 2,000 enabled sites in bounded pages without prefetch starvation under default and low budgets", async () => {
+    const { runLiveInsights } = await import("@/lib/edge/insights/live-task");
+    const { createSubrequestBudget, withSubrequestBudget } =
+      await import("@/lib/edge/scheduled-tasks/subrequest-budget");
+
+    vi.setSystemTime(TODAY + 14 * HOUR);
+    const now = Date.now();
+    const allSettings = Array.from({ length: 2000 }, (_, index) => ({
+      siteId: `site-${String(index + 1).padStart(4, "0")}`,
+      enabled: 1,
+      timeZone: "UTC",
+      runSlot: 40,
+      pending: null,
+      firstDay: 50,
+      lastDay: 100,
+      lastRunAt: now - DAY,
+      failedAt: null,
+      levels: "[]",
+      decisions: 0,
+    }));
+
+    const runScenario = async (
+      limit: number,
+      reserve: number,
+      quietEvery?: number,
+    ) => {
+      let totalBatchCalls = 0;
+      let totalBatchRecords = 0;
+      const mockedDb = {
+        prepare(sql: string) {
+          const makeStmt = (bindings: unknown[] = []) => ({
+            bind(...next: unknown[]) {
+              return makeStmt(next);
+            },
+            async all() {
+              if (sql.includes("FROM site_insight_settings")) {
+                return { results: allSettings, meta: {} };
+              }
+              if (sql.includes("FROM site_insights")) {
+                return { results: [], meta: {} };
+              }
+              if (sql.includes("FROM site_insight_days")) {
+                return { results: [], meta: {} };
+              }
+              return { results: [], meta: {} };
+            },
+            async first() {
+              return { last: null };
+            },
+            async run() {
+              return { meta: { changes: 0 } };
+            },
+            _sql: sql,
+            _bindings: bindings,
+          });
+          return makeStmt();
+        },
+        async batch(
+          statements: Array<{ _bindings?: unknown[] }>,
+        ): Promise<Array<{ results: unknown[]; meta: Record<string, never> }>> {
+          totalBatchCalls += 1;
+          totalBatchRecords += statements.length;
+          return statements.map((stmt) => {
+            const siteId = String(stmt._bindings?.[0] ?? "");
+            const ordinal = Number(siteId.slice(5));
+            const isQuiet =
+              quietEvery !== undefined && ordinal % quietEvery === 0;
+            return {
+              results: [
+                {
+                  one: isQuiet ? 0 : 1,
+                  three: isQuiet ? 0 : 3,
+                  last: isQuiet ? null : now - 5 * 60_000,
+                },
+              ],
+              meta: {},
+            };
+          });
+        },
+      } as unknown as D1Database;
+
+      let afterSiteId: string | undefined;
+      let invocations = 0;
+      let done = false;
+      while (!done && invocations < 60) {
+        invocations += 1;
+        const budget = createSubrequestBudget(limit, reserve);
+        const trackedEnv = withSubrequestBudget(
+          { DB: mockedDb } as unknown as Env,
+          budget,
+        );
+        const previousCursor = afterSiteId;
+        const result = await runLiveInsights(
+          {
+            env: trackedEnv,
+            logger: { error: errors } as never,
+            subrequestBudget: budget,
+            shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+          },
+          { afterSiteId },
+        );
+        expect(result.failed).toBe(0);
+        // Every invocation must make strict forward cursor progress.
+        expect(result.lastSiteId).toBeDefined();
+        if (previousCursor) {
+          expect(result.lastSiteId! > previousCursor).toBe(true);
+        }
+        expect(budget.used()).toBeLessThanOrEqual(limit - reserve + 2);
+        afterSiteId = result.lastSiteId;
+        done = result.done;
+      }
+      return {
+        invocations,
+        done,
+        afterSiteId,
+        totalBatchCalls,
+        totalBatchRecords,
+      };
+    };
+
+    // Default budget (50 limit, 14 reserve = 36 active): all 2,000 sites finish in
+    // 3 invocations with exactly 40 page batches (2,000 / 50) and 0 wasted prefetches.
+    const defaultRun = await runScenario(50, 14);
+    expect(defaultRun.done).toBe(true);
+    expect(defaultRun.afterSiteId).toBe("site-2000");
+    expect(defaultRun.invocations).toBeLessThanOrEqual(5);
+    expect(defaultRun.totalBatchCalls).toBe(40);
+    expect(defaultRun.totalBatchRecords).toBe(2000);
+
+    // Low active budget (20 limit, 14 reserve = 6 active) with periodic quiet sites:
+    // still makes guaranteed forward progress on every invocation without starvation.
+    const lowBudgetRun = await runScenario(20, 14, 100);
+    expect(lowBudgetRun.done).toBe(true);
+    expect(lowBudgetRun.afterSiteId).toBe("site-2000");
+    expect(lowBudgetRun.invocations).toBeLessThanOrEqual(51);
+  });
 });
 
 describe("the machines of developers", () => {

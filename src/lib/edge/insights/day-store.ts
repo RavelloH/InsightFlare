@@ -56,10 +56,11 @@ export function insightDayChunkSize(
   remainingSubrequests: number | undefined,
   hasGoals = false,
   goalCallsPerDay?: number,
+  observedPerDay?: number,
 ): number {
   if (remainingSubrequests === undefined) return INSIGHT_DAY_CHUNK;
   const goalCalls = hasGoals ? Math.max(1, goalCallsPerDay ?? 1) : 0;
-  const perDay = 2 + goalCalls;
+  const perDay = Math.max(2 + goalCalls, observedPerDay ?? 0);
   const available = remainingSubrequests - CHUNK_FIXED_SUBREQUESTS;
   if (available < perDay) return 0;
   return Math.min(INSIGHT_DAY_CHUNK, Math.floor(available / perDay));
