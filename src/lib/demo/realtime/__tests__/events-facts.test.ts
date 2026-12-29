@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { generateDemoEventRecordDetail } from "@/lib/demo/realtime/events";
 import { createDemoCustomEventFacts } from "@/lib/demo/realtime/events-facts";
@@ -24,6 +24,9 @@ describe("demo event record timestamps", () => {
 
 describe("orders outside the revenue page", () => {
   const to = Date.UTC(2026, 11, 20);
+  // The demo data changes every day, and on some days no order lacks a visit.
+  vi.useFakeTimers({ now: to, toFake: ["Date"] });
+  afterAll(() => vi.useRealTimers());
   const window = { from: to - 7 * 86_400_000, to };
   const siteId = "demo-site-002";
   const orders = (
@@ -40,7 +43,14 @@ describe("orders outside the revenue page", () => {
     };
 
   it("lists an order in its session and shows its extra properties", () => {
-    const order = orders.find((item) => item.identity === "visit")!;
+    // A session at an edge of the window has events outside it, which the list
+    // leaves out, so take one from inside.
+    const order = orders.find(
+      (item) =>
+        item.identity === "visit" &&
+        item.occurredAt > window.from + 86_400_000 &&
+        item.occurredAt < window.to - 86_400_000,
+    )!;
     const { events, session } = generateDemoSessionDetail(siteId, {
       ...window,
       sessionId: order.sessionId!,

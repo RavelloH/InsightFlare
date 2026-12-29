@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import {
+  type AgentIssue,
+  AgentValidationError,
+} from "@/lib/agent/validation/issues";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import {
   AnalyticsTimeRangeInputDtoSchema,
@@ -7,6 +11,7 @@ import {
   revenueOrderShape,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import { publicRule } from "@/lib/api-v1/contract/dto/public-rule";
 import { SessionPathSearchDtoSchema } from "@/lib/api-v1/contract/dto/session-path-options";
 import {
   CreateAnnotationBodySchema,
@@ -72,7 +77,8 @@ import { sessionPathContext } from "@/lib/session-paths/results";
 
 import { runAnnotation } from "./annotation-resource";
 import { dashboardCardReadIds } from "./dashboard-resource";
-import { throwMcpAnalyticsError } from "./errors";
+import { McpFilterError, throwMcpAnalyticsError } from "./errors";
+import { filterIssueOf } from "./filter-issue";
 import {
   assertOneRevenueCurrency,
   orderRecord,
@@ -141,6 +147,53 @@ function orderSearch(input: object) {
   assertOneRevenueCurrency(search, [], { topic: "search_records" });
   return search;
 }
+/** Arguments of a record search that do not go together. */
+function recordSearchConflicts(input: { type: string }): AgentIssue[] {
+  const given = (key: string) =>
+    (input as Record<string, unknown>)[key] !== undefined;
+  const { type } = input;
+  const conflict = (key: string, reason: string, suggestion: string) =>
+    given(key) ? [{ path: [key], reason, suggestion }] : [];
+  const related = given("relatedTo");
+  return [
+    ...(type === "order"
+      ? conflict(
+          "relatedTo",
+          "not_supported_for_type",
+          "Use relatedTo with type=event, or omit it.",
+        )
+      : Object.keys(orderFields).flatMap((key) =>
+          conflict(key, "not_supported_for_type", "Only for type=order."),
+        )),
+    ...(type === "event" && !related
+      ? []
+      : conflict(
+          "eventKey",
+          related ? "not_supported_with_relatedTo" : "not_supported_for_type",
+          "Use eventKey with type=event and without relatedTo.",
+        )),
+    ...(type === "session" && !related
+      ? []
+      : conflict(
+          "sessionPath",
+          related ? "not_supported_with_relatedTo" : "not_supported_for_type",
+          "Use sessionPath with type=session and without relatedTo.",
+        )),
+    ...(type === "order" ||
+    (type === "event" && !related) ||
+    (type === "session" && !related && given("sessionPath"))
+      ? []
+      : conflict(
+          "filter",
+          related ? "not_supported_with_relatedTo" : "not_supported_for_type",
+          related
+            ? "relatedTo already selects one visitor or session. Omit filter."
+            : type === "session"
+              ? "Add sessionPath={} to filter sessions, or filter with type=event."
+              : "Filter with type=event, or with type=session and sessionPath={}.",
+        )),
+  ];
+}
 export const extra = {
   get_resource: {
     scope: "analysis:read",
@@ -179,7 +232,7 @@ export const extra = {
             !includeConfig),
         {
           path: ["cardIds"],
-          message: "Use cardIds by itself for dashboard view=data",
+          ...publicRule("Use cardIds by itself for dashboard view=data"),
         },
       )
       .refine(
@@ -187,7 +240,7 @@ export const extra = {
           configVersion === undefined || type === "dashboard",
         {
           path: ["configVersion"],
-          message: "Canvas configVersion is dashboard-only",
+          ...publicRule("Canvas configVersion is dashboard-only"),
         },
       ),
   },
@@ -286,7 +339,10 @@ export const extra = {
         .string()
         .min(1)
         .max(132)
-        .refine((key) => eventTargetFromKey(key) !== null)
+        .refine(
+          (key) => eventTargetFromKey(key) !== null,
+          publicRule("Use custom:<name> or system:<registered name>"),
+        )
         .optional(),
       includeRelated: z.boolean().optional(),
       funnelStage: z
@@ -663,16 +719,11 @@ export async function runExtra(
     const order = parsed.type === "order" ? orderSearch(parsed) : undefined;
     const sessionPath =
       "sessionPath" in parsed ? parsed.sessionPath : undefined;
-    if (sessionPath && (parsed.type !== "session" || related || eventKey))
-      throw Error("invalid_input");
-    if (
-      order
-        ? related || eventKey
-        : (((filter && !sessionPath) || eventKey) &&
-            (parsed.type !== "event" || related)) ||
-          Object.keys(orderFields).some((key) => Object.hasOwn(parsed, key))
-    )
-      throw Error("invalid_input");
+    const conflicts = recordSearchConflicts(parsed);
+    if (conflicts.length)
+      throw new AgentValidationError(conflicts, {
+        topic: name,
+      });
     const recordFilter =
       filter && resolveRecordFilters
         ? await resolveRecordFilters(siteId, filter, signal)
@@ -1268,13 +1319,21 @@ export async function runExtra(
       scopes,
     });
   }
+  const checkGoalFilter = (filterDsl: string) => {
+    try {
+      validateGoalConfigForWrite({ filterDslVersion: 1, filterDsl });
+    } catch (error) {
+      const issue = filterIssueOf(error, {
+        path: ["data", "filterDsl"],
+        principal: { kind: actorUserId ? "oauth" : "apiKey", scopes },
+      });
+      throw issue ? new McpFilterError([issue]) : error;
+    }
+  };
   if ("action" in parsed && parsed.action === "create") {
     if (parsed.id || parsed.expectedVersion) throw Error("invalid_input");
     const data = CreateGoalBodySchema.parse(parsed.data);
-    validateGoalConfigForWrite({
-      filterDslVersion: 1,
-      filterDsl: data.filterDsl,
-    });
+    checkGoalFilter(data.filterDsl);
     if (parsed.dryRun)
       return previewResourceCreate("goal", { ...data, name: data.name.trim() });
     if (!parsed.idempotencyKey || !grantId) throw Error("invalid_input");
@@ -1315,10 +1374,7 @@ export async function runExtra(
   const input = extra.save_resource.schema.parse(args);
   assertExpectedVersion(input.expectedVersion, version);
   const data = UpdateGoalBodySchema.parse(input.data);
-  validateGoalConfigForWrite({
-    filterDslVersion: 1,
-    filterDsl: data.filterDsl ?? current.value.filterDsl,
-  });
+  checkGoalFilter(data.filterDsl ?? current.value.filterDsl);
   if (input.dryRun)
     return previewResourceUpdate(
       "goal",

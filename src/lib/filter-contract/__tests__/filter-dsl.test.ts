@@ -455,7 +455,7 @@ describe("filter DSL v1", () => {
       code: "expected_value",
       offset: source.length,
       length: 0,
-      expected: "a JSON scalar value",
+      expected: "a JSON scalar value, with text in double quotes",
       source,
     });
     expect(error.message).toContain(

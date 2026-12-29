@@ -747,7 +747,7 @@ describe("overview query hooks", () => {
     expect(useOverviewComparisonQuery(comparableWindow, filters)).toMatchObject(
       {
         mode: "previous",
-        window: { from: 0, to: 999 },
+        window: { from: 0, to: 1_000 },
         filters,
       },
     );

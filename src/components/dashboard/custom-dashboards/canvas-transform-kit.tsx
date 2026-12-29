@@ -1,3 +1,5 @@
+import { canEqualWeightAverageCanvasColumn } from "@/lib/analytics/canvas-transforms-schema";
+
 import type { BindableField } from "./canvas-editor-model";
 import type {
   Copy,
@@ -25,9 +27,16 @@ export function parameterKit({
   options,
   datasetLabel,
 }: ParameterProps) {
-  const fieldsOf = (datasetId: string | undefined): Option[] =>
+  const fieldsOf = (
+    datasetId: string | undefined,
+    predicate?: (column: BindableField["column"]) => boolean,
+  ): Option[] =>
     fields
-      .filter((field) => field.datasetId === datasetId)
+      .filter(
+        (field) =>
+          field.datasetId === datasetId &&
+          (!predicate || predicate(field.column)),
+      )
       .map(({ column }) => ({
         value: column.id,
         label:
@@ -36,6 +45,12 @@ export function parameterKit({
             : column.id,
       }));
   const known = fieldsOf(draft.inputs[0]);
+  const additiveFieldsOf = (datasetId: string | undefined): Option[] =>
+    fieldsOf(datasetId, (column) => column.additivity === "additive");
+  const additive = additiveFieldsOf(draft.inputs[0]);
+  const averageableFieldsOf = (datasetId: string | undefined): Option[] =>
+    fieldsOf(datasetId, canEqualWeightAverageCanvasColumn);
+  const averageable = averageableFieldsOf(draft.inputs[0]);
   /** Time fields of the input, with the period each value starts. */
   const times = fields.flatMap(({ datasetId, column }) =>
     datasetId === draft.inputs[0] &&
@@ -44,19 +59,25 @@ export function parameterKit({
       ? [{ id: column.id, interval: column.timeInterval }]
       : [],
   );
-  // Before the input has been read, a field is typed by its ID.
+  // Before the input has been read, a field is typed by its ID. When the input
+  // schema is known but zero columns are eligible for the chosen operation,
+  // keep a disabled selector instead of falling back to raw ID input.
   const field = (
     label: string,
     value: string,
     change: (value: string) => void,
     choices: readonly Option[] = known,
+    schemaKnown = choices.length > 0,
   ) =>
-    choices.length ? (
+    choices.length || schemaKnown ? (
       <Pick
         label={label}
         value={value}
         options={choices}
-        placeholder={copy("chooseField")}
+        placeholder={
+          choices.length ? copy("chooseField") : copy("noEligibleFields")
+        }
+        disabled={!choices.length && !value}
         onChange={change}
       />
     ) : (
@@ -145,8 +166,12 @@ export function parameterKit({
     fieldList,
     order,
     known,
+    additive,
+    averageable,
     times,
     fieldsOf,
+    additiveFieldsOf,
+    averageableFieldsOf,
   };
 }
 

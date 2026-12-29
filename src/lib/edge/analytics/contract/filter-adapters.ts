@@ -3,7 +3,7 @@ import {
   parseFilterParams,
 } from "@/lib/filter-contract/filter-codec";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
-import { analyzeFilterDocument } from "@/lib/filter-contract/filter-semantics";
+import { assertFilterSemantics } from "@/lib/filter-contract/filter-semantics";
 import {
   assertFilterAudience,
   type FilterDocument,
@@ -47,7 +47,12 @@ function fromUrl(
 function fromJson(audience: QueryAudience, input: unknown): FilterDocument {
   try {
     const document = normalizeFilterDocument(input, analyticsFilterRegistry);
-    analyzeFilterDocument(document, analyticsFilterRegistry);
+    // Its shape was checked by the normalization.
+    assertFilterSemantics(
+      document,
+      input as FilterDocument,
+      analyticsFilterRegistry,
+    );
     assertFilterAudience(document, analyticsFilterRegistry, audience);
     return document;
   } catch (error) {
