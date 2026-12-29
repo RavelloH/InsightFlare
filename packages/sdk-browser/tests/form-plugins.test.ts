@@ -284,6 +284,223 @@ describe("using a form", () => {
     page.pagehide();
     expect(await page.named("#form_submit")).toEqual([]);
   });
+
+  it("skips repeated form queries on subsequent keystrokes and field switches", async () => {
+    const page = use();
+    const form = page.doc.querySelector("form")!;
+    page.fire("input", "focusin");
+    page.fire("input", "input");
+    const querySelectorSpy = vi.spyOn(form, "querySelector");
+    for (let i = 0; i < 10; i++) page.fire("input", "input");
+    page.fire("select", "change");
+    page.fire("select", "change");
+    expect(querySelectorSpy).not.toHaveBeenCalled();
+    page.pagehide();
+    expect(await page.named("#form_start")).toHaveLength(1);
+    expect(await page.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "size" },
+    ]);
+  });
+
+  it("tracks a new start on the same input after consent disable and re-enable", async () => {
+    const page = use();
+    page.fire("input", "input");
+    page.api().setMode("disabled");
+    page.api().setMode("active");
+    page.fire("input", "input");
+    page.pagehide();
+    expect(await page.named("#form_start")).toHaveLength(2);
+    expect(await page.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+  });
+
+  it("respects dynamic data-insightflare-ignore before first input and on switched fields", async () => {
+    const blocked = use();
+    blocked.fire("input", "focusin");
+    blocked.doc
+      .querySelector("input")!
+      .setAttribute("data-insightflare-ignore", "");
+    blocked.fire("input", "input");
+    blocked.pagehide();
+    expect(await blocked.named("#form_start")).toEqual([]);
+
+    const switched = use();
+    switched.fire("input", "input");
+    switched.doc
+      .querySelector("select")!
+      .setAttribute("data-insightflare-ignore", "");
+    switched.fire("select", "change");
+    switched.pagehide();
+    expect(await switched.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+  });
+
+  it("re-evaluates current form privacy for external form-associated controls", async () => {
+    const html =
+      '<div id="wrap"><form id="signup"><input name="company"></form></div><input name="external_note" form="signup">';
+
+    const tracked = use(html);
+    const trackedForm = tracked.doc.querySelector("form")!;
+    tracked.fire('input[name="company"]', "input");
+    const qsSpy = vi.spyOn(trackedForm, "querySelector");
+    tracked.fire('input[name="external_note"]', "input");
+    expect(qsSpy).not.toHaveBeenCalled();
+    tracked.pagehide();
+    expect(await tracked.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "external_note" },
+    ]);
+
+    const privateForm = use(html);
+    privateForm.fire('input[name="company"]', "input");
+    privateForm.doc
+      .querySelector("form")!
+      .setAttribute("data-insightflare-private", "");
+    privateForm.fire('input[name="external_note"]', "input");
+    privateForm.pagehide();
+    expect(await privateForm.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    const privateAncestor = use(html);
+    privateAncestor.fire('input[name="company"]', "input");
+    privateAncestor.doc
+      .querySelector("#wrap")!
+      .setAttribute("data-insightflare-ignore", "");
+    privateAncestor.fire('input[name="external_note"]', "input");
+    privateAncestor.pagehide();
+    expect(await privateAncestor.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+  });
+
+  it("emits #form_start when the same input is reassociated from form A to form B", async () => {
+    // DOM reuse: moving the same <input> from form A into form B.
+    const moved = use(
+      '<form id="a"><input name="shared"></form><form id="b"></form>',
+    );
+    const movedInput = moved.doc.querySelector("input")!;
+    const formB = moved.doc.querySelector("#b")!;
+    moved.fire(movedInput, "input");
+    formB.appendChild(movedInput);
+    moved.fire(movedInput, "input");
+    expect((await moved.named("#form_start", true)).map((p) => p.form)).toEqual(
+      ["a", "b"],
+    );
+
+    // External form= attribute reassociation from form A to form B.
+    const external = use(
+      '<form id="a"><input name="a_only"></form><form id="b"><input name="b_only"></form><input name="ext" form="a">',
+    );
+    const extInput = external.doc.querySelector('input[name="ext"]')!;
+    external.fire(extInput, "input");
+    extInput.setAttribute("form", "b");
+    external.fire(extInput, "input");
+    expect(
+      (await external.named("#form_start", true)).map((p) => p.form),
+    ).toEqual(["a", "b"]);
+  });
+
+  it("updates lastField when the same control is renamed within the same form", async () => {
+    const page = use('<form id="signup"><input name="first"></form>');
+    const form = page.doc.querySelector("form")!;
+    const input = page.doc.querySelector("input")!;
+    page.fire(input, "input");
+    const qsSpy = vi.spyOn(form, "querySelector");
+    input.name = "second";
+    page.fire(input, "input");
+    expect(qsSpy).not.toHaveBeenCalled();
+    page.pagehide();
+    expect(await page.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "second" },
+    ]);
+
+    // If the control or form is marked private when renamed, lastField stays unchanged.
+    const priv = use(
+      '<form id="signup"><input name="first"></form><input name="ext_first" form="signup">',
+    );
+    const ext = priv.doc.querySelector('input[name="ext_first"]')!;
+    priv.fire(ext, "input");
+    priv.doc
+      .querySelector("form")!
+      .setAttribute("data-insightflare-private", "");
+    ext.name = "ext_second";
+    priv.fire(ext, "input");
+    priv.pagehide();
+    expect(await priv.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "ext_first" },
+    ]);
+  });
+
+  it("respects dynamic ordinary-to-search conversion without per-keystroke subtree scans", async () => {
+    const html =
+      '<div id="wrap"><form id="signup"><input name="company"><input name="search_term"></form></div>';
+
+    // 1. Adding role="search" directly to the form.
+    const roleOnForm = use(html);
+    roleOnForm.fire('input[name="company"]', "input");
+    roleOnForm.doc.querySelector("form")!.setAttribute("role", "search");
+    roleOnForm.fire('input[name="search_term"]', "input");
+    roleOnForm.pagehide();
+    expect(await roleOnForm.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 2. Adding role="searchbox" to an existing input (same-tick via takeRecords).
+    const searchboxAttr = use(html);
+    searchboxAttr.fire('input[name="company"]', "input");
+    searchboxAttr.doc
+      .querySelector('input[name="search_term"]')!
+      .setAttribute("role", "searchbox");
+    searchboxAttr.fire('input[name="search_term"]', "input");
+    searchboxAttr.pagehide();
+    expect(await searchboxAttr.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 3. Dynamically inserting an <input type="search"> across a microtask.
+    const insertedSearch = use(
+      '<form id="signup"><input name="company"></form>',
+    );
+    insertedSearch.fire('input[name="company"]', "input");
+    const searchInput = insertedSearch.doc.createElement("input");
+    searchInput.type = "search";
+    searchInput.name = "search_term";
+    insertedSearch.doc.querySelector("form")!.appendChild(searchInput);
+    await Promise.resolve();
+    insertedSearch.fire(searchInput, "input");
+    insertedSearch.pagehide();
+    expect(await insertedSearch.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 4. Marking an ancestor wrapper with role="search" (ancestor check without subtree scan).
+    const roleOnAncestor = use(html);
+    const ancestorForm = roleOnAncestor.doc.querySelector("form")!;
+    roleOnAncestor.fire('input[name="company"]', "input");
+    const qsSpy = vi.spyOn(ancestorForm, "querySelector");
+    roleOnAncestor.doc.querySelector("#wrap")!.setAttribute("role", "search");
+    roleOnAncestor.fire('input[name="search_term"]', "input");
+    expect(qsSpy).not.toHaveBeenCalled();
+    roleOnAncestor.pagehide();
+    expect(await roleOnAncestor.named("#form_submit")).toEqual([
+      { outcome: "abandon", durationMs: 0, lastField: "company" },
+    ]);
+
+    // 5. Observer disconnects cleanly on submit and on SPA leave / mode change.
+    const lifecycle = use(html);
+    const disconnectSpy = vi.spyOn(
+      lifecycle.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+    lifecycle.fire('input[name="company"]', "input");
+    lifecycle.fire("form", "submit");
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    lifecycle.fire('input[name="company"]', "input");
+    lifecycle.route("/next");
+    expect(disconnectSpy).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("fields", () => {
@@ -395,6 +612,310 @@ describe("fields", () => {
     page.fire("form", "submit");
     expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
       "hotel",
+    ]);
+  });
+
+  it("skips repeated password scans and DOM queries on subsequent keystrokes", async () => {
+    const page = fill(
+      '<input name="company"><input type="password" name="secret">',
+    );
+    const form = page.doc.querySelector("form")!;
+    page.fire('input[name="company"]', "focusin");
+    page.wait(150);
+    page.fire('input[name="company"]', "input");
+    const qsaSpy = vi.spyOn(form, "querySelectorAll");
+    const qsSpy = vi.spyOn(form, "querySelector");
+    for (let i = 0; i < 20; i++) page.fire('input[name="company"]', "input");
+    page.wait(250);
+    page.fire("form", "submit");
+    expect(qsaSpy).not.toHaveBeenCalled();
+    expect(qsSpy).not.toHaveBeenCalled();
+    expect(await page.named("#form_field")).toEqual([
+      {
+        field: "company",
+        type: "text",
+        changed: true,
+        focusMs: 400,
+        hesitationMs: 150,
+        refocusCount: 0,
+      },
+    ]);
+  });
+
+  it("tracks fields again on resubmission after submit and after consent reset", async () => {
+    const page = fill('<input name="company">');
+    page.fire("input", "focusin");
+    page.fire("input", "input");
+    page.fire("form", "submit");
+
+    // Second submission on the same element must bypass stale seen cache.
+    page.fire("input", "input");
+    page.fire("form", "submit");
+
+    // Consent disable/re-enable must clear seen cache before next input.
+    page.fire("input", "input");
+    page.api().setMode("disabled");
+    page.api().setMode("active");
+    page.fire("input", "input");
+    page.fire("form", "submit");
+
+    const fields = await page.named("#form_field");
+    expect(fields).toHaveLength(3);
+    expect(fields.every((f) => f.field === "company" && f.changed)).toBe(true);
+  });
+
+  it("blocks change tracking when data-insightflare-ignore is added before first input", async () => {
+    const page = fill('<input name="company">');
+    const input = page.doc.querySelector("input")!;
+    page.fire(input, "focusin");
+    input.setAttribute("data-insightflare-ignore", "");
+    page.fire(input, "input");
+    page.fire("form", "submit");
+    expect(await page.named("#form_field")).toEqual([
+      {
+        field: "company",
+        type: "text",
+        changed: false,
+        focusMs: 0,
+        refocusCount: 0,
+      },
+    ]);
+  });
+
+  it("never tracks dynamically added or toggled password inputs after initial scan", async () => {
+    const page = fill('<input name="company">');
+    const form = page.doc.querySelector("form")!;
+    page.fire('input[name="company"]', "focusin");
+    page.fire('input[name="company"]', "input");
+
+    const dyn1 = page.doc.createElement("input");
+    dyn1.type = "password";
+    dyn1.name = "pin_one";
+    form.appendChild(dyn1);
+    page.fire(dyn1, "focusin");
+    dyn1.type = "text";
+    page.fire(dyn1, "input");
+    page.fire(dyn1, "input");
+
+    const dyn2 = page.doc.createElement("input");
+    dyn2.type = "password";
+    dyn2.name = "pin_two";
+    form.appendChild(dyn2);
+    page.fire(dyn2, "input");
+    dyn2.type = "text";
+    page.fire(dyn2, "input");
+
+    // Dynamically inserted password input that changes to text before first
+    // interaction (even after another input fires on the fast path).
+    const dyn3 = page.doc.createElement("input");
+    dyn3.type = "password";
+    dyn3.name = "entry_one";
+    form.appendChild(dyn3);
+    page.fire('input[name="company"]', "input");
+    dyn3.type = "text";
+    page.fire(dyn3, "focusin");
+    page.fire(dyn3, "input");
+
+    // Dynamically inserted inside a wrapper and stripped of type="password"
+    // before first interaction.
+    const wrapper = page.doc.createElement("div");
+    const dyn4 = page.doc.createElement("input");
+    dyn4.type = "password";
+    dyn4.name = "entry_two";
+    wrapper.appendChild(dyn4);
+    form.appendChild(wrapper);
+    dyn4.removeAttribute("type");
+    page.fire(dyn4, "input");
+
+    // Dynamically inserted password input observed across a microtask before
+    // toggling to text and interacting.
+    const dyn5 = page.doc.createElement("input");
+    dyn5.type = "password";
+    dyn5.name = "entry_three";
+    form.appendChild(dyn5);
+    await Promise.resolve();
+    dyn5.type = "text";
+    page.fire(dyn5, "focusin");
+    page.fire(dyn5, "input");
+
+    page.fire("form", "submit");
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "company",
+    ]);
+  });
+
+  it("disconnects observers on forms with only excluded or password controls at lifecycle exit while retaining password memory", async () => {
+    const page = fill(
+      '<input type="password" name="secret"><input name="skipped">',
+      ["skipped"],
+    );
+    const form = page.doc.querySelector("form")!;
+    const disconnectSpy = vi.spyOn(
+      page.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+
+    // Interact only with excluded/password controls so the form never enters filled.
+    page.fire('input[name="skipped"]', "focusin");
+    page.fire('input[name="skipped"]', "input");
+
+    // Dynamically insert a password input and toggle it to text right before SPA leave
+    // (same tick, relying on takeRecords() + oldValue before disconnect).
+    const dynamicSecret = page.doc.createElement("input");
+    dynamicSecret.type = "password";
+    dynamicSecret.name = "dynamic_secret";
+    form.appendChild(dynamicSecret);
+    dynamicSecret.type = "text";
+
+    // SPA route exit must disconnect the observer even though filled is empty.
+    page.route("/next");
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+
+    // Password oldValue memory must be retained even after the observer was cleaned up.
+    const normal = page.doc.createElement("input");
+    normal.name = "company";
+    form.appendChild(normal);
+    page.fire(dynamicSecret, "focusin");
+    page.fire(dynamicSecret, "input");
+    page.fire(normal, "focusin");
+    page.fire(normal, "input");
+    page.fire("form", "submit");
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "company",
+    ]);
+
+    // Also verify pagehide cleans up observers on excluded-only forms.
+    const page2 = fill('<input type="password" name="secret_only">');
+    const disconnectSpy2 = vi.spyOn(
+      page2.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+    page2.fire('input[name="secret_only"]', "focusin");
+    page2.pagehide();
+    expect(disconnectSpy2).toHaveBeenCalledTimes(1);
+  });
+
+  it("tracks fields on both forms when an input is rebound from form A to form B", async () => {
+    const external = visit(
+      ["pageview", "spa", "formField"],
+      '<form id="a"><input name="a_only"></form><form id="b"><input name="b_only"></form><input name="ext" form="a">',
+    );
+    const ext = external.doc.querySelector('input[name="ext"]')!;
+    external.fire(ext, "input");
+    ext.setAttribute("form", "b");
+    external.fire(ext, "input");
+    external.fire("#a", "submit");
+    external.fire("#b", "submit");
+    expect(
+      (await external.named("#form_field", true)).map((p) => [
+        p.form,
+        p.field,
+        p.changed,
+      ]),
+    ).toEqual([
+      ["a", "ext", true],
+      ["b", "ext", true],
+    ]);
+
+    const moved = visit(
+      ["pageview", "spa", "formField"],
+      '<form id="a"><input name="shared"></form><form id="b"></form>',
+    );
+    const shared = moved.doc.querySelector("input")!;
+    moved.fire(shared, "input");
+    moved.doc.querySelector("#b")!.appendChild(shared);
+    moved.fire(shared, "input");
+    moved.fire("#a", "submit");
+    moved.fire("#b", "submit");
+    expect(
+      (await moved.named("#form_field", true)).map((p) => [
+        p.form,
+        p.field,
+        p.changed,
+      ]),
+    ).toEqual([
+      ["a", "shared", true],
+      ["b", "shared", true],
+    ]);
+  });
+
+  it("records the new field name when the same control is renamed within the same form", async () => {
+    const page = fill('<input name="first">');
+    const input = page.doc.querySelector("input")!;
+    page.fire(input, "input");
+    input.name = "second";
+    page.fire(input, "input");
+    page.fire("form", "submit");
+    expect(
+      (await page.named("#form_field")).map((p) => [p.field, p.changed]),
+    ).toEqual([
+      ["first", true],
+      ["second", true],
+    ]);
+  });
+
+  it("settles pending SPA routes within the 300ms debounce when typing in reused controls", async () => {
+    const page = visit(
+      ["pageview", "spa", "formInteraction", "formField"],
+      '<form id="signup"><input name="company"><select name="size"><option>1</option></select></form>',
+    );
+    const input = page.doc.querySelector("input")!;
+    const select = page.doc.querySelector("select")!;
+
+    // Visit 1 (/start): type in company.
+    page.fire(input, "input");
+    page.wait(100);
+
+    // Pending SPA route to /step-2: type in the SAME reused control within 300ms.
+    page.win.history.pushState({}, "", "/step-2");
+    page.wait(100);
+    page.fire(input, "input");
+
+    // Pending SPA route to /step-3: switch to a second control on the SAME reused form within 300ms.
+    page.win.history.pushState({}, "", "/step-3");
+    page.wait(100);
+    page.fire(select, "change");
+
+    page.pagehide();
+
+    const records = await page.records();
+    const views = records.filter((r) => r.kind === "pageview");
+    expect(views.map((v) => v.context.pathname)).toEqual([
+      "/start",
+      "/step-2",
+      "/step-3",
+    ]);
+
+    const starts = records.filter((r) => r.name === "#form_start");
+    expect(starts.map((r) => [r.context.pathname, r.identity.visitId])).toEqual(
+      views.map((v) => [v.context.pathname, v.visitId]),
+    );
+
+    const fields = records.filter((r) => r.name === "#form_field");
+    expect(
+      fields.map((r) => [
+        r.context.pathname,
+        r.identity.visitId,
+        r.properties.field,
+        r.properties.changed,
+      ]),
+    ).toEqual([
+      ["/start", views[0].visitId, "company", true],
+      ["/step-2", views[1].visitId, "company", true],
+      ["/step-3", views[2].visitId, "size", true],
+    ]);
+
+    const submits = records.filter((r) => r.name === "#form_submit");
+    expect(
+      submits.map((r) => [
+        r.context.pathname,
+        r.properties.outcome,
+        r.properties.lastField,
+      ]),
+    ).toEqual([
+      ["/start", "abandon", "company"],
+      ["/step-2", "abandon", "company"],
+      ["/step-3", "abandon", "size"],
     ]);
   });
 });
