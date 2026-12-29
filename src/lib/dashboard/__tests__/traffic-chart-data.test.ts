@@ -36,7 +36,7 @@ describe("traffic chart data", () => {
     ]);
   });
 
-  it("starts an all-time chart at its first valid data point", () => {
+  it("starts an all-time chart at its first valid data point without adding a trailing boundary bucket", () => {
     const first = Date.UTC(2026, 7, 1);
     expect(
       fillMissingTrafficData(
@@ -52,8 +52,72 @@ describe("traffic chart data", () => {
       { timestampMs: first, views: 10, visitors: 5 },
       { timestampMs: first + 86_400_000, views: 0, visitors: 0 },
       { timestampMs: first + 2 * 86_400_000, views: 6, visitors: 3 },
+    ]);
+    expect(
+      fillMissingTrafficData(
+        [
+          { timestampMs: first, views: 10, visitors: 5 },
+          { timestampMs: first + 2 * 86_400_000, views: 6, visitors: 3 },
+        ],
+        "day",
+        "UTC",
+        { from: 0, to: Date.UTC(2026, 7, 5) },
+      ),
+    ).toEqual([
+      { timestampMs: first, views: 10, visitors: 5 },
+      { timestampMs: first + 86_400_000, views: 0, visitors: 0 },
+      { timestampMs: first + 2 * 86_400_000, views: 6, visitors: 3 },
       { timestampMs: first + 3 * 86_400_000, views: 0, visitors: 0 },
     ]);
+  });
+
+  it("preserves observed data points when range is narrower than observed timestamps", () => {
+    const rows = [
+      { timestampMs: Date.UTC(2026, 5, 8), views: 5, visitors: 3 },
+      { timestampMs: Date.UTC(2026, 5, 12), views: 9, visitors: 4 },
+    ];
+    const range = {
+      from: Date.UTC(2026, 5, 9),
+      to: Date.UTC(2026, 5, 11),
+    };
+    const rootResult = fillMissingTrafficData(rows, "day", "UTC", range);
+    const productResult = productFill(rows, "day", "UTC", range);
+    expect(rootResult.map((point) => point.timestampMs)).toEqual([
+      Date.UTC(2026, 5, 8),
+      Date.UTC(2026, 5, 9),
+      Date.UTC(2026, 5, 10),
+      Date.UTC(2026, 5, 11),
+      Date.UTC(2026, 5, 12),
+    ]);
+    expect(productResult).toEqual(rootResult);
+  });
+
+  it("maintains root and product-ui parity across spring-forward and fall-back DST boundaries", () => {
+    const dstRanges = [
+      {
+        from: Date.UTC(2026, 2, 8, 8, 0, 0),
+        to: Date.UTC(2026, 2, 9, 7, 0, 0),
+      },
+      {
+        from: Date.UTC(2026, 10, 1, 7, 0, 0),
+        to: Date.UTC(2026, 10, 2, 8, 0, 0),
+      },
+    ];
+    for (const range of dstRanges) {
+      const rows = [
+        { timestampMs: range.from, views: 7, visitors: 4 },
+        { timestampMs: range.to - 3_600_000, views: 2, visitors: 1 },
+      ];
+      for (const zone of ["UTC", "Asia/Shanghai", "America/Los_Angeles"]) {
+        for (const interval of ["hour", "day"] as const) {
+          const expected = fillMissingTrafficData(rows, interval, zone, range);
+          expect(productFill(rows, interval, zone, range)).toEqual(expected);
+          expect(expected.every((point) => point.timestampMs < range.to)).toBe(
+            true,
+          );
+        }
+      }
+    }
   });
 
   it("preserves calendar buckets and counts across repeated chart calls, UTC and DST", () => {
