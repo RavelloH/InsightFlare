@@ -73,7 +73,9 @@ function ExplainTableButton<
         const rows = view.rows.slice(0, EXPLAIN_MAX_ROWS);
         // Names of regions and cities may still be on their way.
         const labels = await Promise.all(
-          rows.map((row) => view.getRowLabel(row, view.tab.value)),
+          rows.map((row) =>
+            Promise.resolve(view.getRowLabel(row, view.tab.value)),
+          ),
         );
         // Another tab, period or filter was chosen in the meantime.
         if (shownKey.current !== viewKey) return null;
