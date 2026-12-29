@@ -139,6 +139,7 @@ export const list = {
   limit: pageLimit,
   cursor: z.string().max(12288).optional(),
 };
+const search = z.string().max(96).optional();
 export const interval = z.enum(["hour", "day", "week", "month"]).default("day");
 export const resourceId = z.string().min(1).max(120);
 export const comparisonMetric = z.enum([
@@ -188,7 +189,7 @@ export const options = {
     ...list,
     sort: z.enum(["views", "visitors"]).default("views"),
     direction: z.enum(["asc", "desc"]).default("desc"),
-    search: z.string().max(96).optional(),
+    search,
   }),
   "traffic.channels": z.strictObject({ limit: pageLimit }),
   "traffic.patterns": z.strictObject({
@@ -250,6 +251,24 @@ export const options = {
     search: z.string().max(96).optional(),
   }),
 } satisfies Record<QueryType, z.ZodType>;
+const comparisonBreakdownMetrics = z
+  .array(comparisonBreakdownMetric)
+  .min(1)
+  .max(3)
+  .default(["views", "sessions", "visitors"]);
+const comparisonBreakdownSort =
+  SiteComparisonBreakdownV2QueryDtoSchema.shape.sort;
+/** The rows of a list are compared to find what changed, so that comes first. */
+const comparedList = {
+  metrics: comparisonBreakdownMetrics,
+  sort: comparisonBreakdownSort
+    .removeDefault()
+    .default({ by: "change.views.absolute", direction: "desc" })
+    .describe(
+      "Sort by current/reference counts, absolute/relative change, or key (the name of the row). Use direction asc for the largest losses. Keep the same sort when continuing a cursor.",
+    ),
+  ...list,
+};
 /** The parameters with compareTo, where they are not the same. */
 export const compareOptions = {
   "traffic.summary": z.strictObject({ metrics: comparisonMetrics }),
@@ -258,36 +277,38 @@ export const compareOptions = {
     interval,
   }),
   "traffic.breakdown": z.strictObject({
-    metrics: z
-      .array(comparisonBreakdownMetric)
-      .min(1)
-      .max(3)
-      .default(["views", "sessions", "visitors"]),
+    metrics: comparisonBreakdownMetrics,
     dimension,
-    sort: SiteComparisonBreakdownV2QueryDtoSchema.shape.sort.describe(
+    sort: comparisonBreakdownSort.describe(
       "Sort by current/reference counts, absolute/relative change, or key. Keep the same sort when continuing a cursor.",
     ),
     ...list,
   }),
+  "traffic.pages": z.strictObject(comparedList),
+  "traffic.referrers": z.strictObject({ ...comparedList, search }),
+  "traffic.channels": z.strictObject(comparedList),
 } satisfies Partial<Record<QueryType, z.ZodType>>;
 
 export const compareTo = z
   .strictObject({
-    timeRange: AnalyticsTimeRangeInputDtoSchema,
+    timeRange: z.discriminatedUnion("kind", [
+      ...AnalyticsTimeRangeInputDtoSchema.options,
+      z
+        .strictObject({ kind: z.literal("previous") })
+        .describe("The same length just before timeRange of the query."),
+    ]),
     filter: SiteQueryFilterDtoSchema.nullable()
       .optional()
       .describe("Omit to use the same filter; null for none."),
   })
   .describe(
-    "Answer with current, reference and change, for the views that support it.",
+    "Answer with current, reference and change. params.sort is like {by:change.views.absolute,direction:asc}.",
   );
 export const query = z.strictObject({
   type: queryTopics.describe("What the query is about."),
   view: queryViewNames
     .optional()
-    .describe(
-      "How to look at it, for a type with views; default is its first one.",
-    ),
+    .describe("How to look at it. Default is the first of the type."),
   params: z.record(z.string(), z.unknown()).optional(),
   subject: z.strictObject({ type: z.enum(["site", "team"]), id: resourceId }),
   mode: z.enum(["execute", "validate", "explain"]).default("execute"),

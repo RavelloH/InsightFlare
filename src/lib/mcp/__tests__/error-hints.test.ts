@@ -256,6 +256,26 @@ describe("parameter errors", () => {
       },
     ],
     [
+      { compareTo: { timeRange: { kind: "last" } } },
+      {
+        path: ["compareTo", "timeRange", "kind"],
+        reason: "invalid_union",
+        allowed: ["absolute", "preset", "previous"],
+      },
+    ],
+    [
+      {
+        view: "pages",
+        compareTo: { timeRange: { kind: "previous" } },
+        params: { sort: { by: "delta" } },
+      },
+      {
+        path: ["params", "sort", "by"],
+        reason: "invalid_value",
+        allowed: expect.arrayContaining(["change.views.absolute", "key"]),
+      },
+    ],
+    [
       { timeRange: { kind: "absolute", from: "2026-01-01", to: "x" } },
       {
         path: ["timeRange", "from"],

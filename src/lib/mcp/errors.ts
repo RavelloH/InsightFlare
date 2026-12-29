@@ -12,6 +12,10 @@ import {
   FilterValidationError,
   ScopedFilterPlanningError,
 } from "@/lib/edge/analytics/contract";
+import {
+  describeQueryLimit,
+  type QueryLimitExceeded,
+} from "@/lib/edge/analytics/contract/query-limit";
 import { InvalidCursorError } from "@/lib/pagination";
 
 import { type ArgumentSchema, parameterHint } from "./parameter-hint";
@@ -98,6 +102,13 @@ class McpFilterPlanningError extends Error {
   }
 }
 
+/** A query that goes over a limit which the caller can act on. */
+export class McpQueryLimitError extends Error {
+  constructor(readonly exceeded: QueryLimitExceeded) {
+    super("query_too_expensive");
+  }
+}
+
 /** The error of a query for the reference, whose filter is in compareTo. */
 export function referenceQueryError(error: unknown) {
   if (error instanceof McpFilterError)
@@ -149,7 +160,10 @@ export function mcpErrorCode(error: unknown): string {
 export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   if (error.kind === "request-cancelled") throw Error("request_cancelled");
   if (error.kind === "deadline-exceeded") throw Error("deadline_exceeded");
-  if (error.kind === "query-cost-exceeded") throw Error("query_too_expensive");
+  if (error.kind === "query-cost-exceeded")
+    throw error.exceeded
+      ? new McpQueryLimitError(error.exceeded)
+      : Error("query_too_expensive");
   if (
     (error.kind === "internal" && error.overloaded) ||
     (error.kind === "data-unavailable" && error.retryable)
@@ -295,17 +309,25 @@ export function describeMcpError(
             };
           })
         : undefined);
+  const limit =
+    error instanceof McpQueryLimitError
+      ? describeQueryLimit(error.exceeded)
+      : undefined;
   const unsure = code === "temporarily_unavailable" && mayBeSaved(tool, args);
   const advice = unsure ? unsureWrite : recovery[code];
   return {
     code,
     message: scopedIssues
       ? "The filter is incompatible with the selected scope."
-      : (advice ?? "The operation could not be completed."),
+      : (limit?.message ?? advice ?? "The operation could not be completed."),
     retryable: retryableCodes.has(code) && !unsure,
     ...(issues ? { issues } : {}),
-    ...(scopedIssues?.[0]
-      ? { recovery: scopedIssues[0].recovery }
+    ...(scopedIssues?.[0] || limit
+      ? {
+          recovery:
+            scopedIssues?.[0]?.recovery ??
+            `${limit!.recovery}${tool === "query_scoped_explore" ? " Fewer sites help too." : ""}`,
+        }
       : code === "query_too_expensive" && tool === "query_scoped_explore"
         ? {
             recovery:

@@ -12,6 +12,8 @@ const guide = (
   params: Record<string, unknown> = {},
   ...notes: string[]
 ): QueryGuide => ({ summary, params, notes });
+const COMPARED_LIST =
+  "With compareTo, a row that only one range has is listed with its count of 0 in the other. The largest gains in views come first; sort in direction asc for the largest losses.";
 export const queryGuides = {
   "traffic.summary": {
     ...guide(
@@ -40,16 +42,24 @@ export const queryGuides = {
     { dimension: "geo.country", metric: "lcp" },
     "CLS is dimensionless; LCP, INP, TTFB and FCP are timings. Report only supported statistics and units.",
   ),
-  "traffic.pages": guide(
-    "List page-level traffic and engagement.",
-    { limit: 20 },
-    "Reuse the same filters and time range for continuation. Do not sum unique visitors across pages.",
-  ),
-  "traffic.referrers": guide(
-    "Find external referrer contributions and search sources.",
-    { sort: "views", direction: "desc", limit: 20 },
-    "Discover traffic channels separately when channel attribution is needed.",
-  ),
+  "traffic.pages": {
+    ...guide(
+      "List page-level traffic and engagement. With compareTo, find the pages behind a change.",
+      { limit: 20 },
+      "Reuse the same filters and time range for continuation. Do not sum unique visitors across pages.",
+      COMPARED_LIST,
+    ),
+    compare: { sort: { by: "change.views.absolute", direction: "asc" } },
+  },
+  "traffic.referrers": {
+    ...guide(
+      "Find external referrer contributions and search sources. With compareTo, find the referrers behind a change.",
+      { sort: "views", direction: "desc", limit: 20 },
+      "Discover traffic channels separately when channel attribution is needed.",
+      COMPARED_LIST,
+    ),
+    compare: { sort: { by: "change.visitors.absolute" } },
+  },
   filter_values: guide(
     "Find candidate values for a supported filter field.",
     { field: "geo.country", limit: 20 },
@@ -193,11 +203,15 @@ export const queryGuides = {
     { conversion: { kind: "purchase" }, dimension: "channel" },
     "Use the conversion, counting and lookback of the attribution query to compare both. Paths do not depend on a model.",
   ),
-  "traffic.channels": guide(
-    "Inspect traffic channel distribution.",
-    { limit: 20 },
-    "Channel classification is not a causal attribution model.",
-  ),
+  "traffic.channels": {
+    ...guide(
+      "Inspect traffic channel distribution. With compareTo, find the channels behind a change.",
+      { limit: 20 },
+      "Channel classification is not a causal attribution model.",
+      COMPARED_LIST,
+    ),
+    compare: { metrics: ["sessions", "visitors"] },
+  },
   retention: guide(
     "Inspect return behavior across cohorts.",
     { granularity: "week" },

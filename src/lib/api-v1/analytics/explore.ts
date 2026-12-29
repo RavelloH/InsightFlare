@@ -15,6 +15,7 @@ import {
   apiV1ErrorRegistry,
   fromAnalyticsDomainError,
   fromInputIssues,
+  fromQueryLimit,
   fromRequestBodyError,
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
@@ -77,6 +78,7 @@ import {
   type ExploreFactBrush,
   validExploreFactBrush,
 } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
+import type { QueryLimitExceeded } from "@/lib/edge/analytics/contract/query-limit";
 import {
   createSemanticSubjectDomain,
   matchesPrivateScopedExploreSubject as matchesPrivateVisitExploreSubject,
@@ -429,6 +431,7 @@ type ScopedExploreFailure = {
   readonly ok: false;
   readonly code: ApiV1ErrorCode;
   readonly issues?: readonly ApiV1ErrorIssue[];
+  readonly exceeded?: QueryLimitExceeded;
 };
 type ScopedExploreResult =
   | ScopedExploreFailure
@@ -489,13 +492,20 @@ function scopedExploreFailure(
       return {
         ok: false,
         code: "query_too_expensive",
-        issues: fromInputIssues([
-          {
-            path: "query.timeRange",
-            code: "query_too_expensive",
-            message: "Try a shorter window or fewer sites.",
-          },
-        ]),
+        ...(error.exceeded ? { exceeded: error.exceeded } : {}),
+        issues:
+          fromQueryLimit(error)?.map((issue) => ({
+            ...issue,
+            path: `/query${issue.path}`,
+            message: `${issue.message} Fewer sites help too.`,
+          })) ??
+          fromInputIssues([
+            {
+              path: "query.timeRange",
+              code: "query_too_expensive",
+              message: "Try a shorter window or fewer sites.",
+            },
+          ]),
       };
     default: {
       const wire = fromAnalyticsDomainError(error);

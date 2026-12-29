@@ -683,15 +683,246 @@ describe("A2 Event Explore SQLite raw oracle", () => {
   it("does not return partial group counts when the raw range exceeds the candidate budget", async () => {
     const { db, env } = fixture();
     try {
-      db.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<20001)
+      db.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<50001)
         INSERT INTO events(site_pk,event_id,event_name_id,occurred_at) SELECT 1,'budget-'||n,2,150 FROM seq`);
       await expect(
         queryEventExploreFromD1(env, "site-a", query()),
-      ).rejects.toThrow("query-cost-exceeded");
+      ).rejects.toMatchObject({
+        domainError: {
+          kind: "query-cost-exceeded",
+          exceeded: { resource: "events", limit: 50_000, actual: 50_008 },
+        },
+      });
     } finally {
       db.close();
     }
   });
+
+  it("counts and reads only the chosen events, unless the filter needs the others", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = fixture(trace);
+    try {
+      db.exec(`INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'noise'),(5,1,'@purchase!');
+        WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<50000)
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,visit_id) SELECT 1,'noise-'||n,4,150,'v1' FROM seq`);
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const run = (
+        dsl?: string,
+        scopePreference: EventExploreQuery["scopePreference"] = "auto",
+        overrides: Partial<EventExploreQuery> = {},
+      ) =>
+        runtime.execute("explore", {
+          ...query({
+            ...(dsl
+              ? { filters: parseFilterDsl(dsl, analyticsFilterRegistry) }
+              : {}),
+            scopePreference,
+            ...overrides,
+          }),
+          source: "event",
+        });
+      const counted = (events: number) => ({
+        ok: true,
+        data: { rows: [{ measures: { events } }] },
+      });
+      expect(await run()).toMatchObject(counted(4));
+      expect(trace.preparedSql).toHaveLength(2);
+      for (const sql of trace.preparedSql)
+        expect(
+          db
+            .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+            .all(...(trace.bindings[trace.preparedSql.indexOf(sql)] as never[]))
+            .map((step) => step.detail),
+        ).toContainEqual(expect.stringMatching(/event_name_id=\?/));
+      expect(await run('page.path eq "/home"')).toMatchObject(counted(2));
+      expect(
+        await run(undefined, "auto", {
+          eventTargets: ["@purchase", { system: true, name: "@purchase" }],
+        }),
+      ).toMatchObject(counted(3));
+      // The other events tell whether the session or visitor qualifies.
+      for (const scope of ["session", "visitor"] as const)
+        expect(await run('event.name eq "noise"', scope)).toMatchObject({
+          ok: false,
+          error: {
+            exceeded: { resource: "events", limit: 30_000, actual: 50_007 },
+          },
+        });
+      expect(await run('event.name eq "noise"')).toMatchObject({
+        ok: true,
+        data: { rows: [{ measures: { events: 0 } }] },
+      });
+      // The first page of a session takes all its visits, even for one event.
+      db.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<30000)
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status) SELECT 1,'site-a','more-'||n,'more','more','/',150,150,'complete' FROM seq`);
+      expect(await run('session.entryPath eq "/home"')).toMatchObject({
+        ok: false,
+        error: { exceeded: { resource: "visits", limit: 30_000 } },
+      });
+      expect(await run('page.path eq "/home"')).toMatchObject(counted(2));
+      // Each sample goes to the Worker.
+      expect(
+        await run(undefined, "auto", {
+          eventTargets: ["noise"],
+          measures: [],
+          statistics: [
+            {
+              id: "median",
+              operation: "median",
+              field: { kind: "property", path: "/score", valueType: "number" },
+            },
+          ],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: { exceeded: { resource: "samples", limit: 20_000 } },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("names a start that fits, and keeps a lower limit for filters that relate activities", async () => {
+    const { db, env } = fixture();
+    try {
+      const second = 1_000;
+      const end = 60_000 * second;
+      db.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<59999)
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at) SELECT 1,'each-second-'||n,2,n*${second} FROM seq`);
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const run = (start: number, dsl?: string) =>
+        runtime.execute("explore", {
+          ...query({
+            eventTargets: undefined,
+            dimensions: [{ id: "key", field: { kind: "event", field: "key" } }],
+            ...(dsl
+              ? {
+                  filters: parseFilterDsl(dsl, analyticsFilterRegistry),
+                  scopePreference: "session",
+                }
+              : {}),
+            time: createQueryTime(start, end, "UTC", end),
+          }),
+          source: "event",
+        });
+      // The newest 50,000 start at second 10,000, and minute 167 follows it.
+      const fitsFromMs = 167 * 60 * second;
+      expect(await run(second)).toMatchObject({
+        ok: false,
+        error: {
+          kind: "query-cost-exceeded",
+          exceeded: {
+            resource: "events",
+            limit: 50_000,
+            actual: 59_999,
+            fitsFromMs,
+          },
+        },
+      });
+      expect(await run(fitsFromMs)).toMatchObject({
+        ok: true,
+        data: { rows: [{ measures: { events: 49_980 } }] },
+      });
+      expect(await run(fitsFromMs - 60 * second)).toMatchObject({
+        ok: false,
+        error: { exceeded: { actual: 50_040 } },
+      });
+
+      // Another start is named only if the properties fit from there on.
+      db.exec("UPDATE events SET node_count=11");
+      const properties = await runtime.execute("explore", {
+        ...query({
+          eventTargets: undefined,
+          measures: [
+            {
+              id: "scores",
+              operation: "count_present",
+              field: { kind: "property", path: "/score", valueType: "number" },
+            },
+          ],
+          time: createQueryTime(second, end, "UTC", end),
+        }),
+        source: "event",
+      });
+      expect(properties).toMatchObject({
+        ok: false,
+        error: { exceeded: { resource: "events", actual: 59_999 } },
+      });
+      expect(properties).not.toHaveProperty("error.exceeded.fitsFromMs");
+
+      const late = end - 25_000 * second;
+      // Without a plan, the statement reads every event and keeps the chosen.
+      expect(
+        await queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            eventTargets: ["purchase"],
+            measures: [],
+            statistics: [
+              {
+                id: "median",
+                operation: "median",
+                field: {
+                  kind: "property",
+                  path: "/score",
+                  valueType: "number",
+                },
+              },
+            ],
+            time: createQueryTime(late, end, "UTC", end),
+          }),
+        ),
+      ).toHaveProperty("value");
+
+      expect(await run(late, 'event.name eq "score"')).toMatchObject({
+        ok: true,
+      });
+      expect(
+        await run(end - 31_000 * second, 'event.name eq "score"'),
+      ).toMatchObject({
+        ok: false,
+        error: { exceeded: { resource: "events", limit: 30_000 } },
+      });
+      expect(
+        await run(late, 'count(EVENT { $.name eq "score" }) gte 2'),
+      ).toMatchObject({
+        ok: false,
+        error: { exceeded: { resource: "events", limit: 20_000 } },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("names the comparison period when that is the one to shorten", async () => {
+    const { db, env } = fixture();
+    try {
+      const day = 86_400_000;
+      expect(
+        await createD1SiteQueryRuntime({ env, siteId: "site-a" }).execute(
+          "explore",
+          {
+            ...query({
+              time: createQueryTime(99 * day, 100 * day, "UTC", 100 * day),
+              comparison: {
+                referenceTime: createQueryTime(day, 92 * day, "UTC", 100 * day),
+              },
+            }),
+            source: "event",
+          },
+        ),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          exceeded: { resource: "days", actual: 91, reference: true },
+        },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("keeps event and visit grain separate, uses exact distinct and numeric aggregation, excludes foreign and end-boundary events", async () => {
     const { db, env } = fixture();
     try {
@@ -1362,7 +1593,7 @@ describe("P2 Visit Explore SQLite oracle", () => {
     const { db, env } = fixture(trace);
     try {
       db.exec(`WITH RECURSIVE seq(n) AS (
-          SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<20001
+          SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<50001
         )
         INSERT INTO events(site_pk,event_id,event_name_id,occurred_at)
         SELECT 1,'irrelevant-'||n,2,150 FROM seq;
@@ -1465,7 +1696,7 @@ describe("P2 Visit Explore SQLite oracle", () => {
       expect(
         await execute({
           filters: parseFilterDsl(
-            'EVENT { $.key eq "custom:score" } exists',
+            'EVENT { $.payload("/score") gt 1 } exists',
             analyticsFilterRegistry,
           ),
         }),

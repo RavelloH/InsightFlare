@@ -17,9 +17,11 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { queryD1All } from "./core";
+import { refuseExplore } from "./explore-budget";
 
 const MAX_PROJECTED_BYTES = 1_500_000;
-const MAX_FACTS = 20_000;
+/** Samples travel to the Worker, which has little time to go through them. */
+export const MAX_SAMPLES = 20_000;
 // Only bounded aggregate plans may scan this many visits. Frequency
 // projections still have to fit the original fact, byte and cell limits.
 export const MAX_GROUPED_VISITS = 150_000;
@@ -44,12 +46,6 @@ function invalid(code: string): never {
   throw new AnalyticsProviderDomainError({
     kind: "invalid-input",
     issues: [{ path: "statistics", code }],
-  });
-}
-function tooExpensive(): never {
-  throw new AnalyticsProviderDomainError({
-    kind: "query-cost-exceeded",
-    cost: 10_000,
   });
 }
 
@@ -196,27 +192,48 @@ export async function readExploreStatistics<F>(
   stats_aggregate_payload AS MATERIALIZED (
     SELECT json_array(${planned.aggregateColumns.join(",")}) AS payload FROM stats_aggregate
   ),
+  stats_size AS MATERIALIZED (
+    SELECT ${projection.facts} AS samples,
+      ${projection.groups} * ${cellsPerGroup} AS cells,
+      ${projection.bytes}
+        + (SELECT coalesce(sum(length(CAST(payload AS BLOB))+64),0) FROM stats_aggregate_payload) AS bytes
+  ),
   stats_guard AS MATERIALIZED (
-    SELECT
-      (${projection.facts} <= ${MAX_FACTS}
-       AND ${projection.groups} * ${cellsPerGroup} <= ${EXPLORE_MAX_DISTRIBUTION_CELLS}
-       AND ${projection.bytes}
-         + (SELECT coalesce(sum(length(CAST(payload AS BLOB))+64),0) FROM stats_aggregate_payload) <= ${MAX_PROJECTED_BYTES}) AS allowed
+    SELECT samples <= ${MAX_SAMPLES}
+      AND cells <= ${EXPLORE_MAX_DISTRIBUTION_CELLS}
+      AND bytes <= ${MAX_PROJECTED_BYTES} AS allowed
+    FROM stats_size
   )
   SELECT 'aggregate' AS kind,payload FROM stats_aggregate_payload, stats_guard WHERE allowed
   UNION ALL ${projection.rows}
-  UNION ALL SELECT 'budget',NULL FROM stats_guard WHERE NOT allowed`;
+  UNION ALL SELECT 'budget',json_array(samples,cells,bytes)
+    FROM stats_size, stats_guard WHERE NOT allowed`;
   const raw = await queryD1All<{ kind: string; payload: string | null }>(
     env,
     sql,
     [...bindings],
   );
   guard();
-  if (
-    raw.some(({ kind }) => kind === "budget") ||
-    raw.length > MAX_FACTS + EXPLORE_MAX_DISTRIBUTION_CELLS + 1
-  )
-    tooExpensive();
+  const refused = raw.find(({ kind }) => kind === "budget");
+  if (refused) {
+    const sizes = refused.payload && (JSON.parse(refused.payload) as number[]);
+    if (!sizes) refuseExplore();
+    const limits = [
+      ["samples", MAX_SAMPLES],
+      ["cells", EXPLORE_MAX_DISTRIBUTION_CELLS],
+      ["sampleBytes", MAX_PROJECTED_BYTES],
+    ] as const;
+    const index = limits.findIndex(([, limit], i) => sizes[i]! > limit);
+    refuseExplore(
+      limits[index] && {
+        resource: limits[index][0],
+        limit: limits[index][1],
+        actual: sizes[index]!,
+      },
+    );
+  }
+  if (raw.length > MAX_SAMPLES + EXPLORE_MAX_DISTRIBUTION_CELLS + 1)
+    refuseExplore();
   const aggregates: Record<string, unknown>[] = [];
   const facts = new Map<
     number,
@@ -242,7 +259,7 @@ export async function readExploreStatistics<F>(
         count < 1 ||
         (sampleCount += count) > MAX_GROUPED_VISITS
       )
-        tooExpensive();
+        refuseExplore();
       const sample = Number.isSafeInteger(value)
         ? ({ kind: "value", value: BigInt(value) } as const)
         : decodeExploreStatisticSample(

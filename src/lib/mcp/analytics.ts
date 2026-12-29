@@ -10,7 +10,11 @@ import {
   runScopedExplore,
 } from "@/lib/api-v1/analytics/explore";
 import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
-import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
+import {
+  resolveApiV1PreviousPeriod,
+  resolveApiV1TimeRange,
+  type ResolvedApiV1TimeRange,
+} from "@/lib/api-v1/analytics/time-range";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
 import {
@@ -121,6 +125,7 @@ import {
 import {
   describeMcpError,
   McpFilterError,
+  McpQueryLimitError,
   referenceQueryError,
   throwMcpAnalyticsError,
 } from "./errors";
@@ -213,7 +218,9 @@ export async function executeScopedMcpExplore(
         })),
         { topic: "query_scoped_explore" },
       );
-    throw Error(result.code);
+    throw result.exceeded
+      ? new McpQueryLimitError(result.exceeded)
+      : Error(result.code);
   }
   const { data } = result;
   return data.mode === "discover"
@@ -230,6 +237,24 @@ export async function executeScopedMcpExplore(
       }
     : { data };
 }
+/** The range that a resolved one is compared with. */
+function resolveReferenceRange(
+  { timeRange }: NonNullable<z.infer<typeof query>["compareTo"]>,
+  current: ResolvedApiV1TimeRange,
+  capturedAtMs: number,
+) {
+  return timeRange.kind === "previous"
+    ? (resolveApiV1PreviousPeriod(current)?.b ?? null)
+    : resolveApiV1TimeRange(timeRange, capturedAtMs);
+}
+/** What the rows of a list are, and how a row names it. */
+const comparedLists = {
+  "traffic.pages": { dimension: "page.path", name: "pathname" },
+  "traffic.referrers": { dimension: "referrer.domain", name: "referrer" },
+  "traffic.channels": { dimension: "traffic.channel", name: "channel" },
+} as const;
+type ComparedList = keyof typeof comparedLists;
+type ComparedGroups = ComparedList | "traffic.breakdown";
 type BatchQuery = z.infer<typeof schemas.query_batch>["queries"][number];
 export async function executeMcpQueryBatch<T>(
   args: unknown,
@@ -431,7 +456,7 @@ export function toolsFor(
             suggestion:
               type === "explore"
                 ? "Explore compares with params.comparison."
-                : `Only ${allowedTypes.filter(isComparable).join(", ")} support compareTo. Run this query once for each range instead.`,
+                : `Run this query once for each range instead. compareTo works with ${allowedTypes.filter(isComparable).join(", ")}.`,
           },
         ],
         { topic: "query", item: type },
@@ -440,10 +465,16 @@ export function toolsFor(
       return runOne(type, input, abort);
     // The same query, once for each range.
     const { compareTo: _compareTo, resultFields, ...current } = input;
-    if (
-      (current.timeRange.timeZone ?? "UTC") !==
-      (compareTo.timeRange.timeZone ?? "UTC")
-    )
+    let { timeRange } = compareTo;
+    if (timeRange.kind === "previous") {
+      const range = resolveApiV1TimeRange(current.timeRange, now);
+      // Fails with the reason of the range itself.
+      if (!range) return runOne(type, current, abort);
+      const previous = resolveReferenceRange(compareTo, range, now);
+      if (!previous) throw Error("invalid_range");
+      timeRange = { kind: "absolute", ...previous };
+    }
+    if ((current.timeRange.timeZone ?? "UTC") !== (timeRange.timeZone ?? "UTC"))
       throw Error("invalid_range");
     const [result, reference] = await Promise.all([
       runOne(type, current, abort),
@@ -451,7 +482,7 @@ export function toolsFor(
         type,
         {
           ...current,
-          timeRange: compareTo.timeRange,
+          timeRange,
           filter:
             compareTo.filter === undefined
               ? current.filter
@@ -658,7 +689,7 @@ export function toolsFor(
     }
     const comparison =
       op === "comparison-breakdown"
-        ? parseCompareParams("traffic.breakdown", input.params ?? {})
+        ? parseCompareParams(type as ComparedGroups, input.params ?? {})
         : op === "comparison"
           ? type === "traffic.timeseries"
             ? parseCompareParams(type, input.params ?? {})
@@ -780,11 +811,12 @@ export function toolsFor(
       throw Error("invalid_dimensions");
     if (
       compareTo &&
+      compareTo.timeRange.kind !== "previous" &&
       !isReportingTimeZone(compareTo.timeRange.timeZone ?? "UTC")
     )
       throw Error("invalid_time_zone");
     const reference = compareTo
-      ? resolveApiV1TimeRange(compareTo.timeRange, snapshot.capturedAtMs)
+      ? resolveReferenceRange(compareTo, range, snapshot.capturedAtMs)
       : null;
     if (
       compareTo &&
@@ -951,25 +983,42 @@ export function toolsFor(
               : {}),
           };
           if (op === "comparison-breakdown") {
-            const { dimension, limit, cursor, metrics, sort } =
-              parseCompareParams("traffic.breakdown", params);
+            const { limit, cursor, metrics, ...groups } = parseCompareParams(
+              type as ComparedGroups,
+              params,
+            );
+            const list =
+              type === "traffic.breakdown"
+                ? null
+                : comparedLists[type as ComparedList];
             const result = await runtime.execute(
               op,
               {
                 ...baseComparison,
-                dimension,
+                ...("dimension" in groups
+                  ? groups
+                  : { ...groups, dimension: list!.dimension, list: true }),
                 limit,
-                sort,
                 page: { limit, cursor },
               },
               execution,
             );
-            return result.ok
-              ? {
-                  ...result,
-                  data: projectComparisonBreakdown(result.data, metrics),
-                }
-              : result;
+            if (!result.ok) return result;
+            const data = projectComparisonBreakdown(result.data, metrics);
+            return {
+              ...result,
+              data: list
+                ? {
+                    ...data,
+                    items: data.items.map(
+                      ({ key, label: _label, ...item }) => ({
+                        [list.name]: key,
+                        ...item,
+                      }),
+                    ),
+                  }
+                : data,
+            };
           }
           const result = await runtime.execute(op, baseComparison, execution);
           return result.ok

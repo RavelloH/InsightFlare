@@ -79,7 +79,10 @@ import {
   fromRequestBodyError,
   fromZodIssues,
 } from "@/lib/api-v1/contract/errors";
-import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
+import {
+  fromAnalyticsDomainError,
+  fromQueryLimit,
+} from "@/lib/api-v1/contract/errors";
 import type { AnalyticsOperationId } from "@/lib/edge/analytics/application/operation-registry";
 import { wrapAnalyticsPage } from "@/lib/edge/analytics/application/page-snapshot";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
@@ -1328,7 +1331,10 @@ export async function handleSiteExplore(
       if (result.error.kind === "deadline-exceeded")
         return errorResponse("deadline_exceeded");
       if (result.error.kind === "query-cost-exceeded")
-        return errorResponse("query_too_expensive");
+        return errorResponse(
+          "query_too_expensive",
+          fromQueryLimit(result.error),
+        );
       const error = fromAnalyticsDomainError(result.error);
       return errorResponse(error.code, error.issues);
     }
