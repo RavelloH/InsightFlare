@@ -34,8 +34,8 @@ export class GoalConfigDecodeError extends Error {
 }
 
 export class GoalConfigValidationError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "GoalConfigValidationError";
   }
 }
@@ -135,8 +135,8 @@ export function validateGoalConfigForWrite(config: GoalConfigV1): GoalConfigV1 {
 
   try {
     parseAndAssertGoalFilter(root.filterDsl);
-  } catch {
-    throw new GoalConfigValidationError("goal_filter_dsl_invalid");
+  } catch (cause) {
+    throw new GoalConfigValidationError("goal_filter_dsl_invalid", { cause });
   }
 
   return {

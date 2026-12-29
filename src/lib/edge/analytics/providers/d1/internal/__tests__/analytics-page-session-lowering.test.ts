@@ -12,8 +12,10 @@ import { datasetValue } from "@/lib/analytics/dataset";
 import {
   caseWhen,
   compileD1Query,
+  countExpandedD1Selects,
   createD1DatabaseClient,
   D1_MAX_BOUND_PARAMETERS,
+  D1_MAX_EXPANDED_SELECTS,
   D1_MAX_SQL_UTF8_BYTES,
   eq,
   param,
@@ -3733,6 +3735,9 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         const bindings = lowered.query.bindings?.length ?? 0;
         expect(sqlBytes).toBeLessThanOrEqual(D1_MAX_SQL_UTF8_BYTES);
         expect(bindings).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
+        expect(countExpandedD1Selects(lowered.query.sql)).toBeLessThanOrEqual(
+          D1_MAX_EXPANDED_SELECTS,
+        );
         const explain = explainQueryPlan(db, lowered.query);
         const count = (pattern: RegExp) =>
           explain.filter((line) => pattern.test(line)).length;
@@ -3820,7 +3825,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         // some set-operation carriers by the (site_pk, event_id) unique prefix
         // (already sorted for the set operation) instead of the time range;
         // they stay site-bounded (no SCAN). No production caller uses this.
-        sqlBytes: 49_370,
+        sqlBytes: 17_500,
         bindings: 54,
         cteCount: 12,
         explain: {
@@ -3831,7 +3836,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         },
       });
       expect(boundaryCosts[1]).toMatchObject({
-        sqlBytes: 67_116,
+        sqlBytes: 25_146,
         bindings: 74,
         cteCount: 16,
         explain: {
@@ -3847,7 +3852,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         and: {
           statements: 1,
           bindings: 21,
-          sqlBytes: 20_486,
+          sqlBytes: 5_213,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3855,7 +3860,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         or: {
           statements: 1,
           bindings: 17,
-          sqlBytes: 16_063,
+          sqlBytes: 3_342,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3863,7 +3868,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         not: {
           statements: 1,
           bindings: 16,
-          sqlBytes: 16_684,
+          sqlBytes: 3_567,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3871,7 +3876,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         "nested-and-not": {
           statements: 1,
           bindings: 21,
-          sqlBytes: 21_016,
+          sqlBytes: 5_413,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3879,7 +3884,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
         "or-set-operation": {
           statements: 1,
           bindings: 21,
-          sqlBytes: 20_839,
+          sqlBytes: 5_368,
           explain: {
             visitPrimaryKeyLookups: 1,
           },
@@ -3888,7 +3893,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
       expect(costs["six-leaf-mixed"]).toMatchObject({
         statements: 1,
         bindings: 44,
-        sqlBytes: 40_942,
+        sqlBytes: 13_830,
         cteCount: 10,
         explain: {
           pageRangeIndexSearches: 4,
@@ -4455,7 +4460,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
       expect(observedCosts["event-only"]).toMatchObject({
         statements: 1,
         bindings: 16,
-        sqlLength: 13_730,
+        sqlLength: 3_890,
         explain: {
           eventTimeRangeSearches: 2,
           integerPrimaryKeyLookups: 3,

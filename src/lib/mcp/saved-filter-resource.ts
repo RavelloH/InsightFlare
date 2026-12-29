@@ -1,12 +1,13 @@
 import { z } from "zod";
 
-import { parseSavedFilterDsl } from "@/lib/api-v1/analytics/analysis-definition-reader";
+import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
 import { createDatabaseRuntime } from "@/lib/db";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import type { Env } from "@/lib/edge/types";
 import {
   FILTER_DSL_MAX_LENGTH,
   FILTER_DSL_VERSION,
+  type FilterDocument,
 } from "@/lib/filter-contract";
 import {
   previewResourceCreate,
@@ -17,6 +18,9 @@ import {
   assertExpectedVersion,
   contentVersion,
 } from "@/lib/resources/mutation/version";
+
+import { McpFilterError } from "./errors";
+import { filterIssueOf } from "./filter-issue";
 
 const fields = z.strictObject({
   name: z.string().trim().min(1).max(120),
@@ -69,15 +73,19 @@ function version(row: Row) {
   ]);
 }
 function validate(data: Fields, scopes: readonly string[]) {
+  const principal = { kind: "oauth", scopes } as const;
+  let document: FilterDocument | undefined;
   try {
-    const document = parseSavedFilterDsl({
-      filterDsl: data.filterDsl,
-      filterDslVersion: FILTER_DSL_VERSION,
-    });
+    document = parseApiV1FilterDsl(data.filterDsl);
     if (!document.root) throw Error("empty");
-    assertAnalyticsFilterAccess(document, { kind: "oauth", scopes });
-  } catch {
-    throw Error("invalid_filter");
+    assertAnalyticsFilterAccess(document, principal);
+  } catch (error) {
+    const issue = filterIssueOf(error, {
+      path: ["data", "filterDsl"],
+      principal,
+      document,
+    });
+    throw issue ? new McpFilterError([issue]) : Error("invalid_filter");
   }
 }
 export async function runSavedFilter(

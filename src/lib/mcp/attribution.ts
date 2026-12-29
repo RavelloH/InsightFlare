@@ -8,12 +8,13 @@ import {
 } from "@/lib/api-v1/contract/dto/attribution";
 import { attributionQuery } from "@/lib/attribution/results";
 import {
+  type FilterDocument,
   GOAL_FILTER_DSL_VERSION,
-  GoalConfigValidationError,
   parseGoalFilter,
 } from "@/lib/edge/analytics/contract";
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 
+import { filterIssueOf } from "./filter-issue";
 import { assertOneRevenueCurrency } from "./revenue";
 
 const shared = {
@@ -48,24 +49,21 @@ function assertCondition(
   path: string[],
   item: string,
 ) {
+  let document: FilterDocument | undefined;
   try {
-    assertAnalyticsFilterAccess(
-      parseGoalFilter({
-        filterDslVersion: GOAL_FILTER_DSL_VERSION,
-        filterDsl: expression,
-      }),
-      principal,
-    );
+    document = parseGoalFilter({
+      filterDslVersion: GOAL_FILTER_DSL_VERSION,
+      filterDsl: expression,
+    });
+    assertAnalyticsFilterAccess(document, principal);
   } catch (error) {
     throw new AgentValidationError(
       [
-        {
+        filterIssueOf(error, { path, principal, document }) ?? {
           path,
           reason: "invalid_filter",
           suggestion:
-            error instanceof GoalConfigValidationError
-              ? "Use a condition about single visits or events, as for a goal, and check it with process_filter."
-              : "Discover filter_field for the fields that this connection may use.",
+            "Use a condition about single visits or events, as for a goal, and check it with process_filter.",
         },
       ],
       { topic: "query", item },

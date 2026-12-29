@@ -9,7 +9,7 @@ import {
   explorePrincipalIdentity,
   runScopedExplore,
 } from "@/lib/api-v1/analytics/explore";
-import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
+import { parseApiV1FilterDsl } from "@/lib/api-v1/analytics/overview";
 import {
   resolveApiV1PreviousPeriod,
   resolveApiV1TimeRange,
@@ -48,6 +48,7 @@ import {
 import {
   createQueryTime,
   createScopedFilterPlan,
+  type FilterDocument,
   parseApiV1FilterDocument,
   prepareScopedQuery,
   reconcileFilterScopePreferences,
@@ -97,6 +98,7 @@ import { checkedAttributionQuery, goalTarget } from "./attribution";
 import { MCP_BATCH_POLICY, mcpBatchWeight } from "./batch-policy";
 import {
   allowedQueryTypes,
+  argumentSchema,
   fields,
   options,
   parseCompareParams,
@@ -122,10 +124,12 @@ import {
 } from "./discovery";
 import {
   describeMcpError,
+  McpFilterError,
   McpQueryLimitError,
   referenceQueryError,
   throwMcpAnalyticsError,
 } from "./errors";
+import { filterIssueOf } from "./filter-issue";
 import { describeMcpTool, mcpAuthorizationHints } from "./help";
 import {
   discoveryScopes,
@@ -278,6 +282,7 @@ export async function executeMcpQueryBatch<T>(
               error,
               "query",
               q,
+              argumentSchema,
             );
             return { ok: false as const, error: code, ...diagnostics };
           }
@@ -370,9 +375,28 @@ export function toolsFor(
     filter: z.infer<typeof query>["filter"],
     abort: AbortSignal,
     operation?: "explore",
+    path: (string | number)[] = ["filter"],
   ) {
+    const refuse = (error: unknown, document?: FilterDocument): never => {
+      const issue = filterIssueOf(error, {
+        path: filter?.type === "saved" ? path : [...path, "expression"],
+        principal,
+        operation,
+        document,
+        ...(filter?.type === "inline" ? { tree: filter.expression } : {}),
+      });
+      throw issue ? new McpFilterError([issue]) : Error("invalid_filter");
+    };
     if (id) await authorize(id);
-    else if (filter?.type === "saved") throw Error("invalid_filter");
+    else if (filter?.type === "saved")
+      throw new McpFilterError([
+        {
+          path: [...path, "type"],
+          reason: "saved_filter_needs_site",
+          suggestion:
+            "A saved filter belongs to one site. Use subject.type=site, or write the condition with type=dsl.",
+        },
+      ]);
     if (filter?.type === "saved" && !principal.scopes.includes("analysis:read"))
       throw Error("denied");
     if (filter?.type === "saved") {
@@ -381,23 +405,38 @@ export function toolsFor(
         id: filter.id,
         signal: abort,
       });
-      if (!saved) throw Error("invalid_filter");
+      if (!saved)
+        throw new McpFilterError([
+          {
+            path: [...path, "id"],
+            reason: "saved_filter_not_available",
+            suggestion:
+              "discover(type=resource, resourceType=saved_filter) lists the saved filters of a site.",
+          },
+        ]);
       try {
         assertAnalyticsFilterAccess(saved.document, principal, operation);
-      } catch {
-        throw Error("invalid_filter");
+      } catch (error) {
+        refuse(error, saved.document);
       }
       fingerprints.set(saved.document, saved.fingerprint);
       return saved.document;
     }
-    const result = await resolveApiV1Filter(id, filter, definitions, abort);
-    if (!result.ok) throw Error("invalid_filter");
+    let document: FilterDocument = { version: 1, root: null };
     try {
-      assertAnalyticsFilterAccess(result.value, principal, operation);
-    } catch {
-      throw Error("invalid_filter");
+      if (filter)
+        document =
+          filter.type === "dsl"
+            ? parseApiV1FilterDsl(filter.expression)
+            : parseApiV1FilterDocument({
+                version: 1,
+                root: filter.expression,
+              });
+      assertAnalyticsFilterAccess(document, principal, operation);
+    } catch (error) {
+      refuse(error, document);
     }
-    return result.value;
+    return document;
   }
   async function run(input: z.infer<typeof query>, abort: AbortSignal) {
     const target = queryTypeOf(input);
@@ -793,6 +832,8 @@ export function toolsFor(
             team ? "" : siteId,
             compareTo.filter ?? undefined,
             abort,
+            undefined,
+            ["compareTo", "filter"],
           );
     // Checked before a validation succeeds, not only before an execution.
     const attribution =
@@ -1899,9 +1940,27 @@ export function toolsFor(
           savedFilterScopePreferenceFromDocument(document) ?? "auto",
         );
         if (input.action === "combine") {
+          const missing = (["other", "operator"] as const).filter(
+            (key) => !input[key],
+          );
+          if (missing.length)
+            throw new AgentValidationError(
+              missing.map((key) => ({
+                path: [key],
+                reason: "required",
+                suggestion: "action=combine needs other and operator.",
+              })),
+              { topic: "process_filter" },
+            );
           if (!input.other || !input.operator || !document.root)
             throw Error("invalid_input");
-          const other = await filters(input.subject.id, input.other, signal);
+          const other = await filters(
+            input.subject.id,
+            input.other,
+            signal,
+            undefined,
+            ["other"],
+          );
           if (!other.root) throw Error("invalid_input");
           scope = reconcileFilterScopePreferences(
             scope,
@@ -1914,7 +1973,17 @@ export function toolsFor(
               children: [document.root, other.root],
             },
           });
-        } else if (input.other || input.operator) throw Error("invalid_input");
+        } else if (input.other || input.operator)
+          throw new AgentValidationError(
+            [
+              {
+                path: [input.other ? "other" : "operator"],
+                reason: "not_supported_for_action",
+                suggestion: "Only for action=combine.",
+              },
+            ],
+            { topic: "process_filter" },
+          );
         if (input.action === "explain" || input.action === "validate") {
           const operation = "overview";
           const plan = createScopedFilterPlan(operation, document, scope);
