@@ -47872,15 +47872,16 @@ paths:
     get:
       operationId: settings.privacy.get
       summary: Get privacy settings
-      description: Returns the site's privacy settings, including browser privacy
-        signal handling (`respectDoNotTrack`), strict EU mode (`euMode`),
-        effective `trackingStrength`, derived `visitorIdentificationMode`, and
+      description: "Returns the site's privacy settings. By default the response
+        preserves the released v1 5-field shape (`respectDoNotTrack`,
+        `anonymizeIp`, `euMode`, and deprecated legacy `visitorTokenMode` /
+        `dataRetentionDays`) for strict v1 client compatibility. Pass
+        `includeDetails=true` to opt into additive fields: effective
+        `trackingStrength`, derived `visitorIdentificationMode`, and
         `trafficRetentionPolicy` (`indefinite`, because built-in scheduled
         maintenance never deletes D1 visit or event tables). When
         `respectDoNotTrack` is true, visitors whose browser sends Do Not Track
-        or Global Privacy Control are not recorded. `visitorTokenMode` (`daily`)
-        and `dataRetentionDays` (`180`) are deprecated legacy v1 fields retained
-        for backward compatibility.
+        or Global Privacy Control are not recorded."
       tags:
         - Settings
       security:
@@ -47894,6 +47895,15 @@ paths:
             minLength: 1
             maxLength: 256
           description: ID of the site (see List sites).
+        - name: includeDetails
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: When true, include additive privacy metadata (`trackingStrength`,
+            `visitorIdentificationMode`, and `trafficRetentionPolicy`) in the
+            response. Omit or set false to preserve the default released v1
+            response shape.
       responses:
         "200":
           description: Successful response.
@@ -47920,6 +47930,25 @@ paths:
                 meta:
                   requestId: req_1e179bd36456
                   generatedAt: 2026-11-22T08:30:12Z
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
         "403":
           description: "API v1 error: missing_scope."
           headers:
@@ -48012,7 +48041,9 @@ paths:
         set). Combining conflicting `euMode` and `trackingStrength` values (for
         example `euMode: true` with `smart`/`strong`, or `euMode: false` with
         `weak`) is rejected with a validation error. Send only the fields to
-        change.'
+        change. Pass `includeDetails=true` as a query parameter to include
+        additive privacy metadata in the response; omit it to preserve the
+        default released v1 5-field response shape.'
       tags:
         - Settings
       security:
@@ -48026,6 +48057,15 @@ paths:
             minLength: 1
             maxLength: 256
           description: ID of the site (see List sites).
+        - name: includeDetails
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: When true, include additive privacy metadata (`trackingStrength`,
+            `visitorIdentificationMode`, and `trafficRetentionPolicy`) in the
+            response. Omit or set false to preserve the default released v1
+            response shape.
       requestBody:
         required: true
         content:
@@ -48048,8 +48088,11 @@ paths:
                     - strong
                     - smart
                     - weak
-                  description: Effective visitor identification strength (`strong`, `smart`, or
-                    `weak`).
+                  description: "Explicit visitor identification strength: `strong`
+                    (`persistent_local_storage`), `smart`
+                    (`eu_daily_hash_non_eu_local_storage`, default), or `weak`
+                    (`daily_server_hash`). Must not conflict with `euMode` when
+                    both are supplied."
               additionalProperties: false
             example:
               respectDoNotTrack: true
@@ -55744,51 +55787,51 @@ components:
             euMode:
               type: boolean
             trackingStrength:
+              description: Effective visitor identification strength (`strong`, `smart`, or
+                `weak`). Included when `includeDetails=true`.
               type: string
               enum:
                 - strong
                 - smart
                 - weak
-              description: Effective visitor identification strength (`strong`, `smart`, or
-                `weak`).
             visitorIdentificationMode:
+              description: "Derived visitor identification behavior:
+                `persistent_local_storage` for `strong`,
+                `eu_daily_hash_non_eu_local_storage` for `smart`, or
+                `daily_server_hash` for `weak`. Included when
+                `includeDetails=true`."
               type: string
               enum:
                 - persistent_local_storage
                 - eu_daily_hash_non_eu_local_storage
                 - daily_server_hash
-              description: "Derived visitor identification behavior:
-                `persistent_local_storage` for `strong`,
-                `eu_daily_hash_non_eu_local_storage` for `smart`, or
-                `daily_server_hash` for `weak`."
             trafficRetentionPolicy:
-              type: string
-              const: indefinite
               description: D1 analytics traffic retention policy. Built-in scheduled
                 maintenance never deletes visit or event tables; traffic stays
-                in D1 until removed (for example by deleting a site).
+                in D1 until removed (for example by deleting a site). Included
+                when `includeDetails=true`.
+              type: string
+              const: indefinite
             visitorTokenMode:
               type: string
               const: daily
               deprecated: true
               description: Deprecated legacy v1 field retained for compatibility. Always
-                returns `daily`; inspect `trackingStrength` and
-                `visitorIdentificationMode` for actual visitor identification
-                behavior.
+                returns `daily`; request `includeDetails=true` and inspect
+                `trackingStrength` and `visitorIdentificationMode` for actual
+                visitor identification behavior.
             dataRetentionDays:
               type: number
               const: 180
               deprecated: true
               description: Deprecated legacy v1 field retained for compatibility. Always
-                returns `180`; D1 traffic tables are retained indefinitely (see
+                returns `180`; D1 traffic tables are retained indefinitely
+                (request `includeDetails=true` to inspect
                 `trafficRetentionPolicy`).
           required:
             - respectDoNotTrack
             - anonymizeIp
             - euMode
-            - trackingStrength
-            - visitorIdentificationMode
-            - trafficRetentionPolicy
             - visitorTokenMode
             - dataRetentionDays
           additionalProperties: false

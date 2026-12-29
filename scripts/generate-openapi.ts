@@ -1513,16 +1513,25 @@ function buildSchemas(): Record<string, unknown> {
     }),
     PrivacySettings: {
       type: "object",
-      description: "Privacy settings for visitor data handling.",
+      description:
+        "Privacy settings response for visitor data handling. Extended fields are returned only when `includeDetails=true`.",
+      required: [
+        "respectDoNotTrack",
+        "anonymizeIp",
+        "euMode",
+        "visitorTokenMode",
+        "dataRetentionDays",
+      ],
+      additionalProperties: false,
       properties: {
         respectDoNotTrack: { type: "boolean" },
-        anonymizeIp: { type: "boolean" },
+        anonymizeIp: { type: "boolean", enum: [true] },
         euMode: { type: "boolean" },
         trackingStrength: {
           type: "string",
           enum: ["strong", "smart", "weak"],
           description:
-            "Effective visitor identification strength (`strong`, `smart`, or `weak`).",
+            "Effective visitor identification strength (`strong`, `smart`, or `weak`). Included when `includeDetails=true`.",
         },
         visitorIdentificationMode: {
           type: "string",
@@ -1533,14 +1542,14 @@ function buildSchemas(): Record<string, unknown> {
           ],
           readOnly: true,
           description:
-            "Derived visitor identification behavior: `persistent_local_storage` for `strong`, `eu_daily_hash_non_eu_local_storage` for `smart`, or `daily_server_hash` for `weak`.",
+            "Derived visitor identification behavior: `persistent_local_storage` for `strong`, `eu_daily_hash_non_eu_local_storage` for `smart`, or `daily_server_hash` for `weak`. Included when `includeDetails=true`.",
         },
         trafficRetentionPolicy: {
           type: "string",
           enum: ["indefinite"],
           readOnly: true,
           description:
-            "D1 analytics traffic retention policy. Built-in scheduled maintenance never deletes visit or event tables.",
+            "D1 analytics traffic retention policy. Built-in scheduled maintenance never deletes visit or event tables. Included when `includeDetails=true`.",
         },
         visitorTokenMode: {
           type: "string",
@@ -1548,7 +1557,7 @@ function buildSchemas(): Record<string, unknown> {
           deprecated: true,
           readOnly: true,
           description:
-            "Deprecated legacy v1 field retained for compatibility. Always returns `daily`; inspect `trackingStrength` and `visitorIdentificationMode` for actual visitor identification behavior.",
+            "Deprecated legacy v1 field retained for compatibility. Always returns `daily`; request `includeDetails=true` and inspect `trackingStrength` and `visitorIdentificationMode` for actual visitor identification behavior.",
         },
         dataRetentionDays: {
           type: "integer",
@@ -1556,7 +1565,20 @@ function buildSchemas(): Record<string, unknown> {
           deprecated: true,
           readOnly: true,
           description:
-            "Deprecated legacy v1 field retained for compatibility. Always returns `180`; D1 traffic tables are retained indefinitely (see `trafficRetentionPolicy`).",
+            "Deprecated legacy v1 field retained for compatibility. Always returns `180`; D1 traffic tables are retained indefinitely (request `includeDetails=true` to inspect `trafficRetentionPolicy`).",
+        },
+      },
+    },
+    UpdatePrivacySettingsRequest: {
+      type: "object",
+      description: "Writable privacy settings patch payload.",
+      additionalProperties: false,
+      properties: {
+        respectDoNotTrack: { type: "boolean" },
+        euMode: { type: "boolean" },
+        trackingStrength: {
+          type: "string",
+          enum: ["strong", "smart", "weak"],
         },
       },
     },
@@ -2597,7 +2619,7 @@ function buildPaths(): OpenAPISpec["paths"] {
         summary: "Update privacy settings",
         description: "Updates privacy settings.",
         tags: ["Settings"],
-        requestBody: requestBody("PrivacySettings"),
+        requestBody: requestBody("UpdatePrivacySettingsRequest"),
         responses: {
           "200": ok("PrivacySettingsResponse"),
           ...errorResponses("400", "401", "403", "404"),
@@ -3500,9 +3522,6 @@ function responseExampleFor(schemaName: string | null, operationId: string) {
       respectDoNotTrack: true,
       anonymizeIp: true,
       euMode: false,
-      trackingStrength: "smart",
-      visitorIdentificationMode: "eu_daily_hash_non_eu_local_storage",
-      trafficRetentionPolicy: "indefinite",
       visitorTokenMode: "daily",
       dataRetentionDays: 180,
     }),
@@ -3776,7 +3795,7 @@ function requestExamplesFor(schemaName: string | null) {
         },
       },
     },
-    PrivacySettings: {
+    UpdatePrivacySettingsRequest: {
       default: {
         summary: "Update privacy settings",
         value: { respectDoNotTrack: true, euMode: false },

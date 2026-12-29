@@ -316,7 +316,7 @@ export async function readTrackingSettings(
   return {
     data: {
       tracking: trackingSettings(current.data, current.data.siteDomain),
-      privacy: privacySettings(normalized),
+      privacy: privacySettings(normalized, { includeDetails: true }),
       blocking: blockingSettings(current.data),
     },
     version: current.version,
@@ -344,16 +344,21 @@ export async function updateTrackingSettings(
   assertExpectedVersion(input.expectedVersion, current.version);
   if (signal?.aborted) throw Error("cancelled");
 
-  function previewSettings(patch: {
-    siteDomain?: unknown;
-    settings?: unknown;
-    blockingPatch?: unknown;
-  }) {
+  function previewSettings(
+    patch: {
+      siteDomain?: unknown;
+      settings?: unknown;
+      blockingPatch?: unknown;
+    },
+    relatedChanges?: readonly string[],
+  ) {
     const before = current.data!;
     const after = previewSiteTrackingConfig(siteId, before, patch);
     const publicSettings = (config: typeof before) => ({
       ...trackingSettings(config, config.siteDomain),
-      ...privacySettings(normalizeSiteScriptSettings(config)),
+      ...privacySettings(normalizeSiteScriptSettings(config), {
+        includeDetails: true,
+      }),
       blocking: blockingSettings(config).fields,
     });
     return {
@@ -366,11 +371,8 @@ export async function updateTrackingSettings(
         consistency: "best_effort",
         effectiveSettings: publicSettings(after),
         application: "after_successful_save_and_script_refresh",
-        ...(input.type === "privacy" &&
-        patch.settings &&
-        typeof patch.settings === "object" &&
-        "trackingStrength" in patch.settings
-          ? { relatedChanges: ["eu_mode_selects_tracking_strength"] }
+        ...(relatedChanges && relatedChanges.length > 0
+          ? { relatedChanges: [...relatedChanges] }
           : {}),
       },
     };
@@ -454,7 +456,12 @@ export async function updateTrackingSettings(
   if (nextTrackingStrength !== undefined)
     settings.trackingStrength = nextTrackingStrength;
   if (input.dryRun)
-    return previewSettings({ siteDomain: current.data.siteDomain, settings });
+    return previewSettings(
+      { siteDomain: current.data.siteDomain, settings },
+      data.euMode !== undefined
+        ? ["eu_mode_selects_tracking_strength"]
+        : undefined,
+    );
   const next = await upsertSiteTrackingConfigVersioned(
     env,
     siteId,
@@ -462,7 +469,9 @@ export async function updateTrackingSettings(
     input.expectedVersion,
   );
   return {
-    data: privacySettings(normalizeSiteScriptSettings(next.data)),
+    data: privacySettings(normalizeSiteScriptSettings(next.data), {
+      includeDetails: true,
+    }),
     version: next.version,
   };
 }

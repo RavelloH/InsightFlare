@@ -362,7 +362,7 @@ export function trackingSettings(
 }
 function visitorIdentificationModeForTrackingStrength(
   trackingStrength: TrackingStrength,
-): PrivacySettings["visitorIdentificationMode"] {
+): NonNullable<PrivacySettings["visitorIdentificationMode"]> {
   if (trackingStrength === "strong") return "persistent_local_storage";
   if (trackingStrength === "weak") return "daily_server_hash";
   return "eu_daily_hash_non_eu_local_storage";
@@ -390,16 +390,22 @@ export function privacySettings(
     SiteScriptSettings,
     "respectPrivacySignals" | "trackingStrength"
   >,
+  options?: { readonly includeDetails?: boolean },
 ): PrivacySettings {
   return {
     respectDoNotTrack: settings.respectPrivacySignals,
     anonymizeIp: true,
     euMode: settings.trackingStrength === "weak",
-    trackingStrength: settings.trackingStrength,
-    visitorIdentificationMode: visitorIdentificationModeForTrackingStrength(
-      settings.trackingStrength,
-    ),
-    trafficRetentionPolicy: "indefinite",
+    ...(options?.includeDetails
+      ? {
+          trackingStrength: settings.trackingStrength,
+          visitorIdentificationMode:
+            visitorIdentificationModeForTrackingStrength(
+              settings.trackingStrength,
+            ),
+          trafficRetentionPolicy: "indefinite" as const,
+        }
+      : {}),
     visitorTokenMode: "daily",
     dataRetentionDays: 180,
   };
@@ -969,7 +975,11 @@ export function createResourceApplicationService(
           return ok(
             operation === "settings.tracking.get"
               ? trackingSettings(existing, site.domain)
-              : privacySettings(existing),
+              : privacySettings(existing, {
+                  includeDetails: (
+                    input as ApiV1ApplicationOperationMap["settings.privacy.get"]["input"]
+                  ).includeDetails,
+                }),
           ) as never;
         }
         if (operation === "settings.sharing.get")
@@ -1026,7 +1036,9 @@ export function createResourceApplicationService(
                 : { trackingStrength: nextTrackingStrength }),
             },
           });
-          return ok(privacySettings(next)) as never;
+          return ok(
+            privacySettings(next, { includeDetails: value.includeDetails }),
+          ) as never;
         }
         const value =
           input as ApiV1ApplicationOperationMap["settings.sharing.update"]["input"];

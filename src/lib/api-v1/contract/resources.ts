@@ -154,27 +154,27 @@ export const PrivacySettingsSchema = z
     respectDoNotTrack: z.boolean(),
     anonymizeIp: z.literal(true),
     euMode: z.boolean(),
-    trackingStrength: z.enum(["strong", "smart", "weak"]).meta({
+    trackingStrength: z.enum(["strong", "smart", "weak"]).optional().meta({
       description:
-        "Effective visitor identification strength (`strong`, `smart`, or `weak`).",
+        "Effective visitor identification strength (`strong`, `smart`, or `weak`). Included when `includeDetails=true`.",
     }),
-    visitorIdentificationMode: VisitorIdentificationModeSchema.meta({
+    visitorIdentificationMode: VisitorIdentificationModeSchema.optional().meta({
       description:
-        "Derived visitor identification behavior: `persistent_local_storage` for `strong`, `eu_daily_hash_non_eu_local_storage` for `smart`, or `daily_server_hash` for `weak`.",
+        "Derived visitor identification behavior: `persistent_local_storage` for `strong`, `eu_daily_hash_non_eu_local_storage` for `smart`, or `daily_server_hash` for `weak`. Included when `includeDetails=true`.",
     }),
-    trafficRetentionPolicy: z.literal("indefinite").meta({
+    trafficRetentionPolicy: z.literal("indefinite").optional().meta({
       description:
-        "D1 analytics traffic retention policy. Built-in scheduled maintenance never deletes visit or event tables; traffic stays in D1 until removed (for example by deleting a site).",
+        "D1 analytics traffic retention policy. Built-in scheduled maintenance never deletes visit or event tables; traffic stays in D1 until removed (for example by deleting a site). Included when `includeDetails=true`.",
     }),
     visitorTokenMode: z.literal("daily").meta({
       deprecated: true,
       description:
-        "Deprecated legacy v1 field retained for compatibility. Always returns `daily`; inspect `trackingStrength` and `visitorIdentificationMode` for actual visitor identification behavior.",
+        "Deprecated legacy v1 field retained for compatibility. Always returns `daily`; request `includeDetails=true` and inspect `trackingStrength` and `visitorIdentificationMode` for actual visitor identification behavior.",
     }),
     dataRetentionDays: z.literal(180).meta({
       deprecated: true,
       description:
-        "Deprecated legacy v1 field retained for compatibility. Always returns `180`; D1 traffic tables are retained indefinitely (see `trafficRetentionPolicy`).",
+        "Deprecated legacy v1 field retained for compatibility. Always returns `180`; D1 traffic tables are retained indefinitely (request `includeDetails=true` to inspect `trafficRetentionPolicy`).",
     }),
   })
   .strict();
@@ -374,6 +374,9 @@ export const UpdateProjectInputSchema = ProjectUpdateFieldsSchema.extend({
   );
 export const DeleteProjectInputSchema = GetProjectInputSchema;
 export const SiteSettingsInputSchema = GetSiteInputSchema;
+export const GetPrivacySettingsInputSchema = SiteSettingsInputSchema.extend({
+  includeDetails: z.boolean().optional(),
+}).strict();
 export const TrackingScriptInputSchema = SiteSettingsInputSchema.extend({
   origin: z.string().url(),
 }).strict();
@@ -410,12 +413,12 @@ export const UpdateTrackingSettingsInputSchema =
     trackingSettingsPatchRefinement,
     "A tracking settings patch must change at least one field",
   );
-const PrivacySettingsPatchFieldsSchema = PrivacySettingsSchema.pick({
-  respectDoNotTrack: true,
-  euMode: true,
-  trackingStrength: true,
-})
-  .partial()
+const PrivacySettingsPatchFieldsSchema = z
+  .object({
+    respectDoNotTrack: z.boolean().optional(),
+    euMode: z.boolean().optional(),
+    trackingStrength: z.enum(["strong", "smart", "weak"]).optional(),
+  })
   .strict();
 const privacySettingsPatchRefinement = (
   value: z.infer<typeof PrivacySettingsPatchFieldsSchema>,
@@ -444,6 +447,7 @@ export const UpdatePrivacySettingsBodySchema =
 export const UpdatePrivacySettingsInputSchema =
   PrivacySettingsPatchFieldsSchema.extend({
     siteId: SiteIdSchema,
+    includeDetails: z.boolean().optional(),
   })
     .refine(
       privacySettingsPatchRefinement,

@@ -419,13 +419,19 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "settings.privacy.get": {
     summary: "Get privacy settings",
     description:
-      "Returns the site's privacy settings, including browser privacy signal handling (`respectDoNotTrack`), strict EU mode (`euMode`), effective `trackingStrength`, derived `visitorIdentificationMode`, and `trafficRetentionPolicy` (`indefinite`, because built-in scheduled maintenance never deletes D1 visit or event tables). When `respectDoNotTrack` is true, visitors whose browser sends Do Not Track or Global Privacy Control are not recorded. `visitorTokenMode` (`daily`) and `dataRetentionDays` (`180`) are deprecated legacy v1 fields retained for backward compatibility.",
+      "Returns the site's privacy settings. By default the response preserves the released v1 5-field shape (`respectDoNotTrack`, `anonymizeIp`, `euMode`, and deprecated legacy `visitorTokenMode` / `dataRetentionDays`) for strict v1 client compatibility. Pass `includeDetails=true` to opt into additive fields: effective `trackingStrength`, derived `visitorIdentificationMode`, and `trafficRetentionPolicy` (`indefinite`, because built-in scheduled maintenance never deletes D1 visit or event tables). When `respectDoNotTrack` is true, visitors whose browser sends Do Not Track or Global Privacy Control are not recorded.",
+    fields: {
+      includeDetails:
+        "When true, include additive privacy metadata (`trackingStrength`, `visitorIdentificationMode`, and `trafficRetentionPolicy`) in the response. Omit or set false to preserve the default released v1 response shape.",
+    },
   },
   "settings.privacy.update": {
     summary: "Update privacy settings",
     description:
-      'Updates `respectDoNotTrack`, `euMode`, and/or `trackingStrength`. `respectDoNotTrack` covers both Do Not Track and Global Privacy Control. Setting `euMode: true` selects `trackingStrength: "weak"` (daily server-side hashing for all visitors). Setting `euMode: false` transitions `weak` to `smart` (preserving `smart` or `strong` if already set). Combining conflicting `euMode` and `trackingStrength` values (for example `euMode: true` with `smart`/`strong`, or `euMode: false` with `weak`) is rejected with a validation error. Send only the fields to change.',
+      'Updates `respectDoNotTrack`, `euMode`, and/or `trackingStrength`. `respectDoNotTrack` covers both Do Not Track and Global Privacy Control. Setting `euMode: true` selects `trackingStrength: "weak"` (daily server-side hashing for all visitors). Setting `euMode: false` transitions `weak` to `smart` (preserving `smart` or `strong` if already set). Combining conflicting `euMode` and `trackingStrength` values (for example `euMode: true` with `smart`/`strong`, or `euMode: false` with `weak`) is rejected with a validation error. Send only the fields to change. Pass `includeDetails=true` as a query parameter to include additive privacy metadata in the response; omit it to preserve the default released v1 5-field response shape.',
     fields: {
+      includeDetails:
+        "When true, include additive privacy metadata (`trackingStrength`, `visitorIdentificationMode`, and `trafficRetentionPolicy`) in the response. Omit or set false to preserve the default released v1 response shape.",
       respectDoNotTrack:
         "When true, visitors whose browser sends Do Not Track or Global Privacy Control are not recorded.",
       euMode:

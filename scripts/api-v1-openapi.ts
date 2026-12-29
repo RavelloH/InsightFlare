@@ -443,6 +443,32 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
           doc,
         )
       : undefined;
+    if (
+      operationId === "settings.privacy.update" &&
+      bodySchema &&
+      objectProperties(bodySchema).includeDetails
+    ) {
+      const properties = objectProperties(bodySchema);
+      const includeDetailsSchema = clone(properties.includeDetails);
+      delete includeDetailsSchema.description;
+      delete properties.includeDetails;
+      if (Array.isArray(bodySchema.required)) {
+        const nextRequired = bodySchema.required.filter(
+          (name) => name !== "includeDetails",
+        );
+        if (nextRequired.length > 0) bodySchema.required = nextRequired;
+        else delete bodySchema.required;
+      }
+      parameters.push({
+        name: "includeDetails",
+        in: "query",
+        required: false,
+        schema: includeDetailsSchema,
+        description:
+          fieldDescription(doc, "includeDetails") ??
+          "When true, include extended privacy metadata fields in the response.",
+      });
+    }
     const operation: ApiV1OpenApiOperation = {
       operationId,
       summary: doc.summary,

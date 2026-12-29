@@ -23,6 +23,7 @@ import {
   supported,
   validScopes,
 } from "@/lib/oauth/scopes";
+import { pluginSettings } from "@/test/plugins";
 
 const { execute, readConfig, readVersioned, upsertVersioned, siteVersionRow } =
   vi.hoisted(() => ({
@@ -50,11 +51,15 @@ vi.mock(
     };
   },
 );
-vi.mock("@/lib/edge/sites/settings-store", () => ({
-  readSiteTrackingConfigDirect: readConfig,
-  readSiteTrackingConfigVersioned: readVersioned,
-  upsertSiteTrackingConfigVersioned: upsertVersioned,
-}));
+vi.mock("@/lib/edge/sites/settings-store", async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  return {
+    ...actual,
+    readSiteTrackingConfigDirect: readConfig,
+    readSiteTrackingConfigVersioned: readVersioned,
+    upsertSiteTrackingConfigVersioned: upsertVersioned,
+  };
+});
 const env = {} as Env;
 const principal: ResolvedGrantAccess = {
   kind: "oauth",
@@ -333,7 +338,7 @@ describe("site mutation service failure boundaries", () => {
       respectPrivacySignals: false,
       botProtectionEnabled: true,
       hostingProxyBlockingEnabled: false,
-      plugins: {},
+      plugins: pluginSettings(),
     };
 
     for (const conflicting of [
@@ -446,5 +451,86 @@ describe("site mutation service failure boundaries", () => {
       },
       version: "v3",
     });
+
+    // MCP readTrackingSettings returns full extended privacy metadata.
+    readVersioned.mockResolvedValueOnce({
+      data: { ...baseConfig, trackingStrength: "smart" },
+      version: "v3",
+    });
+    const readResult = await readTrackingSettings(env, principal, "s");
+    expect(readResult).toMatchObject({
+      data: {
+        privacy: {
+          respectDoNotTrack: false,
+          anonymizeIp: true,
+          euMode: false,
+          trackingStrength: "smart",
+          visitorIdentificationMode: "eu_daily_hash_non_eu_local_storage",
+          trafficRetentionPolicy: "indefinite",
+          visitorTokenMode: "daily",
+          dataRetentionDays: 180,
+        },
+      },
+      version: "v3",
+    });
+
+    // Dry-run preview emits relatedChanges when euMode is patched, but NOT when only trackingStrength is patched.
+    readVersioned.mockResolvedValueOnce({
+      data: { ...baseConfig, trackingStrength: "weak" },
+      version: "v3",
+    });
+    const euModePreview = await updateTrackingSettings(env, principal, "s", {
+      id: "s",
+      type: "privacy",
+      data: { euMode: false },
+      expectedVersion: "v3",
+      dryRun: true,
+    });
+    expect(euModePreview).toMatchObject({
+      valid: true,
+      executed: false,
+      preview: {
+        relatedChanges: ["eu_mode_selects_tracking_strength"],
+        effectiveSettings: {
+          euMode: false,
+          trackingStrength: "smart",
+          visitorIdentificationMode: "eu_daily_hash_non_eu_local_storage",
+          trafficRetentionPolicy: "indefinite",
+        },
+      },
+    });
+
+    readVersioned.mockResolvedValueOnce({
+      data: { ...baseConfig, trackingStrength: "smart" },
+      version: "v3",
+    });
+    const directStrengthPreview = await updateTrackingSettings(
+      env,
+      principal,
+      "s",
+      {
+        id: "s",
+        type: "privacy",
+        data: { trackingStrength: "strong" },
+        expectedVersion: "v3",
+        dryRun: true,
+      },
+    );
+    expect(directStrengthPreview).toMatchObject({
+      valid: true,
+      executed: false,
+      preview: {
+        effectiveSettings: {
+          euMode: false,
+          trackingStrength: "strong",
+          visitorIdentificationMode: "persistent_local_storage",
+          trafficRetentionPolicy: "indefinite",
+        },
+      },
+    });
+    expect(
+      "preview" in directStrengthPreview &&
+        "relatedChanges" in directStrengthPreview.preview,
+    ).toBe(false);
   });
 });
