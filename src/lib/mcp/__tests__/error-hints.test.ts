@@ -212,6 +212,21 @@ describe("filter errors", () => {
     ]);
   });
 
+  it.each([
+    // Unwrapping the first group changes which condition is refused.
+    ['(time gt @now) AND time eq @now AND geo.country eq "JP"', "eq @now"],
+    ["PAGE eq 1 AND (time gt @now)", "PAGE eq 1"],
+    // The same condition is fine at the top and refused inside OR.
+    ['(geo.country eq "JP" OR time gt @now) AND time gt @now', "time gt @now)"],
+    [
+      'geo.country eq "US" AND geo.country eq "JP" AND NOT NOT $.name eq "x"',
+      "$.name",
+    ],
+  ])("finds the refused condition of %s", async (expression, place) => {
+    const { issues } = await query({ filter: dsl(expression) });
+    expect(issues).toMatchObject([{ offset: expression.indexOf(place) }]);
+  });
+
   it("names the fields that the connection may not use", async () => {
     expect(
       await query({

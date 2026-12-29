@@ -118,8 +118,10 @@ function numberLimits(node: Node) {
   const step = node.type === "integer" ? 1 : undefined;
   return [
     limits(
-      node.minimum ?? (above !== undefined && step ? above + step : undefined),
-      node.maximum ?? (below !== undefined && step ? below - step : undefined),
+      node.minimum ??
+        (above !== undefined && step ? Math.floor(above) + step : undefined),
+      node.maximum ??
+        (below !== undefined && step ? Math.ceil(below) - step : undefined),
     ),
     ...(step || above === undefined ? [] : [`above ${above}`]),
     ...(step || below === undefined ? [] : [`below ${below}`]),
