@@ -1,3 +1,7 @@
+import {
+  payloadFilterShape,
+  payloadIndexMarker,
+} from "@/lib/edge/events/payload-index-shape";
 import type {
   FilterCondition,
   FilterValue,
@@ -244,7 +248,13 @@ export function compileExactJsonPointerPredicate(
   )`;
 
   return {
-    sql: operator === "notExists" ? `NOT ${exists}` : exists,
+    sql: compiledPayloadPredicate(condition, exists),
     bindings,
   };
+}
+
+function compiledPayloadPredicate(condition: FilterCondition, exists: string) {
+  if (condition.operator === "notExists") return `NOT ${exists}`;
+  const shape = payloadFilterShape(condition);
+  return shape ? `${payloadIndexMarker(shape)} ${exists}` : exists;
 }

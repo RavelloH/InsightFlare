@@ -8,6 +8,7 @@ import { InstanceSettingsClient } from "@/components/dashboard/system-settings/i
 import { LoginTurnstileSettingsClient } from "@/components/dashboard/system-settings/login-turnstile-settings-client";
 import { NotificationEmailSettingsClient } from "@/components/dashboard/system-settings/notification-email-settings-client";
 import { ScheduledTaskRetentionSettingsClient } from "@/components/dashboard/system-settings/scheduled-task-retention-settings-client";
+import { SmartIndexSettingsClient } from "@/components/dashboard/system-settings/smart-index-settings-client";
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import {
   analyticsEngineSettingsQueryOptions,
@@ -90,6 +91,13 @@ function Page() {
         userId={dashboardRoot.user.id}
         deferredData={data.analyticsEngine}
       />
+      {import.meta.env.VITE_DEMO_MODE !== "1" ? (
+        <SmartIndexSettingsClient
+          locale={locale}
+          messages={messages}
+          userId={dashboardRoot.user.id}
+        />
+      ) : null}
       <AiSettingsClient
         locale={locale}
         messages={messages}

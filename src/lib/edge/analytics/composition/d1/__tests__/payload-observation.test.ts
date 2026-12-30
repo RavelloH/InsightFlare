@@ -5,12 +5,22 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { payloadObservationMiddleware } from "@/lib/edge/analytics/composition/d1/payload-observation";
-import { resetPayloadObservationThrottle } from "@/lib/edge/events/payload-index-observation";
+import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
+import {
+  decodePayloadObservationBuckets,
+  resetPayloadObservationThrottle,
+} from "@/lib/edge/events/payload-index-observation";
+import {
+  allowReplicaReads,
+  instrumentEnv,
+  replicaDatabase,
+} from "@/lib/edge/observability/bindings";
 import {
   createInvocationLogger,
   runWithInvocationLogger,
 } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
+import type { FilterDocument } from "@/lib/filter-contract/filters";
 
 const dbs: DatabaseSync[] = [];
 beforeEach(() => resetPayloadObservationThrottle());
@@ -30,86 +40,326 @@ const name = (value: string) => ({
   operator: "eq",
   value,
 });
+const context = {
+  subject: { kind: "site", siteId: "one" },
+  policy: { audience: "dashboard" },
+};
 
 function setup() {
   const db = createMigratedDatabase();
   dbs.push(db);
-  db.exec(`
-    INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'one');
-    INSERT INTO event_names(id, site_pk, name) VALUES (10, 1, 'checkout'), (11, 1, '@purchase');
-  `);
-  const env = { DB: createSqliteD1Database(db) } as unknown as Env;
-  return { db, middleware: payloadObservationMiddleware(env, "one") };
+  db.exec(
+    "INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'one'), (2, 'two');" +
+      "INSERT INTO event_names(id, site_pk, name) VALUES (10, 1, 'checkout'), (11, 1, '@purchase'), (12, 2, 'checkout');",
+  );
+  const trace = { preparedSql: [], bindings: [] };
+  const env = { DB: createSqliteD1Database(db, trace) } as unknown as Env;
+  return { db, env, trace };
 }
 
+type TestQuery = {
+  readonly filters?: unknown;
+  readonly eventKey?: string;
+  readonly eventName?: string;
+  readonly eventTargets?: readonly unknown[];
+};
+
 async function run(
-  middleware: ReturnType<typeof payloadObservationMiddleware>,
-  input: unknown,
+  env: Env,
+  inputs: readonly TestQuery[],
+  options: {
+    cache?: boolean;
+    sql?: boolean;
+    fail?: boolean;
+    outcome?: "error" | "canceled";
+    abortAfterSql?: boolean;
+  } = {},
 ) {
+  const pending: Promise<unknown>[] = [];
   const logger = createInvocationLogger({
     source: "worker",
     trigger: "request",
+    waitUntil: (work) => pending.push(work),
   });
-  const result = await runWithInvocationLogger(logger, () =>
-    middleware("event-summary" as never, input, async (value) => value),
+  const instrumented = instrumentEnv(env, logger);
+  const middleware = payloadObservationMiddleware(instrumented, "one");
+  const abort = new AbortController();
+  const results = await runWithInvocationLogger(logger, () =>
+    Promise.all(
+      inputs.map(async (input) => {
+        try {
+          const op = input.eventTargets ? "explore" : "event-summary";
+          return await middleware(
+            op,
+            { ...input, context },
+            async () => {
+              if (options.sql !== false && input.filters) {
+                const { clause, bindings } = compileFilterDocument(
+                  input.filters as FilterDocument,
+                  { alias: "e" },
+                );
+                const sql = [
+                  "WITH events_for_test AS (SELECT *, 'checkout' AS event_name, 0 AS event_system FROM events)",
+                  "SELECT count(*) FROM " +
+                    (options.fail ? "bad_table" : "events_for_test") +
+                    " e",
+                  clause,
+                ].join(" ");
+                await instrumented.DB.prepare(sql)
+                  .bind(...bindings)
+                  .all();
+                if (options.abortAfterSql) abort.abort();
+              }
+              return input;
+            },
+            { signal: abort.signal },
+          );
+        } catch (error) {
+          if (!options.fail) throw error;
+          return error;
+        }
+      }),
+    ),
   );
+  if (options.cache) logger.setPerformance({ cache: "HIT" });
+  if (options.outcome)
+    logger.setRequest({
+      route: "test",
+      method: "GET",
+      status: options.outcome === "error" ? 500 : 499,
+      outcome: options.outcome,
+    });
   await logger.emitWhenComplete();
-  return result;
+  await Promise.all(pending);
+  return results;
 }
 
 const rows = (db: DatabaseSync) =>
   db
     .prepare(
-      "SELECT event_name_id AS id, path, value_type AS type, status, observed_requests AS n FROM event_payload_indexes ORDER BY event_name_id",
+      "SELECT site_pk AS site, event_name_id AS id, path, value_type AS type, observed_requests AS requests, observed_sql_statements AS statements, observed_sql_rows_read AS reads FROM event_payload_indexes ORDER BY event_name_id, path",
     )
     .all();
 
 describe("payload index observation middleware", () => {
-  it("records shapes scoped by the addressed event or event.name filters", async () => {
-    const { db, middleware } = setup();
-    const filters = {
-      version: 1,
-      root: {
-        kind: "and",
-        children: [payload("/plan", "eq", "pro"), name("checkout")],
+  it("merges actual statements into one demand per candidate and resolves event identities per site", async () => {
+    const { db, env, trace } = setup();
+    const ordinary = {
+      filters: {
+        version: 1,
+        root: {
+          kind: "and",
+          children: [payload("/plan", "eq", "pro"), name("checkout")],
+        },
       },
     };
-    const input = { filters };
-    expect(await run(middleware, input)).toBe(input);
-    await run(middleware, {
+    const system = {
       filters: { version: 1, root: payload("/amount", "gt", 5) },
-      eventKey: "system:@purchase",
-    });
+      eventTargets: [{ name: "@purchase", system: true }],
+    };
+    const inputs = [ordinary, ordinary, system];
+    expect(await run(env, inputs)).toEqual(inputs);
     expect(rows(db)).toEqual([
-      { id: -1, path: "/amount", type: 2, status: "candidate", n: 1 },
-      { id: 10, path: "/plan", type: 1, status: "candidate", n: 1 },
+      {
+        site: 1,
+        id: -1,
+        path: "/amount",
+        type: 2,
+        requests: 1,
+        statements: 1,
+        reads: 0,
+      },
+      {
+        site: 1,
+        id: 10,
+        path: "/plan",
+        type: 1,
+        requests: 1,
+        statements: 2,
+        reads: 0,
+      },
+    ]);
+    expect(trace.preparedSql).toHaveLength(5);
+    const businessStatements: string[] = trace.preparedSql.slice(0, 3);
+    for (const sql of businessStatements) {
+      expect(sql).not.toContain("/plan");
+      expect(sql).not.toContain("/amount");
+    }
+    // Values occur only in business query bindings.
+    expect(
+      trace.bindings.filter((bindings: unknown[]) => bindings.includes("pro")),
+    ).toHaveLength(2);
+  });
+
+  it("skips unscoped, unknown, cached and failed work", async () => {
+    const { db, env, trace } = setup();
+    const filters = { version: 1, root: payload("/plan", "eq", "pro") };
+    const input = { filters, eventName: "checkout" };
+    await run(env, [{ filters }]);
+    await run(env, [{ filters, eventName: "missing" }]);
+    const afterUnknown = trace.preparedSql.length;
+    await run(env, [input], { sql: false });
+    expect(trace.preparedSql).toHaveLength(afterUnknown);
+    await run(env, [input], { cache: true });
+    await run(env, [input], { fail: true });
+    expect(rows(db)).toEqual([]);
+    const middleware = payloadObservationMiddleware(env, "one");
+    expect(await middleware("event-summary", input, async (v) => v)).toBe(
+      input,
+    );
+  });
+
+  it.each([
+    { outcome: "error" },
+    { outcome: "canceled" },
+    { abortAfterSql: true },
+  ] as const)(
+    "excludes successful D1 reads from unsuccessful work (%j)",
+    async (options) => {
+      const { db, env, trace } = setup();
+      await run(
+        env,
+        [
+          {
+            filters: { version: 1, root: payload("/plan", "eq", "pro") },
+            eventName: "checkout",
+          },
+        ],
+        options,
+      );
+      expect(trace.preparedSql).toContainEqual(
+        expect.stringContaining("events_for_test"),
+      );
+      expect(rows(db)).toEqual([]);
+    },
+  );
+
+  it("handles several candidate statements in one D1 batch", async () => {
+    const { db, env } = setup();
+    const pending: Promise<unknown>[] = [];
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+      waitUntil: (work) => pending.push(work),
+    });
+    const instrumented = instrumentEnv(env, logger);
+    const middleware = payloadObservationMiddleware(instrumented, "one");
+    const filters = { version: 1, root: payload("/test", "eq", "example") };
+    const { clause, bindings } = compileFilterDocument(
+      filters as FilterDocument,
+      { alias: "e" },
+    );
+    await runWithInvocationLogger(logger, () =>
+      middleware(
+        "event-summary",
+        { context, eventName: "checkout", filters },
+        () =>
+          instrumented.DB.batch([
+            instrumented.DB.prepare(
+              "SELECT count(*) FROM events e " + clause,
+            ).bind(...bindings),
+            instrumented.DB.prepare(
+              "SELECT count(*) FROM events e " + clause,
+            ).bind(...bindings),
+            instrumented.DB.prepare("SELECT count(*) FROM events"),
+          ]),
+      ),
+    );
+    await logger.emitWhenComplete();
+    await Promise.all(pending);
+    expect(rows(db)).toEqual([
+      {
+        site: 1,
+        id: 10,
+        path: "/test",
+        type: 1,
+        requests: 1,
+        statements: 2,
+        reads: 0,
+      },
     ]);
   });
 
-  it("ignores unscoped, non-payload and unknown-site queries and never fails the query", async () => {
-    const { db, middleware } = setup();
-    await run(middleware, {
-      filters: { version: 1, root: payload("/plan", "eq", "pro") },
+  it("attributes wrapped replica statements and persists only to the primary", async () => {
+    const { db, env } = setup();
+    const pending: Promise<unknown>[] = [];
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+      waitUntil: (work) => pending.push(work),
     });
-    await run(middleware, { filters: { version: 1, root: name("checkout") } });
-    await run(middleware, {
-      filters: { version: 1, root: payload("/plan", "eq", "pro") },
-      eventName: "missing",
-    });
-    expect(rows(db)).toEqual([]);
-    const broken = payloadObservationMiddleware(
-      { DB: null } as unknown as Env,
-      "one",
-    );
-    const input = {
-      filters: { version: 1, root: payload("/plan", "eq", "pro") },
-      eventName: "checkout",
+    allowReplicaReads(logger);
+    let sessions = 0;
+    const replica = {
+      prepare() {
+        const result = {
+          bind: () => result,
+          all: async () => ({
+            success: true,
+            results: [{ source: "replica" }],
+            meta: { rows_read: 17, served_by: "replica" },
+          }),
+        };
+        return result;
+      },
     };
-    expect(await run(broken, input)).toBe(input);
-    // Outside an invocation there is no lifetime to extend: skip silently.
+    const instrumented = instrumentEnv(
+      {
+        ...env,
+        DB: {
+          ...env.DB,
+          withSession: () => {
+            sessions += 1;
+            return replica;
+          },
+        } as unknown as D1Database,
+      },
+      logger,
+    );
+    const middle = payloadObservationMiddleware(instrumented, "one");
+    const filters = { version: 1, root: payload("/plan", "eq", "pro") };
+    const { clause, bindings } = compileFilterDocument(
+      filters as FilterDocument,
+      { alias: "e" },
+    );
+    await runWithInvocationLogger(logger, () =>
+      middle("event-records", { context, eventName: "checkout", filters }, () =>
+        replicaDatabase(instrumented)
+          .prepare("SELECT count(*) FROM events e " + clause)
+          .bind(...bindings)
+          .all(),
+      ),
+    );
+    await logger.emitWhenComplete();
+    await Promise.all(pending);
+    expect(sessions).toBe(1);
+    const bucket = db
+      .prepare(
+        "SELECT observation_buckets_json AS buckets FROM event_payload_indexes",
+      )
+      .get();
     expect(
-      await middleware("event-summary" as never, input, async (v) => v),
-    ).toBe(input);
-    expect(rows(db)).toEqual([]);
+      Object.values(decodePayloadObservationBuckets(String(bucket?.buckets))),
+    ).toEqual([
+      {
+        requests: 1,
+        statements: 1,
+        rowsRead: 17,
+        costedStatements: 1,
+        managedRequests: 1,
+        rewrittenStatements: 0,
+      },
+    ]);
+    expect(rows(db)).toEqual([
+      {
+        site: 1,
+        id: 10,
+        path: "/plan",
+        type: 1,
+        requests: 1,
+        statements: 1,
+        reads: 17,
+      },
+    ]);
   });
 });
