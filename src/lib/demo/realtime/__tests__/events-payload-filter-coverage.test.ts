@@ -211,6 +211,84 @@ describe("events payload filter complete operator coverage", () => {
       ),
     ).toHaveLength(1);
   });
+
+  it("matches container leaves, exact numeric indexes, literal '*' keys, and scoped witnesses via shared evaluator", () => {
+    const containerVisit = makeVisit({
+      visitId: "v-container",
+      sessionId: "s-shared",
+      visitorId: "u-shared",
+      eventType: "cart",
+      customEventPayload: {
+        items: [{ sku: [] }, { sku: "B" }],
+        "*": "literal-star",
+      },
+    });
+    const peerVisit = makeVisit({
+      visitId: "v-peer",
+      sessionId: "s-shared",
+      visitorId: "u-shared",
+      eventType: "signup",
+      customEventPayload: {
+        items: [{ other: 1 }],
+      },
+    });
+    const otherSessionSameVisitor = makeVisit({
+      visitId: "v-other-session",
+      sessionId: "s-other",
+      visitorId: "u-shared",
+      eventType: "cart",
+      customEventPayload: {
+        items: [{ sku: { q: 1 } }],
+      },
+    });
+    const events = createDemoCustomEventFacts([
+      containerVisit,
+      peerVisit,
+      otherSessionSameVisitor,
+    ]);
+    const idsFor = (
+      condition: FilterCondition,
+      scope?: "event" | "session" | "visitor",
+    ) =>
+      filterDemoCustomEventsByPayload(
+        events,
+        { filterDocument: document(condition), ...(scope ? { scope } : {}) },
+        { allVisits: [containerVisit, peerVisit, otherSessionSameVisitor] },
+      )
+        .map((e) => e.eventId)
+        .sort();
+
+    // Container leaves [] and {q:1} exist under wildcard and exact numeric index /items/0/sku
+    expect(idsFor(payloadCondition("/items/*/sku", "exists"))).toEqual([
+      "v-container:cart",
+      "v-other-session:cart",
+    ]);
+    expect(idsFor(payloadCondition("/items/*/sku", "notExists"))).toEqual([
+      "v-peer:signup",
+    ]);
+    expect(idsFor(payloadCondition("/items/0/sku", "exists"))).toEqual([
+      "v-container:cart",
+      "v-other-session:cart",
+    ]);
+    expect(idsFor(payloadCondition("/items/0/sku", "isEmpty"))).toEqual([
+      "v-container:cart",
+    ]);
+    expect(idsFor(payloadCondition("/items/1/sku", "eq", "B"))).toEqual([
+      "v-container:cart",
+    ]);
+    expect(idsFor(payloadCondition("/*", "eq", "literal-star"))).toEqual([
+      "v-container:cart",
+    ]);
+    // Containers are excluded from neq
+    expect(idsFor(payloadCondition("/items/0/sku", "neq", "A"))).toEqual([]);
+    // Session and visitor scoping preserve witness expansion
+    expect(
+      idsFor(payloadCondition("/items/0/sku", "isEmpty"), "session"),
+    ).toEqual(["v-container:cart", "v-peer:signup"]);
+    expect(
+      idsFor(payloadCondition("/items/0/sku", "isEmpty"), "visitor"),
+    ).toEqual(["v-container:cart", "v-other-session:cart", "v-peer:signup"]);
+  });
 });
 function makeDataset(visits: DemoVisitFact[]): DemoFactDataset {
   return {

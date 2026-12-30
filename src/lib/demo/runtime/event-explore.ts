@@ -13,11 +13,7 @@ import {
   type DemoCustomEventFact,
 } from "@/lib/demo/realtime/events-facts";
 import { demoEventRecordPayload } from "@/lib/demo/realtime/events-payload";
-import { filterDemoCustomEventsByPayload } from "@/lib/demo/realtime/events-payload-filter";
-import {
-  applyDemoFilters,
-  buildDemoFactDataset,
-} from "@/lib/demo/realtime/fact-builder";
+import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
 import {
   buildCanonicalDemoFacts,
   canonicalFieldValue,
@@ -166,32 +162,21 @@ function siteEventFacts(
     to = range.endExclusiveMs;
   if (to - from > 90 * 86400000) throw new BudgetError();
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filter = {
-    filterDocument: input.filters ?? EMPTY_FILTER_DOCUMENT,
-    scope: input.scopePreference === "auto" ? undefined : input.scopePreference,
+  const siteEvents = createDemoSiteEventFacts(
     siteId,
-    candidateRange: range,
-    reportingTimeZone,
-    capturedAtMs: input.time.capturedAtMs,
-  };
-  const filtered = applyDemoFilters(dataset, filter);
-  const events = filterDemoCustomEventsByPayload(
-    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
-    filter,
-    { allVisits: dataset.visits },
-  ).filter(
-    (e) =>
-      e.occurredAt >= from &&
-      e.occurredAt < to &&
-      (!input.eventTargets ||
-        input.eventTargets.some(
-          (t) => eventTargetKey(t) === eventKey(e.eventName, !!e.system),
-        )),
-  );
+    dataset.visits,
+    from,
+    to,
+  ).filter((e) => e.occurredAt >= from && e.occurredAt < to);
   const model = buildDemoCanvasEvents(siteId, dataset.visits, from, to);
   const document = input.filters ?? EMPTY_FILTER_DOCUMENT;
-  const modelFacts = (() => {
-    if (!model.length || !document.root) return model;
+  const allCandidates: readonly (DemoCustomEventFact | DemoCanvasEvent)[] = [
+    ...siteEvents,
+    ...model,
+  ];
+  const qualified = (() => {
+    if (!allCandidates.length || !document.root) return allCandidates;
+    if (allCandidates.length > demoFactLimit()) throw new BudgetError();
     const demo = buildCanonicalDemoFacts(dataset);
     const fields = (visit: DemoVisitFact | undefined) =>
       visit
@@ -211,11 +196,6 @@ function siteEventFacts(
       visitorId: visit.visitorId,
       fields: fields(visit),
     }));
-    const candidates = [
-      ...createDemoSiteEventFacts(siteId, dataset.visits, from, to),
-      ...model,
-    ];
-    if (candidates.length > demoFactLimit()) throw new BudgetError();
     const scope =
       createScopedFilterPlan(
         "explore",
@@ -226,7 +206,7 @@ function siteEventFacts(
       document,
       {
         pages,
-        events: candidates.map((event) => ({
+        events: allCandidates.map((event) => ({
           kind: "event",
           id: event.eventId,
           time: event.occurredAt,
@@ -260,7 +240,7 @@ function siteEventFacts(
         capturedAtMs: input.time.capturedAtMs,
       },
     ).matchingEventIds;
-    return model.filter((event) => matching.has(event.eventId));
+    return allCandidates.filter((event) => matching.has(event.eventId));
   })();
   const matchesTarget = (event: DemoCustomEventFact | DemoCanvasEvent) =>
     !input.eventTargets ||
@@ -269,10 +249,7 @@ function siteEventFacts(
         eventTargetKey(target) ===
         eventKey(event.eventName, "system" in event && !!event.system),
     );
-  const scopedEventObservations = [
-    ...events,
-    ...modelFacts.filter(matchesTarget),
-  ];
+  const scopedEventObservations = qualified.filter(matchesTarget);
   if (input.factBrush) {
     // A narrow brush does not make the full scoped observation scan cheaper.
     const beforeBrush =

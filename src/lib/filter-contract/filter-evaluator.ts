@@ -111,9 +111,26 @@ const MISSING = Symbol("filter-missing");
 type Missing = typeof MISSING;
 const isMissing = (value: unknown): value is Missing => value === MISSING;
 
+const DURATION_VALUE_BRAND = Symbol("filter-duration-value");
+
 interface DurationValue {
+  readonly [DURATION_VALUE_BRAND]: true;
   readonly kind: "duration-value";
   readonly milliseconds: number;
+}
+
+function makeDurationValue(milliseconds: number): DurationValue {
+  return {
+    [DURATION_VALUE_BRAND]: true,
+    kind: "duration-value",
+    milliseconds,
+  };
+}
+
+function isDurationValue(value: unknown): value is DurationValue {
+  return (
+    value !== null && typeof value === "object" && DURATION_VALUE_BRAND in value
+  );
 }
 interface CalendarPeriodValue {
   readonly kind: "calendar-period-value";
@@ -824,18 +841,12 @@ function targetValue(
       const sequence = frame.sequence;
       if (!sequence) return MISSING;
       if (target.intrinsic === "span")
-        return {
-          kind: "duration-value",
-          milliseconds: sequence.spanMs,
-        } satisfies DurationValue;
+        return makeDurationValue(sequence.spanMs);
       if (target.intrinsic === "gap") {
         const from = sequence.steps[target.from - 1]?.time;
         const to = sequence.steps[target.to - 1]?.time;
         if (typeof from !== "number" || typeof to !== "number") return MISSING;
-        return {
-          kind: "duration-value",
-          milliseconds: to - from,
-        } satisfies DurationValue;
+        return makeDurationValue(to - from);
       }
       const values = sequence.steps.map((occurrence) =>
         targetValue(
@@ -1010,10 +1021,7 @@ function targetValue(
         typeof left === "number" &&
         typeof right === "number"
       )
-        return {
-          kind: "duration-value",
-          milliseconds: left - right,
-        } satisfies DurationValue;
+        return makeDurationValue(left - right);
       return calculateArithmetic(target.operator, left, right);
     }
     case "duration":
@@ -1023,10 +1031,7 @@ function targetValue(
           amount: target.amount,
           unit: target.unit,
         } satisfies CalendarPeriodValue;
-      return {
-        kind: "duration-value",
-        milliseconds: elapsedMilliseconds(target.amount, target.unit),
-      } satisfies DurationValue;
+      return makeDurationValue(elapsedMilliseconds(target.amount, target.unit));
     case "time-anchor": {
       const base =
         target.anchor === "now"
@@ -1708,6 +1713,10 @@ function jsonLeafValueType(value: unknown): JsonLeafValueType | null {
   return null;
 }
 
+function normalizeJsonPayloadOperand(value: unknown): unknown {
+  return isDurationValue(value) ? value.milliseconds : value;
+}
+
 function jsonPayloadLeafMatches(
   leaf: unknown,
   condition: FilterCondition,
@@ -1736,21 +1745,30 @@ function jsonPayloadLeafMatches(
     // Missing is excluded by the caller; containers are not JSON scalar values.
     if (leafType > 3) return false;
     const found = valueItems.some((expected) => {
-      const expectedType = jsonLeafValueType(expected);
+      const normalizedExpected = normalizeJsonPayloadOperand(
+        isTargetExpression(expected)
+          ? targetValue(expected, scopedFrame, context)
+          : expected,
+      );
+      const expectedType = jsonLeafValueType(normalizedExpected);
       if (expectedType === null || expectedType > 3) return false;
       if (leafType !== expectedType) return false;
-      return leafType === 0 ? true : leaf === expected;
+      return leafType === 0 ? true : leaf === normalizedExpected;
     });
     return op === "in" ? found : !found;
   }
   if (op === "between") {
     if (valueItems.length < 2) return false;
-    const lowerValue = isTargetExpression(valueItems[0])
-      ? targetValue(valueItems[0], scopedFrame, context)
-      : valueItems[0];
-    const upperValue = isTargetExpression(valueItems[1])
-      ? targetValue(valueItems[1], scopedFrame, context)
-      : valueItems[1];
+    const lowerValue = normalizeJsonPayloadOperand(
+      isTargetExpression(valueItems[0])
+        ? targetValue(valueItems[0], scopedFrame, context)
+        : valueItems[0],
+    );
+    const upperValue = normalizeJsonPayloadOperand(
+      isTargetExpression(valueItems[1])
+        ? targetValue(valueItems[1], scopedFrame, context)
+        : valueItems[1],
+    );
     const lowerType = jsonLeafValueType(lowerValue);
     const upperType = jsonLeafValueType(upperValue);
     if (
@@ -1769,9 +1787,11 @@ function jsonPayloadLeafMatches(
       compareScalar(leafScalar, upperScalar) <= 0
     );
   }
-  const expectedTarget = isTargetExpression(condition.value)
-    ? targetValue(condition.value, scopedFrame, context)
-    : valueItems[0];
+  const expectedTarget = normalizeJsonPayloadOperand(
+    isTargetExpression(condition.value)
+      ? targetValue(condition.value, scopedFrame, context)
+      : valueItems[0],
+  );
   if (op === "contains" || op === "startsWith" || op === "endsWith") {
     if (leafType !== 1 || typeof expectedTarget !== "string") return false;
     const text = leaf as string;

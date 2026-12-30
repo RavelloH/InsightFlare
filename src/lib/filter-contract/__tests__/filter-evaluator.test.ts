@@ -2949,4 +2949,62 @@ describe("filter evaluator", () => {
     );
     expect(emptySelector.matchingScopeEntityIds).toEqual(new Set());
   });
+
+  it("normalizes elapsed-duration operands in payload comparisons without treating raw payload objects as durations", () => {
+    const dataset: FilterEvaluationDataset = {
+      pages: [
+        page("p-num", 10, "s-num", "u-num"),
+        page("p-spoof", 20, "s-spoof", "u-spoof"),
+      ],
+      events: [
+        event("e-num", "perf", 10, "s-num", "u-num", { n: 10 }),
+        event("e-spoof", "perf", 20, "s-spoof", "u-spoof", {
+          n: { kind: "duration-value", milliseconds: 10 },
+        }),
+      ],
+      coverageRange: { startMs: 0, endExclusiveMs: 100 },
+    };
+    const matchSessions = (dsl: string) =>
+      [
+        ...evaluateFilterDocument(
+          parseFilterDsl(dsl, analyticsFilterRegistry),
+          dataset,
+          {
+            scope: "session",
+            candidateRange: { startMs: 0, endExclusiveMs: 100 },
+            reportingTimeZone: "UTC",
+            capturedAtMs: 90,
+          },
+        ).matchingScopeEntityIds,
+      ].sort();
+
+    // Numeric payload n=10 matches elapsed-duration operands in gt/gte/eq/neq/between.
+    // Raw payload object { kind: "duration-value", milliseconds: 10 } must NEVER be treated as a duration.
+    expect(matchSessions('EVENT { $.payload("/n") gt 5ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(matchSessions('EVENT { $.payload("/n") gte 10ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(matchSessions('EVENT { $.payload("/n") lt 5ms } exists')).toEqual(
+      [],
+    );
+    expect(matchSessions('EVENT { $.payload("/n") eq 10ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(matchSessions('EVENT { $.payload("/n") neq 5ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(
+      matchSessions('EVENT { $.payload("/n") between [5ms, 15ms] } exists'),
+    ).toEqual(["s-num"]);
+    expect(
+      matchSessions('EVENT { $.payload("/n") between [11ms, 15ms] } exists'),
+    ).toEqual([]);
+    // Both payloads still exist as JSON nodes.
+    expect(matchSessions('EVENT { $.payload("/n") exists } exists')).toEqual([
+      "s-num",
+      "s-spoof",
+    ]);
+  });
 });

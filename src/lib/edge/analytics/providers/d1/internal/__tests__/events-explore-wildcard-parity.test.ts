@@ -16,6 +16,7 @@ import type { DemoCanvasEvent } from "@/lib/demo/realtime/canvas-events";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
 import {
   createQueryTime,
+  createScopedFilterPlan,
   EMPTY_FILTER_DOCUMENT,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
@@ -175,14 +176,6 @@ vi.mock("@/lib/demo/realtime/fact-builder", async (importOriginal) => {
       sessions: new Map(),
       visitors: new Map(),
     }),
-  };
-});
-
-vi.mock("@/lib/demo/realtime/events-facts", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    createDemoSiteEventFacts: () => [],
   };
 });
 
@@ -951,6 +944,378 @@ describe("Demo vs D1 Event Explore wildcard projection parity and SQL budgets", 
           "str-b",
         ]);
       }
+    }
+  });
+
+  it("matches Demo Explore and D1 SQLite on real ordinary custom events (containers, nulls, missing, multiple leaves, exact numeric indexes, literal '*', and event/session/visitor scoping)", async () => {
+    const ordinaryFixtures: readonly {
+      readonly visitId: string;
+      readonly sessionId: string;
+      readonly visitorId: string;
+      readonly eventName: string;
+      readonly startedAt: number;
+      readonly properties: Record<string, unknown>;
+    }[] = [
+      {
+        visitId: "ov-arr-empty",
+        sessionId: "s-shared",
+        visitorId: "u-shared",
+        eventName: "cart",
+        startedAt: FROM + 10_000,
+        properties: { caseId: "arr-empty", items: [{ sku: [] }] },
+      },
+      {
+        visitId: "ov-arr-nonempty",
+        sessionId: "s-arr-nonempty",
+        visitorId: "u-arr-nonempty",
+        eventName: "cart",
+        startedAt: FROM + 15_000,
+        properties: { caseId: "arr-nonempty", items: [{ sku: [1] }] },
+      },
+      {
+        visitId: "ov-obj-empty",
+        sessionId: "s-obj-empty",
+        visitorId: "u-obj-empty",
+        eventName: "cart",
+        startedAt: FROM + 20_000,
+        properties: { caseId: "obj-empty", items: [{ sku: {} }] },
+      },
+      {
+        visitId: "ov-obj-nonempty",
+        sessionId: "s-obj-nonempty",
+        visitorId: "u-obj-nonempty",
+        eventName: "cart",
+        startedAt: FROM + 25_000,
+        properties: { caseId: "obj-nonempty", items: [{ sku: { q: 1 } }] },
+      },
+      {
+        visitId: "ov-null",
+        sessionId: "s-null",
+        visitorId: "u-null",
+        eventName: "cart",
+        startedAt: FROM + 30_000,
+        properties: { caseId: "null-only", items: [{ sku: null }] },
+      },
+      {
+        visitId: "ov-missing-leaf",
+        sessionId: "s-missing-leaf",
+        visitorId: "u-missing-leaf",
+        eventName: "cart",
+        startedAt: FROM + 35_000,
+        properties: { caseId: "missing-leaf", items: [{ other: 1 }] },
+      },
+      {
+        visitId: "ov-empty-items",
+        sessionId: "s-empty-items",
+        visitorId: "u-empty-items",
+        eventName: "cart",
+        startedAt: FROM + 40_000,
+        properties: { caseId: "empty-items", items: [] },
+      },
+      {
+        visitId: "ov-mixed-null-b",
+        sessionId: "s-shared",
+        visitorId: "u-shared",
+        eventName: "cart",
+        startedAt: FROM + 45_000,
+        properties: {
+          caseId: "mixed-null-b",
+          items: [{ sku: null }, { sku: "B" }],
+        },
+      },
+      {
+        visitId: "ov-multi-leaves",
+        sessionId: "s-other-same-visitor",
+        visitorId: "u-shared",
+        eventName: "cart",
+        startedAt: FROM + 50_000,
+        properties: {
+          caseId: "multi-leaves",
+          items: [{ sku: "A" }, { sku: "B" }, { sku: "C" }],
+        },
+      },
+      {
+        visitId: "ov-literal-star",
+        sessionId: "s-literal-star",
+        visitorId: "u-literal-star",
+        eventName: "cart",
+        startedAt: FROM + 55_000,
+        properties: {
+          caseId: "literal-star",
+          "*": "root-star",
+          items: [{ "*": "item-star", sku: "STAR-SKU" }],
+        },
+      },
+    ];
+
+    const previousVisits = mockDemoState.visits;
+    const previousEvents = mockDemoState.events;
+    mockDemoState.visits = ordinaryFixtures.map((fixture) => ({
+      ...SHARED_VISIT,
+      visitId: fixture.visitId,
+      sessionId: fixture.sessionId,
+      visitorId: fixture.visitorId,
+      startedAt: fixture.startedAt,
+      eventType: fixture.eventName,
+      customEventPayload: fixture.properties,
+    }));
+    // Empty canvas events so executeDemoEventExplore exercises the real
+    // createDemoSiteEventFacts -> createDemoCustomEventFacts ordinary custom-event source.
+    mockDemoState.events = [];
+
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE sites(id TEXT PRIMARY KEY, created_at INTEGER);
+      INSERT INTO sites VALUES ('${SITE_ID}', 0);
+      CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY, site_id TEXT UNIQUE);
+      CREATE TABLE visits(${VISIT_SOURCE_COLUMNS.split(",")
+        .map((c) => {
+          const col = c.trim();
+          return (
+            col +
+            (["site_pk", "started_at", "duration_ms"].includes(col)
+              ? " INTEGER"
+              : " TEXT")
+          );
+        })
+        .join(",")});
+      CREATE INDEX fixture_visit_window ON visits(site_pk, started_at);
+      ${M3_EVENT_FIXTURE_DDL}
+      INSERT INTO site_identities VALUES (1, '${SITE_ID}');
+      INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'cart');
+    `);
+    const insertVisit = db.prepare(
+      `INSERT INTO visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, started_at)
+       VALUES (1, ?, ?, ?, ?, '/shop', ?)`,
+    );
+    for (const fixture of ordinaryFixtures) {
+      insertVisit.run(
+        SITE_ID,
+        fixture.visitId,
+        fixture.sessionId,
+        fixture.visitorId,
+        fixture.startedAt,
+      );
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: `${fixture.visitId}:${fixture.eventName}`,
+        eventNameId: 1,
+        occurredAt: fixture.startedAt + 1_000,
+        visitId: fixture.visitId,
+        properties: fixture.properties,
+      });
+    }
+    const env = {
+      DB: createSqliteD1Database(db, trace),
+      MAIN_SECRET: "local-test-secret",
+    } as never;
+
+    try {
+      const runOrdinaryCase = async (
+        filterDsl: string,
+        scope: "event" | "session" | "visitor" = "event",
+      ) => {
+        const beforeSql = trace.preparedSql.length;
+        const filters = parseFilterDsl(filterDsl, analyticsFilterRegistry);
+        const scopePlan = createScopedFilterPlan("explore", filters, scope);
+        const d1Result = await queryEventExploreFromD1(env, SITE_ID, {
+          context: siteQueryContext(SITE_ID, "private-dashboard"),
+          authorizationFingerprint: "fixture-authorized-principal",
+          time: createQueryTime(FROM, NOW, "UTC", NOW),
+          filters,
+          scopePreference: scope,
+          ...(scopePlan ? { scopePlan } : {}),
+          grain: "event",
+          eventTargets: ["cart"],
+          dimensions: [
+            {
+              id: "caseId",
+              field: { kind: "property", path: "/caseId", valueType: "string" },
+            },
+          ],
+          measures: [{ id: "events", operation: "count", entity: "event" }],
+        });
+        expect(d1Result.source).toBe("raw");
+        for (let i = beforeSql; i < trace.preparedSql.length; i += 1) {
+          const sql = trace.preparedSql[i]!;
+          const bindings = trace.bindings[i] ?? [];
+          expect(() =>
+            assertD1StatementBudget({ sql, bindings }),
+          ).not.toThrow();
+          expect(countExpandedD1Selects(sql)).toBeLessThanOrEqual(
+            D1_MAX_EXPANDED_SELECTS,
+          );
+        }
+
+        const demoResponse = executeDemoEventExplore(
+          SITE_ID,
+          {
+            source: "event",
+            timeRange: {
+              kind: "absolute",
+              from: new Date(FROM).toISOString(),
+              to: new Date(NOW).toISOString(),
+              timeZone: "UTC",
+            },
+            scope,
+            eventTargets: ["cart"],
+            dimensions: [
+              {
+                id: "caseId",
+                field: {
+                  kind: "property",
+                  path: "/caseId",
+                  valueType: "string",
+                },
+              },
+            ],
+            measures: [{ id: "events", operation: "count", entity: "event" }],
+            filter: { type: "dsl", expression: filterDsl },
+          },
+          NOW,
+        );
+        expect(demoResponse.status).toBe(200);
+        expect(demoResponse.payload.ok).toBe(true);
+        if (
+          !demoResponse.payload.ok ||
+          demoResponse.payload.data.source !== "event"
+        ) {
+          throw new Error("Expected Demo Event Explore result.");
+        }
+
+        const d1Rows = normalizeRows(d1Result.value.rows);
+        const demoRows = normalizeRows(demoResponse.payload.data.rows);
+        expect(demoRows, `${scope}: ${filterDsl}`).toEqual(d1Rows);
+        return d1Rows
+          .map((row) =>
+            row.dimensions.caseId?.kind === "value"
+              ? String(row.dimensions.caseId.value)
+              : "",
+          )
+          .sort();
+      };
+
+      // Wildcard container, null, missing, multiple leaves, and equality/negation checks
+      const existsCases = await runOrdinaryCase(
+        'event.payload("/items/*/sku") exists',
+      );
+      expect(existsCases).toEqual([
+        "arr-empty",
+        "arr-nonempty",
+        "literal-star",
+        "mixed-null-b",
+        "multi-leaves",
+        "null-only",
+        "obj-empty",
+        "obj-nonempty",
+      ]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/*/sku") notExists'),
+      ).toEqual(["empty-items", "missing-leaf"]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/*/sku") isEmpty'),
+      ).toEqual(["arr-empty", "obj-empty"]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/*/sku") eq "B"'),
+      ).toEqual(["mixed-null-b", "multi-leaves"]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/*/sku") neq "A"'),
+      ).toEqual(["literal-star", "mixed-null-b", "multi-leaves"]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/*/sku") in [null, "B"]'),
+      ).toEqual(["mixed-null-b", "multi-leaves", "null-only"]);
+
+      // Exact numeric index parity (including container at /items/0/sku)
+      expect(
+        await runOrdinaryCase('event.payload("/items/0/sku") exists'),
+      ).toEqual([
+        "arr-empty",
+        "arr-nonempty",
+        "literal-star",
+        "mixed-null-b",
+        "multi-leaves",
+        "null-only",
+        "obj-empty",
+        "obj-nonempty",
+      ]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/0/sku") notExists'),
+      ).toEqual(["empty-items", "missing-leaf"]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/1/sku") eq "B"'),
+      ).toEqual(["mixed-null-b", "multi-leaves"]);
+
+      // Literal "*" object key controls
+      expect(
+        await runOrdinaryCase('event.payload("/*") eq "root-star"'),
+      ).toEqual(["literal-star"]);
+      expect(
+        await runOrdinaryCase('event.payload("/items/0/*") eq "item-star"'),
+      ).toEqual(["literal-star"]);
+
+      // Event, session, and visitor scoping on Demo Explore for real ordinary custom events:
+      // arr-empty is in (s-shared, u-shared), mixed-null-b is in (s-shared, u-shared),
+      // multi-leaves is in (s-other-same-visitor, u-shared).
+      const runDemoScopeCase = (scope: "event" | "session" | "visitor") => {
+        const res = executeDemoEventExplore(
+          SITE_ID,
+          {
+            source: "event",
+            timeRange: {
+              kind: "absolute",
+              from: new Date(FROM).toISOString(),
+              to: new Date(NOW).toISOString(),
+              timeZone: "UTC",
+            },
+            scope,
+            eventTargets: ["cart"],
+            dimensions: [
+              {
+                id: "caseId",
+                field: {
+                  kind: "property",
+                  path: "/caseId",
+                  valueType: "string",
+                },
+              },
+            ],
+            measures: [{ id: "events", operation: "count", entity: "event" }],
+            filter: {
+              type: "dsl",
+              expression: 'event.payload("/items/0/sku") isEmpty',
+            },
+          },
+          NOW,
+        );
+        expect(res.status).toBe(200);
+        if (!res.payload.ok || res.payload.data.source !== "event") {
+          throw new Error("Expected Demo Event Explore result.");
+        }
+        return res.payload.data.rows
+          .map((row) =>
+            row.dimensions.caseId?.kind === "value"
+              ? String(row.dimensions.caseId.value)
+              : "",
+          )
+          .sort();
+      };
+      expect(runDemoScopeCase("event")).toEqual(["arr-empty", "obj-empty"]);
+      expect(runDemoScopeCase("session")).toEqual([
+        "arr-empty",
+        "mixed-null-b",
+        "obj-empty",
+      ]);
+      expect(runDemoScopeCase("visitor")).toEqual([
+        "arr-empty",
+        "mixed-null-b",
+        "multi-leaves",
+        "obj-empty",
+      ]);
+    } finally {
+      mockDemoState.visits = previousVisits;
+      mockDemoState.events = previousEvents;
+      db.close();
     }
   });
 });
