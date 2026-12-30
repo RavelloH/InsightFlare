@@ -742,6 +742,7 @@ path_metrics AS (
       ELSE pr.totalDuration * 1.0 / pr.sessions END AS avgDurationMs
   FROM path_rollup pr
 )`;
+  const order = `pr.${primary} ${direction}, pr.${secondary} ${direction}, pr.pathname ASC`;
   const selection = `
 SELECT
   pr.pathname AS pathname,
@@ -751,11 +752,11 @@ SELECT
   pr.entrances AS entrances,
   pr.bounces AS bounces,
   pr.totalDuration AS totalDuration,
-  pr.durationViews AS durationViews
+  pr.durationViews AS durationViews${includeDetailFacts ? `,\n  ROW_NUMBER() OVER (ORDER BY ${order}) AS rowOrder` : ""}
 FROM path_metrics pr
 WHERE 1 = 1
 ${cursorClause}
-ORDER BY pr.${primary} ${direction}, pr.${secondary} ${direction}, pr.pathname ASC
+ORDER BY ${order}
 ${hasLimit ? "LIMIT ?" : ""}
 `;
   const searchBindings = options?.search?.trim()
@@ -825,7 +826,6 @@ export async function queryPageCardMetricsFromD1(
   ).map(mapPageCardAggregate);
 }
 /**
- * Only used for a measured, default-order first page without a search filter.
  * One materialized scoped fact relation supplies page selection and details.
  * The extra metric row remains a pagination sentinel, not a detail candidate.
  */
@@ -836,6 +836,7 @@ export async function queryPageCardMetricsAndDetailsFromD1(
   interval: Interval,
   filters: FilterDocument,
   limit: number,
+  options?: Omit<PageCardMetricsOptions, "limit" | "pathnames">,
 ): Promise<{
   metrics: PageCardAggregateRow[];
   details: { titles: PageCardTitleRow[]; trend: PageCardTrendRow[] };
@@ -844,7 +845,7 @@ export async function queryPageCardMetricsAndDetailsFromD1(
     siteId,
     window,
     filters,
-    { limit: limit + 1 },
+    { ...options, limit: limit + 1 },
     true,
   );
   const buckets = buildTimeBuckets(window, interval);
@@ -854,8 +855,7 @@ page_rows AS MATERIALIZED (
   ${query.selection}
 ),
 selected_paths AS MATERIALIZED (
-  SELECT TRIM(pathname) AS pathname FROM page_rows
-  ORDER BY views DESC, sessions DESC, pathname ASC LIMIT ?
+  SELECT TRIM(pathname) AS pathname FROM page_rows WHERE rowOrder <= ?
 ),
 detail_visits AS MATERIALIZED (
   SELECT pathname, title, startedAt, visitorId
@@ -881,8 +881,7 @@ trend_rollup AS (
 ),
 tagged AS (
   SELECT 'metric' AS rowKind, pathname, views, sessions, visitors, entrances, bounces,
-    totalDuration, durationViews, NULL AS title, NULL AS bucket,
-    ROW_NUMBER() OVER (ORDER BY views DESC, sessions DESC, pathname ASC) AS rowOrder
+    totalDuration, durationViews, NULL AS title, NULL AS bucket, rowOrder
   FROM page_rows
   UNION ALL
   SELECT 'title', pathname, views, NULL, NULL, NULL, NULL, NULL, NULL, title, NULL, titleRank
