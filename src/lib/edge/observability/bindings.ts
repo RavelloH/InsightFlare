@@ -556,6 +556,10 @@ function openReplicaSession(
   sessions.set(observed.database, session);
   return session;
 }
+/** The binding itself, which outlives the observation of one invocation. */
+export function underlyingDatabase(env: Pick<Env, "DB">): D1Database {
+  return OBSERVED_D1.get(env.DB)?.database ?? env.DB;
+}
 /**
  * The database to read recorded facts from: visits, events and what is
  * aggregated from them. With read replication on, D1 answers from the nearest

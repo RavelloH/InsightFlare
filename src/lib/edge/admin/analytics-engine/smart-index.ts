@@ -11,6 +11,7 @@ import {
 } from "@/lib/edge/admin/response";
 import {
   changeSmartIndexPolicy,
+  changeSmartIndexSiteAutomation,
   PAYLOAD_INDEX_POLICIES,
   readSmartIndexDiagnostics,
   sampleSmartIndexCandidate,
@@ -26,6 +27,10 @@ const candidateVersion = z
   .strict();
 const policyUpdate = candidateVersion
   .extend({ policy: z.enum(PAYLOAD_INDEX_POLICIES) })
+  .strict();
+
+const siteUpdate = z
+  .object({ siteId: z.string().min(1).max(128), automatic: z.boolean() })
   .strict();
 
 export async function handleSmartIndexAdmin(
@@ -69,9 +74,19 @@ export async function handleSmartIndexAdmin(
   }
 
   if (request.method === "PATCH") {
-    const parsed = policyUpdate.safeParse(
-      await request.json().catch(() => null),
-    );
+    const body: unknown = await request.json().catch(() => null);
+    const site = siteUpdate.safeParse(body);
+    if (site.success) {
+      const { siteId, automatic } = site.data;
+      return (await changeSmartIndexSiteAutomation(db, siteId, automatic))
+        ? reply({ automatic })
+        : conflict(
+            "The site no longer exists. Reload the list.",
+            "smart_index_site_unavailable",
+            request,
+          );
+    }
+    const parsed = policyUpdate.safeParse(body);
     if (!parsed.success)
       return bad(
         "Invalid Smart Index policy",

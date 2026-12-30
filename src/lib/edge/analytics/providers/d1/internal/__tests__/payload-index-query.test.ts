@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
@@ -32,6 +32,7 @@ import type {
 
 const databases: DatabaseSync[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const db of databases.splice(0)) db.close();
 });
 const now = 50_000;
@@ -521,6 +522,9 @@ describe("managed payload indexes in site Event Explore", () => {
     );
     replica.trace.preparedSql.length = 0;
     primary.db.exec("UPDATE event_payload_indexes SET policy='disabled'");
+    // The registry answer is reused for a minute, which only costs speed.
+    const later = Date.now() + 60_001;
+    vi.spyOn(Date, "now").mockReturnValue(later);
     expect(await primary.run((env) => readExplore(env, input, true))).toEqual(
       baseline,
     );
@@ -543,7 +547,7 @@ describe("managed payload indexes in site Event Explore", () => {
       exploreInput(rare, { scopePreference: "session" }),
       exploreInput(scalar("/plan", "in", ["rare", 3])),
       exploreInput(scalar("/payload~1key", "eq", "rare")),
-      exploreInput({ kind: "and", children: [rare, present] }),
+      exploreInput({ kind: "and", children: [present, present] }),
       exploreInput({ kind: "or", children: [rare, present] }),
       exploreInput({ kind: "not", child: rare }),
     ];
@@ -606,5 +610,100 @@ describe("managed payload indexes in site Event Explore", () => {
     expect(
       trace.preparedSql.some((sql) => sql.includes("i.status='effective'")),
     ).toBe(false);
+  });
+});
+
+describe("one indexed condition inside an AND", () => {
+  const rare = scalar("/plan", "eq", "rare");
+  const big = scalar("/amount/value", "gte", 1);
+  const paid: FilterCondition = scalar("/paid", "eq", "yes");
+  const combined: FilterDocument["root"] = {
+    kind: "and",
+    children: [big, { kind: "and", children: [paid, rare] }],
+  };
+
+  function fixture() {
+    const context = setup();
+    addLongExploreRange(context.db);
+    const add = (id: string, value: string) =>
+      context.add(1, 11, id, value, 3_700_000);
+    add("all", '{"plan":"rare","paid":"yes","amount":{"value":2}}');
+    add("unpaid", '{"plan":"rare","paid":"no","amount":{"value":2}}');
+    add("small", '{"plan":"rare","paid":"yes","amount":{"value":0}}');
+    add("common", '{"plan":"popular","paid":"yes","amount":{"value":2}}');
+    add(
+      "duplicate",
+      '{"plan":"x","plan":"rare","paid":"yes","amount":{"value":2}}',
+    );
+    return context;
+  }
+
+  it("narrows Event Explore and still applies the whole filter", async () => {
+    const { db, run, trace } = fixture();
+    const definition = await index(db, "/plan", 1);
+    const input = exploreInput(combined);
+    const baseline = await run((env) => readExplore(env, input, false));
+    expect(baseline).toMatchObject({
+      ok: true,
+      data: { rows: [{ measures: { events: 2 } }] },
+    });
+    trace.preparedSql.length = 0;
+    trace.bindings.length = 0;
+    expect(await run((env) => readExplore(env, input, true))).toEqual(baseline);
+    const stmt = trace.preparedSql.findIndex((sql) =>
+      sql.includes("smart_index_event_hits"),
+    );
+    expect(stmt).toBeGreaterThan(-1);
+    expect(
+      db
+        .prepare("EXPLAIN QUERY PLAN " + trace.preparedSql[stmt]!)
+        .all(...trace.bindings[stmt]!)
+        .some(({ detail }) => String(detail).includes(definition.name)),
+    ).toBe(true);
+  });
+
+  it("narrows Records and leaves other scopes and branches alone", async () => {
+    const { db, run, trace } = fixture();
+    await index(db, "/amount/value", 2);
+    const range = { startMs: 1, endExclusiveMs: 7_200_000 };
+    const wide = { ...window, ...range };
+    const read = (filters: FilterDocument, allowSmartIndex: boolean) =>
+      run((env) =>
+        queryEventRecordPageFromD1(env, "one", wide, filters, {
+          ...options,
+          allowSmartIndex,
+        }),
+      );
+    const prepared = (
+      root: NonNullable<FilterDocument["root"]>,
+      scope: "event" | "session" = "event",
+    ) => {
+      const document: FilterDocument = { version: 1, root };
+      return attachScopedFilterMetadata(document, {
+        requestedScope: scope,
+        resolvedScope: scope,
+        plan: createScopedFilterPlan("event-records", document, scope)!,
+        time: createQueryTime(1, range.endExclusiveMs, "UTC", 10_000_000),
+        siteIds: ["one"],
+      });
+    };
+    const rewritten = () =>
+      trace.preparedSql.some((sql) => sql.includes("smart_index_event_hits"));
+    for (const [filters, uses] of [
+      [prepared(combined!), true],
+      [prepared(combined!, "session"), false],
+      [prepared({ kind: "or", children: [big, rare] }), false],
+      [prepared({ kind: "not", child: big }), false],
+    ] as const) {
+      const baseline = await read(filters, false);
+      if (uses)
+        expect(baseline.rows.map(({ eventId }) => eventId)).toEqual([
+          "all",
+          "duplicate",
+        ]);
+      trace.preparedSql.length = 0;
+      expect(await read(filters, true)).toEqual(baseline);
+      expect(rewritten()).toBe(uses);
+    }
   });
 });

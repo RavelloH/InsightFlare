@@ -18,24 +18,35 @@ import {
   isScalarIndexPath,
   type PayloadValueType,
 } from "./payload-index-shape";
+import { SITE_AUTOMATION_OFF_PREFIX } from "./smart-index-diagnostics";
 
 const DAY_MS = 86_400_000;
 const LEASE_MS = 5 * 60 * 1_000;
 const DDL_KEY = "events.payload-index.ddl-budget";
 const OWNER_PREFIX = "events.payload-index.owned.idx_evt_payload_v1_";
-// Workerd capacity fixtures cover this full-table span and target payload
-// envelope. Keep matching writes separate from the entire table's CREATE scan.
-const MAX_BUILD_EVENT_SPAN = 65_536;
-const MAX_BUILD_INDEX_FACTS = 16_384;
-const MAX_BUILD_PAYLOAD_BYTES = 4 * 1024 * 1024;
+// Workerd capacity fixtures cover these full-table spans and target payload
+// envelopes. Keep matching writes separate from the entire table's CREATE scan.
+// A cloud D1 CREATE near this span took up to 1.4 s, stalling reads and writes.
+const MAX_BUILD_EVENT_SPAN = 1_048_576;
+const PAYLOAD_BYTES_PER_FACT = 256;
 const MAX_FACT_BYTES = 4096;
-const MAX_DATABASE_BYTES = 400_000_000;
+// A Free D1 database cannot pass 500 MB, so a larger one is on the paid plan.
+const FREE_DATABASE_BYTES = 524_288_000;
+const FREE_PLAN = { facts: 16_384, databaseBytes: 400_000_000 };
+// Below the 10 GB a paid D1 database can hold.
+const PAID_PLAN = { facts: 65_536, databaseBytes: 9_000_000_000 };
 const DATABASE_GROWTH_RESERVE = 16 * 1024 * 1024;
 const STORAGE_PROOF_TTL_MS = 5000;
 const MAX_OWNED = 4;
 const MAX_SITE_OWNED = 2;
 const READ_WINDOW_MS = 14 * DAY_MS;
 const MIN_PERSISTENT_DEMAND = 8;
+
+/** What one CREATE INDEX may cost, judged from the database's own size. */
+export function payloadIndexBuildLimits(size: number) {
+  const plan = size > FREE_DATABASE_BYTES ? PAID_PLAN : FREE_PLAN;
+  return { ...plan, payloadBytes: plan.facts * PAYLOAD_BYTES_PER_FACT };
+}
 
 interface ManagedCandidate {
   readonly id: number;
@@ -55,6 +66,8 @@ interface ManagedCandidate {
   readonly phase_changed_at: number | null;
   readonly last_error_code: string | null;
   readonly revision: number;
+  /** Read only for ready rows. */
+  readonly site_off?: number;
 }
 
 const candidateColumns = `id, site_pk, event_name_id, path, value_type, policy, status,
@@ -66,10 +79,12 @@ const candidateColumns = `id, site_pk, event_name_id, path, value_type, policy, 
 const eventExtentSql = `SELECT
   (SELECT min(event_pk) FROM events) AS first_pk,
   (SELECT max(event_pk) FROM events) AS last_pk`;
-const targetVolumeSql = `SELECT count(*) AS scoped, coalesce(max(bytes),0) AS max_bytes,
+const targetVolumeSql = (
+  facts: number,
+) => `SELECT count(*) AS scoped, coalesce(max(bytes),0) AS max_bytes,
   coalesce(sum(bytes),0) AS payload_bytes
   FROM (SELECT max(payload_bytes,length(CAST(properties_json AS BLOB))) AS bytes
-    FROM events WHERE site_pk=? AND event_name_id=? LIMIT ${MAX_BUILD_INDEX_FACTS + 1})`;
+    FROM events WHERE site_pk=? AND event_name_id=? LIMIT ${facts + 1})`;
 
 interface EventExtent {
   readonly first_pk: number | null;
@@ -168,7 +183,7 @@ async function trialBudget(db: DatabaseRuntime, row: ManagedCandidate) {
   if (span > MAX_BUILD_EVENT_SPAN) return "build_scan_budget";
   const measuredFrom = Date.now();
   const facts = await db.all<TargetVolume>({
-    sql: targetVolumeSql,
+    sql: targetVolumeSql(PAID_PLAN.facts),
     bindings: [row.site_pk, row.event_name_id],
     tag: "events.payload_index.build_budget",
   });
@@ -181,16 +196,17 @@ async function trialBudget(db: DatabaseRuntime, row: ManagedCandidate) {
     )
   )
     return "build_extent_unavailable";
-  if (
-    estimate.scoped < 32 ||
-    estimate.scoped > MAX_BUILD_INDEX_FACTS ||
-    estimate.max_bytes > MAX_FACT_BYTES ||
-    estimate.payload_bytes > MAX_BUILD_PAYLOAD_BYTES
-  )
-    return "build_target_budget";
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0)
     return "build_size_unavailable";
-  const storageHeadroom = MAX_DATABASE_BYTES - DATABASE_GROWTH_RESERVE - size;
+  const limits = payloadIndexBuildLimits(size);
+  if (
+    estimate.scoped < 32 ||
+    estimate.scoped > limits.facts ||
+    estimate.max_bytes > MAX_FACT_BYTES ||
+    estimate.payload_bytes > limits.payloadBytes
+  )
+    return "build_target_budget";
+  const storageHeadroom = limits.databaseBytes - DATABASE_GROWTH_RESERVE - size;
   if (
     Math.max(8192, 2 * (estimate.payload_bytes + estimate.scoped * 128)) >
     storageHeadroom
@@ -198,7 +214,7 @@ async function trialBudget(db: DatabaseRuntime, row: ManagedCandidate) {
     return "build_storage_budget";
   if (Date.now() - measuredFrom >= STORAGE_PROOF_TTL_MS)
     return "build_size_stale";
-  return { measuredFrom, storageHeadroom };
+  return { measuredFrom, storageHeadroom, limits };
 }
 
 async function trialCondition(
@@ -260,9 +276,10 @@ async function evaluateReadyCandidate(
   if (span === null) return false;
   const {
     results: [volume],
+    meta: volumeMeta,
   } = await db.all<{ scoped: number; recent: number }>({
     sql: `SELECT count(*) AS scoped, coalesce(sum(received_at>=?),0) AS recent
-      FROM (SELECT received_at FROM events WHERE site_pk=? AND event_name_id=? LIMIT ${MAX_BUILD_INDEX_FACTS + 1})`,
+      FROM (SELECT received_at FROM events WHERE site_pk=? AND event_name_id=? LIMIT ${PAID_PLAN.facts + 1})`,
     bindings: [now - READ_WINDOW_MS, row.site_pk, row.event_name_id],
     tag: "events.payload_index.eval_write_exposure",
   });
@@ -272,20 +289,16 @@ async function evaluateReadyCandidate(
     !Number.isSafeInteger(volume.recent) ||
     volume.recent < 0 ||
     volume.recent > volume.scoped ||
-    volume.scoped > MAX_BUILD_INDEX_FACTS
+    volume.scoped > payloadIndexBuildLimits(volumeMeta?.size_after ?? 0).facts
   )
     return false;
   const condition = await trialCondition(db, row, now);
   const window = { startMs: now - READ_WINDOW_MS, endExclusiveMs: now };
   const hits =
     condition && compileSmartIndexHits(identity(row), condition, window);
-  if (
-    !condition ||
-    !hits ||
-    !row.physical_index_name ||
-    row.observed_build_rows_written <= 0
-  )
-    return false;
+  if (!condition || !hits || !row.physical_index_name) return false;
+  // A lost CREATE reply leaves no measurement: one write per scoped event.
+  const buildWrites = row.observed_build_rows_written || volume.scoped;
   const indexed = `WITH ${hits.sql} SELECT count(*) AS n FROM ${SMART_INDEX_HITS}`;
   const plan = await db.all<{ detail: string }>({
     sql: "EXPLAIN QUERY PLAN " + indexed,
@@ -336,10 +349,10 @@ async function evaluateReadyCandidate(
   // an additional index write for each recent target fact, and this probe.
   const budget =
     span +
-    2 * row.observed_build_rows_written +
+    2 * buildWrites +
     before +
     after +
-    1000 * (row.observed_build_rows_written + volume.recent);
+    1000 * (buildWrites + volume.recent);
   if (saved <= budget || after * 2 > before) return false;
   const { meta } = await db.run({
     sql: `UPDATE event_payload_indexes SET status='effective', observed_index_plan_uses=?,
@@ -502,7 +515,7 @@ async function createTrial(
   // pending reservation into proof that the database owns the physical index.
   const [guard, result, receipt] = await db.batch([
     {
-      sql: `WITH extent AS (${eventExtentSql}), volume AS (${targetVolumeSql})
+      sql: `WITH extent AS (${eventExtentSql}), volume AS (${targetVolumeSql(budget.limits.facts)})
         SELECT CASE WHEN first_pk>0 AND last_pk>=first_pk AND last_pk<=9007199254740991
         AND last_pk-first_pk+1<=?
         AND scoped BETWEEN 32 AND ? AND max_bytes<=? AND payload_bytes<=?
@@ -516,15 +529,16 @@ async function createTrial(
           AND site_pk=? AND event_name_id=? AND path=? AND value_type=?)
         AND EXISTS(SELECT 1 FROM configs WHERE config_key=? AND value_json=?)
         AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?)
+        AND NOT EXISTS(SELECT 1 FROM configs WHERE config_key=?)
         THEN 1 ELSE json('smart_index_build_guard') END AS admitted
         FROM extent CROSS JOIN volume`,
       bindings: [
         row.site_pk,
         row.event_name_id,
         MAX_BUILD_EVENT_SPAN,
-        MAX_BUILD_INDEX_FACTS,
+        budget.limits.facts,
         MAX_FACT_BYTES,
-        MAX_BUILD_PAYLOAD_BYTES,
+        budget.limits.payloadBytes,
         budget.storageHeadroom,
         budget.measuredFrom - 1000,
         budget.measuredFrom + STORAGE_PROOF_TTL_MS,
@@ -544,6 +558,7 @@ async function createTrial(
         owner.ownerKey,
         owner.pendingOwnerJson,
         owner.name,
+        SITE_AUTOMATION_OFF_PREFIX + row.site_pk,
       ],
       tag: "events.payload_index.build_guard",
     },
@@ -726,8 +741,10 @@ export async function managePayloadIndexes(
   if (shouldStop?.()) return "stopped";
   if (await dropVerifiedOrphan(db, now)) return "dropped";
   await releaseAbsentClaims(db, now);
+  const siteOff = `EXISTS(SELECT 1 FROM configs
+    WHERE config_key='${SITE_AUTOMATION_OFF_PREFIX}'||event_payload_indexes.site_pk)`;
   const managed = await db.all<ManagedCandidate>({
-    sql: `SELECT ${candidateColumns} FROM event_payload_indexes
+    sql: `SELECT ${candidateColumns}, ${siteOff} AS site_off FROM event_payload_indexes
       WHERE physical_status='ready' AND (status='evaluating' OR policy='disabled' OR
         (status='effective' AND last_evaluated_at<?) OR
         (policy='auto' AND last_observed_at<?))
@@ -737,11 +754,15 @@ export async function managePayloadIndexes(
   });
   for (const row of managed.results) {
     if (shouldStop?.()) return "stopped";
+    const inUse =
+      row.status === "effective" &&
+      (row.last_observed_at ?? 0) >= now - 30 * DAY_MS;
+    // A site with automation off keeps what still serves it, and gains nothing.
+    if (row.site_off && inUse && row.policy !== "disabled") continue;
     if (
+      !row.site_off &&
       row.policy !== "disabled" &&
-      (row.status === "evaluating" ||
-        (row.status === "effective" &&
-          (row.last_observed_at ?? 0) >= now - 30 * DAY_MS)) &&
+      (row.status === "evaluating" || inUse) &&
       (await evaluateReadyCandidate(db, row, now))
     )
       return "effective";
@@ -756,7 +777,7 @@ export async function managePayloadIndexes(
   const candidates = await db.all<ManagedCandidate>({
     sql: `SELECT ${candidateColumns} FROM event_payload_indexes
       WHERE physical_status='absent' AND physical_index_name IS NULL
-        AND status IN ('candidate','deprecated') AND policy<>'disabled' AND
+        AND status IN ('candidate','deprecated') AND policy<>'disabled' AND NOT ${siteOff} AND
         (cooldown_until IS NULL OR cooldown_until<=?) AND observed_sql_rows_read>=1000
       ORDER BY last_observed_at DESC,id LIMIT 8`,
     bindings: [now],

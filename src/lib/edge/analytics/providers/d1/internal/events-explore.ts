@@ -344,39 +344,45 @@ async function readRows(
     ? await smartIndexExploreHits(env, siteId, window, eligible)
     : null;
   guard();
-  const sourceBindings = eventSourceBindings(siteId, window);
-  const hits =
-    candidateHits &&
-    candidateHits.bindings.length +
-      sourceBindings.length +
+  const filteredSource = (
+    eventHits?: NonNullable<
+      Parameters<typeof buildEventFilteredSourceCte>[4]
+    >["eventHits"],
+  ) =>
+    buildEventFilteredSourceCte(
+      siteId,
+      window,
+      input.filters ?? EMPTY_FILTER_DOCUMENT,
+      undefined,
+      { eventTargets: input.eventTargets, eventHits },
+    );
+  const indexedSource = (hits: NonNullable<typeof candidateHits>) => {
+    const source = hits.narrows
+      ? filteredSource({ relation: SMART_INDEX_HITS, ...hits })
+      : {
+          cte: `WITH ${hits.sql},${buildEventAnalyticsSourceCte({
+            cteName: "filtered_events",
+            eventHitsRelation: SMART_INDEX_HITS,
+          })}`,
+          bindings: [...hits.bindings, ...eventSourceBindings(siteId, window)],
+        };
+    return source.bindings.length +
       1 +
       (input.factBrush ? 2 : 0) +
       projectedBindingCount(input) <=
       D1_MAX_BOUND_PARAMETERS
-      ? candidateHits
+      ? source
       : null;
-  const source = hits
-    ? {
-        cte: `WITH ${hits.sql},${buildEventAnalyticsSourceCte({
-          cteName: "filtered_events",
-          eventHitsRelation: SMART_INDEX_HITS,
-        })}`,
-        bindings: [...hits.bindings, ...sourceBindings],
-      }
-    : buildEventFilteredSourceCte(
-        siteId,
-        window,
-        input.filters ?? EMPTY_FILTER_DOCUMENT,
-        undefined,
-        { eventTargets: input.eventTargets },
-      );
+  };
+  const indexed = candidateHits && indexedSource(candidateHits);
+  const source = indexed || filteredSource();
   return (
     await readEventRowsFromSource(
       env,
       input,
       {
         ...source,
-        observeSmartIndex: Boolean(eligible && (!candidateHits || hits)),
+        observeSmartIndex: Boolean(eligible && (!candidateHits || indexed)),
       },
       guard,
     )

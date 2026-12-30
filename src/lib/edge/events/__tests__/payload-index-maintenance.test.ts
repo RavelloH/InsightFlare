@@ -9,7 +9,11 @@ import {
   payloadIndexOwnership,
   reconcilePayloadIndexOwnership,
 } from "@/lib/edge/events/payload-index-lifecycle";
-import { managePayloadIndexes } from "@/lib/edge/events/payload-index-maintenance";
+import {
+  managePayloadIndexes,
+  payloadIndexBuildLimits,
+} from "@/lib/edge/events/payload-index-maintenance";
+import { changeSmartIndexSiteAutomation } from "@/lib/edge/events/smart-index-diagnostics";
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
 
 const DAY = 86_400_000;
@@ -172,6 +176,42 @@ describe("scheduled payload index management", () => {
     expect(indexes()).toEqual([]);
   });
 
+  it("stops building for a site with automation off and keeps its used index", async () => {
+    const { add, runtime, registry, indexes } = setup();
+    add(1);
+    expect(await changeSmartIndexSiteAutomation(runtime, "gone", false)).toBe(
+      false,
+    );
+    expect(await changeSmartIndexSiteAutomation(runtime, "one", false)).toBe(
+      true,
+    );
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("idle");
+    expect(indexes()).toEqual([]);
+    await changeSmartIndexSiteAutomation(runtime, "one", true);
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
+    // Off again before promotion: the unproven trial is retired.
+    await changeSmartIndexSiteAutomation(runtime, "one", false);
+    expect(await managePayloadIndexes(runtime, NOW)).not.toBe("effective");
+    await changeSmartIndexSiteAutomation(runtime, "one", true);
+    expect(registry()).toMatchObject([{ site: 1 }]);
+    expect(indexes().length).toBeLessThanOrEqual(1);
+  });
+
+  it("allows larger builds only on a database past the Free size", () => {
+    const free = {
+      facts: 16_384,
+      payloadBytes: 4 * 1024 * 1024,
+      databaseBytes: 400_000_000,
+    };
+    expect(payloadIndexBuildLimits(800_000)).toEqual(free);
+    expect(payloadIndexBuildLimits(524_288_000)).toEqual(free);
+    expect(payloadIndexBuildLimits(524_288_001)).toEqual({
+      facts: 65_536,
+      payloadBytes: 16 * 1024 * 1024,
+      databaseBytes: 9_000_000_000,
+    });
+  });
+
   it("leaves DDL off when a scheduled task was not opted in", async () => {
     const { add, binding, trace, registry, indexes } = setup();
     add();
@@ -269,9 +309,8 @@ describe("scheduled payload index management", () => {
     const rejected = setup();
     rejected.add();
     rejected.sqlite
-      .exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<70000)
-      INSERT INTO events(site_pk,event_name_id,event_id,occurred_at,received_at,source,node_count,payload_bytes)
-      SELECT 2,12,'foreign-'||n,1,1,'server',1,2 FROM seq`);
+      .exec(`INSERT INTO events(event_pk,site_pk,event_name_id,event_id,occurred_at,received_at,source,node_count,payload_bytes)
+      VALUES(1100000,2,12,'foreign',1,1,'server',1,2)`);
     expect(await managePayloadIndexes(rejected.runtime, NOW)).toBe("idle");
     expect(
       rejected.sqlite
@@ -413,8 +452,11 @@ describe("scheduled payload index management", () => {
       await reconcilePayloadIndexOwnership(runtime, NOW + 10 * 60 * 1000),
     ).toMatchObject({ repaired: 1, conflicts: 0 });
     expect(registry()).toMatchObject([
-      { status: "evaluating", physical: "ready" },
+      { status: "evaluating", physical: "ready", writes: 0 },
     ]);
+    expect(await managePayloadIndexes(runtime, NOW + 10 * 60 * 1000)).toBe(
+      "effective",
+    );
   });
 
   it("reclaims only the verified index when the owning project has been deleted", async () => {

@@ -11,19 +11,26 @@ import {
 } from "@/lib/edge/analytics/contract/event-identity";
 import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
 import {
+  type PayloadFilterShape,
   payloadFilterShape,
   payloadIndexExpressions,
+  type PayloadValueType,
 } from "@/lib/edge/events/payload-index-shape";
+import { underlyingDatabase } from "@/lib/edge/observability/bindings";
 import {
   currentInvocationLogger,
   type InvocationLogger,
 } from "@/lib/edge/observability/logger";
 import { PAYLOAD_REWRITE_MARKER } from "@/lib/edge/observability/semantic";
 import type { Env } from "@/lib/edge/types";
-import type { FilterCondition } from "@/lib/filter-contract/filters";
+import type {
+  FilterCondition,
+  FilterExpression,
+} from "@/lib/filter-contract/filters";
 
 import { compileExactJsonPointerPredicate } from "./filter-json-pointer";
 import { JSON_EACH_SET_THRESHOLD } from "./filter-sql-set";
+import { eventTargetsDecideRows } from "./scoped-dataset";
 
 interface IndexScope {
   readonly sitePk: number;
@@ -156,78 +163,158 @@ export function compileSmartIndexHits(
   };
 }
 
-const resolvedScopes = new WeakMap<
+interface IndexCandidate {
+  readonly condition: FilterCondition;
+  readonly shape: PayloadFilterShape;
+}
+
+/** The registry row that serves one of the candidates, free of their values. */
+type IndexMatch = IndexScope & Pick<PayloadFilterShape, "path" | "valueType">;
+
+const MAX_CANDIDATES = 4;
+const MATCH_CACHE_MS = 60_000;
+const MATCH_CACHE_ENTRIES = 256;
+
+const resolvedMatches = new WeakMap<
   InvocationLogger,
-  Map<string, Promise<IndexScope | null>>
+  Map<string, Promise<IndexMatch | null>>
 >();
+/**
+ * Only settled values cross requests. A stale entry costs speed, never
+ * accuracy: no statement names the index, and each one proves the identity.
+ */
+const recentMatches = new WeakMap<
+  D1Database,
+  Map<string, { readonly expiresAt: number; readonly match: IndexMatch | null }>
+>();
+
+async function readIndexMatch(
+  env: Env,
+  key: string,
+  bindings: readonly (string | number)[],
+  candidates: readonly IndexCandidate[],
+): Promise<IndexMatch | null> {
+  const database = underlyingDatabase(env);
+  let recent = recentMatches.get(database);
+  if (!recent) {
+    recent = new Map();
+    recentMatches.set(database, recent);
+  }
+  const cached = recent.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.match;
+  try {
+    const { results } = await createDatabaseRuntime(env.DB).all<{
+      site_pk: number;
+      event_name_id: number;
+      path: string;
+      value_type: PayloadValueType;
+    }>({
+      sql: `SELECT i.site_pk, i.event_name_id, i.path, i.value_type FROM event_payload_indexes i
+        INNER JOIN site_identities s ON s.site_pk=i.site_pk
+        INNER JOIN event_names n ON n.owner_scope=i.name_owner_scope AND n.id=i.event_name_id
+        WHERE s.site_id=?1 AND n.name=?2 AND (n.id<0)=?3
+          AND (i.path, i.value_type) IN (SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?4))
+          AND i.status='effective' AND i.policy<>'disabled' AND i.physical_status='ready'
+          AND i.definition_version=1 AND i.physical_index_name IS NOT NULL
+          AND (?5=0 OR (${uniqueTrimmedName("n.owner_scope", "n.id", "n.name")})) LIMIT ${MAX_CANDIDATES}`,
+      bindings: [...bindings],
+      tag: "events.payload_index.read_scope",
+    });
+    let match: IndexMatch | null = null;
+    for (const { shape } of candidates) {
+      const row = results.find(
+        (item) =>
+          item.path === shape.path && item.value_type === shape.valueType,
+      );
+      if (!row) continue;
+      match = {
+        sitePk: row.site_pk,
+        eventNameId: row.event_name_id,
+        path: row.path,
+        valueType: row.value_type,
+      };
+      break;
+    }
+    if (recent.size >= MATCH_CACHE_ENTRIES) recent.clear();
+    recent.set(key, { expiresAt: Date.now() + MATCH_CACHE_MS, match });
+    return match;
+  } catch {
+    return null;
+  }
+}
 
 async function resolveIndexScope(
   env: Env,
   siteId: string,
   eventName: EventTargetInput,
-  shape: NonNullable<ReturnType<typeof payloadFilterShape>>,
+  candidates: readonly IndexCandidate[],
   requireTrimSafety: boolean,
-): Promise<IndexScope | null> {
+): Promise<(IndexScope & { readonly condition: FilterCondition }) | null> {
   const bindings = [
     siteId,
     eventTargetName(eventName),
     eventTargetIsSystem(eventName) ? 1 : 0,
-    shape.path,
-    shape.valueType,
+    JSON.stringify(
+      candidates.map(({ shape }) => [shape.path, shape.valueType]),
+    ),
     requireTrimSafety ? 1 : 0,
   ] as const;
-  const query = async () => {
-    try {
-      const { results } = await createDatabaseRuntime(env.DB).all<{
-        site_pk: number;
-        event_name_id: number;
-      }>({
-        sql: `SELECT i.site_pk, i.event_name_id FROM event_payload_indexes i
-          INNER JOIN site_identities s ON s.site_pk=i.site_pk
-          INNER JOIN event_names n ON n.owner_scope=i.name_owner_scope AND n.id=i.event_name_id
-          WHERE s.site_id=?1 AND n.name=?2 AND (n.id<0)=?3 AND i.path=?4 AND i.value_type=?5
-            AND i.status='effective' AND i.policy<>'disabled' AND i.physical_status='ready'
-            AND i.definition_version=1 AND i.physical_index_name IS NOT NULL
-            AND (?6=0 OR (${uniqueTrimmedName("n.owner_scope", "n.id", "n.name")})) LIMIT 1`,
-        bindings,
-        tag: "events.payload_index.read_scope",
-      });
-      const match = results[0];
-      return match
-        ? { sitePk: match.site_pk, eventNameId: match.event_name_id }
-        : null;
-    } catch {
-      return null;
-    }
-  };
   const logger = currentInvocationLogger();
   if (!logger) return null;
-  let scopes = resolvedScopes.get(logger);
-  if (!scopes) {
-    scopes = new Map();
-    resolvedScopes.set(logger, scopes);
+  let matches = resolvedMatches.get(logger);
+  if (!matches) {
+    matches = new Map();
+    resolvedMatches.set(logger, matches);
   }
   const key = JSON.stringify(bindings);
-  const previous = scopes.get(key);
-  if (previous) return previous;
-  if (scopes.size >= 4) return null;
-  const scoped = query();
-  scopes.set(key, scoped);
-  return scoped;
+  let pending = matches.get(key);
+  if (!pending) {
+    if (matches.size >= 4) return null;
+    pending = readIndexMatch(env, key, bindings, candidates);
+    matches.set(key, pending);
+  }
+  const match = await pending;
+  const served =
+    match &&
+    candidates.find(
+      ({ shape }) =>
+        shape.path === match.path && shape.valueType === match.valueType,
+    );
+  return served ? { ...match, condition: served.condition } : null;
+}
+
+/** Conditions that every match of an AND tree satisfies on its own. */
+function requiredConditions(
+  node: FilterExpression,
+  found: IndexCandidate[] = [],
+): IndexCandidate[] {
+  if (node.kind === "and") {
+    for (const child of node.children) requiredConditions(child, found);
+  } else if (
+    node.kind === "condition" &&
+    node.target.kind === "event-payload"
+  ) {
+    const shape = payloadFilterShape(node);
+    if (shape) found.push({ condition: node, shape });
+  }
+  return found;
 }
 
 export function eligibleSmartIndexEventRecord(
   siteId: string,
   filters: FilterDocument | undefined,
 ) {
-  const condition = filters?.root;
-  if (
-    condition?.kind !== "condition" ||
-    condition.target.kind !== "event-payload"
-  )
-    return null;
-  const shape = payloadFilterShape(condition);
-  if (!shape) return null;
+  const root = filters?.root;
+  if (!filters || !root) return null;
+  // Equality usually narrows further than a range.
+  const candidates = requiredConditions(root)
+    .sort(
+      (a, b) =>
+        Number(a.shape.operatorClass === "range") -
+        Number(b.shape.operatorClass === "range"),
+    )
+    .slice(0, MAX_CANDIDATES);
+  if (!candidates.length) return null;
   const metadata = scopedFilterMetadata(filters);
   if (
     metadata &&
@@ -242,7 +329,12 @@ export function eligibleSmartIndexEventRecord(
       metadata.time.fullHistory)
   )
     return null;
-  return { condition, shape, requireTrimSafety: metadata !== undefined };
+  // One condition inside an AND only preselects events: the canonical
+  // compiler still has to judge the whole filter.
+  const narrows = root.kind !== "condition";
+  if (narrows && (!metadata || !eventTargetsDecideRows(filters, metadata.plan)))
+    return null;
+  return { candidates, narrows, requireTrimSafety: metadata !== undefined };
 }
 
 export function eligibleSmartIndexExplore(
@@ -287,16 +379,16 @@ export async function smartIndexExploreHits(
     env,
     siteId,
     eligible.target,
-    eligible.shape,
+    eligible.candidates,
     false,
   );
-  return (
+  const hits =
     scope &&
-    compileSmartIndexHits(scope, eligible.condition, window, {
+    compileSmartIndexHits(scope, scope.condition, window, {
       siteId,
       event: eligible.target,
-    })
-  );
+    });
+  return hits && { ...hits, narrows: eligible.narrows };
 }
 
 export async function smartIndexEventRecordSource(
@@ -314,15 +406,15 @@ export async function smartIndexEventRecordSource(
     env,
     siteId,
     eventName,
-    eligible.shape,
+    eligible.candidates,
     eligible.requireTrimSafety,
   );
-  return (
+  const hits =
     scope &&
-    compileSmartIndexHits(scope, eligible.condition, window, {
+    compileSmartIndexHits(scope, scope.condition, window, {
       siteId,
       event: eventName,
       trimName: eligible.requireTrimSafety,
-    })
-  );
+    });
+  return hits && { ...hits, narrows: eligible.narrows };
 }

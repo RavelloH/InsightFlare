@@ -345,6 +345,12 @@ export function buildEventFilteredSourceCte(
     ordinaryOnly?: boolean;
     /** The only events that the caller keeps. */
     eventTargets?: readonly EventTargetInput[];
+    /** Preselected events of a scoped dataset, ahead of its own CTEs. */
+    eventHits?: {
+      relation: string;
+      sql: string;
+      bindings: readonly (string | number)[];
+    };
   },
 ): {
   cte: string;
@@ -359,6 +365,7 @@ export function buildEventFilteredSourceCte(
       window,
       inlineVisitEvidence: options?.inlineVisitEvidence,
       eventTargets: options?.eventTargets,
+      eventHitsRelation: options?.eventHits?.relation,
     });
     const eventNameClause = eventName
       ? `WHERE es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
@@ -368,6 +375,7 @@ export function buildEventFilteredSourceCte(
     return {
       cte: `
 WITH
+${options?.eventHits ? `${options.eventHits.sql},` : ""}
 ${dataset.ctes},
 filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
   SELECT ${options?.summaryProjection ? "event_name, event_system, pathname, title, hostname, session_id, visitor_id" : "*"}
@@ -375,6 +383,7 @@ filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
   ${eventNameClause}
 )`,
       bindings: [
+        ...(options?.eventHits?.bindings ?? []),
         ...dataset.bindings.map((binding) => binding.value),
         ...(eventName ? [eventTargetName(eventName)] : []),
       ],

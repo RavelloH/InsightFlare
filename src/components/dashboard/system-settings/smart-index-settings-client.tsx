@@ -55,6 +55,22 @@ export function SmartIndexSettingsClient({
       }),
   });
 
+  async function updateSite(siteId: string, automatic: boolean) {
+    // No candidate has id 0: every control is held while the site changes.
+    setBusy(0);
+    try {
+      await requestAdminService("smart-index", {
+        method: "PATCH",
+        body: { siteId, automatic },
+      });
+    } catch {
+      toast.error(t.updateFailed);
+    } finally {
+      await diagnostics.refetch();
+      setBusy(null);
+    }
+  }
+
   const sampleKey = (row: Candidate) => [row.id, row.firstObservedAt].join(".");
   async function update(row: Candidate, policy?: PayloadIndexPolicy) {
     setBusy(row.id);
@@ -185,8 +201,23 @@ export function SmartIndexSettingsClient({
                         >
                           {t.sample}
                         </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void updateSite(row.siteId, !row.siteAutomatic)
+                          }
+                        >
+                          {row.siteAutomatic ? t.pauseSite : t.resumeSite}
+                        </Button>
                       </div>
                     </div>
+                    {row.siteAutomatic ? null : (
+                      <p className="text-xs text-muted-foreground">
+                        {t.sitePaused}
+                      </p>
+                    )}
                     <p className="text-xs text-muted-foreground">
                       {formatI18nTemplate(t.state, {
                         logical: t.logical[row.status],

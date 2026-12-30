@@ -19,6 +19,9 @@ export const SMART_INDEX_LIMITS = {
   expireCandidatesAfterDays: 30,
 } as const;
 
+/** A configs row with this prefix and a site_pk stops builds for that site. */
+export const SITE_AUTOMATION_OFF_PREFIX = "events.payload-index.site-off.";
+
 export const PAYLOAD_INDEX_POLICIES = ["auto", "pinned", "disabled"] as const;
 export type PayloadIndexPolicy = (typeof PAYLOAD_INDEX_POLICIES)[number];
 
@@ -62,6 +65,7 @@ interface CandidateRow {
   readonly observed_build_rows_written: number;
   readonly observation_buckets_json: string;
   readonly revision: number;
+  readonly site_off: number;
 }
 
 export interface SmartIndexSample {
@@ -77,7 +81,8 @@ const READ_CANDIDATES = `SELECT i.id, s.site_id, i.site_pk, i.event_name_id,
     n.name AS event_name, i.path, i.value_type, i.status, i.policy,
     i.physical_status, i.first_observed_at, i.last_observed_at,
     i.last_evaluated_at, i.last_error_code, i.observation_buckets_json, i.revision,
-    i.observed_index_plan_uses, i.estimated_saved_rows, i.observed_build_rows_written
+    i.observed_index_plan_uses, i.estimated_saved_rows, i.observed_build_rows_written,
+    EXISTS(SELECT 1 FROM configs WHERE config_key='${SITE_AUTOMATION_OFF_PREFIX}'||i.site_pk) AS site_off
   FROM event_payload_indexes i
   INNER JOIN site_identities s ON s.site_pk = i.site_pk
   INNER JOIN event_names n ON n.owner_scope = i.name_owner_scope AND n.id = i.event_name_id`;
@@ -144,6 +149,7 @@ function toDiagnostic(row: CandidateRow, now: number) {
   return {
     id: row.id,
     siteId: row.site_id,
+    siteAutomatic: !row.site_off,
     eventName: row.event_name,
     systemEvent: row.event_name_id < 0,
     path: row.path,
@@ -218,6 +224,34 @@ export async function changeSmartIndexPolicy(
     tag: "events.payload_index.policy",
   });
   return meta.changes === 1;
+}
+
+export async function changeSmartIndexSiteAutomation(
+  db: DatabaseRuntime,
+  siteId: string,
+  automatic: boolean,
+): Promise<boolean> {
+  const { results } = await db.all<{ site_pk: number }>({
+    sql: "SELECT site_pk FROM site_identities WHERE site_id = ?",
+    bindings: [siteId],
+    tag: "events.payload_index.site",
+  });
+  if (!results[0]) return false;
+  const key = SITE_AUTOMATION_OFF_PREFIX + results[0].site_pk;
+  await db.run(
+    automatic
+      ? {
+          sql: "DELETE FROM configs WHERE config_key = ?",
+          bindings: [key],
+          tag: "events.payload_index.site_on",
+        }
+      : {
+          sql: "INSERT INTO configs(config_key,value_json) VALUES(?,'true') ON CONFLICT(config_key) DO NOTHING",
+          bindings: [key],
+          tag: "events.payload_index.site_off",
+        },
+  );
+  return true;
 }
 
 /** Bounded recent distribution. Only aggregates leave D1. */
