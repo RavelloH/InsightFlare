@@ -32,10 +32,9 @@ const UNOBSERVED_D1_FLUSH_INTERVAL_MS = 180_000;
 // each receipt itself appends. Only retire larger suffixes at maintenance.
 const CONTROL_RETIRE_MIN_LINES = 32;
 const LIFECYCLE_COALESCE_MS = 60_000;
-// Pruning, cold demotion and garbage collection only release local storage.
-// They run inside whichever maintenance pass comes next, and wake an evicted
-// object by themselves only after this long: a cold start costs far more
-// than the work itself.
+// Pruning and cold demotion only release local storage. They run inside
+// whichever maintenance pass comes next, and wake an evicted object by
+// themselves only after this long: a cold start costs far more than the work.
 const HOUSEKEEPING_SLACK_MS = SOFT_DELAY_MS;
 const MAX_DEPENDENCY_EFFECT_KEYS = 4_096;
 const MAX_LAST_ERROR_LENGTH = 512;

@@ -1804,6 +1804,86 @@ describe("LogDO single-pass retention scheduling", () => {
       f.close();
     }
   });
+  // Only control lines are left: nothing is retained, yet the checkpoint is
+  // behind. Each case may take a few wakeups but must not keep itself awake.
+  it.each([
+    { name: "a control line", lines: 1 },
+    { name: "a control tail that D1 has to retire", lines: 40 },
+    { name: "a control tail while D1 keeps failing", lines: 40, d1Down: true },
+    { name: "a quarantined entry", lines: 1, left: "quarantined" as const },
+    { name: "a frozen visit", lines: 1, left: "frozen" as const },
+    {
+      name: "a quarantined entry while D1 keeps failing",
+      lines: 40,
+      left: "quarantined" as const,
+      d1Down: true,
+    },
+  ])(
+    "does not keep an emptied site awake with $name",
+    async ({ lines, left, d1Down }) => {
+      for (const cold of [false, true]) {
+        const f = fixture(false);
+        try {
+          let { storage, engine } = f;
+          const { state } = engine.storageEngine;
+          if (left === "quarantined") state.quarantined.set(1, "conflict");
+          if (left === "frozen") state.frozen.set("visit", {} as never);
+          const appendControlLine = () =>
+            engine.storageEngine.append({
+              k: "fin",
+              t: now,
+              ids: [],
+              cold: [],
+              sess: [],
+            });
+          appendControlLine();
+          engine.storageEngine.checkpoint();
+          for (let i = 0; i < lines; i++) appendControlLine();
+          expect(engine.storageEngine.closingCheckpointDue).toBe(true);
+          await engine.reconcile();
+          // Fails after the epoch line is appended, as a real outage does.
+          const outage = d1Down
+            ? vi.spyOn(f.d1, "prepare").mockImplementation(() => {
+                throw new Error("D1 down");
+              })
+            : null;
+          let last = now;
+          const drain = async (until: number) => {
+            const gaps: number[] = [];
+            while (storage.alarmAt !== null && storage.alarmAt <= until) {
+              const at = Math.max(storage.alarmAt, last);
+              gaps.push(at - last);
+              expect(gaps.length).toBeLessThan(100);
+              last = at;
+              f.setTime(at);
+              storage.alarmAt = null;
+              if (cold) {
+                storage = storage.restart();
+                engine = new LogDoEngine({ ...f.host, storage });
+              }
+              await engine.alarm();
+              expect(engine.storageEngine.closingCheckpointDue).toBe(false);
+              if (left) expect(engine.storageEngine.state[left].size).toBe(1);
+            }
+            return gaps;
+          };
+          const gaps = await drain(now + 6 * 60 * 60_000);
+          if (outage) {
+            // Only the D1 backoff wakes it, growing to 15 minutes.
+            expect(gaps.slice(1).every((gap) => gap >= 30_000)).toBe(true);
+            expect(gaps.slice(-10).every((gap) => gap >= 15 * 60_000)).toBe(
+              true,
+            );
+            outage.mockRestore();
+            await drain(last + 60 * 60_000);
+          } else expect(gaps.length).toBeLessThanOrEqual(2);
+          expect(storage.alarmAt).toBeNull();
+        } finally {
+          f.close();
+        }
+      }
+    },
+  );
   it("does not repeat a full retention scan when an idle alarm changes no state", async () => {
     const f = fixture();
     try {
