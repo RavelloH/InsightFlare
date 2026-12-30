@@ -278,7 +278,7 @@ async function readStream(
   let size = 0;
   let ended = false;
   const line = (text: string) => {
-    const data = /^data:\s*(.*?)\s*$/.exec(text)?.[1];
+    const data = /^data:\s*(.*?)\s*$/s.exec(text)?.[1];
     if (data === "[DONE]") ended = true;
     if (!data || ended) return;
     let chunk: StreamChunk;

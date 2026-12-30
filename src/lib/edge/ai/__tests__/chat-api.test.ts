@@ -202,6 +202,12 @@ describe("chat request", () => {
     expect(body.tools).toHaveLength(1);
   });
 
+  it("keeps line separators that JSON allows inside a text", async () => {
+    const text = "A B C";
+    fetcher.mockResolvedValue(stream(sse(delta({ content: text }, "stop"))));
+    expect((await requestChat(connection, request)).message.content).toBe(text);
+  });
+
   it("ends with the end marker, even when the connection stays open", async () => {
     const cancel = vi.fn();
     fetcher.mockResolvedValue(
