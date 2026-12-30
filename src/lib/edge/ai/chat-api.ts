@@ -11,6 +11,8 @@ import { aiLedger, estimateInputTokens } from "./workers-ai";
 
 /** Without a sign of life for this long, the provider is taken as gone. */
 export const CHAT_IDLE_TIMEOUT_MS = 90_000;
+/** Ends before the ledger gives up on the reservation of the request. */
+export const CHAT_TOTAL_TIMEOUT_MS = 8 * 60_000;
 const MAX_STREAM_BYTES = 16 * 1024 * 1024;
 const MAX_ERROR_BYTES = 8 * 1024;
 const MAX_ERROR_LENGTH = 300;
@@ -278,7 +280,8 @@ async function readStream(
   let size = 0;
   let ended = false;
   const line = (text: string) => {
-    const data = /^data:\s*(.*?)\s*$/s.exec(text)?.[1];
+    if (!text.startsWith("data:")) return;
+    const data = text.slice(5).trim();
     if (data === "[DONE]") ended = true;
     if (!data || ended) return;
     let chunk: StreamChunk;
@@ -327,17 +330,19 @@ export async function requestChat(
   let timedOut = false;
   let started = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const expire = () => {
+    timedOut = true;
+    controller.abort();
+  };
   const alive = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, CHAT_IDLE_TIMEOUT_MS);
+    timer = setTimeout(expire, CHAT_IDLE_TIMEOUT_MS);
   };
   const cancel = () => controller.abort();
   if (request.signal?.aborted) throw new ChatApiError("cancelled");
   request.signal?.addEventListener("abort", cancel, { once: true });
   alive();
+  const total = setTimeout(expire, CHAT_TOTAL_TIMEOUT_MS);
   try {
     const response = await fetch(`${connection.baseUrl}/chat/completions`, {
       method: "POST",
@@ -380,6 +385,7 @@ export async function requestChat(
     throw new ChatApiError("unreachable", "", started);
   } finally {
     clearTimeout(timer);
+    clearTimeout(total);
     request.signal?.removeEventListener("abort", cancel);
   }
 }

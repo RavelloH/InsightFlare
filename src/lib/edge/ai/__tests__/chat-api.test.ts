@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   askChat,
   CHAT_IDLE_TIMEOUT_MS,
+  CHAT_TOTAL_TIMEOUT_MS,
   type ChatApiError,
   type ChatConnection,
   type ChatRequest,
   normalizeChatBaseUrl,
   requestChat,
 } from "@/lib/edge/ai/chat-api";
+import { RESERVATION_TTL_MS } from "@/lib/edge/ai/ledger";
 
 const connection: ChatConnection = {
   baseUrl: "https://api.provider.com/v1",
@@ -341,6 +343,31 @@ describe("chat request", () => {
       reason: "too_long",
     });
     expect(cancel).toHaveBeenCalled();
+  });
+
+  it("ends an answer that never stops before its reservation expires", async () => {
+    expect(CHAT_TOTAL_TIMEOUT_MS).toBeLessThan(RESERVATION_TTL_MS);
+    vi.useFakeTimers();
+    const piece = new TextEncoder().encode(sse(delta({ content: "x" })));
+    let ticks: ReturnType<typeof setInterval>;
+    fetcher.mockImplementation(
+      async (_url, { signal }: { signal: AbortSignal }) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              ticks = setInterval(() => controller.enqueue(piece), 30_000);
+              signal.addEventListener("abort", () => {
+                clearInterval(ticks);
+                controller.error(new Error("aborted"));
+              });
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+    );
+    const endless = failure(requestChat(connection, request));
+    await vi.advanceTimersByTimeAsync(CHAT_TOTAL_TIMEOUT_MS);
+    expect(await endless).toMatchObject({ reason: "timeout", billable: true });
   });
 
   it("does not connect where private networks could be reached", async () => {
