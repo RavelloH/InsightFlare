@@ -376,6 +376,9 @@ describe("admin users Typed DAL differential checks", () => {
     expect(legacyUser(database, TARGET_ID)).toBeNull();
     // And again, for a question that came in between.
     expect(wipe).toHaveBeenCalledTimes(3);
+    // Which can still be repeated when only that failed.
+    expect((await remove()).status).toBe(404);
+    expect(wipe).toHaveBeenCalledTimes(4);
   });
 
   it("matches the owned-team guard and user delete query sequence", async () => {

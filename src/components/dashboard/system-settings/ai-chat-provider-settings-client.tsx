@@ -141,7 +141,11 @@ export function AiChatProviderSettingsClient({
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, result);
       setFailure(result.failure);
-      if (result.failure) return;
+      if (result.failure) {
+        // A failed test returns what was saved before it began.
+        void queryClient.invalidateQueries({ queryKey });
+        return;
+      }
       setEdits({});
       toast.success(t.saved);
     } catch {

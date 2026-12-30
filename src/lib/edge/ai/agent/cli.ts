@@ -37,6 +37,16 @@ const MAX_CONCURRENT_QUERIES = 4;
 const MAX_SITE_ROWS = 50;
 const MAX_TEAMS = 10;
 const QUERIES_PER_TEAM = 4;
+/**
+ * With a filter, each team takes a query and each of its sites two. This many
+ * sites fit into one invocation.
+ */
+const filteredSites = (teams: number, periods: number) =>
+  Math.floor(
+    ((QUERIES_PER_TEAM * MAX_TEAMS) / periods -
+      Math.min(teams, MAX_TEAMS / periods)) /
+      2,
+  );
 const OPTIONS = [
   "site",
   "range",
@@ -92,9 +102,14 @@ const aliasOf = (value: string | undefined) =>
 const EVENT_CONDITION =
   /\bevent\.(name|key)\s+(eq|neq|in|notIn)\s+("(?:[^"\\]|\\.)*"|\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\])/g;
 const stringsOf = (text: string) =>
-  [...text.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) =>
-    match[1]!.replace(/\\(.)/g, "$1"),
-  );
+  [...text.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(([quoted]) => {
+    try {
+      return JSON.parse(quoted) as string;
+    } catch {
+      // The filter language refuses it as well, with a better message.
+      return quoted.slice(1, -1);
+    }
+  });
 /** Orders are system events, which have no name in the filter language. */
 const withSystemEvents = (condition: string) =>
   condition.replace(
@@ -162,10 +177,13 @@ export const commandLines = (commands: string): string[] =>
     .filter((line) => line && !line.startsWith("#"));
 
 /**
- * The most queries of D1 that a command takes, for a user with this many teams.
- * The free plan allows 50 in one invocation.
+ * The most queries of D1 that a command takes, by what the user can read. The
+ * free plan allows 50 in one invocation.
  */
-export function queriesOf(line: string, teams = MAX_TEAMS): number {
+export function queriesOf(
+  line: string,
+  { teams, sites } = { teams: MAX_TEAMS, sites: Infinity },
+): number {
   let command: ReturnType<typeof parseLine>;
   try {
     command = parseLine(line);
@@ -176,7 +194,10 @@ export function queriesOf(line: string, teams = MAX_TEAMS): number {
   if (name === "help" || name === "show") return 0;
   const periods = options.compare === undefined ? 1 : 2;
   if (name === "sites")
-    return QUERIES_PER_TEAM * Math.min(teams * periods, MAX_TEAMS);
+    return options.filter === undefined || options.filter === "none"
+      ? QUERIES_PER_TEAM * Math.min(teams * periods, MAX_TEAMS)
+      : Math.min(teams * periods, MAX_TEAMS) +
+          2 * periods * Math.min(sites, filteredSites(teams, periods));
   const by = aliasOf(options.by);
   const and = aliasOf(options.and);
   const groups = 1 + 3 * MAX_FILTERED_VALUES;
@@ -477,17 +498,31 @@ export function createCli(input: CliInput) {
     filter: string | undefined,
     note: (text: string) => void,
     cut: () => void,
-    maxTeams: number,
+    periods: number,
   ): Promise<CliTable> => {
     const teams = [...new Set(sites.map(({ teamId }) => teamId))];
+    const maxTeams = MAX_TEAMS / periods;
     if (teams.length > maxTeams) cut();
+    let left = filteredSites(teams.length, periods);
+    const limits = teams.slice(0, maxTeams).map((teamId) => {
+      if (!filter) return MAX_SITE_ROWS;
+      const size = sites.filter((s) => s.teamId === teamId).length;
+      const limit = Math.min(size, left);
+      left -= limit;
+      if (limit < size) {
+        cut();
+        note("With a filter not all sites are read. Name others with --site.");
+      }
+      return limit;
+    });
     // Rows are told apart by what they are called.
     const nameOf = (id: string, teamId: string, name: string) =>
       sites.filter((s) => s.teamId === teamId && s.name === name).length > 1
         ? `${name} (${id})`
         : name;
     const parts = await Promise.all(
-      teams.slice(0, maxTeams).map(async (teamId) => {
+      teams.slice(0, maxTeams).map(async (teamId, i) => {
+        if (limits[i] === 0) return [];
         const { items } = await queryOf(
           teamId,
           { type: "team", id: teamId },
@@ -499,7 +534,7 @@ export function createCli(input: CliInput) {
             name: string;
             metrics: Parameters<typeof wideOf>[0];
           }>;
-        }>("traffic", "sites", { limit: MAX_SITE_ROWS }, time, filter);
+        }>("traffic", "sites", { limit: limits[i] }, time, filter);
         const team = sites.find((s) => s.teamId === teamId)!.teamName;
         return items.map((x): CliValue[] => [
           nameOf(x.siteId, teamId, x.name),
@@ -641,13 +676,7 @@ export function createCli(input: CliInput) {
             time,
             size,
           )
-        : readAllSites(
-            time,
-            filter,
-            note,
-            cut,
-            before ? MAX_TEAMS / 2 : MAX_TEAMS,
-          );
+        : readAllSites(time, filter, note, cut, before ? 2 : 1);
 
     // The rows of a day of revenue are one for each currency.
     const interval =

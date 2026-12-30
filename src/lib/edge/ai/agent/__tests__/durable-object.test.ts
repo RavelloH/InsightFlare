@@ -516,6 +516,25 @@ describe("ConversationAgent", () => {
     expect(sent(1).at(-1)!.content).toBe(output);
   });
 
+  it("chooses the commands again when the user can read more", async () => {
+    askChat
+      .mockImplementationOnce(async () => {
+        world.db.exec("UPDATE team_members SET role = 'admin'");
+        return calls(["cli", { commands: "sites\nsites", why: "" }]);
+      })
+      .mockResolvedValueOnce(says("Two sites."));
+    const { id, turnId } = await ask("Mine?", { userId: "member" });
+    try {
+      await settle();
+    } finally {
+      world.db.exec("UPDATE team_members SET role = 'member'");
+    }
+    const [turn] = await turnsOf(id);
+    expect(turn!.status).toBe("done");
+    const output = await agent.output(id, turnId, turn!.steps[0]!.id);
+    expect(output!.match(/^Shop \|/gm)).toHaveLength(2);
+  });
+
   it("begins the answer again that was stopped and continued at once", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

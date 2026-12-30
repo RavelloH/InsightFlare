@@ -57,10 +57,6 @@ import {
   createSessionToken,
   sessionCookieHeader,
 } from "@/lib/edge/auth/session-auth";
-import {
-  currentInvocationLogger,
-  errorLogData,
-} from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
 
@@ -308,8 +304,16 @@ export async function handleUsersAdmin(
     if (intent === "remove" || intent === "delete") {
       if (id === a.user.id)
         return bad("Cannot delete current user", undefined, req);
+      const { AI_AGENT_DO } = env;
+      const wipeConversations = async () => {
+        if (AI_AGENT_DO) await conversationsOf({ AI_AGENT_DO }, id).wipe();
+      };
       const target = await byId(env, id);
-      if (!target) return nf("User not found", undefined, req);
+      if (!target) {
+        // An earlier request may have failed after it deleted the account.
+        await wipeConversations();
+        return nf("User not found", undefined, req);
+      }
 
       const teams = scan(schema.teams);
       const ownedTeams = filter(
@@ -329,10 +333,6 @@ export async function handleUsersAdmin(
 
       // First, as nobody could ask for it again without the account. When it
       // fails, the request fails and can be repeated.
-      const { AI_AGENT_DO } = env;
-      const wipeConversations = async () => {
-        if (AI_AGENT_DO) await conversationsOf({ AI_AGENT_DO }, id).wipe();
-      };
       await wipeConversations();
 
       // Private resources are deleted and shared ones handed to their team
@@ -356,14 +356,8 @@ export async function handleUsersAdmin(
           );
         throw error;
       }
-      // A question may have come in between. It ends by itself at its next
-      // step without the account, so a failure here is not one of the request.
-      await wipeConversations().catch((error: unknown) =>
-        currentInvocationLogger()?.warn(
-          "admin.users.conversations_left",
-          errorLogData(error),
-        ),
-      );
+      // A question may have come in between. This can be repeated as well.
+      await wipeConversations();
       return jsonResponseFor(req, {
         ok: true,
         data: { userId: id, removed: true },

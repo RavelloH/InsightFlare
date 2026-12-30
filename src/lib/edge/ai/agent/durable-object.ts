@@ -100,8 +100,8 @@ export class ConversationAgent extends DurableObject<Env> {
   private run: { env: Env; logger: InvocationLogger; until: number } | null =
     null;
   private queries = 0;
-  /** Of the user, once they were read. More teams take more queries. */
-  private teams: number | undefined;
+  /** What the user can read, once it was read. More takes more queries. */
+  private scope: { teams: number; sites: number } | undefined;
   /** Tells a question that everything was deleted while it was prepared. */
   private wipes = 0;
 
@@ -492,7 +492,7 @@ export class ConversationAgent extends DurableObject<Env> {
     if (call?.function.name !== "cli") return { queries, count: 0 };
     const [first = 0, ...others] = commandLines(toolInput(call).input)
       .slice(this.store.progress(turnId, call.id)?.next ?? 0)
-      .map((line) => queriesOf(line, this.teams));
+      .map((line) => queriesOf(line, this.scope));
     queries += first;
     let count = 1;
     for (const more of others) {
@@ -511,6 +511,7 @@ export class ConversationAgent extends DurableObject<Env> {
     count: number,
   ): Promise<void> {
     const { signal } = work.controller;
+    const { scope } = this;
     const row = this.store.turn(turnId)!;
     const userId = this.store.owner();
     const [connection, sites] = await Promise.all([
@@ -523,8 +524,18 @@ export class ConversationAgent extends DurableObject<Env> {
       return;
     }
     if (signal.aborted) return;
-    this.teams = new Set(sites.map(({ teamId }) => teamId)).size;
+    this.scope = {
+      teams: new Set(sites.map(({ teamId }) => teamId)).size,
+      sites: sites.length,
+    };
     const [call] = this.store.openCalls(turnId);
+    // The commands were chosen for less, so they are chosen again.
+    if (
+      call &&
+      scope &&
+      (this.scope.teams > scope.teams || this.scope.sites > scope.sites)
+    )
+      return;
     if (call) {
       const before = this.store.progress(turnId, call.id);
       const result = await runTool(

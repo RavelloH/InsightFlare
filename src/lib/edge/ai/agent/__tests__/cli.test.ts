@@ -379,6 +379,8 @@ describe("cli", () => {
       "traffic --by country --and device",
       "sites",
       "sites --compare prev",
+      `sites --filter 'geo.country eq "US"'`,
+      `sites --compare prev --filter 'geo.country eq "US"'`,
       "events add --by day --compare prev",
       "events add --by country --compare prev",
       "goal Added --by channel --compare prev",
@@ -393,7 +395,10 @@ describe("cli", () => {
       queries = 0;
       const { failed } = await openCli({ ...env }).exec(line);
       expect([line, failed]).toEqual([line, 0]);
-      expect([line, queries <= queriesOf(line, 2)]).toEqual([line, true]);
+      expect([
+        line,
+        queries <= queriesOf(line, { teams: 2, sites: 3 }),
+      ]).toEqual([line, true]);
       // With what is read around it, one command always fits.
       expect([line, queriesOf(line) <= 41]).toEqual([line, true]);
     }
@@ -445,7 +450,7 @@ describe("cli", () => {
       "goal @purchase",
       "goal purchase",
       `goal 'event.name eq "@purchase"'`,
-      `goal 'event.name in ["@purchase"]'`,
+      `goal 'event.name in ["\\u0040purchase"]'`,
     ])
       expect((await cli.rows(command))[0]!.converted_sessions).toBe(orders.s);
     expect(
@@ -537,6 +542,27 @@ describe("cli", () => {
       expect((await cli.rows(`traffic --site ${name}`))[0]!.views).toBe(
         rows[1]!.views,
       );
+  });
+
+  it("reads some of many sites when each one takes queries", async () => {
+    const { db, env } = createWorld();
+    const sites = Array.from({ length: 30 }, (_, i) => ({
+      ...SHOP,
+      id: `30000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`,
+      name: `Site ${i}`,
+    }));
+    for (const { id, teamId, name, domain } of sites)
+      db.prepare(
+        "INSERT INTO sites(id, team_id, name, domain) VALUES(?, ?, ?, ?)",
+      ).run(id, teamId, name, domain);
+    const cli = openCli(env, { sites });
+    expect(await cli.rows("sites")).toHaveLength(30);
+    const filter = `--filter 'geo.country eq "US"'`;
+    expect(await cli.rows(`sites ${filter}`)).toHaveLength(19);
+    const { text } = await cli.exec(`sites ${filter} --compare prev`);
+    expect(text).toContain("With a filter not all sites are read.");
+    for (const line of [`sites ${filter}`, `sites ${filter} --compare prev`])
+      expect(queriesOf(line, { teams: 1, sites: 30 })).toBeLessThanOrEqual(41);
   });
 
   it("tells sites of the same name apart", async () => {
