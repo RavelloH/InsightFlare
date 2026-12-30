@@ -30,8 +30,8 @@ vi.mock("@/lib/edge/system-config", () => ({
 
 const usage = {
   day: "2026-12-24",
-  usedNeurons: 11,
-  reservedNeurons: 0,
+  used: 11,
+  reserved: 0,
   providerExhausted: false,
   entries: [],
 };
@@ -107,7 +107,7 @@ describe("AI settings", () => {
     asAdmin(true);
     const shown = {
       today: "2026-12-24",
-      points: [{ day: "2026-12-24", neurons: 11, requests: 1 }],
+      points: [{ day: "2026-12-24", amount: 11, requests: 1 }],
     };
     history.mockResolvedValue(shown);
     const kept = async (aiUsageDays: number) => {

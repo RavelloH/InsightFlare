@@ -11,8 +11,7 @@ import type { Env } from "@/lib/edge/types";
 const START = Date.UTC(2026, 11, 24, 12);
 const DAY = 86_400_000;
 
-function createLedger() {
-  const storage = new DurableSqlHarness();
+function createLedger(storage = new DurableSqlHarness()) {
   return new AiUsageLedger(
     { storage } as unknown as DurableObjectState,
     {} as Env,
@@ -56,8 +55,8 @@ describe("AI usage ledger", () => {
       reason: "daily_limit",
     });
     expect(await ledger.today("neurons")).toMatchObject({
-      usedNeurons: 0,
-      reservedNeurons: 100,
+      used: 0,
+      reserved: 100,
       entries: [],
     });
   });
@@ -77,15 +76,18 @@ describe("AI usage ledger", () => {
     await ledger.settle({ id: "b", amount: 8 });
     expect(await ledger.today("neurons")).toEqual({
       day: "2026-12-24",
-      usedNeurons: 19.5,
-      reservedNeurons: 0,
+      used: 19.5,
+      reserved: 0,
       providerExhausted: false,
       entries: [
         {
           userId: "alice",
           feature: "chart_explanation",
           model: "model-a",
-          neurons: 19.5,
+          amount: 19.5,
+          inputTokens: 700,
+          cachedTokens: 0,
+          outputTokens: 200,
           requests: 2,
         },
       ],
@@ -99,12 +101,12 @@ describe("AI usage ledger", () => {
     await ledger.reserve(input("b", 25));
     vi.setSystemTime(START + RESERVATION_TTL_MS);
     expect(await ledger.today("neurons")).toMatchObject({
-      usedNeurons: 55,
-      reservedNeurons: 0,
+      used: 55,
+      reserved: 0,
     });
     // A late report cannot lower an expired reservation.
     await ledger.settle({ id: "b", amount: 1 });
-    expect((await ledger.today("neurons")).usedNeurons).toBe(55);
+    expect((await ledger.today("neurons")).used).toBe(55);
   });
 
   it("stops for the day when the provider refuses, then starts again", async () => {
@@ -118,7 +120,7 @@ describe("AI usage ledger", () => {
     expect((await ledger.today("neurons")).providerExhausted).toBe(true);
     vi.setSystemTime(START + DAY);
     expect(await ledger.reserve(input("c", 10))).toEqual({ ok: true });
-    expect((await ledger.today("neurons")).usedNeurons).toBe(0);
+    expect((await ledger.today("neurons")).used).toBe(0);
   });
 
   it("lists daily totals and deletes only the days past the retention", async () => {
@@ -137,7 +139,7 @@ describe("AI usage ledger", () => {
       (await ledger.history("neurons", range)).points.map((point) => point.day);
     expect(await ledger.history("neurons", 1)).toEqual({
       today: "2026-12-24",
-      points: [{ day: "2026-12-24", neurons: 9, requests: 2 }],
+      points: [{ day: "2026-12-24", amount: 9, requests: 2 }],
     });
     expect(await days(30)).toEqual(["2026-11-25", "2026-12-24"]);
     expect(await days(400)).toHaveLength(4);
@@ -145,7 +147,54 @@ describe("AI usage ledger", () => {
     expect(await ledger.prune(30)).toBe(2);
     expect(await days(400)).toEqual(["2026-11-25", "2026-12-24"]);
     expect(await ledger.prune(1)).toBe(1);
-    expect((await ledger.today("neurons")).usedNeurons).toBe(9);
+    expect((await ledger.today("neurons")).used).toBe(9);
+  });
+
+  it("keeps tokens apart from neurons and counts cached input", async () => {
+    const ledger = createLedger();
+    await ledger.reserve(input("a", 60));
+    expect(await ledger.reserve(input("b", 60, { unit: "tokens" }))).toEqual({
+      ok: true,
+    });
+    await ledger.settle({
+      id: "b",
+      amount: 50,
+      inputTokens: 40,
+      cachedTokens: 30,
+      outputTokens: 10,
+    });
+    expect(await ledger.today("tokens")).toMatchObject({
+      used: 50,
+      reserved: 0,
+      entries: [
+        { amount: 50, inputTokens: 40, cachedTokens: 30, outputTokens: 10 },
+      ],
+    });
+    expect(await ledger.today("neurons")).toMatchObject({
+      used: 0,
+      reserved: 60,
+    });
+  });
+
+  it("keeps the usage of a ledger from before cached input", async () => {
+    const storage = new DurableSqlHarness();
+    storage.sql.exec(`CREATE TABLE usage (
+      day TEXT NOT NULL, unit TEXT NOT NULL, user_id TEXT NOT NULL,
+      feature TEXT NOT NULL, model TEXT NOT NULL, amount REAL NOT NULL,
+      input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+      requests INTEGER NOT NULL,
+      PRIMARY KEY (day, unit, user_id, feature, model)
+    ) WITHOUT ROWID`);
+    storage.sql.exec(
+      "INSERT INTO usage VALUES ('2026-12-24', 'neurons', 'alice', 'chart_explanation', 'model-a', 5, 7, 2, 1)",
+    );
+    createLedger(storage);
+    const ledger = createLedger(storage);
+    await ledger.reserve(input("a", 10));
+    await ledger.settle({ id: "a", amount: 3, inputTokens: 1 });
+    expect((await ledger.today("neurons")).entries).toMatchObject([
+      { amount: 8, inputTokens: 8, cachedTokens: 0, requests: 2 },
+    ]);
   });
 
   it("rejects an estimate that would not count", async () => {

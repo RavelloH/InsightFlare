@@ -8,7 +8,7 @@ const DAY_MS = 86_400_000;
 export const RESERVATION_TTL_MS = 10 * 60_000;
 
 /** Providers bill in different units, and each unit keeps its own account. */
-export type AiUnit = "neurons";
+export type AiUnit = "neurons" | "tokens";
 
 export interface AiReservationInput {
   id: string;
@@ -32,6 +32,8 @@ export interface AiSettlement {
   /** Null when the provider did not report a cost: charge the estimate. */
   amount: number | null;
   inputTokens?: number;
+  /** Part of the input that the provider read from its cache. */
+  cachedTokens?: number;
   outputTokens?: number;
   /** The provider refused because its own allowance is used up. */
   providerExhausted?: boolean;
@@ -53,6 +55,9 @@ type UsageRow = {
   feature: string;
   model: string;
   amount: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
   requests: number;
 };
 
@@ -91,6 +96,17 @@ export class AiUsageLedger extends DurableObject<Env> {
       requests INTEGER NOT NULL,
       PRIMARY KEY (day, unit, user_id, feature, model)
     ) WITHOUT ROWID`);
+    // Ledgers of earlier versions have no such column.
+    if (
+      sql
+        .exec(
+          "SELECT name FROM pragma_table_info('usage') WHERE name = 'cached_tokens'",
+        )
+        .toArray().length === 0
+    )
+      sql.exec(
+        "ALTER TABLE usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0",
+      );
     sql.exec(`CREATE TABLE IF NOT EXISTS exhausted (
       day TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (day, unit)
     ) WITHOUT ROWID`);
@@ -142,7 +158,7 @@ export class AiUsageLedger extends DurableObject<Env> {
         input.amount >= 0
           ? input.amount
           : row.estimate;
-      this.charge(row, amount, input.inputTokens, input.outputTokens);
+      this.charge(row, amount, input);
       if (input.providerExhausted)
         this.storage.sql.exec(
           "INSERT OR IGNORE INTO exhausted VALUES (?, ?)",
@@ -159,7 +175,7 @@ export class AiUsageLedger extends DurableObject<Env> {
       this.expire(now);
       const entries = this.storage.sql
         .exec<UsageRow>(
-          "SELECT user_id, feature, model, amount, requests FROM usage WHERE day = ? AND unit = ? ORDER BY amount DESC",
+          "SELECT user_id, feature, model, amount, input_tokens, cached_tokens, output_tokens, requests FROM usage WHERE day = ? AND unit = ? ORDER BY amount DESC",
           day,
           unit,
         )
@@ -168,13 +184,16 @@ export class AiUsageLedger extends DurableObject<Env> {
           userId: row.user_id,
           feature: row.feature,
           model: row.model,
-          neurons: row.amount,
+          amount: row.amount,
+          inputTokens: row.input_tokens,
+          cachedTokens: row.cached_tokens,
+          outputTokens: row.output_tokens,
           requests: row.requests,
         }));
       return {
         day,
-        usedNeurons: this.sum("usage", day, unit),
-        reservedNeurons: this.sum("reservations", day, unit),
+        used: this.sum("usage", day, unit),
+        reserved: this.sum("reservations", day, unit),
         providerExhausted: this.isExhausted(day, unit),
         entries,
       };
@@ -190,8 +209,8 @@ export class AiUsageLedger extends DurableObject<Env> {
     return this.storage.transactionSync(() => {
       this.expire(now);
       const points = this.storage.sql
-        .exec<{ day: string; neurons: number; requests: number }>(
-          "SELECT day, SUM(amount) AS neurons, SUM(requests) AS requests FROM usage WHERE day > ? AND unit = ? GROUP BY day ORDER BY day",
+        .exec<{ day: string; amount: number; requests: number }>(
+          "SELECT day, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day > ? AND unit = ? GROUP BY day ORDER BY day",
           utcDay(now - days * DAY_MS),
           unit,
         )
@@ -262,15 +281,20 @@ export class AiUsageLedger extends DurableObject<Env> {
   private charge(
     row: ReservationRow,
     amount: number,
-    inputTokens?: number,
-    outputTokens?: number,
+    tokens: Pick<
+      AiSettlement,
+      "inputTokens" | "cachedTokens" | "outputTokens"
+    > = {},
   ): void {
     this.storage.sql.exec("DELETE FROM reservations WHERE id = ?", row.id);
     this.storage.sql.exec(
-      `INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `INSERT INTO usage (day, unit, user_id, feature, model, amount,
+         input_tokens, cached_tokens, output_tokens, requests)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
        ON CONFLICT (day, unit, user_id, feature, model) DO UPDATE SET
          amount = amount + excluded.amount,
          input_tokens = input_tokens + excluded.input_tokens,
+         cached_tokens = cached_tokens + excluded.cached_tokens,
          output_tokens = output_tokens + excluded.output_tokens,
          requests = requests + 1`,
       row.day,
@@ -279,8 +303,9 @@ export class AiUsageLedger extends DurableObject<Env> {
       row.feature,
       row.model,
       amount,
-      tokenCount(inputTokens),
-      tokenCount(outputTokens),
+      tokenCount(tokens.inputTokens),
+      tokenCount(tokens.cachedTokens),
+      tokenCount(tokens.outputTokens),
     );
   }
 

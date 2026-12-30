@@ -1,5 +1,4 @@
-import { useMemo, useState } from "react";
-import { MetricAreaChart } from "@insightflare/product-ui/charts";
+import { useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -21,31 +20,21 @@ import {
 } from "@insightflare/ui/select";
 import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@insightflare/ui/table";
 import { RiSave3Line, RiSparkling2Line } from "@remixicon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
-  AI_BACKGROUND_USER_ID,
   type AiConfigUpdate,
   DEFAULT_AI_DAILY_LIMIT,
   isAiLimit,
   type PublicAiConfig,
 } from "@/lib/ai/config";
-import { numberFormat } from "@/lib/dashboard/format";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
-import type { AccountUserData } from "@/lib/dashboard-api/contract/types";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { formatI18nTemplate } from "@/lib/i18n/template";
+
+import { AiUsage } from "./ai-usage";
 
 interface Draft {
   enabled: boolean;
@@ -66,149 +55,6 @@ function draftOf(config: PublicAiConfig): Draft {
 function limitOf(value: string): number | null {
   const parsed = value.trim() === "" ? Number.NaN : Number(value);
   return isAiLimit(parsed) ? parsed : null;
-}
-
-function UsageToday({
-  config,
-  locale,
-  messages,
-  userId,
-}: {
-  config: PublicAiConfig;
-  locale: Locale;
-  messages: AppMessages;
-  userId: string;
-}) {
-  const t = messages.systemSettings.ai;
-  const usage = config.usage;
-  const users = useQuery({
-    queryKey: ["dashboard", "ai-usage-users", userId],
-    queryFn: ({ signal }) =>
-      requestAdminService<AccountUserData[]>("users", { signal }),
-    enabled: Boolean(usage && usage.entries.length > 0),
-  });
-  if (!usage)
-    return <p className="text-xs text-muted-foreground">{t.usageFailed}</p>;
-  const amount = (value: number) =>
-    numberFormat(locale, Math.round(value * 10) / 10);
-  const userName = (id: string) => {
-    if (id === AI_BACKGROUND_USER_ID) return t.background;
-    const user = users.data?.find((item) => item.id === id);
-    return user ? user.name || user.username || user.email : id;
-  };
-  const features: Record<string, string> = t.features;
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-medium">{t.usageTitle}</h3>
-        <p className="text-xs tabular-nums text-muted-foreground">
-          {formatI18nTemplate(t.usageTotal, {
-            used: amount(usage.usedNeurons + usage.reservedNeurons),
-            limit: amount(config.dailyLimit),
-          })}
-        </p>
-      </div>
-      {usage.providerExhausted ? (
-        <p role="status" className="text-xs text-warning-text">
-          {t.providerExhausted}
-        </p>
-      ) : null}
-      {usage.entries.length === 0 ? (
-        <p className="border border-dashed p-4 text-center text-xs text-muted-foreground">
-          {t.usageEmpty}
-        </p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t.user}</TableHead>
-              <TableHead>{t.feature}</TableHead>
-              <TableHead>{t.model}</TableHead>
-              <TableHead className="text-right">{t.requests}</TableHead>
-              <TableHead className="text-right">{t.neurons}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {usage.entries.map((entry) => (
-              <TableRow key={`${entry.userId}:${entry.feature}:${entry.model}`}>
-                <TableCell className="font-medium">
-                  <bdi>{userName(entry.userId)}</bdi>
-                </TableCell>
-                <TableCell>
-                  {features[entry.feature] ?? entry.feature}
-                </TableCell>
-                <TableCell>
-                  {config.models.find((model) => model.id === entry.model)
-                    ?.label ?? entry.model}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {numberFormat(locale, entry.requests)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {amount(entry.neurons)}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-    </div>
-  );
-}
-
-const DAY_MS = 86_400_000;
-
-/** One bar per UTC day, because the limits reset at 00:00 UTC. */
-function UsageTrend({
-  trend,
-  locale,
-  messages,
-}: {
-  trend: NonNullable<PublicAiConfig["trend"]>;
-  locale: Locale;
-  messages: AppMessages;
-}) {
-  const t = messages.systemSettings.ai;
-  const points = useMemo(() => {
-    const used = new Map(
-      trend.points.map((point) => [Date.parse(point.day), point.neurons]),
-    );
-    const today = Date.parse(trend.today);
-    return Array.from({ length: trend.days }, (_, index) => {
-      const timestampMs = today - (trend.days - 1 - index) * DAY_MS;
-      return { timestampMs, value: used.get(timestampMs) ?? 0 };
-    });
-  }, [trend]);
-  const total = points.reduce((sum, { value }) => sum + value, 0);
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-medium">{t.trendTitle}</h3>
-        <p className="text-xs tabular-nums text-muted-foreground">
-          {formatI18nTemplate(t.trendTotal, {
-            days: numberFormat(locale, trend.days),
-            used: numberFormat(locale, Math.round(total)),
-          })}
-        </p>
-      </div>
-      <div className="h-44">
-        <MetricAreaChart
-          points={points}
-          color="var(--color-chart-1)"
-          locale={locale}
-          timeZone="UTC"
-          interval="day"
-          label={t.neurons}
-          formatValue={(value) =>
-            numberFormat(locale, Math.round(value * 10) / 10)
-          }
-          animationKey="ai-usage"
-          mark="bar"
-          showAxes
-        />
-      </div>
-    </div>
-  );
 }
 
 export function AiSettingsClient({
@@ -387,21 +233,20 @@ export function AiSettingsClient({
                     : messages.systemSettings.save}
                 </Button>
                 {config.bindingAvailable ? (
-                  <div className="space-y-6 border-t pt-4">
-                    <UsageToday
-                      config={config}
-                      locale={locale}
-                      messages={messages}
-                      userId={userId}
-                    />
-                    {config.trend ? (
-                      <UsageTrend
-                        trend={config.trend}
-                        locale={locale}
-                        messages={messages}
-                      />
-                    ) : null}
-                  </div>
+                  <AiUsage
+                    usage={config.usage}
+                    trend={config.trend}
+                    limit={config.dailyLimit}
+                    models={config.models}
+                    copy={{
+                      amount: t.neurons,
+                      total: t.usageTotal,
+                      trendTotal: t.trendTotal,
+                    }}
+                    locale={locale}
+                    messages={messages}
+                    userId={userId}
+                  />
                 ) : null}
               </div>
             ) : state === "error" ? (

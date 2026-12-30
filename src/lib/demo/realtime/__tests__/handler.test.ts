@@ -1076,6 +1076,35 @@ describe("mock — handleDemoRequest", () => {
       });
       saveAi({ dailyLimit: 8000, userDailyLimit: 2000 });
 
+      const provider = (method: string, body?: Record<string, unknown>) =>
+        asRecord(
+          asRecord(
+            ok(
+              handleDemoRequest({
+                path: "/api/private/admin/ai-chat-provider",
+                method,
+                body,
+              }),
+            ).data,
+          ).state,
+        );
+      expect(provider("GET").provider).toMatchObject({ enabled: true });
+      const changed = provider("PATCH", { apiKey: "typed", dailyLimit: 50 });
+      expect(changed.provider).toMatchObject({ dailyLimit: 50 });
+      expect(JSON.stringify(changed)).not.toContain("typed");
+      expect(provider("DELETE")).toMatchObject({
+        provider: null,
+        usage: { used: 0, entries: [] },
+      });
+      expect(
+        handleDemoRequest({
+          path: "/api/private/admin/ai-chat-provider",
+          method: "PATCH",
+          body: { dailyLimit: 0 },
+        }),
+      ).toMatchObject({ ok: false });
+      provider("PATCH", { dailyLimit: 2_000_000 });
+
       const invalidPagination = asRecord(
         handleDemoRequest({
           path: "/api/private/admin/scheduled-tasks",

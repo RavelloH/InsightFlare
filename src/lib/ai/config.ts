@@ -50,17 +50,21 @@ export interface AiUsageEntry {
   userId: string;
   feature: string;
   model: string;
-  neurons: number;
+  amount: number;
+  inputTokens: number;
+  /** Part of the input that the provider read from its cache. */
+  cachedTokens: number;
+  outputTokens: number;
   requests: number;
 }
 
 export interface AiUsageDay {
   /** UTC date, YYYY-MM-DD. Cloudflare resets its allowance at the same time. */
   day: string;
-  usedNeurons: number;
+  used: number;
   /** Held by requests that are still running. */
-  reservedNeurons: number;
-  /** Cloudflare refused further requests today. */
+  reserved: number;
+  /** The provider refused further requests today. */
   providerExhausted: boolean;
   entries: AiUsageEntry[];
 }
@@ -68,10 +72,11 @@ export interface AiUsageDay {
 /** Longest range of the usage trend, however long usage is kept. */
 export const AI_USAGE_TREND_DAYS = 90;
 
-/** Settled usage of one UTC day. Days without a request are left out. */
+/** Neurons or tokens, depending on the account.
+ * Settled usage of one UTC day. Days without a request are left out. */
 export interface AiUsagePoint {
   day: string;
-  neurons: number;
+  amount: number;
   requests: number;
 }
 

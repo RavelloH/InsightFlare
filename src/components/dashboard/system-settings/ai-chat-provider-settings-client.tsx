@@ -1,0 +1,434 @@
+import { useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@insightflare/ui/alert-dialog";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Button } from "@insightflare/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@insightflare/ui/card";
+import { Input } from "@insightflare/ui/input";
+import { Label } from "@insightflare/ui/label";
+import { Spinner } from "@insightflare/ui/spinner";
+import { Switch } from "@insightflare/ui/switch";
+import {
+  RiChatAiLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiSave3Line,
+} from "@remixicon/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import {
+  type ChatProviderResult,
+  type ChatProviderUpdate,
+  chatUserDailyLimit,
+  isChatTokenLimit,
+  type PublicChatProvider,
+} from "@/lib/ai/chat-provider";
+import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+
+import { AiUsage } from "./ai-usage";
+
+interface Draft {
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  /** Empty unless a new key was typed. The saved one is never sent back. */
+  apiKey: string;
+  dailyLimit: string;
+  /** Empty for the default share. */
+  userDailyLimit: string;
+}
+
+function draftOf(provider: PublicChatProvider | null): Draft {
+  return {
+    enabled: provider?.enabled ?? true,
+    baseUrl: provider?.baseUrl ?? "",
+    model: provider?.model ?? "",
+    apiKey: "",
+    dailyLimit: provider ? String(provider.dailyLimit) : "",
+    userDailyLimit: String(provider?.userDailyLimit ?? ""),
+  };
+}
+
+function limitOf(value: string): number | null {
+  const parsed = value.trim() === "" ? Number.NaN : Number(value);
+  return isChatTokenLimit(parsed) ? parsed : null;
+}
+
+export function AiChatProviderSettingsClient({
+  locale,
+  messages,
+  userId,
+}: {
+  locale: Locale;
+  messages: AppMessages;
+  userId: string;
+}) {
+  const t = messages.systemSettings.aiChat;
+  const queryClient = useQueryClient();
+  const queryKey = ["dashboard", "ai-chat-provider", userId];
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) =>
+      requestAdminService<ChatProviderResult>("ai-chat-provider", { signal }),
+    enabled: typeof window !== "undefined",
+  });
+  const state = query.data?.state;
+  const provider = state?.provider ?? null;
+  // Only edited fields are kept, so the others follow the saved settings.
+  const [edits, setEdits] = useState<Partial<Draft>>({});
+  const [failure, setFailure] = useState<ChatProviderResult["failure"]>(null);
+  const [busy, setBusy] = useState<"save" | "delete" | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const saved = draftOf(provider);
+  const draft = { ...saved, ...edits, apiKey: edits.apiKey ?? "" };
+  const edit = (change: Partial<Draft>) =>
+    setEdits((current) => ({ ...current, ...change }));
+
+  const dailyLimit = limitOf(draft.dailyLimit);
+  const userDailyLimit = limitOf(draft.userDailyLimit);
+  const userLimitValid =
+    draft.userDailyLimit.trim() === "" || userDailyLimit !== null;
+  const differs = (key: keyof Draft) => draft[key] !== saved[key];
+  const changed = (Object.keys(edits) as Array<keyof Draft>).some(differs);
+  // These are tried before they are saved, which takes a few seconds.
+  const reconnects =
+    !provider || differs("baseUrl") || differs("model") || differs("apiKey");
+  const valid =
+    dailyLimit !== null &&
+    userLimitValid &&
+    Boolean(draft.baseUrl.trim() && draft.model.trim()) &&
+    Boolean(provider || draft.apiKey.trim());
+  const showSavedKey = Boolean(provider) && edits.apiKey === undefined;
+
+  async function save() {
+    if (busy || !valid || !changed || dailyLimit === null) return;
+    setBusy("save");
+    setFailure(null);
+    try {
+      const body: ChatProviderUpdate = {
+        ...(differs("enabled") ? { enabled: draft.enabled } : {}),
+        ...(differs("baseUrl") ? { baseUrl: draft.baseUrl.trim() } : {}),
+        ...(differs("model") ? { model: draft.model.trim() } : {}),
+        ...(differs("apiKey") ? { apiKey: draft.apiKey.trim() } : {}),
+        ...(differs("dailyLimit") ? { dailyLimit } : {}),
+        ...(differs("userDailyLimit") ? { userDailyLimit } : {}),
+      };
+      const result = await requestAdminService<ChatProviderResult>(
+        "ai-chat-provider",
+        { method: "PATCH", body },
+      );
+      queryClient.setQueryData(queryKey, result);
+      setFailure(result.failure);
+      if (result.failure) return;
+      setEdits({});
+      toast.success(t.saved);
+    } catch {
+      toast.error(t.saveFailed);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function remove() {
+    if (busy) return;
+    setBusy("delete");
+    try {
+      const result = await requestAdminService<ChatProviderResult>(
+        "ai-chat-provider",
+        { method: "DELETE" },
+      );
+      queryClient.setQueryData(queryKey, result);
+      setEdits({});
+      setFailure(null);
+      setDeleteOpen(false);
+      toast.success(t.deleted);
+    } catch {
+      toast.error(t.deleteFailed);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const view = state ? "ready" : query.isError ? "error" : "loading";
+  const locked = busy !== null || !state?.bindingAvailable;
+  return (
+    <Card id="ai-chat-provider-settings">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <RiChatAiLine className="size-4" />
+          {t.title}
+        </CardTitle>
+        <CardDescription>{t.description}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <AutoResizer initial={false}>
+          <AutoTransition initial={false} transitionKey={view} duration={0.2}>
+            {state ? (
+              <div className="space-y-5">
+                {state.bindingAvailable ? null : (
+                  <p
+                    role="status"
+                    className="border border-dashed p-3 text-xs text-muted-foreground"
+                  >
+                    {t.bindingMissing}
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="ai-chat-enabled">{t.enabled}</Label>
+                    <p className="text-xs text-muted-foreground">{t.privacy}</p>
+                  </div>
+                  <Switch
+                    id="ai-chat-enabled"
+                    checked={draft.enabled}
+                    disabled={locked}
+                    onCheckedChange={(enabled) => edit({ enabled })}
+                  />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="ai-chat-base-url">{t.baseUrl}</Label>
+                    <Input
+                      id="ai-chat-base-url"
+                      type="url"
+                      placeholder="https://api.example.com/v1"
+                      disabled={locked}
+                      value={draft.baseUrl}
+                      onChange={(event) =>
+                        edit({ baseUrl: event.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="ai-chat-model">{t.model}</Label>
+                    <Input
+                      id="ai-chat-model"
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={locked}
+                      value={draft.model}
+                      onChange={(event) => edit({ model: event.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="ai-chat-api-key">{t.apiKey}</Label>
+                    <Input
+                      id="ai-chat-api-key"
+                      type={showSavedKey ? "text" : "password"}
+                      autoComplete="new-password"
+                      disabled={locked}
+                      value={
+                        showSavedKey
+                          ? (provider?.apiKeyHint ?? "")
+                          : draft.apiKey
+                      }
+                      onFocus={() => {
+                        if (showSavedKey) edit({ apiKey: "" });
+                      }}
+                      onBlur={() => {
+                        if (!draft.apiKey.trim()) edit({ apiKey: undefined });
+                      }}
+                      onChange={(event) => edit({ apiKey: event.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="ai-chat-daily-limit">{t.dailyLimit}</Label>
+                    <Input
+                      id="ai-chat-daily-limit"
+                      type="number"
+                      min={1}
+                      step={1}
+                      disabled={locked}
+                      aria-invalid={
+                        draft.dailyLimit !== "" && dailyLimit === null
+                      }
+                      value={draft.dailyLimit}
+                      onChange={(event) =>
+                        edit({ dailyLimit: event.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="ai-chat-user-limit">
+                      {t.userDailyLimit}
+                    </Label>
+                    <Input
+                      id="ai-chat-user-limit"
+                      type="number"
+                      min={1}
+                      step={1}
+                      disabled={locked}
+                      aria-invalid={!userLimitValid}
+                      placeholder={
+                        dailyLimit === null
+                          ? undefined
+                          : String(
+                              chatUserDailyLimit({
+                                dailyLimit,
+                                userDailyLimit: null,
+                              }),
+                            )
+                      }
+                      value={draft.userDailyLimit}
+                      onChange={(event) =>
+                        edit({ userDailyLimit: event.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">{t.limitHint}</p>
+                {provider && !provider.reportsUsage ? (
+                  <p role="status" className="text-xs text-warning-text">
+                    {t.usageNotReported}
+                  </p>
+                ) : null}
+                {failure ? (
+                  <div role="alert" className="space-y-1 text-xs">
+                    <p className="text-danger-text">
+                      {t.failures[failure.reason]}
+                    </p>
+                    {failure.detail ? (
+                      <p className="break-words text-muted-foreground">
+                        {formatI18nTemplate(t.failureDetail, {
+                          detail: failure.detail,
+                        })}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    className="gap-2"
+                    disabled={locked || !valid || !changed}
+                    onClick={() => void save()}
+                  >
+                    {busy === "save" ? <Spinner /> : <RiSave3Line />}
+                    {reconnects
+                      ? busy === "save"
+                        ? t.testing
+                        : t.testAndSave
+                      : busy === "save"
+                        ? messages.systemSettings.saving
+                        : messages.systemSettings.save}
+                  </Button>
+                  {provider ? (
+                    <AlertDialog
+                      open={deleteOpen}
+                      onOpenChange={(open) => {
+                        if (!busy) setDeleteOpen(open);
+                      }}
+                    >
+                      <AlertDialogTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          className="gap-2"
+                          disabled={busy !== null}
+                        >
+                          <RiDeleteBinLine />
+                          {messages.systemSettings.delete}
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent size="sm">
+                        <AlertDialogHeader>
+                          <AlertDialogTitle icon={RiDeleteBinLine}>
+                            {t.title}
+                          </AlertDialogTitle>
+                          <AlertDialogDescription>
+                            {t.deleteConfirm}
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel disabled={busy !== null}>
+                            <RiCloseLine className="size-4" />
+                            <span>{messages.systemSettings.cancel}</span>
+                          </AlertDialogCancel>
+                          <AlertDialogAction
+                            variant="destructive"
+                            disabled={busy !== null}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              void remove();
+                            }}
+                          >
+                            {busy === "delete" ? (
+                              <Spinner />
+                            ) : (
+                              <RiDeleteBinLine className="size-4" />
+                            )}
+                            {busy === "delete"
+                              ? messages.systemSettings.deleting
+                              : messages.systemSettings.delete}
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  ) : null}
+                </div>
+                {provider && state.bindingAvailable ? (
+                  <AiUsage
+                    usage={state.usage}
+                    trend={state.trend}
+                    limit={provider.dailyLimit}
+                    showCached
+                    copy={{
+                      amount: t.tokens,
+                      total: t.usageTotal,
+                      trendTotal: t.trendTotal,
+                    }}
+                    locale={locale}
+                    messages={messages}
+                    userId={userId}
+                  />
+                ) : null}
+              </div>
+            ) : view === "error" ? (
+              <div
+                role="alert"
+                className="flex h-28 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
+              >
+                {t.loadFailed}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void query.refetch()}
+                >
+                  {messages.notificationCenter.refresh}
+                </Button>
+              </div>
+            ) : (
+              <div className="flex h-28 items-center justify-center">
+                <Spinner
+                  className="size-6"
+                  aria-label={messages.common.loading}
+                />
+              </div>
+            )}
+          </AutoTransition>
+        </AutoResizer>
+      </CardContent>
+    </Card>
+  );
+}

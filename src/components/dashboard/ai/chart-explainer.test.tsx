@@ -211,15 +211,18 @@ describe("AI settings card", () => {
     models: AI_MODELS.map(({ id, label }) => ({ id, label, available: false })),
     usage: {
       day: "2026-12-24",
-      usedNeurons: 1200.44,
-      reservedNeurons: 10,
+      used: 1200.44,
+      reserved: 10,
       providerExhausted: true,
       entries: [
         {
           userId: "u1",
           feature: "chart_explanation",
           model: AI_MODELS[0].id,
-          neurons: 1200.44,
+          amount: 1200.44,
+          inputTokens: 0,
+          cachedTokens: 0,
+          outputTokens: 0,
           requests: 9,
         },
       ],
@@ -229,10 +232,10 @@ describe("AI settings card", () => {
       // Not the day of the browser: the server decides which days are shown.
       today: "2026-12-24",
       points: [
-        { day: "2026-12-01", neurons: 0, requests: 1 },
+        { day: "2026-12-01", amount: 0, requests: 1 },
         {
           day: "2026-12-24",
-          neurons: 1200.44,
+          amount: 1200.44,
           requests: 9,
         },
       ],

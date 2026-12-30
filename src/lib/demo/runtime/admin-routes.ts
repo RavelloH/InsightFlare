@@ -4,6 +4,12 @@ import {
 } from "@/lib/account-preferences";
 import { AI_CHART_FEATURE } from "@/lib/ai/chart-explanation";
 import {
+  AI_CONNECTION_TEST_FEATURE,
+  type ChatProviderResult,
+  parseChatProviderUpdate,
+  type PublicChatProvider,
+} from "@/lib/ai/chat-provider";
+import {
   AI_BACKGROUND_USER_ID,
   AI_MODELS,
   AI_REPORT_FEATURE,
@@ -93,7 +99,10 @@ function demoAiConfig(): PublicAiConfig {
     userId,
     feature,
     model: AI_MODELS[0].id,
-    neurons: requests * neuronsPerRequest,
+    amount: requests * neuronsPerRequest,
+    inputTokens: requests * 700,
+    cachedTokens: 0,
+    outputTokens: requests * 200,
     requests,
   }));
   return {
@@ -102,8 +111,8 @@ function demoAiConfig(): PublicAiConfig {
     models: AI_MODELS.map(({ id, label }) => ({ id, label, available: true })),
     usage: {
       day: new Date().toISOString().slice(0, 10),
-      usedNeurons: today * neuronsPerRequest,
-      reservedNeurons: 0,
+      used: today * neuronsPerRequest,
+      reserved: 0,
       providerExhausted: false,
       entries,
     },
@@ -117,10 +126,60 @@ function demoAiConfig(): PublicAiConfig {
             .toISOString()
             .slice(0, 10),
           requests,
-          neurons: requests * neuronsPerRequest,
+          amount: requests * neuronsPerRequest,
         };
       }),
     },
+  };
+}
+
+const DEFAULT_DEMO_CHAT_PROVIDER: PublicChatProvider = {
+  enabled: true,
+  baseUrl: "https://api.deepseek.com",
+  model: "deepseek-flash",
+  apiKeyHint: "••••demo",
+  reportsUsage: true,
+  dailyLimit: 2_000_000,
+  userDailyLimit: null,
+  testedAt: Date.UTC(2026, 11, 1),
+};
+/** Kept until the page reloads. No key is kept, and nothing is sent. */
+let demoChatProvider: PublicChatProvider | null = DEFAULT_DEMO_CHAT_PROVIDER;
+
+function demoChatProviderResult(): ChatProviderResult {
+  const day = new Date().toISOString().slice(0, 10);
+  const used = demoChatProvider ? 1_060 : 0;
+  return {
+    state: {
+      bindingAvailable: true,
+      provider: demoChatProvider,
+      usage: {
+        day,
+        used,
+        reserved: 0,
+        providerExhausted: false,
+        entries: demoChatProvider
+          ? [
+              {
+                userId: getDemoUser().id,
+                feature: AI_CONNECTION_TEST_FEATURE,
+                model: demoChatProvider.model,
+                amount: used,
+                inputTokens: 880,
+                cachedTokens: 256,
+                outputTokens: 180,
+                requests: 2,
+              },
+            ]
+          : [],
+      },
+      trend: {
+        days: 30,
+        today: day,
+        points: used ? [{ day, amount: used, requests: 2 }] : [],
+      },
+    },
+    failure: null,
   };
 }
 export function handleDemoAdminRoutes(
@@ -171,6 +230,22 @@ export function handleDemoAdminRoutes(
         retentionDays: bodyRecord.retentionDays,
       });
       return { ok: true, data: generateDemoScheduledTasks(params) };
+    }
+    if (path.includes("/admin/ai-chat-provider")) {
+      if (method === "DELETE") {
+        demoChatProvider = null;
+        return { ok: true, data: demoChatProviderResult() };
+      }
+      const update = parseChatProviderUpdate(bodyRecord);
+      if (!update.ok) return demoBadRequest(update.message);
+      const { apiKey, ...changes } = update.input;
+      demoChatProvider = {
+        ...DEFAULT_DEMO_CHAT_PROVIDER,
+        ...demoChatProvider,
+        ...changes,
+        ...(apiKey ? { testedAt: Date.now() } : {}),
+      };
+      return { ok: true, data: demoChatProviderResult() };
     }
     if (path.includes("/admin/ai-config")) {
       const update = parseAiConfigUpdate(bodyRecord);
@@ -656,6 +731,9 @@ export function handleDemoAdminRoutes(
   if (path.includes("/admin/api-keys")) {
     const tid = teamId || getDemoTeams()[0].id;
     return { ok: true, data: generateDemoApiKeys(tid) };
+  }
+  if (path.includes("/admin/ai-chat-provider")) {
+    return { ok: true, data: demoChatProviderResult() };
   }
   if (path.includes("/admin/ai-config")) {
     return { ok: true, data: demoAiConfig() };
