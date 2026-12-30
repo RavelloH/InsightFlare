@@ -300,6 +300,17 @@ describe("cli", () => {
     });
     expect(await cli.rows(`goal 'event.name eq "add"'`)).toEqual([goal]);
     expect(await cli.rows("goal Added --by day")).toHaveLength(7);
+    // Orders have a key instead of a name, which nobody has to know.
+    for (const command of [
+      "goal @purchase",
+      "goal purchase",
+      `goal 'event.name eq "@purchase"'`,
+    ])
+      expect((await cli.rows(command))[0]!.converted_sessions).toBe(orders.s);
+    expect(
+      (await cli.rows(`traffic --filter 'event.name eq "@purchase"'`))[0]!
+        .sessions,
+    ).toBe(orders.s);
     const byDevice = await cli.rows("goal Added --by device");
     expect(
       byDevice.reduce((sum, row) => sum + Number(row.converted_sessions), 0),
@@ -381,8 +392,10 @@ describe("cli", () => {
       ["Other", "Team 2"],
     ]);
     expect(rows[0]).toMatchObject(totals());
-    const [blog] = await cli.rows("traffic --site SITE2.example.com");
-    expect(blog!.views).toBe(rows[1]!.views);
+    for (const name of ["SITE2.example.com", "site2", "blog"])
+      expect((await cli.rows(`traffic --site ${name}`))[0]!.views).toBe(
+        rows[1]!.views,
+      );
   });
 
   it("uses the filter of the page for its own site only", async () => {
@@ -477,6 +490,8 @@ describe("cli", () => {
     ["goal 'open", "quote is not closed"],
     ["goal Missing", "Goals: Added"],
     ["funnel Missing", "Funnels: Buying"],
+    [`goal 'event.name eq "buy"'`, 'No event "buy" was ever recorded'],
+    [`traffic --filter 'event.name eq "purchase"'`, "Events: add."],
     ["attribution", "needs purchase"],
     ["events --by device", "--by takes day"],
     ["events add --and day", "Only traffic takes --and"],

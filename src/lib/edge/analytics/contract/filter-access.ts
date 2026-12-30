@@ -7,6 +7,12 @@ import {
   type FilterDocument,
 } from "@/lib/filter-contract/filters";
 
+/**
+ * Carried by conversations in the dashboard, whose user can see events there.
+ * It is not an OAuth scope, so no grant or key can ever hold it.
+ */
+export const EVENT_KEY_FILTER_SCOPE = "internal:event_key_filter";
+
 /** API keys retain the existing Team API contract. User grants must not gain
  * private identity/URL fields just because they can read aggregate analytics. */
 export function analyticsFilterFieldsForPrincipal(
@@ -24,6 +30,8 @@ export function analyticsFilterFieldsForPrincipal(
     fields.add("event.key");
     fields.add("event.source");
   }
+  if (principal.scopes.includes(EVENT_KEY_FILTER_SCOPE))
+    fields.add("event.key");
   if (
     principal.scopes.includes("analytics_detail:read") &&
     principal.scopes.includes("event_schema:read")

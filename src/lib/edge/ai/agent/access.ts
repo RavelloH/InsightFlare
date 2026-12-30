@@ -1,4 +1,5 @@
 import { createDatabaseRuntime } from "@/lib/db";
+import { EVENT_KEY_FILTER_SCOPE } from "@/lib/edge/analytics/contract/filter-access";
 import {
   canAccessMemberSite,
   parseMemberSiteIdsJson,
@@ -21,6 +22,7 @@ const AGENT_SCOPES = [
   "analytics:read",
   "analysis:read",
   "event_schema:read",
+  EVENT_KEY_FILTER_SCOPE,
 ] as const;
 
 /**

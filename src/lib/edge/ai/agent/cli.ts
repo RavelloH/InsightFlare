@@ -78,6 +78,14 @@ export interface CliInput {
   results: CliResults;
 }
 
+/** Orders are system events, which have no name in the filter language. */
+const withSystemEvents = (condition: string) =>
+  condition.replace(
+    /\bevent\.name\s+(eq|neq)\s+"(@[\w-]+)"/g,
+    'event.key $1 "system:$2"',
+  );
+const ORDER = 'event.key eq "system:@purchase"';
+
 /** Splits a line like a shell does, with quotes but without anything else. */
 export function splitWords(line: string): string[] {
   const words: string[] = [];
@@ -297,9 +305,13 @@ export function createCli(input: CliInput) {
       );
     }
     const text = wanted.trim().toLowerCase();
-    const matches = sites.filter((s) =>
+    const exact = sites.filter((s) =>
       [s.id, s.name, s.domain].some((x) => x.trim().toLowerCase() === text),
     );
+    const matches =
+      exact.length > 0
+        ? exact
+        : sites.filter((s) => s.domain.toLowerCase().startsWith(`${text}.`));
     if (matches.length === 0)
       throw new CliUsageError(
         `There is no site "${wanted}". Sites: ${list()}. For all of them use the command sites.`,
@@ -322,6 +334,31 @@ export function createCli(input: CliInput) {
         tag: "ai.agent.definitions",
       })
     ).results;
+
+  /** A name that never occurred would read as a true zero. */
+  const checkEventNames = async (siteId: string, condition: string) => {
+    const names = [
+      ...condition.matchAll(/\bevent\.name\s+(?:eq|neq)\s+"([^"]+)"/g),
+    ].map((match) => match[1]!);
+    if (names.length === 0) return;
+    const known = (
+      await db.all<{ name: string }>({
+        sql: "SELECT name FROM event_names WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) ORDER BY name LIMIT 1000",
+        bindings: [siteId],
+        tag: "ai.agent.event_names",
+      })
+    ).results.map(({ name }) => name);
+    const unknown = names.find((name) => !known.includes(name));
+    if (unknown === undefined || known.length === 1000) return;
+    throw new CliUsageError(
+      `No event "${unknown}" was ever recorded on this site. Events: ${
+        known
+          .filter((name) => !name.startsWith("@"))
+          .slice(0, 50)
+          .join(", ") || "none"
+      }. An order is event.name eq "@purchase".`,
+    );
+  };
 
   const describeDefinition = ({ kind, name, configJson }: SavedDefinition) => {
     let condition = "";
@@ -445,7 +482,7 @@ export function createCli(input: CliInput) {
         ? inherited
         : options.filter === "none"
           ? undefined
-          : options.filter;
+          : withSystemEvents(options.filter);
     const before =
       options.compare === undefined
         ? undefined
@@ -461,6 +498,18 @@ export function createCli(input: CliInput) {
       return definitions.length > 0
         ? `Saved on ${site!.name}:\n${definitions.map(describeDefinition).join("\n")}`
         : `${site!.name} has no saved goals or funnels. Use goal 'event.name eq "..."' with any condition.`;
+
+    const saved = (name: string) =>
+      definitions.some((d) => d.name === name || d.id === name);
+    const names =
+      command === "goal" && !saved(args[0]!)
+        ? [/^@?purchase$/.test(args[0]!) ? ORDER : withSystemEvents(args[0]!)]
+        : args;
+    if (site)
+      await checkEventNames(
+        site.id,
+        [filter, command === "goal" ? names[0] : ""].join(" "),
+      );
 
     const notes = new Set<string>();
     let more = false;
@@ -480,7 +529,7 @@ export function createCli(input: CliInput) {
         ? readCommand(
             {
               name: command,
-              args,
+              args: names,
               options: { by, and, metric: options.metric },
               site,
               definitions,

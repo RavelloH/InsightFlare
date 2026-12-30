@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { agentPrincipal, readAgentSites } from "@/lib/edge/ai/agent/access";
+import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
+import { permitted } from "@/lib/oauth/scopes";
 
 import { BLOG, createWorld, OTHER, SHOP, SITES } from "./world";
 
@@ -32,6 +34,18 @@ describe("readAgentSites", () => {
 });
 
 describe("agentPrincipal", () => {
+  it("may filter by event key, which no grant can be given", () => {
+    const { scopes } = agentPrincipal("owner", SHOP.teamId, SITES);
+    expect(
+      analyticsFilterFieldsForPrincipal({ kind: "oauth", scopes }),
+    ).toContain("event.key");
+    const granted = permitted(scopes.join(" "), "owner", "admin");
+    expect(granted).toContain("analytics:read");
+    expect(
+      analyticsFilterFieldsForPrincipal({ kind: "oauth", scopes: granted }),
+    ).not.toContain("event.key");
+  });
+
   it("is limited to the sites of one team, and never to none", () => {
     expect(agentPrincipal("owner", OTHER.teamId, SITES)).toMatchObject({
       kind: "oauth",

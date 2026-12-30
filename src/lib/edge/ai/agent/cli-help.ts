@@ -85,7 +85,7 @@ export const COMMANDS = {
   Example: traffic --by source --compare prev`,
   events: `events [NAME] [--by day|${filteredBy}] — how often each event occurred. With NAME: only that event. @purchase is an order. Without NAME only --by day.
   Example: events add_to_cart --by day`,
-  goal: `goal [NAME | 'CONDITION'] [--by day|${filteredBy}] — conversion of a saved goal, or of any condition. Without a name: lists the saved goals and funnels.
+  goal: `goal [NAME | 'CONDITION'] [--by day|${filteredBy}] — conversion of a saved goal, of any condition, or of orders (goal @purchase). Without a name: lists the saved goals and funnels.
   Example: goal 'event.name eq "add_to_cart"' --filter 'client.deviceType eq "mobile"'`,
   funnel:
     "funnel NAME — sessions that reached each step of a saved funnel. goal lists the names.",
@@ -102,7 +102,7 @@ export const COMMANDS = {
 export type CommandName = keyof typeof COMMANDS;
 
 export const FILTER_HELP = `--filter 'CONDITION'. Operators: eq, neq, in ["a","b"], notIn, contains, startsWith, endsWith, gt, gte, lt, lte, isNull. Join with and, or, not, ( ).
-  Fields: page.path, page.title, referrer.domain, traffic.channel, utm.source, utm.medium, utm.campaign, client.deviceType (desktop, mobile, tablet), client.browser, client.os, client.language, geo.country (CN, US), geo.continent, event.name.
+  Fields: page.path, page.title, referrer.domain, traffic.channel, utm.source, utm.medium, utm.campaign, client.deviceType (desktop, mobile, tablet), client.browser, client.os, client.language, geo.country (CN, US), geo.continent, event.name (an order is "@purchase").
   Conditions on referrer, channel and utm keep the whole session; page.path keeps the views of that page. --filter none drops the filter of the page.`;
 
 /** The whole tool, as the model gets it. It is the same for every user. */
