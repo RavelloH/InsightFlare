@@ -52,12 +52,15 @@ import {
   toRole,
   una,
 } from "@/lib/edge/admin/response";
-import { hasAgentBindings } from "@/lib/edge/ai/agent/connection";
 import { conversationsOf } from "@/lib/edge/ai/agent/stub";
 import {
   createSessionToken,
   sessionCookieHeader,
 } from "@/lib/edge/auth/session-auth";
+import {
+  currentInvocationLogger,
+  errorLogData,
+} from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
 
@@ -326,7 +329,11 @@ export async function handleUsersAdmin(
 
       // First, as nobody could ask for it again without the account. When it
       // fails, the request fails and can be repeated.
-      if (hasAgentBindings(env)) await conversationsOf(env, id).wipe();
+      const { AI_AGENT_DO } = env;
+      const wipeConversations = async () => {
+        if (AI_AGENT_DO) await conversationsOf({ AI_AGENT_DO }, id).wipe();
+      };
+      await wipeConversations();
 
       // Private resources are deleted and shared ones handed to their team
       // owner in the same batch. saved_filters keeps ON DELETE RESTRICT, so a
@@ -349,6 +356,14 @@ export async function handleUsersAdmin(
           );
         throw error;
       }
+      // A question may have come in between. It ends by itself at its next
+      // step without the account, so a failure here is not one of the request.
+      await wipeConversations().catch((error: unknown) =>
+        currentInvocationLogger()?.warn(
+          "admin.users.conversations_left",
+          errorLogData(error),
+        ),
+      );
       return jsonResponseFor(req, {
         ok: true,
         data: { userId: id, removed: true },

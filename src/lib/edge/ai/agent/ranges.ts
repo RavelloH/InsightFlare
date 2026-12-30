@@ -74,7 +74,7 @@ export class Ranges {
     const days = Math.max(
       1,
       Math.round(
-        (startOfZonedDay(end - 1, timeZone) - startOfZonedDay(from, timeZone)) /
+        (startOfZonedDay(to - 1, timeZone) - startOfZonedDay(from, timeZone)) /
           DAY_MS,
       ) + 1,
     );
@@ -85,7 +85,7 @@ export class Ranges {
     const midnight = (at: number) => startOfZonedDay(at, timeZone) === at;
     const name =
       midnight(from) && (midnight(end) || open)
-        ? `${this.dayOf(from)}..${this.dayOf(end - 1)}`
+        ? `${this.dayOf(from)}..${this.dayOf(to - 1)}`
         : `${this.timeOf(from)}..${this.timeOf(to)}`;
     return {
       from,

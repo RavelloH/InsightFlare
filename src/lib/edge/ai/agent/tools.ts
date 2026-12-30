@@ -21,11 +21,15 @@ export interface ToolContext {
   results: CliResults;
 }
 
-/** Runs one call of the model. Mistakes come back as text for the model. */
+/**
+ * Runs one call of the model. Mistakes come back as text for the model. Of many
+ * commands only some may run now; then `next` is the one to go on with.
+ */
 export async function runTool(
   call: ChatToolCall,
   context: ToolContext,
-): Promise<{ text: string; failed: boolean }> {
+  part?: { from: number; count: number },
+): Promise<{ text: string; failed: boolean; next?: number }> {
   const { name } = call.function;
   if (name !== "cli" && name !== "run_js")
     return {
@@ -55,7 +59,7 @@ export async function runTool(
         now,
       );
     }
-    const { text, failed } = await createCli({
+    const { text, failed, next } = await createCli({
       env,
       userId,
       sites,
@@ -69,8 +73,8 @@ export async function runTool(
       now,
       signal,
       results,
-    }).exec(input);
-    return { text, failed: failed > 0 };
+    }).exec(input, part);
+    return { text, failed: failed > 0, next };
   } catch (error) {
     if (signal.aborted) throw error;
     currentInvocationLogger()?.warn("ai.agent.tool_failed", {

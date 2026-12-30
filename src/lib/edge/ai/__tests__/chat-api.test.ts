@@ -210,6 +210,27 @@ describe("chat request", () => {
     expect((await requestChat(connection, request)).message.content).toBe(text);
   });
 
+  it("reads a long line that arrives in many pieces", async () => {
+    const content = "é".repeat(100_000);
+    const bytes = new TextEncoder().encode(
+      sse(delta({ content }), delta({}, "stop")) + "data: [DONE]",
+    );
+    fetcher.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            for (let at = 0; at < bytes.length; at += 101)
+              stream.enqueue(bytes.subarray(at, at + 101));
+            stream.close();
+          },
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    const { message } = await requestChat(connection, request);
+    expect(message.content).toBe(content);
+  });
+
   it("ends with the end marker, even when the connection stays open", async () => {
     const cancel = vi.fn();
     fetcher.mockResolvedValue(
@@ -396,6 +417,26 @@ describe("chat request", () => {
     const slow = failure(requestChat(connection, request));
     await vi.advanceTimersByTimeAsync(CHAT_IDLE_TIMEOUT_MS);
     expect(await slow).toMatchObject({ reason: "timeout", billable: true });
+
+    // A refusal whose explanation never arrives is still one.
+    fetcher.mockImplementationOnce(
+      async (_url, { signal }: { signal: AbortSignal }) =>
+        new Response(
+          new ReadableStream({
+            start: (stream) =>
+              signal.addEventListener("abort", () =>
+                stream.error(new Error("aborted")),
+              ),
+          }),
+          { status: 401 },
+        ),
+    );
+    const refused = failure(requestChat(connection, request));
+    await vi.advanceTimersByTimeAsync(CHAT_IDLE_TIMEOUT_MS);
+    expect(await refused).toMatchObject({
+      reason: "unauthorized",
+      billable: false,
+    });
 
     const controller = new AbortController();
     const stopped = failure(

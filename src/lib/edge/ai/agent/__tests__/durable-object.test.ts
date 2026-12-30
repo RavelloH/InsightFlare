@@ -493,15 +493,80 @@ describe("ConversationAgent", () => {
   });
 
   it("goes on in a new alarm before it runs out of queries", async () => {
-    const commands = Array(8).fill("traffic").join("\n");
+    const wide = "traffic --by channel --and weekday";
+    const commands = ["traffic", wide, "nonsense", wide, "traffic"].join("\n");
     askChat
       .mockResolvedValueOnce(calls(["cli", { commands, why: "" }]))
       .mockResolvedValueOnce(says("Done."));
     const alarm = vi.spyOn(agent, "alarm");
-    const { id } = await ask();
+    const { id, turnId } = await ask();
     await settle();
-    expect(alarm).toHaveBeenCalledTimes(3);
-    expect((await turnsOf(id))[0]!.status).toBe("done");
+    expect(alarm).toHaveBeenCalledTimes(2);
+    const [turn] = await turnsOf(id);
+    expect(turn).toMatchObject({ status: "done", steps: [{}] });
+    // The model gets one output, in the order of its commands.
+    const output = await agent.output(id, turnId, turn!.steps[0]!.id);
+    expect(output!.match(/^(?:\[r\d\]|\$) .*/gm)).toEqual([
+      "[r1] traffic",
+      `[r2] ${wide}`,
+      "$ nonsense",
+      `[r3] ${wide}`,
+      "[r4] traffic",
+    ]);
+    expect(sent(1).at(-1)!.content).toBe(output);
+  });
+
+  it("begins the answer again that was stopped and continued at once", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The first one needs a while to notice, and another answer goes on.
+    askChat
+      .mockImplementationOnce(async () => {
+        await gate;
+        return refused("cancelled");
+      })
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockResolvedValueOnce(says("Again."));
+    const first = await ask("One");
+    storage.alarmAt = null;
+    void agent.alarm();
+    await vi.waitFor(() => expect(askChat).toHaveBeenCalledTimes(1));
+    await ask("Two");
+    await vi.waitFor(() => expect(askChat).toHaveBeenCalledTimes(2));
+    await agent.stop(first.id, first.turnId);
+    await agent.continue(first.id, first.turnId);
+    release();
+    await vi.waitFor(async () =>
+      expect((await turnsOf(first.id))[0]).toMatchObject({
+        status: "done",
+        text: "Again.",
+      }),
+    );
+  });
+
+  it("saves no question from before everything was deleted", async () => {
+    let release!: () => void;
+    const connection: unknown = await readAgentConnection();
+    readAgentConnection.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(connection);
+        }),
+    );
+    const late = agent.ask({
+      userId: "owner",
+      conversationId: null,
+      question: "Late?",
+      page: PAGE,
+    });
+    await agent.wipe();
+    release();
+    expect(await late).toEqual({ ok: false, reason: "not_found" });
+    expect(await agent.list()).toEqual([]);
+    await ask("Next?");
+    expect(await agent.list()).toHaveLength(1);
   });
 
   it("checks access again for every call", async () => {
@@ -631,6 +696,23 @@ describe("ConversationAgent", () => {
       outputs.map(({ content }) => /rows were removed/.test(content)),
     ).toEqual([true, true, false, false]);
     expect(outputs[0]!.content).toContain("[r2] traffic --by page");
+  });
+
+  it("makes the history shorter before the first request of a question", async () => {
+    const long = says("Long answer.");
+    if (long.ok) long.answer.usage = { ...usage, inputTokens: 100_000 };
+    askChat.mockResolvedValueOnce(TRAFFIC).mockResolvedValueOnce(long);
+    const { id } = await ask("One");
+    await settle();
+    askChat.mockResolvedValueOnce(says("Short."));
+    await ask("Two", { conversationId: id });
+    await settle();
+    expect(sent(-1).map(({ role }) => role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
+    ]);
   });
 
   it("renames, deletes and forgets", async () => {

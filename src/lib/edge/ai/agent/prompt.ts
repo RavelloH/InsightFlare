@@ -110,10 +110,14 @@ export async function questionWithContext(
   if (site) {
     const db = createDatabaseRuntime(env.DB);
     const [first, saved] = await Promise.all([
-      db.first<{ at: number | null }>({
-        sql: "SELECT MIN(started_at) AS at FROM visits WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?)",
+      // Events of a server need no visit.
+      db.first<{ visit: number | null; event: number | null }>({
+        sql: `SELECT
+          (SELECT MIN(started_at) FROM visits WHERE site_pk = i.site_pk) AS visit,
+          (SELECT MIN(occurred_at) FROM events WHERE site_pk = i.site_pk) AS event
+          FROM site_identities i WHERE site_id = ?`,
         bindings: [site.id],
-        tag: "ai.agent.first_visit",
+        tag: "ai.agent.first_data",
       }),
       db.all<{ kind: string; name: string }>({
         sql: "SELECT kind, name FROM analysis_definitions WHERE site_id = ? AND archived_at IS NULL AND kind IN ('goal', 'funnel') ORDER BY kind DESC, name LIMIT 100",
@@ -121,8 +125,11 @@ export async function questionWithContext(
         tag: "ai.agent.saved",
       }),
     ]);
+    const starts = [first?.visit, first?.event].filter(
+      (at): at is number => typeof at === "number",
+    );
     lines.push(
-      `data since: ${first?.at ? ranges.dayOf(first.at) : "no data yet"}`,
+      `data since: ${starts.length > 0 ? ranges.dayOf(Math.min(...starts)) : "no data yet"}`,
       `saved on this site: ${
         listed(
           saved.results.map((x) => `${x.kind} "${plain(x.name)}"`),

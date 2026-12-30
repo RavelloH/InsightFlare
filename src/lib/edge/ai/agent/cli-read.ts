@@ -1,7 +1,4 @@
-import {
-  addZonedInterval,
-  startOfZonedInterval,
-} from "@/lib/analytics/time-zone";
+import { zonedIntervalBuckets } from "@/lib/analytics/calendar-buckets";
 
 import {
   ATTRIBUTION_BY,
@@ -19,6 +16,7 @@ import { type CliRange, CliUsageError, type Ranges } from "./ranges";
 import type { CliColumn, CliTable, CliValue } from "./table";
 
 const DAY_MS = 86_400_000;
+const MAX_PART_DAYS = 62;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** One saved goal or funnel of a site. */
@@ -53,6 +51,8 @@ export interface ReadInput {
   filter?: string;
   ranges: Ranges;
   query: RunQuery;
+  /** This is one of the groups of --and. */
+  part?: boolean;
   /** Collects what the model has to know to read the rows. */
   note: (text: string) => void;
   /** Called when the source has more rows than were read. */
@@ -101,6 +101,9 @@ const numberOf = (value: ExploreValue): number | null => {
     value !== null && typeof value === "object" ? value.value : value;
   return plain === null || plain === undefined ? null : Number(plain);
 };
+/** Some currencies have three or four decimals. */
+const money = (minor: string | number | null | undefined, exponent: number) =>
+  round(Number(minor ?? 0) / 10 ** exponent, Math.max(2, exponent));
 const eq = (field: string, value: string) =>
   `${field} eq ${JSON.stringify(value)}`;
 const both = (...conditions: Array<string | undefined>) =>
@@ -317,7 +320,7 @@ export async function readCommand(
     const inner = outer === by ? and : by;
     const parts = await forEach(outer, (part) =>
       readCommand(
-        { ...part, options: { by: inner } },
+        { ...part, options: { by: inner }, part: true },
         time,
         Math.min(limit, 10),
       ),
@@ -373,6 +376,11 @@ export async function readCommand(
           : Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0"))
         ).map((name) => [name, [0, 0]]),
       );
+      // Each group of --and reads all of these again.
+      if (input.part && time.days > MAX_PART_DAYS)
+        throw new CliUsageError(
+          `--and with ${by} takes at most ${MAX_PART_DAYS} days. Use a shorter range.`,
+        );
       // The core reads at most 31 days of this at once.
       for (
         let from = time.from;
@@ -511,21 +519,35 @@ export async function readCommand(
       { name: "sessions" },
       { name: "visitors" },
     ];
-    const series = () =>
-      query<{
-        series: Array<{ key: string; eventName: string }>;
+    const series = (filter = input.filter) =>
+      input.query<{
+        series: Array<{ key: string; eventName: string; isOther?: boolean }>;
         data: Array<{
           timestampMs: number;
           eventsBySeries: Record<string, number>;
         }>;
-      }>("events", "timeseries");
+      }>("events", "timeseries", undefined, time, filter);
+    const types = async (size: number, filter = input.filter) =>
+      (
+        await input.query<{ items: Array<Counts & { label: string }> }>(
+          "events",
+          "types",
+          { limit: size },
+          time,
+          filter,
+        )
+      ).items;
     if (!subject) {
       if (by) {
         const { series: names, data } = await series();
         return {
           columns: [
             key(),
-            ...names.map(({ eventName }) => ({ name: eventName, add: true })),
+            ...names.map(({ eventName, isOther }) => ({
+              name: eventName,
+              add: true,
+              ...(isOther && { rest: true }),
+            })),
           ],
           rows: data.map((p) => [
             at(p.timestampMs),
@@ -533,35 +555,34 @@ export async function readCommand(
           ]),
         };
       }
-      const { items } = await query<{
-        items: Array<Counts & { label: string }>;
-      }>("events", "types", { limit });
       return {
         columns: [key("event"), ...columns],
-        rows: items.map((x) => [x.label, ...countsOf(x)]),
+        rows: (await types(limit)).map((x) => [x.label, ...countsOf(x)]),
       };
     }
     if (by && by !== "day") return splitRows(columns);
     const wanted = subject === "purchase" ? "@purchase" : subject;
-    const { items } = await query<{ items: Array<Counts & { label: string }> }>(
-      "events",
-      "types",
-      { limit: 100 },
+    // Both lists hold the most frequent events only, and this one may be rare.
+    const system = wanted.startsWith("@");
+    const only = both(
+      input.filter,
+      system ? eq("event.key", `system:${wanted}`) : eq("event.name", wanted),
     );
-    const item = items.find(({ label }) => label === wanted);
+    const item = (await types(100, only)).find(({ label }) => label === wanted);
+    const daily = [key(), columns[0]!, ...(system ? [] : [columns[2]!])];
     if (!item) {
       if (!input.filter)
         note(
-          `${wanted} did not occur. Events in this range: ${items.map(({ label }) => label).join(", ") || "none"}.`,
+          `${wanted} did not occur. Events in this range: ${(await types(100)).map(({ label }) => label).join(", ") || "none"}.`,
         );
-      return { columns, rows: [[0, 0, 0]] };
+      return by ? { columns: daily, rows: [] } : { columns, rows: [[0, 0, 0]] };
     }
     if (!by) return { columns, rows: [countsOf(item)] };
-    if (wanted.startsWith("@")) {
-      const { series: names, data } = await series();
+    if (system) {
+      const { series: names, data } = await series(only);
       const id = names.find(({ eventName }) => eventName === wanted)?.key ?? "";
       return {
-        columns: [key(), columns[0]!],
+        columns: daily,
         rows: data.map((p) => [at(p.timestampMs), p.eventsBySeries[id] ?? 0]),
       };
     }
@@ -571,7 +592,7 @@ export async function readCommand(
       };
     }>("events", "detail", { eventName: subject });
     return {
-      columns: [key(), columns[0]!, columns[2]!],
+      columns: daily,
       rows: trend.data.map((p) => [at(p.timestampMs), p.events, p.visitors]),
     };
   };
@@ -657,8 +678,6 @@ export async function readCommand(
 
   const readRevenue = async (): Promise<CliTable> => {
     allow(Object.keys(REVENUE_BY));
-    const money = (minor: string | number | null, exponent: number) =>
-      round(Number(minor ?? 0) / 10 ** exponent, 2);
     interface Currency {
       currency: string;
       exponent: number;
@@ -780,7 +799,10 @@ export async function readCommand(
       dimension: ATTRIBUTION_BY[column],
       limit,
     });
-    const paid = groups.some(({ exponent }) => exponent !== undefined);
+    // Also without any order, or the other period of a comparison differs.
+    const paid =
+      conversion.kind === "purchase" ||
+      groups.some(({ exponent }) => exponent !== undefined);
     return {
       columns: [
         key(column),
@@ -795,14 +817,7 @@ export async function readCommand(
             x.value || "(none)",
             ...(paid ? [currency ?? ""] : []),
             round(credit?.conversions ?? 0, 2),
-            ...(paid
-              ? [
-                  round(
-                    Number(credit?.netMinor ?? 0) / 10 ** (exponent ?? 0),
-                    2,
-                  ),
-                ]
-              : []),
+            ...(paid ? [money(credit?.netMinor, exponent ?? 0)] : []),
           ];
         }),
       ),
@@ -960,16 +975,22 @@ export function fillTimes(
   const empty = table.columns
     .slice(1)
     .map(({ name }) => (/rate|^avg_|^p\d\d$/.test(name) ? null : 0));
-  const filled: CliValue[][] = [];
-  for (
-    let at = startOfZonedInterval(range.from, interval, ranges.timeZone);
-    at < range.to;
-    at = addZonedInterval(at, interval, ranges.timeZone)
-  ) {
-    const label = interval === "day" ? ranges.dayOf(at) : ranges.timeOf(at);
-    filled.push(rows.get(label)?.shift() ?? [label, ...empty]);
-  }
-  return { ...table, rows: filled };
+  // As the core does it: the hour that a clock change repeats is there twice.
+  const { buckets } = zonedIntervalBuckets({
+    fromMs: range.from,
+    toMs: range.to,
+    interval,
+    timeZone: ranges.timeZone,
+    maxBuckets: 1_000,
+  });
+  return {
+    ...table,
+    rows: buckets.map(({ startMs }) => {
+      const label =
+        interval === "day" ? ranges.dayOf(startMs) : ranges.timeOf(startMs);
+      return rows.get(label)?.shift() ?? [label, ...empty];
+    }),
+  };
 }
 
 export function namesOf(

@@ -54,6 +54,23 @@ describe("runJs", () => {
     expect((await run("1 + 1")).text).toBe("2");
   });
 
+  it("waits for asynchronous code", async () => {
+    expect(await run("Promise.resolve(42)")).toEqual({
+      failed: false,
+      text: "42",
+    });
+    expect(
+      await run("const x = await Promise.resolve(3); console.log(x); return 4"),
+    ).toEqual({ failed: false, text: "3\n4" });
+    expect((await run("Promise.reject(new Error('no'))")).text).toContain(
+      "Error: Error: no",
+    );
+    expect((await run("new Promise(() => {})")).text).toContain("never comes");
+    expect(
+      (await run("Promise.resolve().then(() => { for (;;); })")).text,
+    ).toContain("ran too long");
+  });
+
   it("starts empty every time", async () => {
     await run("globalThis.kept = 1");
     expect((await run("typeof kept")).text).toBe("undefined");

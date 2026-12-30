@@ -362,7 +362,6 @@ describe("admin users Typed DAL differential checks", () => {
     const idFromName = vi.fn();
     const bound = {
       ...env,
-      AI_LEDGER_DO: {},
       AI_AGENT_DO: { idFromName, get: () => ({ wipe }) },
     } as unknown as typeof env;
     const remove = () =>
@@ -375,6 +374,8 @@ describe("admin users Typed DAL differential checks", () => {
     expect((await remove()).status).toBe(200);
     expect(idFromName).toHaveBeenLastCalledWith(TARGET_ID);
     expect(legacyUser(database, TARGET_ID)).toBeNull();
+    // And again, for a question that came in between.
+    expect(wipe).toHaveBeenCalledTimes(3);
   });
 
   it("matches the owned-team guard and user delete query sequence", async () => {

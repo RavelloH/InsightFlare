@@ -12,15 +12,17 @@ import { handleChatProviderAdmin } from "@/lib/edge/admin/ai/chat-provider";
 import { requireActor } from "@/lib/edge/admin/auth";
 import {
   deleteConfig,
+  insertConfig,
   readConfig,
-  upsertConfig,
+  replaceConfig,
 } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 
 vi.mock("@/lib/edge/admin/auth", () => ({ requireActor: vi.fn() }));
 vi.mock("@/lib/edge/system-config", () => ({
   readConfig: vi.fn(),
-  upsertConfig: vi.fn(),
+  insertConfig: vi.fn(),
+  replaceConfig: vi.fn(),
   deleteConfig: vi.fn(),
 }));
 
@@ -110,13 +112,18 @@ beforeEach(() => {
   vi.mocked(readConfig).mockImplementation(async (_env, key) =>
     key.includes("chat-provider") ? stored : null,
   );
-  vi.mocked(upsertConfig).mockImplementation((async (
-    _env: Env,
-    _key: string,
-    value: Record<string, unknown>,
-  ) => {
+  vi.mocked(insertConfig).mockImplementation(async (_env, _key, value) => {
+    if (stored) return false;
     stored = value;
-  }) as never);
+    return true;
+  });
+  vi.mocked(replaceConfig).mockImplementation(
+    async (_env, _key, before, value) => {
+      if (JSON.stringify(stored) !== JSON.stringify(before)) return false;
+      stored = value;
+      return true;
+    },
+  );
   vi.mocked(deleteConfig).mockImplementation((async () => {
     stored = null;
   }) as never);
@@ -271,6 +278,44 @@ describe("chat provider settings", () => {
     expect(stored).toBeNull();
   });
 
+  it("does not undo what was saved or deleted between reading and writing", async () => {
+    await connected();
+    const change = async (body: object, meanwhile: () => void) => {
+      const { readConfig: read } = { readConfig: vi.mocked(readConfig) };
+      read.mockImplementationOnce(async () => {
+        const before = stored;
+        meanwhile();
+        return before;
+      });
+      return (await call("PATCH", body)).data;
+    };
+    const off = { ...stored, enabled: false };
+    expect(
+      await change({ dailyLimit: 5 }, () => {
+        stored = off;
+      }),
+    ).toMatchObject({
+      failure: { reason: "changed" },
+      state: { provider: { enabled: false } },
+    });
+    expect(stored).toBe(off);
+    expect(
+      await change({ dailyLimit: 5 }, () => {
+        stored = null;
+      }),
+    ).toMatchObject({ failure: { reason: "changed" } });
+    expect(stored).toBeNull();
+
+    // Two administrators add a service at once.
+    answers(toolCall, says("4827"));
+    expect(
+      await change(connect, () => {
+        stored = off;
+      }),
+    ).toMatchObject({ failure: { reason: "changed" } });
+    expect(stored).toBe(off);
+  });
+
   it("switches to the other name of the token limit when it is asked to", async () => {
     answers(
       Response.json(
@@ -304,7 +349,7 @@ describe("chat provider settings", () => {
       usage: null,
       trend: null,
     });
-    expect(upsertConfig).not.toHaveBeenCalled();
+    expect(insertConfig).not.toHaveBeenCalled();
   });
 
   it("deletes the service and loads without a ledger that answers", async () => {

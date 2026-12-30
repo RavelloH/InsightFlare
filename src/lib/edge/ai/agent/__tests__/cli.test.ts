@@ -1,6 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { splitWords } from "@/lib/edge/ai/agent/cli";
+import { queriesOf, splitWords } from "@/lib/edge/ai/agent/cli";
+import { fillTimes } from "@/lib/edge/ai/agent/cli-read";
+import { Ranges } from "@/lib/edge/ai/agent/ranges";
+import type { Env } from "@/lib/edge/types";
 
 import {
   BLOG,
@@ -9,6 +12,7 @@ import {
   NOW,
   openCli,
   SHOP,
+  SITES,
   TODAY,
 } from "./world";
 
@@ -197,6 +201,7 @@ describe("cli", () => {
     const cli = openCli(world.env);
     const pairs = await cli.rows("traffic --by day --and channel");
     const channels = await cli.rows("traffic --by channel");
+    expect(channels.length).toBeGreaterThan(2);
     for (const { channel, sessions } of channels)
       expect(
         pairs
@@ -241,17 +246,37 @@ describe("cli", () => {
     );
   });
 
+  it("keeps the hour that a clock change repeats", () => {
+    const ranges = new Ranges(NOW, "America/New_York");
+    const day = ranges.read("2026-11-01");
+    const { rows } = fillTimes(
+      {
+        columns: [
+          { name: "hour", key: true },
+          { name: "views", add: true },
+        ],
+        rows: [
+          ["2026-11-01 01:00", 3],
+          ["2026-11-01 01:00", 4],
+        ],
+      },
+      "hour",
+      day,
+      ranges,
+    );
+    expect(rows).toHaveLength(25);
+    expect(rows.slice(0, 4).map(([, views]) => views)).toEqual([0, 3, 4, 0]);
+  });
+
   it("shows what appeared and what disappeared", async () => {
     const cli = openCli(world.env);
     const rows = await cli.rows(
       "traffic --by campaign --range 2026-12-20 --compare 2026-12-01",
     );
-    const [winter] = rows.filter((row) => row.campaign === "winter");
-    if (winter)
-      expect(winter).toMatchObject({
-        sessions_before: 0,
-        sessions_change: "new",
-      });
+    expect(rows.find((row) => row.campaign === "winter")).toMatchObject({
+      sessions_before: 0,
+      sessions_change: "new",
+    });
     const gone = await cli.rows(
       "traffic --by campaign --range 2026-12-01..2026-12-02 --compare last_7_days",
     );
@@ -259,6 +284,121 @@ describe("cli", () => {
       sessions: 0,
       sessions_change: "-100%",
     });
+  });
+
+  it("finds rare events, and compares events by their names", async () => {
+    const { db, env } = createWorld();
+    const cli = openCli(env);
+    const before = await cli.rows("events @purchase --by day");
+    expect(before.some(({ events }) => Number(events) > 0)).toBe(true);
+    let id = 0;
+    const add = (name: number, at: number, times: number) => {
+      for (; times > 0; times--)
+        db.prepare(
+          `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source, properties_json, node_count, payload_bytes)
+            VALUES(1, ?, ?, ?, ?, 'server', '{}', 1, 2)`,
+        ).run(`x${++id}`, name, at, at);
+    };
+    // More frequent than anything else, in this week and in the one before.
+    for (let n = 1; n <= 9; n++) {
+      db.prepare(
+        "INSERT INTO event_names(id, site_pk, name) VALUES(?, 1, ?)",
+      ).run(200 + n, `n${n}`);
+      add(200 + n, FROM + 1000, 100 + n);
+      add(200 + n, FROM - 7 * DAY + 1000, 120 - n);
+    }
+    expect(await cli.rows("events @purchase --by day")).toEqual(before);
+
+    const [day] = await cli.rows("events --by day --compare prev");
+    expect(day).toMatchObject({
+      n8: 108,
+      n8_before: 112,
+      n2: 102,
+      n2_before: 118,
+      // Among the others in this week, so nobody knows here.
+      n1: null,
+      n1_before: 119,
+    });
+  });
+
+  it("keeps the days when an event did not occur", async () => {
+    const cli = openCli(world.env);
+    const rows = await cli.rows(
+      `events add --by day --filter 'geo.country eq "FR"'`,
+    );
+    expect(rows).toHaveLength(7);
+    expect(rows[0]).toEqual({ day: "2026-12-21", events: 0, visitors: 0 });
+  });
+
+  it("counts the days until now", async () => {
+    const cli = openCli(world.env);
+    const { text } = await cli.exec(
+      "traffic --range 2026-12-21..2026-12-31 --compare prev",
+    );
+    expect(text).toContain(
+      "2026-12-21..2026-12-27 (7 days, today is not over) compared with 2026-12-14..2026-12-20",
+    );
+  });
+
+  it("never takes more queries than it says", async () => {
+    let queries = 0;
+    const counted = (statement: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(statement, {
+        get: (target, name) => {
+          if (name === "inner") return target;
+          if (name === "bind")
+            return (...values: unknown[]) => counted(target.bind(...values));
+          const value: unknown = Reflect.get(target, name);
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            queries++;
+            return value.apply(target, args) as unknown;
+          };
+        },
+      });
+    const { DB } = world.env;
+    const env = {
+      ...world.env,
+      DB: {
+        prepare: (sql: string) => counted(DB.prepare(sql)),
+        batch: (list: Array<D1PreparedStatement & { inner?: never }>) => {
+          queries += list.length;
+          return DB.batch(list.map((x) => x.inner ?? x));
+        },
+      },
+    } as unknown as Env;
+    for (const line of [
+      "traffic",
+      "traffic --compare prev",
+      "traffic --by day",
+      "traffic --by country",
+      "traffic --by country --compare prev",
+      "traffic --by weekday --range 366d",
+      "traffic --by channel --and weekday --range 62d",
+      "traffic --by channel --and country",
+      "traffic --by country --and device",
+      "sites",
+      "sites --compare prev",
+      "events add --by day --compare prev",
+      "events add --by country --compare prev",
+      "goal Added --by channel --compare prev",
+      `goal 'event.name eq "add"' --by page`,
+      "funnel Buying --compare prev",
+      "revenue --compare prev",
+      "revenue --by channel --compare prev",
+      "attribution add --by campaign --compare prev",
+      "retention --range 60d",
+      "speed --by device --compare prev",
+    ]) {
+      queries = 0;
+      const { failed } = await openCli({ ...env }).exec(line);
+      expect([line, failed]).toEqual([line, 0]);
+      expect([line, queries <= queriesOf(line, 2)]).toEqual([line, true]);
+      // With what is read around it, one command always fits.
+      expect([line, queriesOf(line) <= 41]).toEqual([line, true]);
+    }
+    expect(queriesOf("help")).toBe(0);
+    expect(queriesOf("traffic --nonsense 1")).toBe(0);
   });
 
   it("reads events, goals and funnels", async () => {
@@ -305,6 +445,7 @@ describe("cli", () => {
       "goal @purchase",
       "goal purchase",
       `goal 'event.name eq "@purchase"'`,
+      `goal 'event.name in ["@purchase"]'`,
     ])
       expect((await cli.rows(command))[0]!.converted_sessions).toBe(orders.s);
     expect(
@@ -396,6 +537,19 @@ describe("cli", () => {
       expect((await cli.rows(`traffic --site ${name}`))[0]!.views).toBe(
         rows[1]!.views,
       );
+  });
+
+  it("tells sites of the same name apart", async () => {
+    const { db, env } = createWorld();
+    db.exec("UPDATE sites SET name = 'Shop'");
+    const sites = SITES.map((site) => ({ ...site, name: "Shop" }));
+    const rows = await openCli(env, { sites }).rows("sites --compare prev");
+    expect(rows.map(({ site }) => site).sort()).toEqual([
+      "Shop",
+      `Shop (${SHOP.id})`,
+      `Shop (${BLOG.id})`,
+    ]);
+    for (const row of rows) expect(row.views_before).toBeGreaterThan(0);
   });
 
   it("uses the filter of the page for its own site only", async () => {
@@ -491,6 +645,9 @@ describe("cli", () => {
     ["goal Missing", "Goals: Added"],
     ["funnel Missing", "Funnels: Buying"],
     [`goal 'event.name eq "buy"'`, 'No event "buy" was ever recorded'],
+    [`goal 'event.name in ["add", "buy"]'`, 'No event "buy" was'],
+    [`goal 'event.name in ["@purchase", "buy"]'`, 'No event "buy" was'],
+    ["traffic --by channel --and weekday --range 90d", "takes at most 62 days"],
     [`traffic --filter 'event.name eq "purchase"'`, "Events: add."],
     ["attribution", "needs purchase"],
     ["events --by device", "--by takes day"],

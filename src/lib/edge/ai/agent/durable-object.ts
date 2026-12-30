@@ -27,6 +27,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { readAgentSites } from "./access";
+import { commandLines, queriesOf } from "./cli";
 import { hasAgentBindings, readAgentConnection } from "./connection";
 import { AGENT_TOOLS, questionWithContext, SYSTEM_PROMPT } from "./prompt";
 import { AGENT_SOCKET_LEASE_HEADER, AGENT_SOCKET_LEASE_MS } from "./socket";
@@ -40,9 +41,7 @@ const RUN_TIME_LIMIT_MS = 5 * 60_000;
  * in a new one before it gets there.
  */
 const MAX_QUERIES_PER_RUN = 45;
-/** The most common numbers. A few commands take one or two more. */
 const QUERIES_PER_STEP = 4;
-const QUERIES_PER_COMMAND = 5;
 /** Tries of one step that ended the instance or failed without an answer. */
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [2_000, 8_000, 20_000];
@@ -101,6 +100,10 @@ export class ConversationAgent extends DurableObject<Env> {
   private run: { env: Env; logger: InvocationLogger; until: number } | null =
     null;
   private queries = 0;
+  /** Of the user, once they were read. More teams take more queries. */
+  private teams: number | undefined;
+  /** Tells a question that everything was deleted while it was prepared. */
+  private wipes = 0;
 
   constructor(state: DurableObjectState, env: Env) {
     super(state, env);
@@ -165,6 +168,7 @@ export class ConversationAgent extends DurableObject<Env> {
     };
     const early = refusal();
     if (early) return { ok: false, reason: early };
+    const { wipes } = this;
     const [connection, sites] = await Promise.all([
       readAgentConnection(this.doEnv),
       readAgentSites(this.doEnv, userId),
@@ -182,7 +186,7 @@ export class ConversationAgent extends DurableObject<Env> {
       now,
     });
     // Another question may have come in while this one was prepared.
-    const late = refusal();
+    const late = wipes === this.wipes ? refusal() : "not_found";
     if (late) return { ok: false, reason: late };
 
     this.store.setOwner(userId);
@@ -294,6 +298,7 @@ export class ConversationAgent extends DurableObject<Env> {
 
   /** Deletes everything, when the user asks for it or the account is gone. */
   async wipe(): Promise<void> {
+    this.wipes++;
     await this.store.wipe();
     for (const work of this.works.values()) work.controller.abort();
     this.send({ type: "deleted", conversationId: null });
@@ -438,6 +443,13 @@ export class ConversationAgent extends DurableObject<Env> {
         .finally(() => {
           this.dropText(work, 0);
           this.works.delete(turnId);
+          // Stopped, and continued before this work noticed.
+          if (
+            controller.signal.aborted &&
+            this.run &&
+            this.store.turn(turnId)?.status === "running"
+          )
+            this.start(turnId);
         }),
     };
     this.works.set(turnId, work);
@@ -450,7 +462,7 @@ export class ConversationAgent extends DurableObject<Env> {
       !signal.aborted && this.store.turn(turnId)?.status === "running";
     while (running()) {
       const { run } = this;
-      const queries = this.queriesOfNextStep(turnId);
+      const { queries, count } = this.nextStep(turnId);
       if (
         !run ||
         Date.now() >= run.until ||
@@ -463,7 +475,7 @@ export class ConversationAgent extends DurableObject<Env> {
         return;
       }
       try {
-        await this.step(turnId, work, run.env);
+        await this.step(turnId, work, run.env, count);
         if (running()) this.store.endStep(turnId);
       } catch (error) {
         if (!running()) return;
@@ -473,16 +485,31 @@ export class ConversationAgent extends DurableObject<Env> {
     }
   }
 
-  private queriesOfNextStep(turnId: number): number {
+  /** What the next step takes. Of many commands, only those that fit in. */
+  private nextStep(turnId: number): { queries: number; count: number } {
+    let queries = QUERIES_PER_STEP;
     const [call] = this.store.openCalls(turnId);
-    return call?.function.name === "cli"
-      ? QUERIES_PER_STEP +
-          QUERIES_PER_COMMAND * toolInput(call).input.split("\n").length
-      : QUERIES_PER_STEP;
+    if (call?.function.name !== "cli") return { queries, count: 0 };
+    const [first = 0, ...others] = commandLines(toolInput(call).input)
+      .slice(this.store.progress(turnId, call.id)?.next ?? 0)
+      .map((line) => queriesOf(line, this.teams));
+    queries += first;
+    let count = 1;
+    for (const more of others) {
+      if (this.queries + queries + more > MAX_QUERIES_PER_RUN) break;
+      queries += more;
+      count++;
+    }
+    return { queries, count };
   }
 
   /** Runs the first call that is open, or else asks the model once. */
-  private async step(turnId: number, work: Work, env: Env): Promise<void> {
+  private async step(
+    turnId: number,
+    work: Work,
+    env: Env,
+    count: number,
+  ): Promise<void> {
     const { signal } = work.controller;
     const row = this.store.turn(turnId)!;
     const userId = this.store.owner();
@@ -496,18 +523,36 @@ export class ConversationAgent extends DurableObject<Env> {
       return;
     }
     if (signal.aborted) return;
+    this.teams = new Set(sites.map(({ teamId }) => teamId)).size;
     const [call] = this.store.openCalls(turnId);
     if (call) {
-      const { text, failed } = await runTool(call, {
-        env,
-        userId,
-        sites,
-        page: JSON.parse(row.page) as ConversationPage,
-        now: row.created_at,
-        signal,
-        results: this.store.results(row.conversation_id, turnId),
-      });
+      const before = this.store.progress(turnId, call.id);
+      const result = await runTool(
+        call,
+        {
+          env,
+          userId,
+          sites,
+          page: JSON.parse(row.page) as ConversationPage,
+          now: row.created_at,
+          signal,
+          results: this.store.results(row.conversation_id, turnId),
+        },
+        { from: before?.next ?? 0, count },
+      );
       if (signal.aborted) return;
+      const text = before ? `${before.text}\n\n${result.text}` : result.text;
+      const failed = result.failed || Boolean(before?.failed);
+      if (result.next !== undefined) {
+        const { next } = result;
+        this.store.saveProgress(turnId, {
+          callId: call.id,
+          next,
+          text,
+          failed,
+        });
+        return;
+      }
       this.store.addMessage(
         turnId,
         { role: "tool", tool_call_id: call.id, content: text },
@@ -525,7 +570,7 @@ export class ConversationAgent extends DurableObject<Env> {
       return;
     }
 
-    if (row.context_tokens > MAX_CONTEXT_TOKENS)
+    if (this.store.contextTokens(row.conversation_id) > MAX_CONTEXT_TOKENS)
       this.store.shorten(row.conversation_id, turnId);
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
@@ -540,7 +585,9 @@ export class ConversationAgent extends DurableObject<Env> {
         tools: AGENT_TOOLS,
         maxTokens: MAX_ANSWER_TOKENS,
         signal,
-        onText: (text) => this.addText(turnId, work, text),
+        onText: (text) => {
+          if (!signal.aborted) this.addText(turnId, work, text);
+        },
         userId,
         feature: AI_CONVERSATION_FEATURE,
         dailyLimit: connection.dailyLimit,

@@ -276,7 +276,8 @@ async function readStream(
   const answer = new AnswerBuilder(request, secret);
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  let rest = "";
+  // Pieces of a line that is not complete. A long one arrives in many.
+  let rest: string[] = [];
   let size = 0;
   let ended = false;
   const line = (text: string) => {
@@ -299,10 +300,14 @@ async function readStream(
       alive();
       size += value.byteLength;
       if (size > MAX_STREAM_BYTES) throw new ChatApiError("too_long", "", true);
-      const lines = (rest + decoder.decode(value, { stream: true })).split(
-        "\n",
-      );
-      rest = lines.pop() ?? "";
+      const text = decoder.decode(value, { stream: true });
+      const end = text.lastIndexOf("\n");
+      if (end < 0) {
+        rest.push(text);
+        continue;
+      }
+      const lines = (rest.join("") + text.slice(0, end)).split("\n");
+      rest = [text.slice(end + 1)];
       lines.forEach(line);
       if (ended) {
         // The connection may stay open after the end of the answer.
@@ -310,7 +315,7 @@ async function readStream(
         return answer.finish();
       }
     }
-    line(rest + decoder.decode());
+    line(rest.join("") + decoder.decode());
     return answer.finish();
   } catch (error) {
     void reader.cancel().catch(() => undefined);
@@ -378,8 +383,9 @@ export async function requestChat(
     return await readStream(response.body, request, connection.apiKey, alive);
   } catch (error) {
     if (request.signal?.aborted) throw new ChatApiError("cancelled", "", true);
-    if (timedOut) throw new ChatApiError("timeout", "", true);
+    // A refusal stays one, also when its explanation never arrives.
     if (error instanceof ChatApiError) throw error;
+    if (timedOut) throw new ChatApiError("timeout", "", true);
     // Before the answer starts, this is mostly a service that is down. Charging
     // the estimate for that would use up the limits of the day with nothing.
     throw new ChatApiError("unreachable", "", started);

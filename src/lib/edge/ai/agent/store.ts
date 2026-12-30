@@ -51,7 +51,15 @@ type TurnRow = {
   input_tokens: number;
   cached_tokens: number;
   output_tokens: number;
+  progress: string | null;
 };
+/** What the first commands of a call returned, before the others ran. */
+export interface CallProgress {
+  callId: string;
+  next: number;
+  text: string;
+  failed: boolean;
+}
 type MessageRow = {
   seq: number;
   turn_id: number;
@@ -127,7 +135,7 @@ export class ConversationStore {
         context_tokens INTEGER NOT NULL DEFAULT 0,
         input_tokens INTEGER NOT NULL DEFAULT 0,
         cached_tokens INTEGER NOT NULL DEFAULT 0,
-        output_tokens INTEGER NOT NULL DEFAULT 0
+        output_tokens INTEGER NOT NULL DEFAULT 0, progress TEXT
       )`,
       `CREATE INDEX IF NOT EXISTS turns_of ON turns (conversation_id, id)`,
       `CREATE TABLE IF NOT EXISTS messages (
@@ -402,6 +410,31 @@ export class ConversationStore {
       );
   }
 
+  progress(turnId: number, callId: string): CallProgress | null {
+    const text = this.turn(turnId)?.progress;
+    const progress = text ? (JSON.parse(text) as CallProgress) : null;
+    return progress?.callId === callId ? progress : null;
+  }
+
+  saveProgress(turnId: number, progress: CallProgress): void {
+    this.all(
+      "UPDATE turns SET progress = ? WHERE id = ?",
+      JSON.stringify(progress),
+      turnId,
+    );
+  }
+
+  /** The size of the last request, which a new turn begins with. */
+  contextTokens(conversationId: string): number {
+    return (
+      this.all<{ context_tokens: number }>(
+        `SELECT context_tokens FROM turns WHERE conversation_id = ?
+          AND context_tokens > 0 ORDER BY id DESC LIMIT 1`,
+        conversationId,
+      )[0]?.context_tokens ?? 0
+    );
+  }
+
   /** Counts a try before the work, so that a crash is counted as well. */
   beginStep(turnId: number): number {
     return this.all<{ attempts: number }>(
@@ -561,6 +594,8 @@ export class ConversationStore {
           .map(({ number }) => `r${number}`)
           .reverse(),
       add: (result) => {
+        // The conversation may be deleted while its commands run.
+        if (this.turn(turnId)?.conversation_id !== conversationId) return "r0";
         const [row] = this.all<{ number: number }>(
           `INSERT INTO results (conversation_id, number, turn_id, body)
             SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, ?3 FROM results

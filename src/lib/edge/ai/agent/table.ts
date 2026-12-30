@@ -6,6 +6,8 @@ export interface CliColumn {
   key?: boolean;
   /** Its rows may be added up. A visitor can be in several rows. */
   add?: boolean;
+  /** Holds everything that has no column of its own. */
+  rest?: boolean;
 }
 
 export interface CliTable {

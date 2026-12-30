@@ -2,6 +2,7 @@ import variant from "@jitl/quickjs-wasmfile-release-sync";
 import {
   newQuickJSWASMModuleFromVariant,
   newVariant,
+  type QuickJSHandle,
   type QuickJSWASMModule,
 } from "quickjs-emscripten-core";
 
@@ -31,6 +32,11 @@ globalThis.print = console.log;
 globalThis.change = (now, before) => before ? Math.round((now / before - 1) * 1000) / 10 : null;
 globalThis.day = (time) => new Date(Date.parse(String(time).slice(0, 10) + "T00:00:00Z")).getUTCDay();
 `;
+
+const limited = (text: string) =>
+  text.length > MAX_OUTPUT_CHARS
+    ? `${text.slice(0, MAX_OUTPUT_CHARS)}\n(cut off; print less)`
+    : text;
 
 let loaded: Promise<QuickJSWASMModule> | undefined;
 /** Set when the running code asked for more memory than there is. */
@@ -83,21 +89,35 @@ export async function runJs(
   runtime.setInterruptHandler(() => ++interrupts > MAX_INTERRUPTS);
   const vm = runtime.newContext();
   try {
+    const take = (handle: QuickJSHandle): unknown => {
+      const value: unknown = vm.dump(handle);
+      if (handle.alive) handle.dispose();
+      return value;
+    };
+    const failure = (handle: QuickJSHandle) => {
+      const error = take(handle);
+      if (typeof error === "object" && error && "message" in error)
+        return {
+          error: `${"name" in error ? String(error.name) : "Error"}: ${String(error.message)}`,
+        };
+      // Without memory there is no error to describe either.
+      return { error: full ? "out of memory" : String(error) || "Error" };
+    };
     const read = (source: string): { value?: unknown; error?: string } => {
       const result = vm.evalCode(source);
-      if (result.error) {
-        const error: unknown = vm.dump(result.error);
-        result.error.dispose();
-        if (typeof error === "object" && error && "message" in error)
-          return {
-            error: `${"name" in error ? String(error.name) : "Error"}: ${String(error.message)}`,
-          };
-        // Without memory there is no error to describe either.
-        return { error: full ? "out of memory" : String(error) || "Error" };
-      }
-      const value: unknown = vm.dump(result.value);
-      result.value.dispose();
-      return { value };
+      if (result.error) return failure(result.error);
+      // Code with async functions ends with a promise.
+      const jobs = runtime.executePendingJobs();
+      const state = vm.getPromiseState(result.value);
+      const settled =
+        state.type === "pending"
+          ? null
+          : state.type === "rejected"
+            ? failure(state.error)
+            : { value: take(state.value) };
+      if (result.value.alive) result.value.dispose();
+      if (jobs.error) return failure(jobs.error);
+      return settled ?? { error: "the code waits for what never comes." };
     };
     const data = [...new Set(code.match(/\br\d+\b/g))].flatMap((id) => {
       const table = results.get(id);
@@ -112,9 +132,12 @@ export async function runJs(
     if (setup.error) throw new Error(`run_js could not start: ${setup.error}`);
 
     let result = read(code);
-    // A bare return is common, and only valid inside a function.
-    if (result.error?.startsWith("SyntaxError") && /\breturn\b/.test(code))
-      result = read(`(() => {${code}\n})()`);
+    // Both are common, and only valid inside a function.
+    if (
+      result.error?.startsWith("SyntaxError") &&
+      /\b(?:return|await)\b/.test(code)
+    )
+      result = read(`(async () => {${code}\n})()`);
     if (result.error) {
       const ids = results.ids();
       const last = results.get(ids.at(-1) ?? "");
@@ -124,7 +147,9 @@ export async function runJs(
         text: [
           `Error: ${/interrupted/.test(result.error) ? "the code ran too long." : result.error}`,
           `Results: ${ids.join(", ") || "none"}. rN.rows is a list of objects${example?.[0] ? `, e.g. ${JSON.stringify(example[0])}` : ""}.`,
-        ].join("\n"),
+        ]
+          .map(limited)
+          .join("\n"),
       };
     }
     const { value } = result;
@@ -139,13 +164,7 @@ export async function runJs(
         .filter(Boolean)
         .join("\n") ||
       "(nothing was printed; use console.log or end with a value)";
-    return {
-      failed: false,
-      text:
-        text.length > MAX_OUTPUT_CHARS
-          ? `${text.slice(0, MAX_OUTPUT_CHARS)}\n(cut off; print less)`
-          : text,
-    };
+    return { failed: false, text: limited(text) };
   } finally {
     vm.dispose();
     runtime.dispose();

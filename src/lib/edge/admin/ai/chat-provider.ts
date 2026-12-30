@@ -33,8 +33,9 @@ import {
 } from "@/lib/edge/auth/secret-encryption";
 import {
   deleteConfig,
+  insertConfig,
   readConfig,
-  upsertConfig,
+  replaceConfig,
 } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 import { SECRET_PURPOSES } from "@/lib/secrets";
@@ -176,7 +177,8 @@ export async function handleChatProviderAdmin(
       } satisfies ChatProviderResult,
     });
 
-  const current = await readProvider(env);
+  const stored = await readConfig(env, SYSTEM_CHAT_PROVIDER_KEY);
+  const current = normalizeChatProvider(stored);
   if (request.method === "GET") return respond(current);
   if (request.method === "DELETE") {
     await deleteConfig(env, SYSTEM_CHAT_PROVIDER_KEY);
@@ -259,14 +261,15 @@ export async function handleChatProviderAdmin(
     );
     if (!test.ok)
       return respond(current, { reason: test.reason, detail: test.detail });
-    // The test takes seconds, and what was saved meanwhile must not be undone.
-    const latest = await readProvider(env);
-    if (JSON.stringify(latest) !== JSON.stringify(current))
-      return respond(latest, { reason: "changed", detail: "" });
     next.maxTokensField = test.maxTokensField;
     next.reportsUsage = test.reportsUsage;
     next.testedAt = Date.now();
   }
-  await upsertConfig(env, SYSTEM_CHAT_PROVIDER_KEY, { ...next });
-  return respond(next);
+  // What was saved or deleted meanwhile must not be undone.
+  const saved = stored
+    ? await replaceConfig(env, SYSTEM_CHAT_PROVIDER_KEY, stored, { ...next })
+    : await insertConfig(env, SYSTEM_CHAT_PROVIDER_KEY, { ...next });
+  return saved
+    ? respond(next)
+    : respond(await readProvider(env), { reason: "changed", detail: "" });
 }

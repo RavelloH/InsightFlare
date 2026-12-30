@@ -4,7 +4,15 @@ import { toolsFor } from "@/lib/mcp/analytics";
 import { describeMcpError, mcpErrorCode } from "@/lib/mcp/errors";
 
 import { agentPrincipal, type AgentSite } from "./access";
-import { type CommandName, COMMANDS, FILTER_HELP } from "./cli-help";
+import {
+  type CommandName,
+  COMMANDS,
+  DIMENSIONS,
+  FILTER_HELP,
+  FILTERED,
+  MAX_FILTERED_VALUES,
+  SESSION_FIELDS,
+} from "./cli-help";
 import {
   fillTimes,
   readCommand,
@@ -24,11 +32,11 @@ import {
   printResult,
 } from "./table";
 
-/** With their queries, these fit into one invocation of the free plan. */
 const MAX_COMMANDS = 8;
 const MAX_CONCURRENT_QUERIES = 4;
 const MAX_SITE_ROWS = 50;
 const MAX_TEAMS = 10;
+const QUERIES_PER_TEAM = 4;
 const OPTIONS = [
   "site",
   "range",
@@ -78,11 +86,28 @@ export interface CliInput {
   results: CliResults;
 }
 
+const aliasOf = (value: string | undefined) =>
+  value === undefined ? undefined : (BY_ALIASES[value] ?? value);
+
+const EVENT_CONDITION =
+  /\bevent\.(name|key)\s+(eq|neq|in|notIn)\s+("(?:[^"\\]|\\.)*"|\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\])/g;
+const stringsOf = (text: string) =>
+  [...text.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) =>
+    match[1]!.replace(/\\(.)/g, "$1"),
+  );
 /** Orders are system events, which have no name in the filter language. */
 const withSystemEvents = (condition: string) =>
   condition.replace(
-    /\bevent\.name\s+(eq|neq)\s+"(@[\w-]+)"/g,
-    'event.key $1 "system:$2"',
+    EVENT_CONDITION,
+    (whole, field: string, operator: string, value: string) => {
+      const names = stringsOf(value);
+      if (field === "key" || !names.some((name) => name.startsWith("@")))
+        return whole;
+      const keys = names.map((name) =>
+        JSON.stringify(`${name.startsWith("@") ? "system" : "custom"}:${name}`),
+      );
+      return `event.key ${operator} ${value.startsWith("[") ? `[${keys.join(", ")}]` : keys[0]!}`;
+    },
   );
 const ORDER = 'event.key eq "system:@purchase"';
 
@@ -129,6 +154,49 @@ function parseLine(line: string) {
   return { name, args, options };
 }
 
+/** The commands of a call, one on each line. */
+export const commandLines = (commands: string): string[] =>
+  commands
+    .split("\n")
+    .map((line) => line.trim().replace(/^\$\s*/, ""))
+    .filter((line) => line && !line.startsWith("#"));
+
+/**
+ * The most queries of D1 that a command takes, for a user with this many teams.
+ * The free plan allows 50 in one invocation.
+ */
+export function queriesOf(line: string, teams = MAX_TEAMS): number {
+  let command: ReturnType<typeof parseLine>;
+  try {
+    command = parseLine(line);
+  } catch {
+    return 0;
+  }
+  const { name, args, options } = command;
+  if (name === "help" || name === "show") return 0;
+  const periods = options.compare === undefined ? 1 : 2;
+  if (name === "sites")
+    return QUERIES_PER_TEAM * Math.min(teams * periods, MAX_TEAMS);
+  const by = aliasOf(options.by);
+  const and = aliasOf(options.and);
+  const groups = 1 + 3 * MAX_FILTERED_VALUES;
+  let queries = name === "revenue" ? 6 : 4;
+  if (by && and) {
+    const together = [DIMENSIONS, SESSION_FIELDS].some(
+      (fields) => fields[by] && fields[and],
+    );
+    if (!together) queries = groups;
+  } else if (by === "weekday" || by === "hour_of_day") queries = 15;
+  else if (
+    by &&
+    FILTERED[by] &&
+    (name === "goal" || name === "speed" || (name === "events" && args.length))
+  )
+    queries = groups;
+  // The rest is for the saved goals and the names of events.
+  return 3 + queries * periods;
+}
+
 function wholeNumber(
   text: string | undefined,
   option: string,
@@ -149,13 +217,34 @@ export function compareTables(
   { series, cut, sort }: { series: boolean; cut: boolean; sort: boolean },
 ): CliTable {
   const keys = now.columns.filter((column) => column.key).length;
-  const measures = now.columns.slice(keys);
+  // Events are columns by day, and each period has its own ones in its own order.
+  const measuresOf = (table: CliTable) =>
+    table.columns.filter((column) => !column.key);
+  const measures = measuresOf(now);
+  for (const column of measuresOf(before))
+    if (!measures.some(({ name }) => name === column.name))
+      measures.push(column);
   const idOf = (row: CliValue[]) => JSON.stringify(row.slice(0, keys));
   // A row that is missing in one period had nothing there, unless that period
   // was cut: then nobody knows.
   const missing = measures.map(({ name, add }) =>
     !cut && (add || ["sessions", "visitors"].includes(name)) ? 0 : null,
   );
+  const readerOf = (table: CliTable) => {
+    const places = measures.map(({ name }) =>
+      table.columns.findIndex((column) => !column.key && column.name === name),
+    );
+    const hidden = table.columns.some(({ rest }) => rest);
+    return (row: CliValue[] | undefined, i: number): CliValue =>
+      places[i]! < 0
+        ? hidden
+          ? null
+          : missing[i]!
+        : row
+          ? row[places[i]!]!
+          : missing[i]!;
+  };
+  const [valueNow, valueBefore] = [readerOf(now), readerOf(before)];
   const join = (
     names: CliValue[],
     a: CliValue[] | undefined,
@@ -163,8 +252,8 @@ export function compareTables(
   ): CliValue[] => [
     ...names,
     ...measures.flatMap(({ name }, i): CliValue[] => {
-      const x = a ? a[keys + i]! : missing[i]!;
-      const y = b ? b[keys + i]! : missing[i]!;
+      const x = valueNow(a, i);
+      const y = valueBefore(b, i);
       if (typeof x !== "number" || typeof y !== "number") return [x, y, null];
       const sign = x >= y ? "+" : "";
       if (name.includes("rate"))
@@ -337,9 +426,14 @@ export function createCli(input: CliInput) {
 
   /** A name that never occurred would read as a true zero. */
   const checkEventNames = async (siteId: string, condition: string) => {
-    const names = [
-      ...condition.matchAll(/\bevent\.name\s+(?:eq|neq)\s+"([^"]+)"/g),
-    ].map((match) => match[1]!);
+    const names = [...condition.matchAll(EVENT_CONDITION)].flatMap(
+      ([, field, , value]) =>
+        field === "name"
+          ? stringsOf(value!)
+          : stringsOf(value!)
+              .filter((key) => key.startsWith("custom:"))
+              .map((key) => key.slice("custom:".length)),
+    );
     if (names.length === 0) return;
     const known = (
       await db.all<{ name: string }>({
@@ -383,11 +477,17 @@ export function createCli(input: CliInput) {
     filter: string | undefined,
     note: (text: string) => void,
     cut: () => void,
+    maxTeams: number,
   ): Promise<CliTable> => {
     const teams = [...new Set(sites.map(({ teamId }) => teamId))];
-    if (teams.length > MAX_TEAMS) cut();
+    if (teams.length > maxTeams) cut();
+    // Rows are told apart by what they are called.
+    const nameOf = (id: string, teamId: string, name: string) =>
+      sites.filter((s) => s.teamId === teamId && s.name === name).length > 1
+        ? `${name} (${id})`
+        : name;
     const parts = await Promise.all(
-      teams.slice(0, MAX_TEAMS).map(async (teamId) => {
+      teams.slice(0, maxTeams).map(async (teamId) => {
         const { items } = await queryOf(
           teamId,
           { type: "team", id: teamId },
@@ -395,14 +495,14 @@ export function createCli(input: CliInput) {
           cut,
         )<{
           items: Array<{
-            id?: string;
+            siteId: string;
             name: string;
             metrics: Parameters<typeof wideOf>[0];
           }>;
         }>("traffic", "sites", { limit: MAX_SITE_ROWS }, time, filter);
         const team = sites.find((s) => s.teamId === teamId)!.teamName;
         return items.map((x): CliValue[] => [
-          x.name,
+          nameOf(x.siteId, teamId, x.name),
           ...(teams.length > 1 ? [team] : []),
           ...wideOf(x.metrics),
         ]);
@@ -461,10 +561,8 @@ export function createCli(input: CliInput) {
       );
     if (options.and !== undefined && command !== "traffic")
       throw new CliUsageError("Only traffic takes --and. Use --filter here.");
-    const alias = (value: string | undefined) =>
-      value === undefined ? undefined : (BY_ALIASES[value] ?? value);
-    const by = alias(options.by);
-    const and = alias(options.and);
+    const by = aliasOf(options.by);
+    const and = aliasOf(options.and);
     const limit = wholeNumber(options.limit, "limit", 20, 100);
     const everywhere = command === "sites";
     const site = everywhere ? undefined : siteOf(options.site);
@@ -543,7 +641,13 @@ export function createCli(input: CliInput) {
             time,
             size,
           )
-        : readAllSites(time, filter, note, cut);
+        : readAllSites(
+            time,
+            filter,
+            note,
+            cut,
+            before ? MAX_TEAMS / 2 : MAX_TEAMS,
+          );
 
     // The rows of a day of revenue are one for each currency.
     const interval =
@@ -671,17 +775,21 @@ export function createCli(input: CliInput) {
   }
 
   return {
-    /** Runs each line and returns what the model reads. */
-    async exec(commands: string): Promise<{ text: string; failed: number }> {
-      const lines = commands
-        .split("\n")
-        .map((line) => line.trim().replace(/^\$\s*/, ""))
-        .filter((line) => line && !line.startsWith("#"));
+    /**
+     * Runs each line and returns what the model reads. When only some lines
+     * should run now, `next` is the one to go on with.
+     */
+    async exec(
+      commands: string,
+      { from = 0, count = MAX_COMMANDS } = {},
+    ): Promise<{ text: string; failed: number; next?: number }> {
+      const lines = commandLines(commands);
       if (lines.length === 0)
         return { text: "Error: no command. Try help.", failed: 1 };
+      const to = Math.min(from + count, MAX_COMMANDS);
       let failed = 0;
       const outputs = await Promise.all(
-        lines.slice(0, MAX_COMMANDS).map(async (line) => {
+        lines.slice(from, to).map(async (line) => {
           try {
             const result = await run(line);
             return () =>
@@ -698,6 +806,8 @@ export function createCli(input: CliInput) {
       );
       // Numbered in the order of the commands, not of the answers.
       const text = outputs.map((output) => output());
+      if (to < Math.min(lines.length, MAX_COMMANDS))
+        return { text: text.join("\n\n"), failed, next: to };
       if (lines.length > MAX_COMMANDS)
         text.push(
           `Only the first ${MAX_COMMANDS} of ${lines.length} commands ran.`,

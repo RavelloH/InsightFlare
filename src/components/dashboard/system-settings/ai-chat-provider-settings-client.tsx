@@ -137,6 +137,8 @@ export function AiChatProviderSettingsClient({
         "ai-chat-provider",
         { method: "PATCH", body },
       );
+      // A read that began before would bring back the old settings.
+      await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, result);
       setFailure(result.failure);
       if (result.failure) return;
@@ -157,6 +159,8 @@ export function AiChatProviderSettingsClient({
         "ai-chat-provider",
         { method: "DELETE" },
       );
+      // A read that began before would bring back the old settings.
+      await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, result);
       setEdits({});
       setFailure(null);
