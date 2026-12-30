@@ -376,9 +376,29 @@ describe("admin users Typed DAL differential checks", () => {
     expect(legacyUser(database, TARGET_ID)).toBeNull();
     // And again, for a question that came in between.
     expect(wipe).toHaveBeenCalledTimes(3);
-    // Which can still be repeated when only that failed.
-    expect((await remove()).status).toBe(404);
-    expect(wipe).toHaveBeenCalledTimes(4);
+  });
+
+  it("can be repeated when conversations stay after the account", async () => {
+    const { database, env } = createFixture();
+    const wipe = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("unavailable"));
+    const bound = {
+      ...env,
+      AI_AGENT_DO: { idFromName: vi.fn(), get: () => ({ wipe }) },
+    } as unknown as typeof env;
+    const remove = () =>
+      handleUsersAdmin(
+        request("PATCH", { intent: "delete", userId: TARGET_ID }),
+        bound,
+      );
+    await expect(remove()).rejects.toThrow("unavailable");
+    expect(legacyUser(database, TARGET_ID)).toBeNull();
+    const response = await remove();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { removed: true } });
+    expect(wipe).toHaveBeenCalledTimes(3);
   });
 
   it("matches the owned-team guard and user delete query sequence", async () => {

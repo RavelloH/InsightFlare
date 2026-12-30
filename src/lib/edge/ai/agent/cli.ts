@@ -194,7 +194,7 @@ export function queriesOf(
   if (name === "help" || name === "show") return 0;
   const periods = options.compare === undefined ? 1 : 2;
   if (name === "sites")
-    return options.filter === undefined || options.filter === "none"
+    return !options.filter || options.filter === "none"
       ? QUERIES_PER_TEAM * Math.min(teams * periods, MAX_TEAMS)
       : Math.min(teams * periods, MAX_TEAMS) +
           2 * periods * Math.min(sites, filteredSites(teams, periods));

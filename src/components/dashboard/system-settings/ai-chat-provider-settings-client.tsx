@@ -142,7 +142,15 @@ export function AiChatProviderSettingsClient({
       queryClient.setQueryData(queryKey, result);
       setFailure(result.failure);
       if (result.failure) {
-        // A failed test returns what was saved before it began.
+        // A failed test returns what was saved before it began. Fields that were
+        // set back follow the settings again.
+        setEdits((current) =>
+          Object.fromEntries(
+            Object.entries(current).filter(([key]) =>
+              differs(key as keyof Draft),
+            ),
+          ),
+        );
         void queryClient.invalidateQueries({ queryKey });
         return;
       }

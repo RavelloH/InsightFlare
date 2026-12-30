@@ -379,6 +379,7 @@ describe("cli", () => {
       "traffic --by country --and device",
       "sites",
       "sites --compare prev",
+      "sites --filter ''",
       `sites --filter 'geo.country eq "US"'`,
       `sites --compare prev --filter 'geo.country eq "US"'`,
       "events add --by day --compare prev",

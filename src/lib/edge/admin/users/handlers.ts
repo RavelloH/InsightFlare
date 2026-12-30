@@ -308,11 +308,13 @@ export async function handleUsersAdmin(
       const wipeConversations = async () => {
         if (AI_AGENT_DO) await conversationsOf({ AI_AGENT_DO }, id).wipe();
       };
+      const removed = () =>
+        jsonResponseFor(req, { ok: true, data: { userId: id, removed: true } });
       const target = await byId(env, id);
       if (!target) {
         // An earlier request may have failed after it deleted the account.
         await wipeConversations();
-        return nf("User not found", undefined, req);
+        return removed();
       }
 
       const teams = scan(schema.teams);
@@ -358,10 +360,7 @@ export async function handleUsersAdmin(
       }
       // A question may have come in between. This can be repeated as well.
       await wipeConversations();
-      return jsonResponseFor(req, {
-        ok: true,
-        data: { userId: id, removed: true },
-      });
+      return removed();
     }
 
     const e = await byId(env, id);
