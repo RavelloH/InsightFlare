@@ -12,7 +12,12 @@ import {
 } from "./wal";
 
 const CHECKPOINT_PART_BYTES = 1024 * 1024;
-const MIN_TAIL_BYTES = 256 * 1024;
+// Every cold start replays the WAL tail, and an idle object is evicted within
+// seconds, so a site's tail is replayed far more often than its checkpoint is
+// written. Keep the tail short: at least 32 KiB, or a quarter of the
+// checkpoint, which bounds checkpoint writes to about four times the WAL bytes.
+const MIN_TAIL_BYTES = 32 * 1024;
+const TAIL_TO_CHECKPOINT_RATIO = 1 / 4;
 const MAX_PARTS = 1000;
 const encoder = new TextEncoder();
 // A BOM can occur inside a JSON string at a part boundary. Preserve it.
@@ -128,7 +133,10 @@ export interface CheckpointWriteResult {
 export function shouldCheckpoint(meta: WalMeta, stateEmpty: boolean): boolean {
   if (meta.seq === meta.checkpointSeq) return false;
   if (stateEmpty) return true;
-  return meta.tailBytes >= Math.max(MIN_TAIL_BYTES, meta.checkpointBytes);
+  return (
+    meta.tailBytes >=
+    Math.max(MIN_TAIL_BYTES, meta.checkpointBytes * TAIL_TO_CHECKPOINT_RATIO)
+  );
 }
 
 /** The inactive bank and metadata switch commit together. */
