@@ -52,6 +52,8 @@ import {
   toRole,
   una,
 } from "@/lib/edge/admin/response";
+import { hasAgentBindings } from "@/lib/edge/ai/agent/connection";
+import { conversationsOf } from "@/lib/edge/ai/agent/stub";
 import {
   createSessionToken,
   sessionCookieHeader,
@@ -321,6 +323,10 @@ export async function handleUsersAdmin(
       if (Number(ownerTeamCount?.count ?? 0) > 0) {
         return bad("Cannot delete user that owns teams", undefined, req);
       }
+
+      // First, as nobody could ask for it again without the account. When it
+      // fails, the request fails and can be repeated.
+      if (hasAgentBindings(env)) await conversationsOf(env, id).wipe();
 
       // Private resources are deleted and shared ones handed to their team
       // owner in the same batch. saved_filters keeps ON DELETE RESTRICT, so a

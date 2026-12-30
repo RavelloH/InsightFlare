@@ -1,0 +1,142 @@
+import { z } from "zod";
+
+import type { ChatFailure } from "./chat-provider";
+
+/** The name of conversations in the usage of the language model. */
+export const AI_CONVERSATION_FEATURE = "conversation";
+export const MAX_QUESTION_LENGTH = 4_000;
+export const MAX_CONVERSATION_TITLE = 80;
+/** Counted from the last question. */
+export const CONVERSATION_RETENTION_DAYS = 30;
+/** Answers that one user can have in progress. */
+export const MAX_RUNNING_ANSWERS = 2;
+/** Requests to the model before the user is asked whether to go on. */
+export const ROUNDS_PER_ANSWER = 20;
+
+/** Where the user was when the question was asked. */
+export const ConversationPageSchema = z.strictObject({
+  siteId: z.string().min(1).max(120).nullable(),
+  from: z.number().int().nonnegative(),
+  to: z.number().int().positive(),
+  /** In the filter language. Null without a filter. */
+  filter: z.string().min(1).max(8_000).nullable(),
+  timeZone: z.string().min(1).max(100),
+});
+export type ConversationPage = z.infer<typeof ConversationPageSchema>;
+
+const question = z.string().trim().min(1).max(MAX_QUESTION_LENGTH);
+const turnId = z.number().int().positive();
+export const ConversationCreateSchema = z
+  .strictObject({ question, page: ConversationPageSchema })
+  .refine(({ page }) => page.from < page.to);
+export const ConversationActionSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("ask"),
+    question,
+    page: ConversationPageSchema,
+    /** The last question, which this one takes the place of. */
+    replaces: turnId.optional(),
+  }),
+  /** Goes on after a pause, a failure or a stop. */
+  z.strictObject({ action: z.literal("continue"), turnId }),
+  z.strictObject({ action: z.literal("stop"), turnId }),
+  z.strictObject({
+    action: z.literal("rename"),
+    title: z.string().trim().min(1).max(MAX_CONVERSATION_TITLE),
+  }),
+  z.strictObject({ action: z.literal("read") }),
+]);
+export type ConversationAction = z.infer<typeof ConversationActionSchema>;
+
+export type AnswerStatus = "running" | "paused" | "done" | "stopped" | "failed";
+export type AnswerFailure =
+  | ChatFailure
+  | "daily_limit"
+  | "user_limit"
+  | "provider_exhausted"
+  /** The connection was removed or switched off. */
+  | "unavailable"
+  | "empty"
+  | "interrupted";
+
+export interface AnswerStep {
+  /** Of the call of the tool. */
+  id: string;
+  tool: "cli" | "run_js" | "other";
+  /** Written by the model for the user. */
+  why: string;
+  /** The commands or the code. */
+  input: string;
+  state: "running" | "done" | "failed";
+}
+
+export interface ConversationTurn {
+  id: number;
+  question: string;
+  page: ConversationPage;
+  status: AnswerStatus;
+  /** Why it failed. */
+  failure: AnswerFailure | null;
+  /** The answer was longer than the model may write. */
+  cut: boolean;
+  steps: AnswerStep[];
+  /** The answer, or what there is of it. */
+  text: string;
+  createdAt: number;
+  finishedAt: number | null;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  createdAt: number;
+  askedAt: number;
+  running: boolean;
+  /** Finished while nobody was looking. */
+  unread: boolean;
+}
+
+export interface ConversationDetail {
+  conversation: ConversationSummary;
+  turns: ConversationTurn[];
+}
+
+export interface ConversationList {
+  /** False when no language model is set up. Old ones can still be read. */
+  available: boolean;
+  conversations: ConversationSummary[];
+}
+
+export type AskRefusal =
+  /** No language model is set up. */
+  | "unavailable"
+  | "not_found"
+  /** This conversation still answers the question before. */
+  | "busy"
+  | "too_many"
+  /** Only the last question can be replaced or continued. */
+  | "not_last";
+
+export type ConversationActionResult =
+  | { ok: true; conversation: ConversationSummary; turn?: ConversationTurn }
+  | { ok: false; reason: AskRefusal };
+
+/** What the server pushes. Each event stands alone, and none is repeated. */
+export type ConversationEvent =
+  | { type: "conversation"; conversation: ConversationSummary }
+  | { type: "deleted"; conversationId: string | null }
+  | { type: "turn"; conversationId: string; turn: ConversationTurn }
+  /**
+   * A piece of the answer. When `at` is not the length of the text so far, the
+   * client missed something and has to read the conversation again.
+   */
+  | {
+      type: "text";
+      conversationId: string;
+      turnId: number;
+      at: number;
+      text: string;
+    };

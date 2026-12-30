@@ -1,0 +1,123 @@
+import { RANGE_HELP } from "./ranges";
+
+/** Breakdowns that the dimension query reads. */
+export const DIMENSIONS: Readonly<Record<string, string>> = {
+  country: "geo.country",
+  continent: "geo.continent",
+  os: "client.os",
+  language: "client.language",
+  browser: "client.browser",
+  device: "client.deviceType",
+};
+/** Breakdowns that can be read as one filtered query for each value. */
+export const FILTERED: Readonly<Record<string, string>> = {
+  device: "client.deviceType",
+  browser: "client.browser",
+  os: "client.os",
+  country: "geo.country",
+  channel: "traffic.channel",
+  source: "referrer.domain",
+  page: "page.path",
+};
+/** Fields of whole sessions, which can be combined in one query. */
+export const SESSION_FIELDS: Readonly<Record<string, string>> = {
+  day: "startedAt",
+  source: "referrerHost",
+  campaign: "utmCampaign",
+  utm_source: "utmSource",
+  utm_medium: "utmMedium",
+  entry_page: "entryPage",
+  exit_page: "exitPage",
+  country: "country",
+  browser: "browser",
+  os: "os",
+  device: "deviceType",
+};
+/** Of these, the ones that only sessions have. */
+export const ENTRY_FIELDS = [
+  "campaign",
+  "utm_source",
+  "utm_medium",
+  "entry_page",
+  "exit_page",
+];
+export const TRAFFIC_BY = [
+  "day",
+  "hour",
+  "hour_of_day",
+  "weekday",
+  "page",
+  "source",
+  "channel",
+  ...Object.keys(DIMENSIONS),
+  ...ENTRY_FIELDS,
+];
+export const REVENUE_BY: Readonly<Record<string, string>> = {
+  day: "day",
+  channel: "channel",
+  source: "referrer",
+  campaign: "campaign",
+  country: "country",
+  device: "device",
+};
+export const ATTRIBUTION_BY: Readonly<Record<string, string>> = {
+  channel: "channel",
+  source: "referrer",
+  campaign: "campaign",
+  landing: "landing",
+  country: "country",
+  device: "device",
+};
+export const SPEED_METRICS = ["lcp", "fcp", "ttfb", "cls", "inp"];
+/** How many values a breakdown by filtered queries reads at most. */
+export const MAX_FILTERED_VALUES = 6;
+
+const filteredBy = Object.keys(FILTERED).join("|");
+
+export const COMMANDS = {
+  sites:
+    "sites — views, sessions, visitors, bounce rate and average time of a session, for each site.",
+  traffic: `traffic [--by X] [--and Y] — views, sessions, visitors. Without --by: totals with bounce rate and average time of a session.
+  X: ${TRAFFIC_BY.join(", ")}.
+  --and splits each X again, e.g. --by page --and source. With a channel or page it reads the ${MAX_FILTERED_VALUES} largest groups.
+  source is the referring domain, channel groups them (organic_search, social, email, direct, referral). campaign, utm_*, entry_page and exit_page count sessions by how they started or ended.
+  Without --compare, a breakdown also has the share of sessions and the total. By country, device, browser and os it has bounce rate and average time too.
+  Example: traffic --by source --compare prev`,
+  events: `events [NAME] [--by day|${filteredBy}] — how often each event occurred. With NAME: only that event. @purchase is an order. Without NAME only --by day.
+  Example: events add_to_cart --by day`,
+  goal: `goal [NAME | 'CONDITION'] [--by day|${filteredBy}] — conversion of a saved goal, or of any condition. Without a name: lists the saved goals and funnels.
+  Example: goal 'event.name eq "add_to_cart"' --filter 'client.deviceType eq "mobile"'`,
+  funnel:
+    "funnel NAME — sessions that reached each step of a saved funnel. goal lists the names.",
+  revenue: `revenue [--by ${Object.keys(REVENUE_BY).join("|")}] — orders, revenue, average order, buyers and their share of visitors.`,
+  attribution: `attribution purchase|EVENT|GOAL [--by ${Object.keys(ATTRIBUTION_BY).join("|")}] — which earlier source gets the credit for conversions (last source that is not direct, 30 days back).
+  Example: attribution purchase --by campaign`,
+  retention:
+    "retention [--by day|week] — share of new visitors of each week who came back in later weeks. Needs a range of some weeks, at most 90 days.",
+  speed: `speed [--by day|${filteredBy}] [--metric ${SPEED_METRICS.join("|")}] — p50, p75, p95 and samples. ms, except cls. Without --by: all metrics. With --by: one metric (lcp).
+  Good p75: lcp 2500, fcp 1800, ttfb 800, cls 0.1, inp 200.`,
+  paths: "paths — the most frequent page sequences of sessions.",
+  show: "show rN [--from 41] — more rows of an earlier result.",
+} as const;
+export type CommandName = keyof typeof COMMANDS;
+
+export const FILTER_HELP = `--filter 'CONDITION'. Operators: eq, neq, in ["a","b"], notIn, contains, startsWith, endsWith, gt, gte, lt, lte, isNull. Join with and, or, not, ( ).
+  Fields: page.path, page.title, referrer.domain, traffic.channel, utm.source, utm.medium, utm.campaign, client.deviceType (desktop, mobile, tablet), client.browser, client.os, client.language, geo.country (CN, US), geo.continent, event.name.
+  Conditions on referrer, channel and utm keep the whole session; page.path keeps the views of that page. --filter none drops the filter of the page.`;
+
+/** The whole tool, as the model gets it. It is the same for every user. */
+export const CLI_DESCRIPTION = `Reads statistics. One command per line; put all the commands you need into one call, they run together. There are no pipes.
+
+${Object.values(COMMANDS).join("\n")}
+
+Options of every command. Without them a command reads the site, range and filter of the user's page.
+--site NAME: name or domain
+--range R: ${RANGE_HELP}
+--compare prev|R: adds the values before and the change. prev is the same length just before.
+--limit N
+${FILTER_HELP}
+
+Each result gets a number r1, r2, ... for run_js.
+Example:
+traffic --by source --compare prev
+traffic --by page --filter 'geo.country eq "US"' --limit 5`;

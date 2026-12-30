@@ -4584,6 +4584,7 @@ systemSettings:
       chart_explanation: "圖表解讀"
       rule_description: "用一句話填寫通知規則"
       report_summary: "報告總結"
+      conversation: "對話"
       connection_test: "連線測試"
     background: "排程任務"
   aiChat:

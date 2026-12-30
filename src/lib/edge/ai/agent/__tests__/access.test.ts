@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+
+import { agentPrincipal, readAgentSites } from "@/lib/edge/ai/agent/access";
+
+import { BLOG, createWorld, OTHER, SHOP, SITES } from "./world";
+
+describe("readAgentSites", () => {
+  const { db, env } = createWorld();
+  const namesOf = async (userId: string) =>
+    (await readAgentSites(env, userId))?.map(({ name }) => name);
+
+  it("gives owners all sites of their teams", async () => {
+    expect(await readAgentSites(env, "owner")).toEqual([BLOG, SHOP, OTHER]);
+  });
+
+  it("gives members what was given to them", async () => {
+    expect(await namesOf("member")).toEqual(["Blog"]);
+    db.exec("UPDATE team_members SET site_ids_json = '[]'");
+    expect(await namesOf("member")).toEqual(["Blog", "Shop"]);
+    db.exec(
+      `UPDATE team_members SET site_ids_json = '["${BLOG.id}"]', role = 'admin'`,
+    );
+    expect(await namesOf("member")).toEqual(["Blog", "Shop"]);
+  });
+
+  it("gives nothing to others and everything to administrators", async () => {
+    expect(await namesOf("stranger")).toEqual([]);
+    expect(await namesOf("nobody")).toBeUndefined();
+    db.exec("UPDATE users SET system_role = 'admin' WHERE id = 'stranger'");
+    expect(await namesOf("stranger")).toHaveLength(3);
+  });
+});
+
+describe("agentPrincipal", () => {
+  it("is limited to the sites of one team, and never to none", () => {
+    expect(agentPrincipal("owner", OTHER.teamId, SITES)).toMatchObject({
+      kind: "oauth",
+      teamId: OTHER.teamId,
+      siteIds: [OTHER.id],
+    });
+    // Without sites a grant reads nothing, unlike a key.
+    expect(agentPrincipal("owner", "elsewhere", SITES)).toMatchObject({
+      kind: "oauth",
+      siteIds: [],
+    });
+  });
+});

@@ -4595,6 +4595,7 @@ systemSettings:
       chart_explanation: "グラフの解説"
       rule_description: "文章からの通知ルール入力"
       report_summary: "レポートの要約"
+      conversation: "対話"
       connection_test: "接続テスト"
     background: "定期タスク"
   aiChat:

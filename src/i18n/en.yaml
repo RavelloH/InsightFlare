@@ -4685,6 +4685,7 @@ systemSettings:
       chart_explanation: "Chart explanations"
       rule_description: "Notification rules from a sentence"
       report_summary: "Report summaries"
+      conversation: "Conversations"
       connection_test: "Connection tests"
     background: "Scheduled tasks"
   aiChat:

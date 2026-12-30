@@ -356,6 +356,27 @@ describe("admin users Typed DAL differential checks", () => {
     expect(legacyUser(database, TARGET_ID)).toBeNull();
   });
 
+  it("deletes the conversations before the account, or neither", async () => {
+    const { database, env } = createFixture();
+    const wipe = vi.fn().mockRejectedValueOnce(new Error("unavailable"));
+    const idFromName = vi.fn();
+    const bound = {
+      ...env,
+      AI_LEDGER_DO: {},
+      AI_AGENT_DO: { idFromName, get: () => ({ wipe }) },
+    } as unknown as typeof env;
+    const remove = () =>
+      handleUsersAdmin(
+        request("PATCH", { intent: "delete", userId: TARGET_ID }),
+        bound,
+      );
+    await expect(remove()).rejects.toThrow("unavailable");
+    expect(legacyUser(database, TARGET_ID)).not.toBeNull();
+    expect((await remove()).status).toBe(200);
+    expect(idFromName).toHaveBeenLastCalledWith(TARGET_ID);
+    expect(legacyUser(database, TARGET_ID)).toBeNull();
+  });
+
   it("matches the owned-team guard and user delete query sequence", async () => {
     const typed = createFixture();
     const legacy = createFixture();

@@ -1,0 +1,85 @@
+import type { ConversationPage } from "@/lib/ai/conversations";
+import type { ChatToolCall } from "@/lib/edge/ai/chat-api";
+import {
+  currentInvocationLogger,
+  errorLogData,
+} from "@/lib/edge/observability/logger";
+import type { Env } from "@/lib/edge/types";
+
+import type { AgentSite } from "./access";
+import { canReuse, type CliResults, createCli } from "./cli";
+import { toolInput } from "./store";
+
+export interface ToolContext {
+  env: Env;
+  userId: string;
+  /** What the user may read at this moment. */
+  sites: readonly AgentSite[];
+  page: ConversationPage;
+  now: number;
+  signal: AbortSignal;
+  results: CliResults;
+}
+
+/** Runs one call of the model. Mistakes come back as text for the model. */
+export async function runTool(
+  call: ChatToolCall,
+  context: ToolContext,
+): Promise<{ text: string; failed: boolean }> {
+  const { name } = call.function;
+  if (name !== "cli" && name !== "run_js")
+    return {
+      text: `Error: there is no tool ${name}. Use cli or run_js.`,
+      failed: true,
+    };
+  const { input, valid } = toolInput(call);
+  if (!valid)
+    return {
+      text: `Error: the arguments are not JSON with "${name === "cli" ? "commands" : "code"}" and "why". Shorter arguments may help.`,
+      failed: true,
+    };
+  const { env, userId, sites, page, now, signal, results } = context;
+  try {
+    if (name === "run_js") {
+      // Most requests never need the interpreter.
+      const { runJs } = await import("./run-js");
+      return await runJs(
+        input,
+        {
+          get: (id) => {
+            const result = results.get(id);
+            return result && canReuse(result, sites) ? result : undefined;
+          },
+          ids: () => results.ids(),
+        },
+        now,
+      );
+    }
+    const { text, failed } = await createCli({
+      env,
+      userId,
+      sites,
+      page: {
+        siteId: page.siteId ?? undefined,
+        from: page.from,
+        to: page.to,
+        filter: page.filter ?? undefined,
+      },
+      timeZone: page.timeZone,
+      now,
+      signal,
+      results,
+    }).exec(input);
+    return { text, failed: failed > 0 };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    currentInvocationLogger()?.warn("ai.agent.tool_failed", {
+      tool: name,
+      ...errorLogData(error),
+    });
+    return {
+      text: "Error: this could not be read now. Try once more, or answer with what you have and say what is missing.",
+      failed: true,
+    };
+  }
+}

@@ -1,0 +1,533 @@
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { splitWords } from "@/lib/edge/ai/agent/cli";
+
+import {
+  BLOG,
+  createWorld,
+  LAST_7_DAYS,
+  NOW,
+  openCli,
+  SHOP,
+  TODAY,
+} from "./world";
+
+const DAY = 86_400_000;
+const FROM = TODAY - 6 * DAY;
+
+describe("cli", () => {
+  let world: ReturnType<typeof createWorld>;
+  beforeAll(() => {
+    world = createWorld();
+  });
+
+  const sql = (text: string, from = FROM, to = NOW) =>
+    world.db
+      .prepare(text)
+      .all({ from, to })
+      .map((row) => ({ ...row })) as Array<Record<string, number | string>>;
+  /** Counts of the shop by a column of its visits. */
+  const byColumn = (column: string, from = FROM, to = NOW) =>
+    sql(
+      `SELECT ${column} AS k, COUNT(*) AS views, COUNT(DISTINCT session_id) AS sessions,
+        COUNT(DISTINCT visitor_id) AS visitors
+      FROM visits WHERE site_pk = 1 AND started_at >= :from AND started_at < :to
+      GROUP BY k ORDER BY k`,
+      from,
+      to,
+    );
+  const sorted = <T extends object>(rows: T[], key: string) =>
+    [...rows].sort((a, b) =>
+      String((a as Record<string, unknown>)[key]).localeCompare(
+        String((b as Record<string, unknown>)[key]),
+      ),
+    );
+  const totals = (from = FROM, to = NOW, where = "1") =>
+    sql(
+      `SELECT COUNT(*) AS views, COUNT(DISTINCT session_id) AS sessions,
+        COUNT(DISTINCT visitor_id) AS visitors
+      FROM visits WHERE site_pk = 1 AND started_at >= :from AND started_at < :to AND ${where}`,
+      from,
+      to,
+    )[0]!;
+
+  it("reads the totals of the page, with bounce rate and time", async () => {
+    const [row] = await openCli(world.env).rows("traffic");
+    expect(row).toMatchObject(totals());
+    const [own] = sql(
+      `SELECT AVG(n = 1) AS bounce FROM (SELECT COUNT(*) AS n FROM visits
+        WHERE site_pk = 1 AND started_at >= :from AND started_at < :to GROUP BY session_id)`,
+    );
+    const [time] = sql(
+      `SELECT SUM(duration_ms) / 1000.0 / COUNT(DISTINCT session_id) AS s FROM visits
+        WHERE site_pk = 1 AND started_at >= :from AND started_at < :to`,
+    );
+    expect(row!.bounce_rate).toBeCloseTo(Number(own!.bounce), 3);
+    expect(row!.avg_session_s).toBeCloseTo(Number(time!.s), 1);
+  });
+
+  it.each([
+    ["country", "country"],
+    ["continent", "continent"],
+    ["browser", "browser"],
+    ["os", "os"],
+    ["device", "device_type"],
+    ["language", "language"],
+  ])("breaks traffic down by %s", async (by, column) => {
+    const rows = await openCli(world.env).rows(`traffic --by ${by}`);
+    const wanted = sorted(byColumn(column), "k");
+    expect(rows).toHaveLength(wanted.length);
+    const all = Number(totals().sessions);
+    sorted(rows, by).forEach((row, i) => {
+      const { k, ...counts } = wanted[i]!;
+      expect(row).toMatchObject({ [by]: k, ...counts });
+      expect(row.session_share).toBe(
+        `${Math.round((Number(counts.sessions) / all) * 1000) / 10}%`,
+      );
+    });
+  });
+
+  it("adds bounce rate and time by device", async () => {
+    const rows = await openCli(world.env).rows("traffic --by device");
+    for (const row of rows) {
+      const [own] = sql(
+        `SELECT AVG(n = 1) AS bounce, AVG(d) / 1000.0 AS s FROM (
+          SELECT COUNT(*) AS n, SUM(duration_ms) AS d FROM visits
+          WHERE site_pk = 1 AND started_at >= :from AND started_at < :to AND device_type = '${String(row.device)}'
+          GROUP BY session_id)`,
+      );
+      expect(row.bounce_rate).toBeCloseTo(Number(own!.bounce), 3);
+      expect(row.avg_session_s).toBeCloseTo(Number(own!.s), 1);
+    }
+  });
+
+  it("breaks traffic down by day, page, source and campaign", async () => {
+    const cli = openCli(world.env);
+    const day = `date(started_at / 1000, 'unixepoch', '+8 hours')`;
+    expect(
+      (await cli.rows("traffic --by day")).map((row) => [
+        row.day,
+        row.views,
+        row.sessions,
+        row.visitors,
+      ]),
+    ).toEqual(byColumn(day).map((row) => Object.values(row)));
+
+    const pages = byColumn("pathname");
+    expect(
+      sorted(await cli.rows("traffic --by page"), "page").map((row) => [
+        row.page,
+        row.views,
+        row.sessions,
+      ]),
+    ).toEqual(pages.map(({ k, views, sessions }) => [k, views, sessions]));
+
+    const campaign = await cli.rows("traffic --by utm_campaign");
+    expect(campaign.find((row) => row.campaign === "winter")).toMatchObject({
+      sessions: totals(FROM, NOW, "utm_campaign = 'winter'").sessions,
+    });
+
+    const sources = await cli.rows("traffic --by source");
+    const google = sql(
+      `SELECT COUNT(DISTINCT session_id) AS n FROM visits WHERE site_pk = 1
+        AND started_at >= :from AND started_at < :to AND referrer_host = 'google.com'`,
+    )[0]!.n;
+    expect(sources.find((row) => row.source === "google.com")!.sessions).toBe(
+      google,
+    );
+    expect(sources.map((row) => row.source)).toContain("(direct)");
+  });
+
+  it("counts hours and weekdays over ranges longer than one query", async () => {
+    const cli = openCli(world.env);
+    const from = TODAY - 34 * DAY;
+    const local = "started_at / 1000, 'unixepoch', '+8 hours'";
+    const hours = await cli.rows("traffic --by hour_of_day --range 35d");
+    expect(hours).toHaveLength(24);
+    expect(
+      hours
+        .filter((row) => row.views)
+        .map((row) => [row.hour_of_day, row.views]),
+    ).toEqual(
+      byColumn(`strftime('%H', ${local})`, from).map((x) => [x.k, x.views]),
+    );
+    const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const days = await cli.rows("traffic --by weekday --range 35d");
+    expect(sorted(days, "weekday").map((x) => [x.weekday, x.views])).toEqual(
+      sorted(
+        byColumn(`strftime('%w', ${local})`, from).map((x) => ({
+          k: names[Number(x.k)]!,
+          views: x.views,
+        })),
+        "k",
+      ).map((x) => [x.k, x.views]),
+    );
+  });
+
+  it.each([
+    ["--by country --and device", "country", "device_type"],
+    ["--by source --and device", "source", "device_type"],
+    ["--by page --and device", "pathname", "device_type"],
+    ["--by page --and source", "pathname", "source"],
+    ["--by day --and source", "day", "source"],
+  ])("combines %s", async (options, a, b) => {
+    const rows = await openCli(world.env).rows(
+      `traffic ${options} --limit 100`,
+    );
+    const column = (name: string) =>
+      name === "source"
+        ? "(SELECT f.referrer_host FROM visits f WHERE f.session_id = v.session_id ORDER BY f.started_at LIMIT 1)"
+        : name === "day"
+          ? "date(started_at / 1000, 'unixepoch', '+8 hours')"
+          : name;
+    const wanted = new Map(
+      sql(
+        `SELECT ${column(a)} AS a, ${column(b)} AS b, COUNT(DISTINCT session_id) AS n
+        FROM visits v WHERE site_pk = 1 AND started_at >= :from AND started_at < :to GROUP BY 1, 2`,
+      ).map((x) => [`${x.a || "(direct)"} ${x.b || "(direct)"}`, x.n]),
+    );
+    expect(rows.length).toBeGreaterThan(2);
+    for (const row of rows) {
+      const [x, y] = Object.values(row);
+      expect([x, y, row.sessions]).toEqual([x, y, wanted.get(`${x} ${y}`)]);
+    }
+  });
+
+  it("combines channels with days", async () => {
+    const cli = openCli(world.env);
+    const pairs = await cli.rows("traffic --by day --and channel");
+    const channels = await cli.rows("traffic --by channel");
+    for (const { channel, sessions } of channels)
+      expect(
+        pairs
+          .filter((row) => row.channel === channel)
+          .reduce((sum, row) => sum + Number(row.sessions), 0),
+      ).toBe(sessions);
+  });
+
+  it("compares with the same hours before", async () => {
+    const cli = openCli(world.env);
+    const now = totals();
+    const before = totals(FROM - 7 * DAY, NOW - 7 * DAY);
+    const [row] = await cli.rows("traffic --compare prev");
+    expect(row).toMatchObject({ ...now, views_before: before.views });
+    const change =
+      Math.round((Number(now.views) / Number(before.views) - 1) * 1000) / 10;
+    expect(row!.views_change).toBe(`${change >= 0 ? "+" : ""}${change}%`);
+    expect(row!.bounce_rate_change).toMatch(/^[+-]?[\d.]+pt$/);
+
+    const days = await cli.rows("traffic --by day --compare prev");
+    expect(days).toHaveLength(7);
+    expect(days[0]).toMatchObject({
+      day: "2026-12-21",
+      previous_day: "2026-12-14",
+    });
+  });
+
+  it("keeps the hours in which nothing happened", async () => {
+    const rows = await openCli(world.env).rows(
+      "traffic --by hour --range yesterday --compare prev",
+    );
+    expect(rows.map((row) => row.hour)).toEqual(
+      Array.from(
+        { length: 24 },
+        (_, h) => `2026-12-26 ${String(h).padStart(2, "0")}:00`,
+      ),
+    );
+    expect(rows.every((row) => row.previous_day !== null)).toBe(true);
+    expect(rows.some((row) => row.views === 0)).toBe(true);
+    expect(rows.reduce((sum, row) => sum + Number(row.views), 0)).toBe(
+      totals(TODAY - DAY, TODAY).views,
+    );
+  });
+
+  it("shows what appeared and what disappeared", async () => {
+    const cli = openCli(world.env);
+    const rows = await cli.rows(
+      "traffic --by campaign --range 2026-12-20 --compare 2026-12-01",
+    );
+    const [winter] = rows.filter((row) => row.campaign === "winter");
+    if (winter)
+      expect(winter).toMatchObject({
+        sessions_before: 0,
+        sessions_change: "new",
+      });
+    const gone = await cli.rows(
+      "traffic --by campaign --range 2026-12-01..2026-12-02 --compare last_7_days",
+    );
+    expect(gone.find((row) => row.campaign === "winter")).toMatchObject({
+      sessions: 0,
+      sessions_change: "-100%",
+    });
+  });
+
+  it("reads events, goals and funnels", async () => {
+    const cli = openCli(world.env);
+    const count = (where: string) =>
+      sql(
+        `SELECT COUNT(*) AS n, COUNT(DISTINCT v.session_id) AS s FROM events e
+          JOIN visits v ON v.visit_id = e.visit_id AND v.site_pk = 1
+          WHERE e.occurred_at >= :from AND e.occurred_at < :to AND ${where}`,
+      )[0]!;
+    const added = count("e.event_name_id = 101");
+    const orders = count("e.event_name_id = -1");
+    const types = await cli.rows("events");
+    expect(types.find((row) => row.event === "add")).toMatchObject({
+      events: added.n,
+      sessions: added.s,
+    });
+    expect((await cli.rows("events purchase"))[0]!.events).toBe(orders.n);
+    for (const name of ["add", "@purchase"]) {
+      const days = await cli.rows(`events ${name} --by day`);
+      expect(days.reduce((sum, row) => sum + Number(row.events), 0)).toBe(
+        name === "add" ? added.n : orders.n,
+      );
+    }
+    const wide = await cli.rows("events --by day");
+    expect(wide.reduce((sum, row) => sum + Number(row.add), 0)).toBe(added.n);
+    const devices = await cli.rows("events add --by device");
+    expect(
+      Object.fromEntries(devices.map((row) => [row.device, row.events])),
+    ).toEqual({
+      desktop: count("e.event_name_id = 101 AND v.device_type = 'desktop'").n,
+      mobile: count("e.event_name_id = 101 AND v.device_type = 'mobile'").n,
+    });
+
+    const [goal] = await cli.rows("goal Added");
+    expect(goal).toMatchObject({
+      sessions: totals().sessions,
+      converted_sessions: added.s,
+    });
+    expect(await cli.rows(`goal 'event.name eq "add"'`)).toEqual([goal]);
+    expect(await cli.rows("goal Added --by day")).toHaveLength(7);
+    const byDevice = await cli.rows("goal Added --by device");
+    expect(
+      byDevice.reduce((sum, row) => sum + Number(row.converted_sessions), 0),
+    ).toBe(added.s);
+
+    const steps = await cli.rows("funnel Buying");
+    expect(steps[0]).toMatchObject({
+      step: '1. page.path eq "/tee"',
+      sessions: totals(FROM, NOW, "pathname = '/tee'").sessions,
+    });
+    expect(steps).toHaveLength(2);
+  });
+
+  it("reads revenue and what earned it", async () => {
+    const cli = openCli(world.env);
+    const [own] = sql(
+      `SELECT COUNT(*) AS orders, SUM(json_extract(properties_json, '$.amountMinor')) / 100.0 AS revenue
+        FROM events WHERE event_name_id = -1 AND occurred_at >= :from AND occurred_at < :to`,
+    );
+    expect((await cli.rows("revenue"))[0]).toMatchObject({
+      currency: "USD",
+      ...own,
+    });
+    const sum = (rows: Array<Record<string, unknown>>, key: string) =>
+      rows.reduce((total, row) => total + Number(row[key]), 0);
+    for (const by of ["day", "device", "country"]) {
+      const rows = await cli.rows(`revenue --by ${by}`);
+      expect(sum(rows, "orders")).toBe(own!.orders);
+      expect(sum(rows, "revenue")).toBeCloseTo(Number(own!.revenue), 2);
+    }
+    const credit = await cli.rows("attribution purchase --by source");
+    expect(sum(credit, "conversions")).toBeCloseTo(Number(own!.orders), 1);
+    expect(sum(credit, "revenue")).toBeCloseTo(Number(own!.revenue), 1);
+    expect(
+      sum(await cli.rows("attribution add"), "conversions"),
+    ).toBeGreaterThan(0);
+    expect(
+      sum(await cli.rows("attribution Added"), "conversions"),
+    ).toBeGreaterThan(0);
+  });
+
+  it("reads speed, retention and paths", async () => {
+    const cli = openCli(world.env);
+    const all = await cli.rows("speed");
+    expect(sorted(all, "metric").map((row) => row.metric)).toEqual([
+      "cls",
+      "fcp",
+      "inp",
+      "lcp",
+      "ttfb",
+    ]);
+    expect(all.find((row) => row.metric === "lcp")!.samples).toBe(
+      totals().views,
+    );
+    expect(await cli.rows("speed --metric inp")).toHaveLength(1);
+    const sum = (rows: Array<Record<string, unknown>>, key: string) =>
+      rows.reduce((total, row) => total + Number(row[key]), 0);
+    for (const by of ["day", "page", "device"])
+      expect(sum(await cli.rows(`speed --by ${by}`), "samples")).toBe(
+        totals().views,
+      );
+
+    const cohorts = await cli.rows("retention --range 35d");
+    expect(sum(cohorts, "visitors")).toBe(
+      totals(TODAY - 34 * DAY, NOW).visitors,
+    );
+    expect(cohorts[0]).toHaveProperty("after_1");
+    expect(sum(await cli.rows("paths --limit 50"), "sessions")).toBe(
+      totals().sessions,
+    );
+  });
+
+  it("lists sites of all teams, and reads a named one", async () => {
+    const cli = openCli(world.env);
+    const rows = await cli.rows("sites");
+    expect(rows.map((row) => [row.site, row.team])).toEqual([
+      ["Shop", "Team 1"],
+      ["Blog", "Team 1"],
+      ["Other", "Team 2"],
+    ]);
+    expect(rows[0]).toMatchObject(totals());
+    const [blog] = await cli.rows("traffic --site SITE2.example.com");
+    expect(blog!.views).toBe(rows[1]!.views);
+  });
+
+  it("uses the filter of the page for its own site only", async () => {
+    const cli = openCli(world.env, {
+      page: { ...LAST_7_DAYS, filter: 'client.deviceType eq "mobile"' },
+    });
+    const mobile = totals(FROM, NOW, "device_type = 'mobile'");
+    expect((await cli.rows("traffic"))[0]).toMatchObject(mobile);
+    expect((await cli.rows("traffic --filter none"))[0]).toMatchObject(
+      totals(),
+    );
+    expect(
+      (await cli.rows(`traffic --filter 'geo.country eq "US"'`))[0],
+    ).toMatchObject(totals(FROM, NOW, "country = 'US'"));
+    const { text } = await cli.exec("traffic --site Blog");
+    expect(text).toContain("Blog | 2026-12-21..2026-12-27");
+    expect(text).toContain("no filter");
+  });
+
+  it("never reads a site without access", async () => {
+    const cli = openCli(world.env, { sites: [BLOG] });
+    expect((await cli.exec("traffic")).text).toContain(
+      "can no longer read this site",
+    );
+    expect((await cli.exec("traffic --site Shop")).text).toContain(
+      'no site "Shop"',
+    );
+    expect((await cli.rows("sites")).map((row) => row.site)).toEqual(["Blog"]);
+    const none = openCli(world.env, { sites: [] });
+    expect((await none.exec("traffic")).text).toContain("no access to any");
+    // The core refuses as well, whatever the list of names says.
+    const forged = openCli(world.env, {
+      sites: [{ ...SHOP, teamId: "10000000-0000-4000-8000-000000000002" }],
+    });
+    expect((await forged.exec("traffic")).failed).toBe(1);
+  });
+
+  it("asks for a site when the page has none", async () => {
+    const page = { ...LAST_7_DAYS, siteId: undefined };
+    expect((await openCli(world.env, { page }).exec("traffic")).text).toContain(
+      "Name a site with --site",
+    );
+    expect(
+      await openCli(world.env, { page, sites: [BLOG] }).rows("traffic"),
+    ).toHaveLength(1);
+    const twins = [SHOP, { ...BLOG, name: "shop" }];
+    expect(
+      (
+        await openCli(world.env, { page, sites: twins }).exec(
+          "traffic --site shop",
+        )
+      ).text,
+    ).toContain(BLOG.id);
+    expect(
+      await openCli(world.env, { sites: twins }).rows("traffic --site shop"),
+    ).toHaveLength(1);
+  });
+
+  it("shows more rows of a result, if it may still be read", async () => {
+    const cli = openCli(world.env);
+    const { text } = await cli.exec("traffic --by hour");
+    expect(text).toContain("More: show r1 --from 61");
+    expect((await cli.exec("show r1 --from 61")).text).toContain("[r1]");
+    expect((await cli.exec("show r9")).text).toContain("Results: r1");
+    cli.results.add({ ...cli.results.get("r1")!, siteIds: ["gone"] });
+    expect((await cli.exec("show r2")).text).toContain("no longer read");
+  });
+
+  it("runs lines together and numbers them in order", async () => {
+    const { text, failed } = await openCli(world.env).exec(
+      "$ traffic\n# a remark\n\nnonsense\ntraffic --by device",
+    );
+    expect(failed).toBe(1);
+    const at = ["[r1] traffic\n", "$ nonsense\nError:", "[r2] traffic --by"];
+    expect(at.map((part) => text.indexOf(part))).toEqual(
+      at.map((part) => text.indexOf(part)).sort((a, b) => a - b),
+    );
+    expect(at.every((part) => text.includes(part))).toBe(true);
+    const many = await openCli(world.env).exec("help\n".repeat(12));
+    expect(many.text).toContain("Only the first 8 of 12 commands ran.");
+    expect((await openCli(world.env).exec(" \n")).failed).toBe(1);
+  });
+
+  it.each([
+    ["traffic --by colour", "--by takes day"],
+    ["traffic --color red", "no option --color"],
+    ["traffic --by", "--by needs a value"],
+    ["traffic --by day --by page", "given twice"],
+    ["traffic --limit many", "whole number"],
+    ["traffic Shop", "takes no name"],
+    ["goal event.name eq add", "single quotes"],
+    ["goal 'open", "quote is not closed"],
+    ["goal Missing", "Goals: Added"],
+    ["funnel Missing", "Funnels: Buying"],
+    ["attribution", "needs purchase"],
+    ["events --by device", "--by takes day"],
+    ["events add --and day", "Only traffic takes --and"],
+    ["traffic --and page", "--and needs --by"],
+    ["traffic --by campaign --and page", "cannot be combined"],
+    ["traffic --by hour --range 60d", "at most 31 days"],
+    ["retention --range 120d", "at most 90 days"],
+    ["retention --compare prev", "no --compare"],
+    ["revenue --by day --compare prev", "cannot be compared"],
+    ["speed --metric fid", "--metric takes"],
+    ["traffic --range 2026-02-31", "not a date"],
+    ["traffic --range soon", "not a range"],
+    ["traffic --range 2027-05-01", "in the future"],
+    ["traffic --range 400d", "at most 366 days"],
+    ["traffic --filter 'colour eq 1'", "Check the condition"],
+  ])("explains what is wrong with %s", async (command, message) => {
+    const { text, failed } = await openCli(world.env).exec(command);
+    expect(failed).toBe(1);
+    expect(text).toContain(message);
+  });
+
+  it("says which events exist", async () => {
+    const { text } = await openCli(world.env).exec("events signup");
+    expect(text).toContain("signup did not occur");
+    expect(text).toContain("add");
+  });
+
+  it("lists goals and explains commands", async () => {
+    const cli = openCli(world.env);
+    expect((await cli.exec("goal")).text).toContain(
+      'funnel "Buying": page.path eq "/tee"  ->  event.name eq "add"',
+    );
+    expect((await cli.exec("goal --site Blog")).text).toContain("no saved");
+    expect((await cli.exec("help speed")).text).toMatch(/^speed/);
+    expect((await cli.exec("help filter")).text).toMatch(/^--filter/);
+  });
+
+  it("stops with the question", async () => {
+    const stop = new AbortController();
+    stop.abort(new Error("stopped"));
+    await expect(
+      openCli(world.env, { signal: stop.signal }).exec("traffic"),
+    ).rejects.toThrow("stopped");
+  });
+
+  it("splits words like a shell", () => {
+    expect(splitWords(`a 'b c' "d \\"e\\"" f="g"`)).toEqual([
+      "a",
+      "b c",
+      'd "e"',
+      'f="g"',
+    ]);
+  });
+});

@@ -4581,6 +4581,7 @@ systemSettings:
       chart_explanation: "图表解读"
       rule_description: "用一句话填写通知规则"
       report_summary: "报告总结"
+      conversation: "对话"
       connection_test: "连接测试"
     background: "定时任务"
   aiChat:
