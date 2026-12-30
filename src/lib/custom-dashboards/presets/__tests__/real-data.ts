@@ -160,7 +160,7 @@ export function openPresetDatabase({ migrate = false } = {}) {
     DB: createSqliteD1Database(db),
     MAIN_SECRET: "local-canvas-test-only",
     SITE_SETTINGS_KV: { get: async () => null },
-  } as Env;
+  } as unknown as Env;
   return { db, env };
 }
 

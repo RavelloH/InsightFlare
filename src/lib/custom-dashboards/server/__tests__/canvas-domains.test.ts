@@ -422,6 +422,71 @@ describe("canonical domain cards", () => {
     expect(missing.datasets).toEqual([]);
   });
 
+  it("keeps exact amounts and reports missing conversion in a Revenue breakdown", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        schema: 1,
+        base: "USD",
+        currency: "JPY",
+        rates: { "2026-08-11": 100 },
+      }),
+    );
+    const result = await read(
+      analysis(
+        "revenue.net",
+        { kind: "revenue", convertTo: "USD", dimension: "country" },
+        { shape: "category-series" },
+      ),
+    );
+    const [dataset] = result.datasets;
+    expect(dataset?.rows.map((row) => unwrap(row.key[0]))).toEqual([
+      JSON.stringify(["value", "JP"]),
+    ]);
+    expect(values(dataset)).toEqual([(BigInt(LARGE) * 2n - 1n).toString()]);
+    expect(dataset?.metadata).toMatchObject({
+      completeness: "partial",
+      provider: { dimension: "country", unconvertedCurrencies: ["JPY"] },
+    });
+  });
+
+  it("preserves directed step identities and terminal transitions in Path edges", async () => {
+    const result = await read(
+      analysis(
+        "path.edges",
+        { kind: "path", start: "page:/", direction: "forward", steps: 3 },
+        { shape: "category-series", filter: 'geo.country eq "JP"' },
+      ),
+    );
+    const [dataset] = result.datasets;
+    expect(dataset?.metadata.provider).toMatchObject({
+      totalSessions: 2,
+      startedSessions: 2,
+    });
+    const edges = dataset?.rows.map((row) =>
+      [
+        row.key[0],
+        row.values.step,
+        row.values.source,
+        row.values.target,
+        row.values.value,
+      ].map(unwrap),
+    );
+    expect(edges).toContainEqual([
+      JSON.stringify([1, "page:/", "page:/pricing"]),
+      1,
+      "page:/",
+      "page:/pricing",
+      1,
+    ]);
+    expect(edges).toContainEqual([
+      JSON.stringify([2, "page:/docs", null]),
+      2,
+      "page:/docs",
+      null,
+      1,
+    ]);
+  });
+
   it("preserves fractional credit, counting, and independent conversion conditions", async () => {
     const conversion = {
       kind: "filter",
