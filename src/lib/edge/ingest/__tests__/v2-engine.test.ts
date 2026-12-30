@@ -1752,11 +1752,54 @@ describe("LogDO single-pass retention scheduling", () => {
       const expiry =
         candidate!.lastActivityAt + VISITOR_CANDIDATE_RETENTION_MS + 1;
       expect(f.engine.maintenance.diagnostics().retentionAt).toBe(expiry);
-      expect(f.storage.alarmAt).not.toBeNull();
-      await advance(expiry + 2 * 60_000);
+      // Pruning alone may wait up to 15 minutes for another wakeup.
+      expect(f.storage.alarmAt).toBeGreaterThan(expiry + 15 * 60_000);
+      expect(f.storage.alarmAt).toBeLessThanOrEqual(expiry + 16 * 60_000);
+      await advance(expiry + 17 * 60_000);
       expect(state.detachedVisitorCandidates.size).toBe(0);
       expect(f.engine.maintenance.diagnostics().retentionAt).toBeNull();
       expect(f.abort).not.toHaveBeenCalled();
+    } finally {
+      f.close();
+    }
+  });
+  it("still wakes to seal an emptied state whose closing pass was interrupted", async () => {
+    const f = fixture();
+    const { VISITOR_CANDIDATE_RETENTION_MS } =
+      await import("@/lib/edge/ingest/v2/visitor-index");
+    try {
+      await f.engine.ingest(request(pv("visit")));
+      await f.engine.ingest(
+        request(
+          { kind: "leave", visitId: "visit", performanceVisitId: "visit" },
+          now + 100,
+        ),
+      );
+      const run = async (engine: LogDoEngine, storage: typeof f.storage) => {
+        f.setTime(storage.alarmAt!);
+        storage.alarmAt = null;
+        await engine.alarm();
+      };
+      while (f.storage.alarmAt! < now + VISITOR_CANDIDATE_RETENTION_MS)
+        await run(f.engine, f.storage);
+      vi.spyOn(
+        f.engine.storageEngine,
+        "checkpointIfDue",
+      ).mockImplementationOnce(() => {
+        throw new Error("interrupted before sealing");
+      });
+      await expect(run(f.engine, f.storage)).rejects.toThrow(
+        "interrupted before sealing",
+      );
+      const storage = f.storage.restart();
+      storage.alarmAt = null;
+      const recovered = new LogDoEngine({ ...f.host, storage });
+      expect(recovered.storageEngine.closingCheckpointDue).toBe(true);
+      await recovered.reconcile();
+      expect(storage.alarmAt).not.toBeNull();
+      await run(recovered, storage);
+      expect(recovered.storageEngine.isIdleCollectionComplete()).toBe(true);
+      expect(storage.alarmAt).toBeNull();
     } finally {
       f.close();
     }
