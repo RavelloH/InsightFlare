@@ -42,7 +42,8 @@ import {
   type NotificationRuleEvaluationResult,
 } from "./evaluator";
 import {
-  readLiveInsights,
+  readLiveInsightsForRule,
+  readLiveInsightsWindow,
   readLiveReceipts,
   readToldInsights,
 } from "./insight-rule";
@@ -189,6 +190,19 @@ interface TriggeredRun {
   summary: NotificationTaskSummary;
   cache: NotificationInvocationCache;
   retention: ScheduledTaskRetentionConfig;
+  /** Resume recipient delivery strictly after this user ID. */
+  afterUserId?: string;
+  /** True when earlier rules already made progress in this invocation. */
+  canStopBeforeFirstRecipient?: boolean;
+}
+
+/** Typical D1 operations per recipient (insert + read message, update + read delivery). */
+const ESTIMATED_RECIPIENT_SUBREQUESTS = 4;
+
+interface DeliverMessagesResult {
+  readonly messages: NotificationMessage[];
+  readonly stopped: boolean;
+  readonly lastUserId?: string;
 }
 /** The numbers of a message without the many of its chart. */
 function loggedData({ chart: _chart, ...data }: Record<string, unknown> = {}) {
@@ -250,18 +264,33 @@ async function overviewFor(
 }
 async function createAndDeliverMessages(
   input: TriggeredRun,
-): Promise<NotificationMessage[]> {
+): Promise<DeliverMessagesResult> {
   const { env, context, rule, evaluation, triggeredAt, summary } = input;
   const { cache, retention } = input;
-  const recipients = await recipientDrafts(env, rule, evaluation);
-  if (recipients.length === 0) {
+  let lastUserId = input.afterUserId;
+  const allRecipients = (await recipientDrafts(env, rule, evaluation))
+    .slice()
+    .sort((left, right) =>
+      left.user.id < right.user.id ? -1 : left.user.id > right.user.id ? 1 : 0,
+    );
+  const recipients = lastUserId
+    ? allRecipients.filter(({ user }) => user.id > lastUserId!)
+    : allRecipients;
+  if (allRecipients.length === 0) {
     summary.rulesSkipped += 1;
     await context.logger.warn(
       "notification_rule_skipped",
       "Notification rule has no recipients",
       { ruleId: rule.id, recipientMode: rule.recipient.mode },
     );
-    return [];
+    return { messages: [], stopped: false };
+  }
+  if (recipients.length === 0) {
+    return {
+      messages: [],
+      stopped: false,
+      ...(lastUserId ? { lastUserId } : {}),
+    };
   }
 
   const batchId = crypto.randomUUID();
@@ -279,71 +308,109 @@ async function createAndDeliverMessages(
     },
   );
 
+  if (context.shouldStop?.()) {
+    return {
+      messages,
+      stopped: true,
+      ...(lastUserId ? { lastUserId } : {}),
+    };
+  }
+
   const course = await chartFor(input);
   // Everybody who reads the same language gets the same sentences.
   const overviews = new Map<Locale, { overview?: string[] }>();
+  let stopped = false;
+  let deliveredCount = 0;
   for (const { user, draft: shared } of recipients) {
-    const locale = resolveNotificationLocale(user.preferredLocale);
-    const overview =
-      overviews.get(locale) ?? (await overviewFor(input, locale));
-    overviews.set(locale, overview);
-    const draft = { ...shared, data: { ...shared.data, ...overview } };
-    const localized = buildLocalizedNotificationMessageFields({
-      draft,
-      locale,
-      timeZone: user.timeZone,
-    });
-    const preferences = normalizeNotificationPreferences(user.preferencesJson);
-    const requiresAttention = shouldCreateUnreadAttention({
-      preferences,
-      type: draft.type,
-      fallback: draft.requiresAttention,
-    });
-    const message = await createNotificationMessage(env, {
-      teamId: rule.teamId,
-      siteId: rule.siteId,
-      userId: user.id,
-      ruleId: rule.id,
-      runId: context.runId,
-      batchId,
-      type: draft.type,
-      severity: draft.severity,
-      requiresAttention,
-      title: localized.title,
-      summary: localized.summary,
-      bodyText: localized.bodyText,
-      bodyHtml: "",
-      data: {
-        ruleId: rule.id,
-        batchId,
-        ...draft.data,
-        ...course,
-        locale: localized.locale,
-      },
-      triggeredAt,
-      retention,
-    });
-    summary.messagesCreated += 1;
-    summary.inAppCreated += 1;
-    await context.logger.info(
-      "notification_messages_created",
-      "Notification message created",
-      {
-        ruleId: rule.id,
-        messageId: message.id,
+    if (context.shouldStop?.()) {
+      stopped = true;
+      break;
+    }
+    if (
+      (deliveredCount > 0 || input.canStopBeforeFirstRecipient) &&
+      context.subrequestBudget &&
+      context.subrequestBudget.remaining() < ESTIMATED_RECIPIENT_SUBREQUESTS
+    ) {
+      stopped = true;
+      break;
+    }
+    try {
+      const locale = resolveNotificationLocale(user.preferredLocale);
+      const overview =
+        overviews.get(locale) ?? (await overviewFor(input, locale));
+      overviews.set(locale, overview);
+      const draft = { ...shared, data: { ...shared.data, ...overview } };
+      const localized = buildLocalizedNotificationMessageFields({
+        draft,
+        locale,
+        timeZone: user.timeZone,
+      });
+      const preferences = normalizeNotificationPreferences(
+        user.preferencesJson,
+      );
+      const requiresAttention = shouldCreateUnreadAttention({
+        preferences,
+        type: draft.type,
+        fallback: draft.requiresAttention,
+      });
+      const message = await createNotificationMessage(env, {
+        teamId: rule.teamId,
+        siteId: rule.siteId,
         userId: user.id,
+        ruleId: rule.id,
+        runId: context.runId,
         batchId,
-      },
-    );
-    const delivered = await deliverNotificationMessage(env, message, user, {
-      logger: context.logger,
-      fetchImpl: context.externalFetch,
-      cache,
-    });
-    collectDeliveryStats(summary, delivered);
-    if (delivered) messages.push(delivered);
+        type: draft.type,
+        severity: draft.severity,
+        requiresAttention,
+        title: localized.title,
+        summary: localized.summary,
+        bodyText: localized.bodyText,
+        bodyHtml: "",
+        data: {
+          ruleId: rule.id,
+          batchId,
+          ...draft.data,
+          ...course,
+          locale: localized.locale,
+        },
+        triggeredAt,
+        retention,
+      });
+      summary.messagesCreated += 1;
+      summary.inAppCreated += 1;
+      await context.logger.info(
+        "notification_messages_created",
+        "Notification message created",
+        {
+          ruleId: rule.id,
+          messageId: message.id,
+          userId: user.id,
+          batchId,
+        },
+      );
+      const delivered = await deliverNotificationMessage(env, message, user, {
+        logger: context.logger,
+        fetchImpl: context.externalFetch,
+        cache,
+      });
+      collectDeliveryStats(summary, delivered);
+      if (delivered) messages.push(delivered);
+      lastUserId = user.id;
+      deliveredCount += 1;
+    } catch (error) {
+      if (isSubrequestLimitError(error)) {
+        stopped = true;
+        break;
+      }
+      throw error;
+    }
   }
-  return messages;
+  return {
+    messages,
+    stopped,
+    ...(lastUserId ? { lastUserId } : {}),
+  };
 }
 export async function runNotificationTick(
   context: ScheduledTaskContext,
@@ -429,7 +496,7 @@ export async function runNotificationTick(
       }
 
       summary.rulesTriggered += 1;
-      const messages = await createAndDeliverMessages({
+      const { messages } = await createAndDeliverMessages({
         env,
         context,
         rule,
@@ -481,28 +548,46 @@ export async function runNotificationTick(
     summary: { ...summary },
   };
 }
+export interface SendLiveInsightsOptions {
+  readonly afterRuleId?: string;
+  readonly activeRuleId?: string;
+  readonly afterUserId?: string;
+}
+
 export interface SendLiveInsightsResult {
   readonly failed: number;
   readonly done: boolean;
   readonly lastRuleId?: string;
+  readonly activeRuleId?: string;
+  readonly lastUserId?: string;
 }
 
 /**
- * Sends what insight rules tell about at once, resuming strictly after
- * `afterRuleId` when provided so continuations never starve later rules.
+ * Sends what insight rules tell about at once, evaluating rules one at a time
+ * and resuming strictly after `afterRuleId` (or mid-rule after `afterUserId`
+ * for `activeRuleId`) so continuations never starve later rules or recipients.
  */
 export async function sendLiveInsightsWithProgress(
   context: ScheduledTaskContext,
-  options?: { readonly afterRuleId?: string },
+  options?: SendLiveInsightsOptions,
 ): Promise<SendLiveInsightsResult> {
   const { env, logger } = context;
   let lastRuleId = options?.afterRuleId;
+  let activeRuleId = options?.activeRuleId;
+  let lastUserId = options?.afterUserId;
+  const progressResult = (
+    failed: number,
+    done: boolean,
+  ): SendLiveInsightsResult => ({
+    failed,
+    done,
+    ...(lastRuleId ? { lastRuleId } : {}),
+    ...(!done && activeRuleId
+      ? { activeRuleId, ...(lastUserId ? { lastUserId } : {}) }
+      : {}),
+  });
   if (context.shouldStop?.()) {
-    return {
-      failed: 0,
-      done: false,
-      ...(lastRuleId ? { lastRuleId } : {}),
-    };
+    return progressResult(0, false);
   }
   const now = Math.floor(appNow() / 1000);
   const rules = (await listEnabledHealthRules(env))
@@ -510,42 +595,64 @@ export async function sendLiveInsightsWithProgress(
     .sort((left, right) =>
       left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
     )
-    .filter((rule) => !lastRuleId || rule.id > lastRuleId);
+    .filter((rule) => {
+      if (activeRuleId) return rule.id >= activeRuleId;
+      return !lastRuleId || rule.id > lastRuleId;
+    });
   if (rules.length === 0) {
-    return {
-      failed: 0,
-      done: true,
-      ...(lastRuleId ? { lastRuleId } : {}),
-    };
+    activeRuleId = undefined;
+    lastUserId = undefined;
+    return progressResult(0, true);
   }
   if (context.shouldStop?.()) {
-    return {
-      failed: 0,
-      done: false,
-      ...(lastRuleId ? { lastRuleId } : {}),
-    };
+    return progressResult(0, false);
+  }
+  const window = await readLiveInsightsWindow(env, now);
+  if (!window) {
+    lastRuleId = rules.at(-1)!.id;
+    activeRuleId = undefined;
+    lastUserId = undefined;
+    return progressResult(0, true);
   }
   const summary = emptySummary(Date.now());
   let failed = 0;
   let stoppedEarly = false;
-  const entries = (await readLiveInsights(env, rules, now))
-    .slice()
-    .sort((left, right) =>
-      left.rule.id < right.rule.id ? -1 : left.rule.id > right.rule.id ? 1 : 0,
-    );
-  for (const { rule, items, liveUpTo, since } of entries) {
+  let processedRules = 0;
+  const budget = context.subrequestBudget;
+  for (const rule of rules) {
     if (context.shouldStop?.()) {
       stoppedEarly = true;
       break;
     }
-    const message = insightMessageDraft(rule, items, { liveUpTo });
-    if (!message) {
-      lastRuleId = rule.id;
-      continue;
+    if (processedRules > 0 && budget && budget.remaining() < 2) {
+      stoppedEarly = true;
+      break;
     }
+    const resumingUserId = rule.id === activeRuleId ? lastUserId : undefined;
     const failedBefore = summary.emailFailed;
     try {
-      await createAndDeliverMessages({
+      const entry = await readLiveInsightsForRule(env, rule, window);
+      if (!entry) {
+        lastRuleId = rule.id;
+        activeRuleId = undefined;
+        lastUserId = undefined;
+        processedRules += 1;
+        continue;
+      }
+      const { items, liveUpTo, since } = entry;
+      const message = insightMessageDraft(rule, items, { liveUpTo });
+      if (!message) {
+        lastRuleId = rule.id;
+        activeRuleId = undefined;
+        lastUserId = undefined;
+        processedRules += 1;
+        continue;
+      }
+      if (context.shouldStop?.()) {
+        stoppedEarly = true;
+        break;
+      }
+      const delivery = await createAndDeliverMessages({
         env,
         context,
         rule,
@@ -560,9 +667,20 @@ export async function sendLiveInsightsWithProgress(
         summary,
         cache: createNotificationInvocationCache(),
         retention: context.retention ?? DEFAULT_RETENTION_CONFIG,
+        ...(resumingUserId ? { afterUserId: resumingUserId } : {}),
+        canStopBeforeFirstRecipient: processedRules > 0,
       });
       if (summary.emailFailed > failedBefore) failed += 1;
+      if (delivery.stopped) {
+        activeRuleId = rule.id;
+        lastUserId = delivery.lastUserId;
+        stoppedEarly = true;
+        break;
+      }
       lastRuleId = rule.id;
+      activeRuleId = undefined;
+      lastUserId = undefined;
+      processedRules += 1;
     } catch (error) {
       if (isSubrequestLimitError(error)) {
         stoppedEarly = true;
@@ -570,6 +688,9 @@ export async function sendLiveInsightsWithProgress(
       }
       failed += 1;
       lastRuleId = rule.id;
+      activeRuleId = undefined;
+      lastUserId = undefined;
+      processedRules += 1;
       await logger.error(
         "live_insight_rule_failed",
         "What an insight rule tells about at once could not be sent",
@@ -580,11 +701,7 @@ export async function sendLiveInsightsWithProgress(
       );
     }
   }
-  return {
-    failed,
-    done: !stoppedEarly,
-    ...(lastRuleId ? { lastRuleId } : {}),
-  };
+  return progressResult(failed, !stoppedEarly);
 }
 
 /**
@@ -685,7 +802,7 @@ export async function runNotificationRuleManually(input: {
   }
 
   summary.rulesTriggered = 1;
-  const messages = await createAndDeliverMessages({
+  const { messages } = await createAndDeliverMessages({
     env,
     context,
     rule,

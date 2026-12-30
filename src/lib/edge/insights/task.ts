@@ -88,6 +88,8 @@ interface InsightTaskCheckpoint {
   readonly phase: InsightTaskPhase;
   readonly liveAfterSiteId?: string;
   readonly liveNotifyAfterRuleId?: string;
+  readonly liveNotifyActiveRuleId?: string;
+  readonly liveNotifyAfterUserId?: string;
   readonly dailyAttempts?: Record<string, number>;
   readonly dailySite?: DailySiteProgress;
 }
@@ -143,6 +145,17 @@ function parseCheckpoint(
     raw.liveNotifyAfterRuleId.length > 0
       ? raw.liveNotifyAfterRuleId
       : undefined;
+  const liveNotifyActiveRuleId =
+    typeof raw.liveNotifyActiveRuleId === "string" &&
+    raw.liveNotifyActiveRuleId.length > 0
+      ? raw.liveNotifyActiveRuleId
+      : undefined;
+  const liveNotifyAfterUserId =
+    liveNotifyActiveRuleId &&
+    typeof raw.liveNotifyAfterUserId === "string" &&
+    raw.liveNotifyAfterUserId.length > 0
+      ? raw.liveNotifyAfterUserId
+      : undefined;
   let dailyAttempts: Record<string, number> | undefined;
   if (
     raw.dailyAttempts &&
@@ -164,6 +177,8 @@ function parseCheckpoint(
     phase,
     ...(liveAfterSiteId ? { liveAfterSiteId } : {}),
     ...(liveNotifyAfterRuleId ? { liveNotifyAfterRuleId } : {}),
+    ...(liveNotifyActiveRuleId ? { liveNotifyActiveRuleId } : {}),
+    ...(liveNotifyAfterUserId ? { liveNotifyAfterUserId } : {}),
     ...(dailyAttempts ? { dailyAttempts } : {}),
     ...(dailySite ? { dailySite } : {}),
   };
@@ -179,6 +194,12 @@ function serializeCheckpoint(
       : {}),
     ...(checkpoint.liveNotifyAfterRuleId
       ? { liveNotifyAfterRuleId: checkpoint.liveNotifyAfterRuleId }
+      : {}),
+    ...(checkpoint.liveNotifyActiveRuleId
+      ? { liveNotifyActiveRuleId: checkpoint.liveNotifyActiveRuleId }
+      : {}),
+    ...(checkpoint.liveNotifyActiveRuleId && checkpoint.liveNotifyAfterUserId
+      ? { liveNotifyAfterUserId: checkpoint.liveNotifyAfterUserId }
       : {}),
     ...(checkpoint.dailyAttempts &&
     Object.keys(checkpoint.dailyAttempts).length > 0
@@ -530,6 +551,8 @@ export async function runInsightTask(
   let phase: InsightTaskPhase = initialCheckpoint.phase;
   let liveAfterSiteId = initialCheckpoint.liveAfterSiteId;
   let liveNotifyAfterRuleId = initialCheckpoint.liveNotifyAfterRuleId;
+  let liveNotifyActiveRuleId = initialCheckpoint.liveNotifyActiveRuleId;
+  let liveNotifyAfterUserId = initialCheckpoint.liveNotifyAfterUserId;
   let dailySite = initialCheckpoint.dailySite;
   const attempts = new Map<string, number>(
     Object.entries(initialCheckpoint.dailyAttempts ?? {}),
@@ -605,12 +628,18 @@ export async function runInsightTask(
     try {
       const notifyResult = await sendLiveInsightsWithProgress(taskContext, {
         afterRuleId: liveNotifyAfterRuleId,
+        activeRuleId: liveNotifyActiveRuleId,
+        afterUserId: liveNotifyAfterUserId,
       });
       liveFailed += notifyResult.failed;
       liveNotifyAfterRuleId = notifyResult.lastRuleId;
+      liveNotifyActiveRuleId = notifyResult.activeRuleId;
+      liveNotifyAfterUserId = notifyResult.lastUserId;
       if (notifyResult.done) {
         phase = "daily";
         liveNotifyAfterRuleId = undefined;
+        liveNotifyActiveRuleId = undefined;
+        liveNotifyAfterUserId = undefined;
       } else if (!stopReason()) {
         budgetStopped = true;
       }
@@ -789,6 +818,14 @@ export async function runInsightTask(
         ...(phase === "live" && liveAfterSiteId ? { liveAfterSiteId } : {}),
         ...(phase === "live_notify" && liveNotifyAfterRuleId
           ? { liveNotifyAfterRuleId }
+          : {}),
+        ...(phase === "live_notify" && liveNotifyActiveRuleId
+          ? { liveNotifyActiveRuleId }
+          : {}),
+        ...(phase === "live_notify" &&
+        liveNotifyActiveRuleId &&
+        liveNotifyAfterUserId
+          ? { liveNotifyAfterUserId }
           : {}),
         ...(phase === "daily" && attempts.size > 0
           ? { dailyAttempts: Object.fromEntries(attempts) }

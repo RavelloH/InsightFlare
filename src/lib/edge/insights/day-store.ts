@@ -34,13 +34,14 @@ import {
   MAX_INSIGHT_NAMES,
 } from "@/lib/insights/day-summary";
 import {
+  HALF_HOUR_MS,
   LIVE_DAYS_READ,
   type LiveDay,
   WINDOW_LOOKBACK_MS,
   WindowCounter,
 } from "@/lib/insights/live";
 
-import { LOCAL_HOST } from "./local-host";
+import { IS_LOCAL_HOST_SQL, LOCAL_HOST } from "./local-host";
 
 /** Days that are counted together; more would make one request too large. */
 export const INSIGHT_DAY_CHUNK = 7;
@@ -162,12 +163,279 @@ interface CountedDay {
   readonly rowsRead: number;
 }
 
+interface CountDayBudgetOptions {
+  readonly shouldStop?: ScheduledTaskContext["shouldStop"];
+  readonly subrequestBudget?: SubrequestBudget;
+  /** True when earlier days in the chunk are already complete and flushable. */
+  readonly canYieldForNextRun?: boolean;
+  /** Minimum active subrequests to reserve for finishing this day + flush. */
+  readonly minRemainingForFinish?: number;
+}
+
+const NOT_LOCAL_HOST_SQL = `(hostname IS NULL OR NOT ${IS_LOCAL_HOST_SQL})`;
+const LOCAL_HOST_ONLY_SQL = `(hostname IS NOT NULL AND ${IS_LOCAL_HOST_SQL})`;
+const SITE_PK_PARAM1_SQL =
+  "(SELECT site_pk FROM site_identities WHERE site_id = ?1)";
+
+/**
+ * Bounded SQL fact aggregation fallback for a single day whose visit pagination
+ * would exceed the per-invocation subrequest budget. Executes all visit
+ * aggregates in one `database.batch()` call plus one `eventsSql` query (2 D1
+ * calls total regardless of visit count) with exact parity to `countDay`.
+ */
+export async function countDayBySqlBatch(
+  env: Env,
+  siteId: string,
+  timeZone: string,
+  day: number,
+  priorRowsRead = 0,
+): Promise<CountedDay> {
+  const database = createDatabaseRuntime(env.DB);
+  const startMs = insightDayStartMs(day, timeZone);
+  const endMs = insightDayStartMs(day + 1, timeZone);
+  const lookbackStartMs = startMs - WINDOW_LOOKBACK_MS;
+  const slots = Math.ceil((endMs - startMs) / HALF_HOUR_MS);
+
+  const batchResults = await database.batch([
+    {
+      sql: `SELECT
+          COUNT(DISTINCT visitor_id) AS visitors,
+          COUNT(*) AS visits,
+          COUNT(DISTINCT session_id) AS sessions,
+          COALESCE(SUM(CASE WHEN COALESCE(duration_ms, 0) > 0 THEN duration_ms ELSE 0 END), 0) AS durationMs
+        FROM visits
+        WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+          AND started_at >= ?2 AND started_at < ?3
+          AND ${NOT_LOCAL_HOST_SQL}`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_totals",
+    },
+    {
+      sql: `SELECT COUNT(*) AS bounces FROM (
+          SELECT session_id FROM visits
+          WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+            AND started_at >= ?2 AND started_at < ?3
+            AND ${NOT_LOCAL_HOST_SQL}
+          GROUP BY session_id HAVING COUNT(*) = 1
+        )`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_bounces",
+    },
+    {
+      sql: `SELECT DISTINCT hostname AS host FROM visits
+        WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+          AND started_at >= ?2 AND started_at < ?3
+          AND ${LOCAL_HOST_ONLY_SQL}
+        ORDER BY host LIMIT ${MAX_LOCAL_HOSTS}`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_local_hosts",
+    },
+    {
+      sql: `SELECT COALESCE(referrer_host, '') AS name, COUNT(DISTINCT visitor_id) AS amount
+        FROM visits
+        WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+          AND started_at >= ?2 AND started_at < ?3
+          AND ${NOT_LOCAL_HOST_SQL}
+          AND (COALESCE(referrer_host, '') = ''
+            OR COALESCE(referrer_host, '') NOT IN (
+              SELECT DISTINCT COALESCE(hostname, '') FROM visits
+              WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+                AND started_at >= ?2 AND started_at < ?3
+                AND ${NOT_LOCAL_HOST_SQL}
+            ))
+        GROUP BY 1 ORDER BY amount DESC, name LIMIT ${MAX_INSIGHT_NAMES}`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_sources",
+    },
+    {
+      sql: `SELECT COALESCE(pathname, '') AS name, COUNT(DISTINCT visitor_id) AS amount
+        FROM visits
+        WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+          AND started_at >= ?2 AND started_at < ?3
+          AND ${NOT_LOCAL_HOST_SQL}
+        GROUP BY 1 ORDER BY amount DESC, name LIMIT ${MAX_INSIGHT_NAMES}`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_pages",
+    },
+    {
+      sql: `SELECT COALESCE(country, '') AS name, COUNT(DISTINCT visitor_id) AS amount
+        FROM visits
+        WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+          AND started_at >= ?2 AND started_at < ?3
+          AND ${NOT_LOCAL_HOST_SQL}
+        GROUP BY 1 ORDER BY amount DESC, name LIMIT ${MAX_INSIGHT_NAMES}`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_countries",
+    },
+    {
+      sql: `SELECT utm_campaign AS name, COUNT(DISTINCT visitor_id) AS amount
+        FROM visits
+        WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+          AND started_at >= ?2 AND started_at < ?3
+          AND ${NOT_LOCAL_HOST_SQL}
+          AND utm_campaign IS NOT NULL AND utm_campaign <> ''
+        GROUP BY 1 ORDER BY amount DESC, name LIMIT ${MAX_INSIGHT_NAMES}`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_campaigns",
+    },
+    {
+      sql: `SELECT json_array(
+            COALESCE(browser, ''),
+            COALESCE(os, ''),
+            COALESCE(country, ''),
+            COALESCE(timezone, '')
+          ) AS name,
+          COUNT(DISTINCT visitor_id) AS amount
+        FROM visits
+        WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+          AND started_at >= ?2 AND started_at < ?3
+          AND ${NOT_LOCAL_HOST_SQL}
+        GROUP BY 1 ORDER BY amount DESC, name LIMIT ${MAX_CLIENTS}`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_clients",
+    },
+    {
+      sql: `SELECT
+          MIN(started_at) AS first,
+          MAX(started_at) AS last,
+          COALESCE(MAX(next_at - started_at), 0) AS gap
+        FROM (
+          SELECT started_at, LEAD(started_at) OVER (ORDER BY started_at, rowid) AS next_at
+          FROM visits
+          WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+            AND started_at >= ?2 AND started_at < ?3
+            AND ${NOT_LOCAL_HOST_SQL}
+        )`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_window_bounds",
+    },
+    {
+      sql: `WITH vs AS (
+          SELECT DISTINCT
+            CAST(
+              ((started_at - ?2) - CASE
+                WHEN started_at < ?2 AND (started_at - ?2) % ${HALF_HOUR_MS} != 0
+                THEN ${HALF_HOUR_MS} ELSE 0 END) / ${HALF_HOUR_MS}
+              AS INTEGER
+            ) AS slot,
+            visitor_id
+          FROM visits
+          WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+            AND started_at >= ?3 AND started_at < ?4
+            AND ${NOT_LOCAL_HOST_SQL}
+        ),
+        ordered AS (
+          SELECT slot, LAG(slot) OVER (PARTITION BY visitor_id ORDER BY slot) AS prevSlot
+          FROM vs
+        )
+        SELECT slot, prevSlot, COUNT(*) AS cnt
+        FROM ordered
+        GROUP BY slot, prevSlot`,
+      bindings: [siteId, startMs, lookbackStartMs, endMs],
+      tag: "insights.days.sql_window_slots",
+    },
+  ]);
+
+  let rowsRead = priorRowsRead;
+  for (const result of batchResults) {
+    rowsRead += Number(result.meta?.rows_read ?? 0);
+  }
+
+  const totals = (batchResults[0]?.results[0] ?? {}) as {
+    visitors?: number;
+    visits?: number;
+    sessions?: number;
+    durationMs?: number;
+  };
+  const bouncesRow = (batchResults[1]?.results[0] ?? {}) as {
+    bounces?: number;
+  };
+  const localHosts = (
+    (batchResults[2]?.results ?? []) as { host: string }[]
+  ).map((row) => row.host);
+  const toCounts = (rows: unknown[] | undefined): InsightCounts =>
+    Object.fromEntries(
+      ((rows ?? []) as { name: string; amount: number }[]).map(
+        ({ name, amount }) => [name, Number(amount)],
+      ),
+    );
+  const bounds = (batchResults[8]?.results[0] ?? {}) as {
+    first?: number | null;
+    last?: number | null;
+    gap?: number;
+  };
+  const slotTransitions = (batchResults[9]?.results ?? []) as {
+    slot: number;
+    prevSlot: number | null;
+    cnt: number;
+  }[];
+  const differences = [1, 3].map(() =>
+    Array.from({ length: slots + 1 }, () => 0),
+  );
+  for (const { slot, prevSlot, cnt } of slotTransitions) {
+    const before = prevSlot ?? -Infinity;
+    for (const [index, hours] of [1, 3].entries()) {
+      const from = Math.max(slot, before + 2 * hours, 0);
+      const to = Math.min(slot + 2 * hours, slots);
+      if (from < to) {
+        differences[index]![from]! += Number(cnt);
+        differences[index]![to]! -= Number(cnt);
+      }
+    }
+  }
+  const [one, three] = differences.map((diff) => {
+    let count = 0;
+    return diff.slice(0, slots).map((delta) => (count += delta));
+  });
+
+  const hasLocalHosts = localHosts.length > 0;
+  const events = await database.all<{ event: string }>({
+    sql: eventsSql(hasLocalHosts),
+    bindings: [
+      siteId,
+      startMs,
+      endMs,
+      ...(hasLocalHosts ? [JSON.stringify(localHosts)] : []),
+    ],
+    tag: "insights.days.count_events",
+  });
+  rowsRead += Number(events.meta?.rows_read ?? 0);
+
+  return {
+    summary: {
+      visitors: Number(totals.visitors ?? 0),
+      visits: Number(totals.visits ?? 0),
+      sessions: Number(totals.sessions ?? 0),
+      bounces: Number(bouncesRow.bounces ?? 0),
+      durationMs: Number(totals.durationMs ?? 0),
+      counts: {
+        source: toCounts(batchResults[3]?.results),
+        page: toCounts(batchResults[4]?.results),
+        country: toCounts(batchResults[5]?.results),
+        campaign: toCounts(batchResults[6]?.results),
+        event: JSON.parse(events.results[0]!.event) as InsightCounts,
+      },
+      clients: toCounts(batchResults[7]?.results),
+      windows: {
+        one: one!,
+        three: three!,
+        first: bounds.first ?? null,
+        last: bounds.last ?? null,
+        gap: Number(bounds.gap ?? 0),
+      },
+    },
+    localHosts,
+    rowsRead,
+  };
+}
+
 async function countDay(
   env: Env,
   siteId: string,
   timeZone: string,
   day: number,
-): Promise<CountedDay> {
+  budgetOptions?: CountDayBudgetOptions,
+): Promise<CountedDay | null> {
   const database = createDatabaseRuntime(env.DB);
   const startMs = insightDayStartMs(day, timeZone);
   const endMs = insightDayStartMs(day + 1, timeZone);
@@ -185,13 +453,33 @@ async function countDay(
   let durationMs = 0;
   let rowsRead = 0;
 
+  const budget = budgetOptions?.subrequestBudget;
+  const minRemaining = budgetOptions?.minRemainingForFinish ?? 0;
+
   let after = { at: startMs - WINDOW_LOOKBACK_MS, id: 0 };
+  let pagesRead = 0;
   for (;;) {
+    if (pagesRead > 0 && budgetOptions) {
+      if (budgetOptions.canYieldForNextRun) {
+        if (
+          budgetOptions.shouldStop?.() ||
+          (budget && budget.remaining() <= minRemaining)
+        ) {
+          return null;
+        }
+      } else if (
+        budgetOptions.shouldStop?.() ||
+        (budget && budget.remaining() <= minRemaining)
+      ) {
+        return countDayBySqlBatch(env, siteId, timeZone, day, rowsRead);
+      }
+    }
     const { results, meta } = await database.all<VisitRow>({
       sql: VISITS_SQL,
       bindings: [siteId, after.at, after.id, endMs],
       tag: "insights.days.read_visits",
     });
+    pagesRead += 1;
     rowsRead += Number(meta?.rows_read ?? 0);
     for (const row of results) {
       const { at, visitor, host, country } = row;
@@ -275,6 +563,36 @@ type GoalDefinitionItem = Awaited<
   ReturnType<typeof queryGoalDefinitionsPage>
 >["items"][number];
 
+const SAMPLE_LOCAL_HOSTS = Array.from(
+  { length: MAX_LOCAL_HOSTS },
+  (_, index) => `local-${index}.localhost`,
+);
+
+function goalSummaryFilter(
+  siteId: string,
+  window: {
+    readonly startMs: number;
+    readonly endExclusiveMs: number;
+    readonly nowMs: number;
+    readonly timeZone: string;
+  },
+  localHosts: readonly string[],
+) {
+  // An event without a visit has no host and still counts.
+  const { filters } = prepareScopedQuery("goal-summary", {
+    // The planner reads only the subject of the context.
+    context: { subject: { kind: "site", siteId } } as never,
+    filters: parseFilterDsl(
+      localHosts.length > 0
+        ? `NOT (page.hostname in ${JSON.stringify(localHosts)})`
+        : "",
+      analyticsFilterRegistry,
+    ),
+    time: queryWindowToTime(window),
+  });
+  return filters ?? EMPTY_FILTER_DOCUMENT;
+}
+
 async function countGoalsForDay(
   env: Env,
   siteId: string,
@@ -292,23 +610,11 @@ async function countGoalsForDay(
     nowMs: endExclusiveMs,
     timeZone,
   };
-  // An event without a visit has no host and still counts.
-  const { filters } = prepareScopedQuery("goal-summary", {
-    // The planner reads only the subject of the context.
-    context: { subject: { kind: "site", siteId } } as never,
-    filters: parseFilterDsl(
-      localHosts.length > 0
-        ? `NOT (page.hostname in ${JSON.stringify(localHosts)})`
-        : "",
-      analyticsFilterRegistry,
-    ),
-    time: queryWindowToTime(window),
-  });
   const rows = await queryGoalSummariesFromD1(
     env,
     siteId,
     window,
-    filters ?? EMPTY_FILTER_DOCUMENT,
+    goalSummaryFilter(siteId, window, localHosts),
     conditions,
   );
   return Object.fromEntries(
@@ -439,6 +745,9 @@ export async function buildInsightDays(
     );
     let stopped = false;
 
+    const estimatedGoalCalls =
+      items.length > 0 ? Math.max(1, maxObservedDayCost - 2) : 0;
+
     for (const day of days) {
       if (completed.length > 0) {
         if (options.shouldStop?.()) {
@@ -452,7 +761,18 @@ export async function buildInsightDays(
         }
       }
       const usedBefore = budget?.used() ?? 0;
-      const counted = await countDay(env, siteId, timeZone, day);
+      // Reserve: 1 SQL batch fallback + 1 events + goal calls + 1 final upsert.
+      const minRemainingForFinish = 1 + 1 + estimatedGoalCalls + 1;
+      const counted = await countDay(env, siteId, timeZone, day, {
+        shouldStop: options.shouldStop,
+        subrequestBudget: budget,
+        canYieldForNextRun: completed.length > 0,
+        minRemainingForFinish,
+      });
+      if (!counted) {
+        stopped = true;
+        break;
+      }
       const goals = await countGoalsForDay(
         env,
         siteId,
@@ -484,9 +804,9 @@ export async function buildInsightDays(
       : rowsRead;
   }
 
-  const counted = await Promise.all(
-    days.map((day) => countDay(env, siteId, timeZone, day)),
-  );
+  const counted = (
+    await Promise.all(days.map((day) => countDay(env, siteId, timeZone, day)))
+  ).filter((entry): entry is CountedDay => entry !== null);
   const goals = await countGoals(
     env,
     siteId,
@@ -591,7 +911,7 @@ export async function findMissingInsightDays(
     goalCallsPerDay = estimateGoalSummaryQueries(
       range.siteId,
       sampleWindow,
-      EMPTY_FILTER_DOCUMENT,
+      goalSummaryFilter(range.siteId, sampleWindow, SAMPLE_LOCAL_HOSTS),
       conditions,
     );
   }

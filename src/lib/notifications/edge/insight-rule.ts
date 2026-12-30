@@ -172,6 +172,54 @@ const LIVE_SECONDS = 2 * 60 * 60;
 /** The analysis of the day follows within this time. */
 const LIVE_RECEIPT_SECONDS = 3 * 24 * 60 * 60;
 
+export interface LiveInsightsWindow {
+  readonly since: number;
+  readonly after: number;
+  readonly upTo: number;
+}
+
+export interface LiveInsightEntry {
+  readonly rule: NotificationRule;
+  readonly items: InsightNotificationItem[];
+  readonly liveUpTo: number;
+  /** Messages since then tell who has heard of it already. */
+  readonly since: number;
+}
+
+/** Shared recent-change window for live insight notifications. */
+export async function readLiveInsightsWindow(
+  env: DatabaseEnv,
+  now: number,
+): Promise<LiveInsightsWindow | null> {
+  const since = now - LIVE_SECONDS;
+  const recent = await readInsightChangeIdBefore(env, since * 1000);
+  if (!recent) return null;
+  return { since, ...recent };
+}
+
+/** Reads live insights for a single rule within a pre-fetched window. */
+export async function readLiveInsightsForRule(
+  env: DatabaseEnv,
+  rule: NotificationRule,
+  window: LiveInsightsWindow,
+): Promise<LiveInsightEntry | null> {
+  const condition = readInsightCondition(rule.condition);
+  const kinds = condition ? insightLiveKinds(condition) : [];
+  if (!condition || kinds.length === 0) return null;
+  const rows = await readInsightChangesToTell(env, {
+    ...scopeOf(rule, condition),
+    after: window.after,
+    upTo: window.upTo,
+    kinds,
+  });
+  const items = await itemsOf(
+    env,
+    rows.filter(({ createdAt }) => createdAt >= rule.createdAt * 1000),
+  );
+  if (items.length === 0) return null;
+  return { rule, items, liveUpTo: rows.at(-1)!.id, since: window.since };
+}
+
 /**
  * What is sent at once, without regard to the schedule of the rule. A rule
  * keeps no record of it: who has heard of what is in the messages.
@@ -180,34 +228,13 @@ export async function readLiveInsights(
   env: DatabaseEnv,
   rules: readonly NotificationRule[],
   now: number,
-): Promise<
-  {
-    readonly rule: NotificationRule;
-    readonly items: InsightNotificationItem[];
-    readonly liveUpTo: number;
-    /** Messages since then tell who has heard of it already. */
-    readonly since: number;
-  }[]
-> {
-  const since = now - LIVE_SECONDS;
-  const recent = await readInsightChangeIdBefore(env, since * 1000);
-  if (!recent) return [];
-  const found = [];
+): Promise<LiveInsightEntry[]> {
+  const window = await readLiveInsightsWindow(env, now);
+  if (!window) return [];
+  const found: LiveInsightEntry[] = [];
   for (const rule of rules) {
-    const condition = readInsightCondition(rule.condition);
-    const kinds = condition ? insightLiveKinds(condition) : [];
-    if (!condition || kinds.length === 0) continue;
-    const rows = await readInsightChangesToTell(env, {
-      ...scopeOf(rule, condition),
-      ...recent,
-      kinds,
-    });
-    const items = await itemsOf(
-      env,
-      rows.filter(({ createdAt }) => createdAt >= rule.createdAt * 1000),
-    );
-    if (items.length > 0)
-      found.push({ rule, items, liveUpTo: rows.at(-1)!.id, since });
+    const entry = await readLiveInsightsForRule(env, rule, window);
+    if (entry) found.push(entry);
   }
   return found;
 }

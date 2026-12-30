@@ -12,12 +12,19 @@ vi.mock("@/lib/edge/scheduled-tasks/runner", async (importOriginal) => ({
 
 const {
   CLAIM_RETRY_MS,
+  CONTINUATION_DELAY_MS,
   MAX_CLAIM_ATTEMPTS,
   MAX_CONTINUATIONS,
+  MAX_DELAYED_CONTINUATIONS,
   RETRY_DELAY_MS,
   RUN_TIME_LIMIT_MS,
   TaskRunner,
 } = await import("@/lib/edge/scheduled-tasks/task-runner");
+const {
+  DEFAULT_SUBREQUEST_LIMIT,
+  MIN_SUBREQUEST_LIMIT,
+  resolveSubrequestLimit,
+} = await import("@/lib/edge/scheduled-tasks/subrequest-budget");
 const { CLAIM_LEASE_SECONDS, CLAIM_RENEW_MS } =
   await import("@/lib/edge/scheduled-tasks/execution");
 
@@ -491,5 +498,100 @@ describe("TaskRunner", () => {
     expect(storage.alarmAt).toBeNull();
     expect(storage.values.get("state")).toEqual({});
     expect(runScheduledTask).not.toHaveBeenCalled();
+  });
+
+  it("preserves checkpoint via bounded delayed continuation across MAX_CONTINUATIONS and DO cold restart", async () => {
+    d1.seed("site_insights", SECONDS);
+    const totalSteps = MAX_CONTINUATIONS + 10;
+    const seenSteps: number[] = [];
+    runScheduledTask.mockImplementation(async (...args) => {
+      const checkpoint = args[7] as { step?: number } | undefined;
+      const step = (checkpoint?.step ?? 0) + 1;
+      seenSteps.push(step);
+      if (step < totalSteps) {
+        return {
+          status: "success",
+          stopped: "subrequest_limit",
+          checkpoint: { phase: "live", step },
+        };
+      }
+      return { status: "success" };
+    });
+
+    await start("site_insights");
+    // Immediate burst stops at MAX_CONTINUATIONS + 1 (51 invocations).
+    await runners.settle();
+    expect(seenSteps).toHaveLength(MAX_CONTINUATIONS + 1);
+    expect(seenSteps.at(-1)).toBe(MAX_CONTINUATIONS + 1);
+
+    const { storage } = runners.instance("site_insights");
+    expect(storage.alarmAt).toBe(NOW + CONTINUATION_DELAY_MS);
+    expect(storage.values.get("state")).toMatchObject({
+      pending: {
+        taskKey: "site_insights",
+        continuations: 0,
+        delayedContinuations: 1,
+        checkpoint: { phase: "live", step: MAX_CONTINUATIONS + 1 },
+      },
+    });
+
+    // Simulate a DO cold restart before the delayed alarm fires.
+    runners.restart("site_insights");
+    vi.setSystemTime(NOW + CONTINUATION_DELAY_MS);
+    await runners.settle();
+
+    expect(seenSteps).toHaveLength(totalSteps);
+    expect(seenSteps[0]).toBe(1);
+    expect(seenSteps[MAX_CONTINUATIONS + 1]).toBe(MAX_CONTINUATIONS + 2);
+    expect(seenSteps.at(-1)).toBe(totalSteps);
+    expect(storage.values.get("state")).toEqual({});
+    expect(storage.alarmAt).toBeNull();
+  });
+
+  it("bounds delayed continuations at MAX_DELAYED_CONTINUATIONS", async () => {
+    d1.seed("site_insights", SECONDS);
+    runScheduledTask.mockResolvedValue({
+      status: "success",
+      stopped: "subrequest_limit",
+      checkpoint: { phase: "live", liveAfterSiteId: "site-0001" },
+    });
+
+    await start("site_insights");
+    for (let burst = 0; burst <= MAX_DELAYED_CONTINUATIONS; burst += 1) {
+      await runners.settle();
+      if (burst < MAX_DELAYED_CONTINUATIONS) {
+        expect(
+          runners.instance("site_insights").storage.alarmAt,
+        ).not.toBeNull();
+        vi.setSystemTime(Date.now() + CONTINUATION_DELAY_MS);
+      }
+    }
+    expect(runners.instance("site_insights").storage.alarmAt).toBeNull();
+    expect(
+      runners.instance("site_insights").storage.values.get("state"),
+    ).toEqual({});
+    expect(runScheduledTask).toHaveBeenCalledTimes(
+      (MAX_DELAYED_CONTINUATIONS + 1) * (MAX_CONTINUATIONS + 1),
+    );
+  });
+
+  it("rejects unsupported low TASK_SUBREQUEST_LIMIT values below MIN_SUBREQUEST_LIMIT", () => {
+    expect(resolveSubrequestLimit({ TASK_SUBREQUEST_LIMIT: "15" })).toBe(
+      DEFAULT_SUBREQUEST_LIMIT,
+    );
+    expect(resolveSubrequestLimit({ TASK_SUBREQUEST_LIMIT: "20" })).toBe(
+      DEFAULT_SUBREQUEST_LIMIT,
+    );
+    expect(
+      resolveSubrequestLimit({
+        TASK_SUBREQUEST_LIMIT: String(MIN_SUBREQUEST_LIMIT - 1),
+      }),
+    ).toBe(DEFAULT_SUBREQUEST_LIMIT);
+    expect(
+      resolveSubrequestLimit({
+        TASK_SUBREQUEST_LIMIT: String(MIN_SUBREQUEST_LIMIT),
+      }),
+    ).toBe(MIN_SUBREQUEST_LIMIT);
+    expect(resolveSubrequestLimit({ TASK_SUBREQUEST_LIMIT: "100" })).toBe(100);
   });
 });

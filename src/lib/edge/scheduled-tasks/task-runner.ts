@@ -30,8 +30,12 @@ import {
 export const RUN_TIME_LIMIT_MS = 5 * 60_000;
 export const RETRY_DELAY_MS = 5 * 60_000;
 export const MAX_RETRIES = 2;
-/** A task that never finishes its backlog waits for its next regular run. */
+/** Maximum immediate continuations before pausing with a delayed continuation. */
 export const MAX_CONTINUATIONS = 50;
+/** Delay between continuation bursts when a checkpointed task hits MAX_CONTINUATIONS. */
+export const CONTINUATION_DELAY_MS = 60_000;
+/** Upper bound on delayed continuation bursts so unfinished runs remain bounded. */
+export const MAX_DELAYED_CONTINUATIONS = 20;
 
 /** Longer than the claim of a run that ended without giving it back. */
 export const CLAIM_RETRY_MS = 60_000;
@@ -54,6 +58,7 @@ interface TaskJob extends Omit<TaskStartInput, "trigger"> {
   runAt: number;
   retries: number;
   continuations: number;
+  delayedContinuations?: number;
   claimAttempts?: number;
   checkpoint?: Record<string, unknown>;
 }
@@ -298,16 +303,28 @@ export class TaskRunner extends DurableObject<Env> {
     job: TaskJob,
     checkpoint?: Record<string, unknown>,
   ): TaskJob | undefined {
-    if (this.stopRequested || job.continuations >= MAX_CONTINUATIONS)
-      return undefined;
+    if (this.stopRequested) return undefined;
     const { checkpoint: _previous, ...rest } = job;
+    if (job.continuations < MAX_CONTINUATIONS) {
+      return {
+        ...rest,
+        followUp: true,
+        runAt: Date.now(),
+        continuations: job.continuations + 1,
+        claimAttempts: 0,
+        ...(checkpoint ? { checkpoint } : {}),
+      };
+    }
+    const delayed = job.delayedContinuations ?? 0;
+    if (!checkpoint || delayed >= MAX_DELAYED_CONTINUATIONS) return undefined;
     return {
       ...rest,
       followUp: true,
-      runAt: Date.now(),
-      continuations: job.continuations + 1,
+      runAt: Date.now() + CONTINUATION_DELAY_MS,
+      continuations: 0,
+      delayedContinuations: delayed + 1,
       claimAttempts: 0,
-      ...(checkpoint ? { checkpoint } : {}),
+      checkpoint,
     };
   }
 }

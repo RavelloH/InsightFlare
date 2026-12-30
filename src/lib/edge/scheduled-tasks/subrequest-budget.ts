@@ -16,6 +16,14 @@ export const DEFAULT_SUBREQUEST_LIMIT = 50;
  * - Safety margin for concurrent claim renewal (2 calls)
  */
 export const DEFAULT_SUBREQUEST_RESERVE = 14;
+/**
+ * Minimum active subrequests required to cover runner setup + claim
+ * (4 calls, or 6 after crash recovery) plus at least one complete work unit
+ * (including daily analysis finalization with chart generation).
+ */
+export const MIN_ACTIVE_SUBREQUESTS = 20;
+export const MIN_SUBREQUEST_LIMIT =
+  DEFAULT_SUBREQUEST_RESERVE + MIN_ACTIVE_SUBREQUESTS;
 
 export function isSubrequestLimitError(error: unknown): boolean {
   const message =
@@ -45,7 +53,7 @@ export function resolveSubrequestLimit(
   const raw = env?.TASK_SUBREQUEST_LIMIT?.trim();
   if (!raw) return DEFAULT_SUBREQUEST_LIMIT;
   const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed <= DEFAULT_SUBREQUEST_RESERVE) {
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_SUBREQUEST_LIMIT) {
     return DEFAULT_SUBREQUEST_LIMIT;
   }
   return parsed;

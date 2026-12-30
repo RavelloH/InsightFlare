@@ -24,9 +24,11 @@ import type {
 } from "@/lib/edge/scheduled-tasks/runner";
 import {
   createSubrequestBudget,
+  MIN_SUBREQUEST_LIMIT,
   withSubrequestBudget,
 } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import {
+  CONTINUATION_DELAY_MS,
   MAX_CONTINUATIONS,
   RETRY_DELAY_MS,
   TaskRunner,
@@ -1960,6 +1962,162 @@ describe("the insight task", () => {
       stopped: "subrequest_limit",
       checkpoint: { phase: "daily" },
       summary: { failed: 0 },
+    });
+  });
+
+  it("completes 1,000 all-quiet enabled sites across MAX_CONTINUATIONS and a DO cold restart via TaskRunner", async () => {
+    const nowSec = Math.trunc(NOW / 1000);
+    db.prepare(
+      `INSERT OR REPLACE INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_json, schedule_anchor_at)
+       VALUES ('site_insights', 1, ?, '{"kind":"interval","everyMinutes":30}', ?)`,
+    ).run(nowSec, nowSec);
+
+    db.exec("BEGIN");
+    const insertSite = db.prepare(
+      "INSERT OR IGNORE INTO sites (id, team_id, name, domain) VALUES (?, 'team-1', ?, ?)",
+    );
+    const insertIdentity = db.prepare(
+      "INSERT OR IGNORE INTO site_identities (site_pk, site_id) VALUES (?, ?)",
+    );
+    const insertSetting = db.prepare(
+      `INSERT OR REPLACE INTO site_insight_settings
+         (site_id, enabled, time_zone, run_slot, pending, first_day, last_day, updated_at)
+       VALUES (?, 1, 'UTC', 0, NULL, ?, ?, ?)`,
+    );
+    for (let i = 1; i <= 1000; i += 1) {
+      const id = `quiet-${String(i).padStart(4, "0")}`;
+      insertSite.run(id, `Quiet ${i}`, `${id}.example`);
+      insertIdentity.run(100 + i, id);
+      insertSetting.run(id, YESTERDAY - 30, YESTERDAY, NOW);
+    }
+    db.exec("COMMIT");
+
+    const storageValues = new Map<string, unknown>();
+    let alarmAt: number | null = null;
+    const storage = {
+      get: async (key: string) => structuredClone(storageValues.get(key)),
+      put: async (key: string, value: unknown) => {
+        storageValues.set(key, structuredClone(value));
+      },
+      getAlarm: async () => alarmAt,
+      setAlarm: async (at: number) => {
+        alarmAt = at;
+      },
+    };
+    const makeRunner = () =>
+      new TaskRunner(
+        { storage, waitUntil: vi.fn() } as unknown as DurableObjectState,
+        env,
+      );
+
+    let runner = makeRunner();
+    await runner.start({
+      taskKey: "site_insights",
+      trigger: "cron",
+      scheduledTime: NOW,
+    });
+
+    // Burst 1: runs up to MAX_CONTINUATIONS + 1 (51) immediate invocations,
+    // then preserves checkpoint with a delayed alarm instead of clearing state.
+    let burst1Runs = 0;
+    while (alarmAt !== null && alarmAt <= Date.now()) {
+      alarmAt = null;
+      await runner.alarm();
+      burst1Runs += 1;
+    }
+    expect(burst1Runs).toBe(MAX_CONTINUATIONS + 1);
+    const pausedState = storageValues.get("state") as {
+      pending?: {
+        continuations: number;
+        delayedContinuations?: number;
+        checkpoint?: { phase?: string; liveAfterSiteId?: string };
+      };
+    };
+    expect(pausedState.pending?.continuations).toBe(0);
+    expect(pausedState.pending?.delayedContinuations).toBe(1);
+    expect(pausedState.pending?.checkpoint?.phase).toBe("live");
+    const pausedCursor = pausedState.pending?.checkpoint?.liveAfterSiteId;
+    expect(pausedCursor).toBeDefined();
+    expect(pausedCursor! < "quiet-1000").toBe(true);
+    expect(alarmAt).toBe(Date.now() + CONTINUATION_DELAY_MS);
+
+    // Simulate a DO cold restart before the delayed continuation fires.
+    runner = makeRunner();
+    let totalRuns = burst1Runs;
+    while (alarmAt !== null && totalRuns < 200) {
+      if (alarmAt > Date.now()) vi.setSystemTime(alarmAt);
+      alarmAt = null;
+      await runner.alarm();
+      totalRuns += 1;
+    }
+
+    expect(totalRuns).toBeGreaterThan(MAX_CONTINUATIONS + 1);
+    expect(totalRuns).toBeLessThan(150);
+    expect(alarmAt).toBeNull();
+    expect(storageValues.get("state")).toEqual({});
+    expect(
+      db
+        .prepare(
+          "SELECT claim_token, last_error FROM scheduled_task_schedule_state WHERE task_key = 'site_insights'",
+        )
+        .get(),
+    ).toEqual({ claim_token: null, last_error: null });
+  });
+
+  it("completes daily analysis end-to-end through TaskRunner at MIN_SUBREQUEST_LIMIT with real setup overhead", async () => {
+    const nowSec = Math.trunc(NOW / 1000);
+    db.prepare(
+      `INSERT OR REPLACE INTO scheduled_task_schedule_state
+         (task_key, enabled, next_run_at, schedule_json, schedule_anchor_at)
+       VALUES ('site_insights', 1, ?, '{"kind":"interval","everyMinutes":30}', ?)`,
+    ).run(nowSec, nowSec);
+    // Site with pending='history' and zero data (the exact low-limit probe case).
+    db.prepare(
+      `INSERT OR REPLACE INTO site_insight_settings
+         (site_id, enabled, time_zone, run_slot, pending, first_day, last_day, updated_at)
+       VALUES (?, 1, ?, 0, 'history', NULL, NULL, ?)`,
+    ).run(SITE, TIME_ZONE, NOW);
+
+    const storageValues = new Map<string, unknown>();
+    let alarmAt: number | null = null;
+    const storage = {
+      get: async (key: string) => structuredClone(storageValues.get(key)),
+      put: async (key: string, value: unknown) => {
+        storageValues.set(key, structuredClone(value));
+      },
+      getAlarm: async () => alarmAt,
+      setAlarm: async (at: number) => {
+        alarmAt = at;
+      },
+    };
+    const lowLimitEnv = {
+      ...env,
+      TASK_SUBREQUEST_LIMIT: String(MIN_SUBREQUEST_LIMIT),
+    } as Env;
+    const runner = new TaskRunner(
+      { storage, waitUntil: vi.fn() } as unknown as DurableObjectState,
+      lowLimitEnv,
+    );
+
+    await runner.start({
+      taskKey: "site_insights",
+      trigger: "cron",
+      scheduledTime: NOW,
+    });
+    let runs = 0;
+    while (alarmAt !== null && runs < 10) {
+      if (alarmAt > Date.now()) vi.setSystemTime(alarmAt);
+      alarmAt = null;
+      await runner.alarm();
+      runs += 1;
+    }
+    expect(runs).toBeLessThan(10);
+    expect(alarmAt).toBeNull();
+    expect(storageValues.get("state")).toEqual({});
+    expect(await settings()).toMatchObject({
+      pending: null,
+      lastDay: YESTERDAY,
     });
   });
 });

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   buildInsightDays,
+  countDayBySqlBatch,
   findMissingInsightDays,
   insightDayChunkSize,
   readInsightDays,
@@ -573,5 +574,212 @@ describe("insight days", () => {
       lastDay,
     });
     expect(stored).toHaveLength(progress.builtDays);
+  });
+
+  it("matches JS visit pagination exactly in countDayBySqlBatch", async () => {
+    const first = visit("2026-12-09T23:30:00Z", {
+      referrer_host: "news.example",
+      utm_campaign: "launch",
+      browser: "Chrome",
+      os: "Linux",
+      timezone: "Europe/Berlin",
+    });
+    visit("2026-12-09T21:15:00Z", {
+      visitor_id: "visitor-lookback",
+      pathname: "/prev",
+    });
+    visit("2026-12-10T10:00:00Z", {
+      pathname: "/docs",
+      referrer_host: "example.com",
+      duration_ms: 4000,
+    });
+    visit("2026-12-10T11:00:00Z", {
+      visitor_id: "visitor-2",
+      country: "",
+      hostname: "",
+      duration_ms: null,
+    });
+    visit("2026-12-10T12:00:00Z", {
+      hostname: "localhost",
+      visitor_id: "dev-1",
+    });
+    event("signup", "2026-12-10T10:00:00Z", first);
+    event("signup", "2026-12-10T10:01:00Z");
+
+    const day = dayOf("2026-12-10");
+    await buildInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const [fromJs] = await readInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const fromSql = await countDayBySqlBatch(env, SITE, TIME_ZONE, day);
+
+    expect(fromSql.localHosts).toEqual(["localhost"]);
+    expect(fromSql.summary).toEqual({
+      visitors: fromJs!.visitors,
+      visits: fromJs!.visits,
+      sessions: fromJs!.sessions,
+      bounces: fromJs!.bounces,
+      durationMs: fromJs!.durationMs,
+      counts: fromJs!.counts,
+      clients: fromJs!.clients,
+      windows: fromJs!.windows,
+    });
+  });
+
+  it("bounds intra-day visit pagination on a 250,000-visit day within 50/14 budget and flushes completed days", async () => {
+    const day1 = dayOf("2026-12-10");
+    const day2 = dayOf("2026-12-11");
+    visit("2026-12-10T10:00:00Z", { visitor_id: "v-day1" });
+    visit("2026-12-11T10:00:00Z", { visitor_id: "v-day2" });
+
+    const baseDb = createSqliteD1Database(db);
+    let visitPageCalls = 0;
+    const makePaginatedEnv = (heavyDay: number, fullPages: number): Env => {
+      const heavyStart = insightDayStartMs(heavyDay, TIME_ZONE);
+      const heavyEnd = insightDayStartMs(heavyDay + 1, TIME_ZONE);
+      let heavyPagesServed = 0;
+      const wrappedDb = {
+        prepare(sql: string) {
+          const stmt = baseDb.prepare(sql);
+          if (!sql.includes("ORDER BY started_at, rowid LIMIT 5000")) {
+            return stmt;
+          }
+          const wrap = (
+            target: D1PreparedStatement,
+            bound: unknown[],
+          ): D1PreparedStatement =>
+            ({
+              bind: (...values: unknown[]) =>
+                wrap(target.bind(...values), values),
+              all: async () => {
+                visitPageCalls += 1;
+                const endBound = Number(bound[3] ?? 0);
+                if (endBound === heavyEnd && heavyPagesServed < fullPages) {
+                  heavyPagesServed += 1;
+                  const at = heavyStart + heavyPagesServed * 1000;
+                  const pageRows = Array.from({ length: 5000 }, (_, i) => ({
+                    at,
+                    id: heavyPagesServed * 5000 + i + 1,
+                    visitor: `v-${i % 10}`,
+                    session: `s-${i % 10}`,
+                    durationMs: 100,
+                    host: "example.com",
+                    page: "/",
+                    referrer: "",
+                    country: "DE",
+                    campaign: "",
+                    browser: "Chrome",
+                    os: "Linux",
+                    timeZone: TIME_ZONE,
+                  }));
+                  return {
+                    results: pageRows,
+                    success: true,
+                    meta: { rows_read: 5000 },
+                  };
+                }
+                return target.all();
+              },
+              first: (...args: unknown[]) =>
+                (target.first as (...a: unknown[]) => Promise<unknown>)(
+                  ...args,
+                ),
+              run: () => target.run(),
+              raw: (...args: unknown[]) =>
+                (target.raw as (...a: unknown[]) => Promise<unknown>)(...args),
+            }) as unknown as D1PreparedStatement;
+          return wrap(stmt, []);
+        },
+        batch: <R>(stmts: D1PreparedStatement[]) => baseDb.batch<R>(stmts),
+      } as unknown as D1Database;
+      return {
+        DB: wrappedDb,
+        MAIN_SECRET: "test-secret",
+      } as unknown as Env;
+    };
+
+    // Single heavy day (250,000 visits = 50 full pages + 1 final page = 51 pages):
+    // must switch to bounded SQL batch before exceeding active budget (36), leaving 14 reserve untouched.
+    const budget1 = createSubrequestBudget(50, 14);
+    const heavyEnv = withSubrequestBudget(makePaginatedEnv(day1, 50), budget1);
+    let progress1 = { builtDays: 0, stopped: false, observedPerDay: 0 };
+    await buildInsightDays(
+      heavyEnv,
+      { siteId: SITE, timeZone: TIME_ZONE, firstDay: day1, lastDay: day1 },
+      {
+        subrequestBudget: budget1,
+        shouldStop: () => (budget1.exhausted() ? "subrequest_limit" : null),
+        onProgress: (info) => {
+          progress1 = info;
+        },
+      },
+    );
+    expect(visitPageCalls).toBeLessThan(50);
+    expect(budget1.used()).toBeLessThanOrEqual(36);
+    expect(progress1.builtDays).toBe(1);
+    expect(progress1.stopped).toBe(false);
+    const storedDay1 = await readInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day1,
+      lastDay: day1,
+    });
+    expect(storedDay1).toHaveLength(1);
+    expect(storedDay1[0]!.visitors).toBe(1);
+
+    // Multi-day chunk where day1 succeeds and day2 hits intra-day budget:
+    // day2 yields early so day1 is flushed cleanly within active budget.
+    const budget2 = createSubrequestBudget(50, 14);
+    const chunkEnv = withSubrequestBudget(makePaginatedEnv(day2, 50), budget2);
+    let progress2 = { builtDays: 0, stopped: false, observedPerDay: 0 };
+    await buildInsightDays(
+      chunkEnv,
+      { siteId: SITE, timeZone: TIME_ZONE, firstDay: day1, lastDay: day2 },
+      {
+        subrequestBudget: budget2,
+        shouldStop: () => (budget2.exhausted() ? "subrequest_limit" : null),
+        onProgress: (info) => {
+          progress2 = info;
+        },
+      },
+    );
+    expect(progress2.builtDays).toBe(1);
+    expect(progress2.stopped).toBe(true);
+    expect(budget2.used()).toBeLessThanOrEqual(36);
+  });
+
+  it("includes local-host exclusion in findMissingInsightDays goal-call estimate", async () => {
+    const day = dayOf("2026-12-10");
+    // 6 goals with 7 OR clauses each: fits in 1 query without local-host
+    // exclusions, but requires >= 2 queries when local hosts are excluded.
+    for (let g = 0; g < 6; g += 1) {
+      const clauses = Array.from(
+        { length: 7 },
+        (_, k) => `event.payload("/p_${k}") eq "v_${g}_${k}"`,
+      ).join(" OR ");
+      goal(`local-host-goal-${g}`, `event.name eq "ev_${g}" AND (${clauses})`);
+    }
+    for (let h = 0; h < 5; h += 1) {
+      visit("2026-12-10T10:00:00Z", {
+        hostname: `dev-${h}.localhost`,
+        visitor_id: `dev-${h}`,
+      });
+    }
+
+    const { goalCallsPerDay } = await findMissingInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    expect(goalCallsPerDay).toBeGreaterThanOrEqual(2);
   });
 });

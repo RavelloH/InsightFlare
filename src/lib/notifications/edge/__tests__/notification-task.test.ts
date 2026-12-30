@@ -1,16 +1,26 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { setE2eClock } from "@/lib/edge/runtime/e2e-clock";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import {
+  createSubrequestBudget,
+  withSubrequestBudget,
+} from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import {
   createManualTestNotification,
   createNotificationRulePreview,
   runNotificationRuleManually,
   runNotificationTick,
+  sendLiveInsightsWithProgress,
 } from "@/lib/notifications/edge/notification-task";
 import type { NotificationRule } from "@/lib/notifications/edge/rule-store";
 import type { NotificationMessage } from "@/lib/notifications/message";
 const listDueNotificationRules = vi.hoisted(() => vi.fn());
+const listEnabledHealthRules = vi.hoisted(() => vi.fn());
 const resolveNotificationRecipients = vi.hoisted(() => vi.fn());
 const advanceNotificationRuleSchedule = vi.hoisted(() => vi.fn());
 const applyNotificationRuleManualRunResult = vi.hoisted(() => vi.fn());
@@ -26,6 +36,7 @@ afterEach(() => {
 vi.mock("@/lib/notifications/edge/rule-store", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   listDueNotificationRules,
+  listEnabledHealthRules,
   resolveNotificationRecipients,
   advanceNotificationRuleSchedule,
   applyNotificationRuleManualRunResult,
@@ -843,5 +854,280 @@ describe("notification task", () => {
     expect(createNotificationMessage.mock.calls[0]![1].data).not.toHaveProperty(
       "chart",
     );
+  });
+
+  it("bounds live insight rule reads across 40 rules and advances cursor over zero-item rules", async () => {
+    const nowSec = Math.floor(Date.parse("2026-12-10T10:00:00Z") / 1000);
+    setE2eClock(nowSec * 1000);
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(readFileSync("docs/schema.sql", "utf8"));
+      db.exec(`
+        PRAGMA foreign_keys = ON;
+        INSERT INTO users (id, username, email) VALUES ('user-1', 'u1', 'u1@example.test');
+        INSERT INTO teams (id, name, slug, owner_user_id) VALUES ('team-1', 'Team', 'team', 'user-1');
+        INSERT INTO sites (id, team_id, name, domain) VALUES ('site-1', 'team-1', 'Site', 'example.com');
+        INSERT INTO site_insights (id, site_id, family, direction, status, important, start_day, last_day, time_zone, data_json, created_at, updated_at)
+        VALUES (
+          'ins-1', 'site-1', 'traffic', 'up', 'open', 1, 20432, 20432, 'UTC',
+          '{"signals":[{"metric":"visitors","name":"","window":"hours","hours":1,"value":50,"expected":10,"change":4,"strong":true}],"peak":4,"automated":false,"weekly":false,"rebased":false,"live":{"toldAt":1}}',
+          ${nowSec * 1000 - 60_000}, ${nowSec * 1000 - 60_000}
+        );
+        INSERT INTO site_insight_changes (insight_id, site_id, kind, day, notifiable, data_json, created_at)
+        VALUES (
+          'ins-1', 'site-1', 'live', 20432, 1,
+          '{"lead":{"metric":"visitors","name":"","window":"hours","hours":1,"value":50,"expected":10,"change":4,"strong":true}}',
+          ${nowSec * 1000 - 30_000}
+        );
+      `);
+      const baseEnv = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "test-secret",
+      };
+
+      const rules40 = Array.from({ length: 40 }, (_, index) =>
+        rule({
+          id: `rule-${String(index + 1).padStart(2, "0")}`,
+          type: "health",
+          condition: {
+            check: "insight",
+            categories: ["traffic"],
+            direction: "both",
+            importantOnly: false,
+            moments: ["live"],
+          },
+          createdAt: nowSec - 3600,
+        }),
+      );
+      listEnabledHealthRules.mockImplementation(async () => rules40);
+      resolveNotificationRecipients.mockResolvedValue([
+        {
+          id: "user-1",
+          email: "u1@example.test",
+          preferencesJson: "{}",
+          siteIds: ["site-1"],
+        },
+      ]);
+      const deliveredRules: string[] = [];
+      createNotificationMessage.mockImplementation(async (_env, input) => {
+        deliveredRules.push(input.ruleId);
+        return message({
+          id: `msg-${input.ruleId}-${input.userId}`,
+          ruleId: input.ruleId,
+          userId: input.userId,
+        });
+      });
+      deliverNotificationMessage.mockImplementation(async (_env, msg) => msg);
+      loadNotificationChart.mockResolvedValue(null);
+
+      // Run with 50/14 budget (36 active): must make progress on invocation 1
+      // instead of reading all 40 rules with 0 sends.
+      let afterRuleId: string | undefined;
+      let activeRuleId: string | undefined;
+      let afterUserId: string | undefined;
+      let invocations = 0;
+      for (; invocations < 20; invocations += 1) {
+        const budget = createSubrequestBudget(50, 14);
+        const trackedEnv = withSubrequestBudget(baseEnv as never, budget);
+        listEnabledHealthRules.mockImplementationOnce(async () => {
+          budget.consume(1);
+          return rules40;
+        });
+        createNotificationMessage.mockImplementation(async (_env, input) => {
+          budget.consume(2);
+          deliveredRules.push(input.ruleId);
+          return message({
+            id: `msg-${input.ruleId}-${input.userId}`,
+            ruleId: input.ruleId,
+            userId: input.userId,
+          });
+        });
+        deliverNotificationMessage.mockImplementation(async (_env, msg) => {
+          budget.consume(2);
+          return msg;
+        });
+        const ctx = {
+          ...context(),
+          env: trackedEnv,
+          subrequestBudget: budget,
+          shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+        };
+        const res = await sendLiveInsightsWithProgress(ctx, {
+          afterRuleId,
+          activeRuleId,
+          afterUserId,
+        });
+        expect(budget.used()).toBeLessThanOrEqual(36);
+        if (invocations === 0) {
+          expect(res.done).toBe(false);
+          expect(res.lastRuleId).toBeDefined();
+          expect(deliveredRules.length).toBeGreaterThan(0);
+        }
+        afterRuleId = res.lastRuleId;
+        activeRuleId = res.activeRuleId;
+        afterUserId = res.lastUserId;
+        if (res.done) break;
+      }
+      expect(deliveredRules).toHaveLength(40);
+      expect(new Set(deliveredRules).size).toBe(40);
+
+      // 40 rules with zero matching items (direction: 'down' while change is 'up')
+      // must also advance cursor and complete cleanly across continuations.
+      const zeroItemRules = rules40.map((item) => ({
+        ...item,
+        condition: {
+          check: "insight",
+          categories: ["traffic"],
+          direction: "down",
+          importantOnly: false,
+          moments: ["live"],
+        },
+      }));
+      let zeroCursor: string | undefined;
+      let zeroDone = false;
+      for (let step = 0; step < 5; step += 1) {
+        const budget = createSubrequestBudget(50, 14);
+        const trackedEnv = withSubrequestBudget(baseEnv as never, budget);
+        listEnabledHealthRules.mockImplementationOnce(async () => {
+          budget.consume(1);
+          return zeroItemRules;
+        });
+        const res = await sendLiveInsightsWithProgress(
+          {
+            ...context(),
+            env: trackedEnv,
+            subrequestBudget: budget,
+            shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+          },
+          { afterRuleId: zeroCursor },
+        );
+        expect(budget.used()).toBeLessThanOrEqual(36);
+        if (!res.done) {
+          expect(res.lastRuleId).toBeDefined();
+          if (zeroCursor) expect(res.lastRuleId! > zeroCursor).toBe(true);
+        }
+        zeroCursor = res.lastRuleId;
+        if (res.done) {
+          zeroDone = true;
+          break;
+        }
+      }
+      expect(zeroDone).toBe(true);
+      expect(zeroCursor).toBe("rule-40");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("stops mid-recipients within budget and resumes without duplicates or skipped messages for 20 recipients", async () => {
+    const nowSec = Math.floor(Date.parse("2026-12-10T10:00:00Z") / 1000);
+    setE2eClock(nowSec * 1000);
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(readFileSync("docs/schema.sql", "utf8"));
+      db.exec(`
+        PRAGMA foreign_keys = ON;
+        INSERT INTO users (id, username, email) VALUES ('user-01', 'u1', 'u1@example.test');
+        INSERT INTO teams (id, name, slug, owner_user_id) VALUES ('team-1', 'Team', 'team', 'user-01');
+        INSERT INTO sites (id, team_id, name, domain) VALUES ('site-1', 'team-1', 'Site', 'example.com');
+        INSERT INTO site_insights (id, site_id, family, direction, status, important, start_day, last_day, time_zone, data_json, created_at, updated_at)
+        VALUES (
+          'ins-1', 'site-1', 'traffic', 'up', 'open', 1, 20432, 20432, 'UTC',
+          '{"signals":[{"metric":"visitors","name":"","window":"hours","hours":1,"value":50,"expected":10,"change":4,"strong":true}],"peak":4,"automated":false,"weekly":false,"rebased":false,"live":{"toldAt":1}}',
+          ${nowSec * 1000 - 60_000}, ${nowSec * 1000 - 60_000}
+        );
+        INSERT INTO site_insight_changes (insight_id, site_id, kind, day, notifiable, data_json, created_at)
+        VALUES (
+          'ins-1', 'site-1', 'live', 20432, 1,
+          '{"lead":{"metric":"visitors","name":"","window":"hours","hours":1,"value":50,"expected":10,"change":4,"strong":true}}',
+          ${nowSec * 1000 - 30_000}
+        );
+      `);
+      const baseEnv = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "test-secret",
+      };
+      const healthRule = rule({
+        id: "rule-20-recipients",
+        type: "health",
+        condition: {
+          check: "insight",
+          categories: ["traffic"],
+          direction: "both",
+          importantOnly: false,
+          moments: ["live"],
+        },
+        createdAt: nowSec - 3600,
+      });
+      const recipients20 = Array.from({ length: 20 }, (_, i) => ({
+        id: `user-${String(i + 1).padStart(2, "0")}`,
+        email: `u${i + 1}@example.test`,
+        preferencesJson: "{}",
+        siteIds: ["site-1"],
+      }));
+      loadNotificationChart.mockResolvedValue(null);
+
+      const deliveredUsers: string[] = [];
+      let afterRuleId: string | undefined;
+      let activeRuleId: string | undefined;
+      let afterUserId: string | undefined;
+      let rounds = 0;
+
+      for (; rounds < 10; rounds += 1) {
+        const budget = createSubrequestBudget(50, 14); // 36 active
+        const trackedEnv = withSubrequestBudget(baseEnv as never, budget);
+        listEnabledHealthRules.mockImplementationOnce(async () => {
+          budget.consume(1);
+          return [healthRule];
+        });
+        resolveNotificationRecipients.mockImplementationOnce(async () => {
+          budget.consume(1);
+          return recipients20;
+        });
+        createNotificationMessage.mockImplementation(async (_env, input) => {
+          budget.consume(2);
+          deliveredUsers.push(input.userId);
+          return message({
+            id: `msg-${input.userId}`,
+            ruleId: input.ruleId,
+            userId: input.userId,
+          });
+        });
+        deliverNotificationMessage.mockImplementation(async (_env, msg) => {
+          budget.consume(2);
+          return msg;
+        });
+
+        const res = await sendLiveInsightsWithProgress(
+          {
+            ...context(),
+            env: trackedEnv,
+            subrequestBudget: budget,
+            shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+          },
+          { afterRuleId, activeRuleId, afterUserId },
+        );
+        // Never consumes 80 ops in one invocation; stays strictly within 36 active.
+        expect(budget.used()).toBeLessThanOrEqual(36);
+        if (rounds === 0) {
+          expect(res.done).toBe(false);
+          expect(res.activeRuleId).toBe("rule-20-recipients");
+          expect(res.lastUserId).toBeDefined();
+          expect(deliveredUsers.length).toBeGreaterThan(0);
+          expect(deliveredUsers.length).toBeLessThan(20);
+        }
+        afterRuleId = res.lastRuleId;
+        activeRuleId = res.activeRuleId;
+        afterUserId = res.lastUserId;
+        if (res.done) break;
+      }
+
+      expect(rounds).toBeGreaterThan(0);
+      expect(deliveredUsers).toHaveLength(20);
+      expect(new Set(deliveredUsers).size).toBe(20);
+      expect(deliveredUsers).toEqual(recipients20.map((user) => user.id));
+    } finally {
+      db.close();
+    }
   });
 });
