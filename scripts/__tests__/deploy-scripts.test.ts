@@ -15,6 +15,7 @@ import {
   hasUsableSecretSource,
   loadDevVars,
   resolveCheckEnv,
+  sanitizeWranglerDiagnostic,
   validateSecret,
 } from "../check-env";
 import {
@@ -3887,6 +3888,328 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("rejects non-text root secret bindings (e.g. JSON number MAIN_SECRET) instead of treating them as absent", async () => {
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-nontext-secret-"),
+    );
+    try {
+      vi.stubEnv("DEMO_MODE", undefined);
+      vi.stubEnv("MAIN_SECRET", undefined);
+      vi.stubEnv("DAILY_SALT_SECRET", undefined);
+      vi.stubEnv("BOOTSTRAP_ADMIN_PASSWORD", undefined);
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", "false");
+
+      // 1. [vars] MAIN_SECRET = 12345 (number/JSON) + valid text DAILY_SALT_SECRET
+      // At runtime rootSecret() stringifies MAIN_SECRET ("12345", length 5) over DAILY_SALT_SECRET.
+      const numericMainConfig = path.join(dir, "wrangler.numeric-main.toml");
+      fs.writeFileSync(
+        numericMainConfig,
+        [
+          'name = "insightflare-numeric-main"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          "MAIN_SECRET = 12345",
+          `DAILY_SALT_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+          "",
+        ].join("\n"),
+      );
+
+      const mfNumericMain = unstable_getMiniflareWorkerOptions(
+        numericMainConfig,
+        undefined,
+      ).workerOptions.bindings as Record<string, unknown>;
+      expect(mfNumericMain.MAIN_SECRET).toBe(12345);
+      expect(mfNumericMain.DAILY_SALT_SECRET).toBe(STRONG_SECRET);
+
+      await expect(
+        checkEnvironmentVariables({
+          configPath: numericMainConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 2. Valid text MAIN_SECRET + non-text DAILY_SALT_SECRET = 12345 must also be rejected.
+      const numericSaltConfig = path.join(dir, "wrangler.numeric-salt.toml");
+      fs.writeFileSync(
+        numericSaltConfig,
+        [
+          'name = "insightflare-numeric-salt"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          `MAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+          "DAILY_SALT_SECRET = 12345",
+          "",
+        ].join("\n"),
+      );
+      await expect(
+        checkEnvironmentVariables({
+          configPath: numericSaltConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prechecks effective overridden Wrangler config in prebuild while preserving original-dir .dev.vars lookup and dry-run semantics", () => {
+    const fixture = createIsolatedWranglerFixture();
+    try {
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "INSIGHTFLARE_VAR_MAIN_SECRET",
+        "INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+
+      // 1. Weak configured MAIN_SECRET + strong matching shell MAIN_SECRET & INSIGHTFLARE_VAR_MAIN_SECRET
+      // Prebuild resolves the effective override before Stage 1 validation, passes, writes override,
+      // skips D1 migrations on --dry-run, and real Wrangler runtime bindings match STRONG_SECRET.
+      const baseContent = fs.readFileSync(fixture.configPath, "utf8");
+      fs.writeFileSync(
+        fixture.configPath,
+        `${baseContent}\n[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`,
+      );
+
+      const overridePass = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: STRONG_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      const overridePassOutput = overridePass.stdout + overridePass.stderr;
+      expect(overridePass.status, overridePassOutput).toBe(0);
+      expect(overridePassOutput).toContain("D1 migration skipped for dry run.");
+      expect(overridePassOutput).not.toContain(STRONG_SECRET);
+      expect(fs.existsSync(path.join(fixture.dir, ".wrangler"))).toBe(false);
+
+      const mfAfterOverride = unstable_getMiniflareWorkerOptions(
+        fixture.configPath,
+        undefined,
+      ).workerOptions.bindings as Record<string, unknown>;
+      expect(mfAfterOverride.MAIN_SECRET).toBe(STRONG_SECRET);
+
+      // 2. Weak override rejects in Stage 1 without mutating the source config file.
+      const beforeWeakOverride = fs.readFileSync(fixture.configPath, "utf8");
+      const overrideReject = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: SHORT_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      expect(overrideReject.status).not.toBe(0);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        beforeWeakOverride,
+      );
+
+      // 3. Unrelated override preserves .dev.vars lookup relative to the original config directory.
+      fs.writeFileSync(
+        fixture.configPath,
+        `${baseContent}\n[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`,
+      );
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET="${STRONG_SECRET}"\n`,
+      );
+      const unrelatedOverridePass = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES: "45",
+          },
+        },
+      );
+      const unrelatedOutput =
+        unrelatedOverridePass.stdout + unrelatedOverridePass.stderr;
+      expect(unrelatedOverridePass.status, unrelatedOutput).toBe(0);
+      expect(unrelatedOutput).not.toContain(STRONG_SECRET);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toContain(
+        'SESSION_WINDOW_MINUTES = "45"',
+      );
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("sanitizes raw values from malformed Wrangler diagnostics in check-env and prebuild stdout/stderr/logs while keeping safe field/path info", async () => {
+    const fixture = createIsolatedWranglerFixture();
+    const syntheticMarker = "SYNTHETIC_WRANGLER_LEAK_MARKER_9f8e7d6c";
+    try {
+      const malformedPath = path.join(fixture.dir, "wrangler.malformed.toml");
+      fs.writeFileSync(
+        malformedPath,
+        [
+          'name = "insightflare-malformed"',
+          'compatibility_date = "2026-03-01"',
+          `vars = ${JSON.stringify(syntheticMarker)}`,
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "",
+        ].join("\n"),
+      );
+
+      // Direct unit check on sanitizeWranglerDiagnostic (including multiline & configLabel)
+      const directSanitized = sanitizeWranglerDiagnostic(
+        new Error(
+          `Processing /tmp/temp.toml configuration:\n  - The field "vars" should be an object but got "LINE1\\n${syntheticMarker}\\n".\n  - Next safe hint`,
+        ),
+        malformedPath,
+      );
+      expect(directSanitized).toContain(malformedPath);
+      expect(directSanitized).toContain('The field "vars" should be an object');
+      expect(directSanitized).toContain("[REDACTED]");
+      expect(directSanitized).toContain("Next safe hint");
+      expect(directSanitized).not.toContain(syntheticMarker);
+
+      // Direct checkEnvironmentVariables rejects with safe field/path info and no marker
+      let checkErrorMessage = "";
+      try {
+        await checkEnvironmentVariables({
+          configPath: malformedPath,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        });
+      } catch (error: unknown) {
+        checkErrorMessage =
+          error instanceof Error ? error.message : String(error);
+      }
+      expect(checkErrorMessage).toContain('The field "vars"');
+      expect(checkErrorMessage).toContain(malformedPath);
+      expect(checkErrorMessage).not.toContain(syntheticMarker);
+
+      // Full prebuild.ts invocation: marker must be absent from stdout, stderr, and log file
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "DEMO_MODE",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+
+      const prebuildResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          malformedPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+
+      const combinedOutput = prebuildResult.stdout + prebuildResult.stderr;
+      expect(prebuildResult.status).not.toBe(0);
+      expect(combinedOutput).toContain('The field "vars"');
+      expect(combinedOutput).toContain(malformedPath);
+      expect(combinedOutput).not.toContain(syntheticMarker);
+
+      const logPathMatch = combinedOutput.match(/Full log:\s*(.+)/);
+      expect(logPathMatch?.[1]).toBeTruthy();
+      const logContent = fs.readFileSync(logPathMatch![1].trim(), "utf8");
+      expect(logContent).toContain('The field "vars"');
+      expect(logContent).not.toContain(syntheticMarker);
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it("aligns package.json MAIN_SECRET deploy metadata with the 32-character requirement", () => {
     const pkg = JSON.parse(

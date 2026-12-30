@@ -16,9 +16,33 @@ export const MIN_SECRET_LENGTH = 32;
 export const MIN_SECRET_ENTROPY = 3.5;
 
 export interface LocalDevVarsOptions {
+  configLabel?: string;
   configPath?: string;
   devVarsDir?: string;
   envName?: string;
+}
+
+export function sanitizeWranglerDiagnostic(
+  error: unknown,
+  configLabel?: string,
+): string {
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const sanitized = rawMessage
+    .replace(
+      /\b(but\s+got|got|received)\s+[\s\S]*?(?=\n\s*-\s|$)/gi,
+      "$1 [REDACTED].",
+    )
+    .replace(/:\s*"[^"\r\n]*"/g, ": [REDACTED]")
+    .trim();
+
+  if (configLabel) {
+    return sanitized.replace(
+      /^Processing\s+.+?\s+configuration:/m,
+      `Processing ${configLabel} configuration:`,
+    );
+  }
+
+  return sanitized;
 }
 
 function isExistingFile(filePath: string): boolean {
@@ -61,6 +85,7 @@ function hasSelectedLocalEnvFile(
 }
 
 interface DevVarResolution {
+  bindingTypes: Record<string, string>;
   configuredKeys: Set<string>;
   hasSecretsConfig: boolean;
   values: Record<string, string>;
@@ -70,47 +95,71 @@ function loadDevVarResolution(options: LocalDevVarsOptions): DevVarResolution {
   const normalizedEnvName = options.envName?.trim() || undefined;
   const resolvedConfigPath = options.configPath
     ? path.resolve(options.configPath)
-    : options.devVarsDir
-      ? path.join(path.resolve(options.devVarsDir), "wrangler.toml")
+    : undefined;
+  const resolvedDevVarsDir = options.devVarsDir
+    ? path.resolve(options.devVarsDir)
+    : resolvedConfigPath
+      ? path.dirname(resolvedConfigPath)
       : undefined;
 
-  if (!resolvedConfigPath) {
+  if (!resolvedConfigPath && !resolvedDevVarsDir) {
     return {
+      bindingTypes: {},
       configuredKeys: new Set(),
       hasSecretsConfig: false,
       values: {},
     };
   }
 
+  const displayConfigPath = options.configLabel ?? resolvedConfigPath;
   let configVars: Parameters<typeof unstable_getVarsForDev>[2] = {};
   let configSecrets: Parameters<typeof unstable_getVarsForDev>[5];
-  let effectiveConfigPath = resolvedConfigPath;
+  let effectiveConfigPath = options.devVarsDir
+    ? path.join(
+        resolvedDevVarsDir!,
+        path.basename(resolvedConfigPath ?? "wrangler.toml"),
+      )
+    : (resolvedConfigPath ?? path.join(resolvedDevVarsDir!, "wrangler.toml"));
   let hasSecretsConfig = false;
 
-  if (options.configPath && isExistingFile(resolvedConfigPath)) {
-    const config = unstable_readConfig({
-      config: resolvedConfigPath,
-      env: normalizedEnvName,
-    });
+  if (resolvedConfigPath && isExistingFile(resolvedConfigPath)) {
+    let config: ReturnType<typeof unstable_readConfig>;
+    try {
+      config = unstable_readConfig({
+        config: resolvedConfigPath,
+        env: normalizedEnvName,
+      });
+    } catch (error: unknown) {
+      throw new Error(sanitizeWranglerDiagnostic(error, displayConfigPath));
+    }
     configVars = config.vars;
     configSecrets = config.secrets;
-    effectiveConfigPath = config.userConfigPath ?? resolvedConfigPath;
+    if (!options.devVarsDir) {
+      effectiveConfigPath = config.userConfigPath ?? resolvedConfigPath;
+    }
     hasSecretsConfig = Boolean(config.secrets);
   }
 
-  const bindings = unstable_getVarsForDev(
-    effectiveConfigPath,
-    undefined,
-    configVars,
-    normalizedEnvName,
-    true,
-    configSecrets,
-  );
+  let bindings: ReturnType<typeof unstable_getVarsForDev>;
+  try {
+    bindings = unstable_getVarsForDev(
+      effectiveConfigPath,
+      undefined,
+      configVars,
+      normalizedEnvName,
+      true,
+      configSecrets,
+    );
+  } catch (error: unknown) {
+    throw new Error(sanitizeWranglerDiagnostic(error, displayConfigPath));
+  }
 
+  const bindingTypes: Record<string, string> = {};
   const configuredKeys = new Set<string>();
   const values: Record<string, string> = {};
   for (const [key, binding] of Object.entries(bindings)) {
     configuredKeys.add(key);
+    bindingTypes[key] = binding.type;
     if (
       (binding.type === "plain_text" || binding.type === "secret_text") &&
       binding.value.length > 0
@@ -120,6 +169,7 @@ function loadDevVarResolution(options: LocalDevVarsOptions): DevVarResolution {
   }
 
   return {
+    bindingTypes,
     configuredKeys,
     hasSecretsConfig,
     values,
@@ -133,16 +183,15 @@ export function loadDevVars(
   return loadDevVarResolution(options).values;
 }
 
-// 解析检查用环境变量副本（不修改 process.env）：
-// - 未传入 configPath/devVarsDir（例如 cf 目标）：仅使用 baseEnv（process.env）
-// - 传入 configPath/devVarsDir 且命中本地 .dev.vars* / .env* 或配置了 [secrets]：
-//   严格使用 Wrangler 解析结果，不合并基础 .dev.vars，也不从 shell 环境变量回填缺失绑定
-// - 传入 configPath/devVarsDir 且不存在本地 .dev.vars* / .env* 且未配置 [secrets]：
-//   仅对 Wrangler 中缺失的绑定保留 baseEnv（process.env）兼容回退，绝不覆盖显式配置的值（含无效或空值）
-export function resolveCheckEnv(
+interface ResolvedCheckEnv {
+  bindingTypes: Record<string, string>;
+  env: NodeJS.ProcessEnv;
+}
+
+function resolveCheckEnvDetails(
   options?: LocalDevVarsOptions,
   baseEnv: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
+): ResolvedCheckEnv {
   const copyBaseEnv = (): NodeJS.ProcessEnv => {
     const copy: NodeJS.ProcessEnv = {};
     for (const [key, value] of Object.entries(baseEnv)) {
@@ -154,15 +203,19 @@ export function resolveCheckEnv(
   };
 
   if (!options?.configPath && !options?.devVarsDir) {
-    return copyBaseEnv();
+    return {
+      bindingTypes: {},
+      env: copyBaseEnv(),
+    };
   }
 
   const normalizedEnvName = options.envName?.trim() || undefined;
-  const configDir = options.configPath
-    ? path.dirname(path.resolve(options.configPath))
-    : path.resolve(options.devVarsDir!);
+  const configDir = options.devVarsDir
+    ? path.resolve(options.devVarsDir)
+    : path.dirname(path.resolve(options.configPath!));
 
   const resolution = loadDevVarResolution({
+    configLabel: options.configLabel,
     configPath: options.configPath,
     devVarsDir: options.devVarsDir,
     envName: normalizedEnvName,
@@ -172,7 +225,10 @@ export function resolveCheckEnv(
     resolution.hasSecretsConfig ||
     hasSelectedLocalEnvFile(configDir, normalizedEnvName, baseEnv)
   ) {
-    return resolution.values;
+    return {
+      bindingTypes: resolution.bindingTypes,
+      env: resolution.values,
+    };
   }
 
   const resolved: NodeJS.ProcessEnv = { ...resolution.values };
@@ -181,7 +237,23 @@ export function resolveCheckEnv(
       resolved[key] = value;
     }
   }
-  return resolved;
+  return {
+    bindingTypes: resolution.bindingTypes,
+    env: resolved,
+  };
+}
+
+// 解析检查用环境变量副本（不修改 process.env）：
+// - 未传入 configPath/devVarsDir（例如 cf 目标）：仅使用 baseEnv（process.env）
+// - 传入 configPath/devVarsDir 且命中本地 .dev.vars* / .env* 或配置了 [secrets]：
+//   严格使用 Wrangler 解析结果，不合并基础 .dev.vars，也不从 shell 环境变量回填缺失绑定
+// - 传入 configPath/devVarsDir 且不存在本地 .dev.vars* / .env* 且未配置 [secrets]：
+//   仅对 Wrangler 中缺失的绑定保留 baseEnv（process.env）兼容回退，绝不覆盖显式配置的值（含无效或空值）
+export function resolveCheckEnv(
+  options?: LocalDevVarsOptions,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  return resolveCheckEnvDetails(options, baseEnv).env;
 }
 
 // 计算香农熵
@@ -285,6 +357,7 @@ function isDemoMode(): boolean {
 
 // 导出的环境检查函数
 export async function checkEnvironmentVariables(options?: {
+  configLabel?: string;
   configPath?: string;
   devVarsDir?: string;
   envName?: string;
@@ -302,7 +375,8 @@ export async function checkEnvironmentVariables(options?: {
     return;
   }
 
-  const effectiveEnv = resolveCheckEnv({
+  const { bindingTypes, env: effectiveEnv } = resolveCheckEnvDetails({
+    configLabel: options?.configLabel,
     configPath: options?.configPath,
     devVarsDir: options?.devVarsDir,
     envName: options?.envName,
@@ -312,6 +386,19 @@ export async function checkEnvironmentVariables(options?: {
 
   // 检查可选的 root secret（MAIN_SECRET 或 DAILY_SALT_SECRET）
   for (const envVar of REQUIRED_ENV_VARS) {
+    const bindingType = bindingTypes[envVar.name];
+    if (
+      bindingType !== undefined &&
+      bindingType !== "plain_text" &&
+      bindingType !== "secret_text"
+    ) {
+      rlog.error(
+        `  ✗ ${envVar.name} is invalid: expected a text binding (plain_text or secret_text), got ${bindingType}`,
+      );
+      hasErrors = true;
+      continue;
+    }
+
     const value = effectiveEnv[envVar.name];
 
     if (!value) {
@@ -354,6 +441,19 @@ export async function checkEnvironmentVariables(options?: {
 
   // 检查推荐的环境变量
   for (const envVar of RECOMMENDED_ENV_VARS) {
+    const bindingType = bindingTypes[envVar.name];
+    if (
+      bindingType !== undefined &&
+      bindingType !== "plain_text" &&
+      bindingType !== "secret_text"
+    ) {
+      rlog.warn(
+        `  ⚠ ${envVar.name}: expected a text binding (plain_text or secret_text), got ${bindingType}`,
+      );
+      hasWarnings = true;
+      continue;
+    }
+
     const value = effectiveEnv[envVar.name];
 
     if (!value) {

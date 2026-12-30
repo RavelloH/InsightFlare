@@ -90,12 +90,37 @@ export function migrationArgs(
   return args;
 }
 
+function resolveConfigOverrides(
+  configPath: string,
+  envName: string | undefined,
+): ReturnType<typeof applyWranglerEnvOverrides> | undefined {
+  if (!fs.existsSync(configPath)) {
+    return undefined;
+  }
+
+  const overrideResult = applyWranglerEnvOverrides(
+    fs.readFileSync(configPath, "utf8"),
+    process.env,
+    envName,
+  );
+  if (
+    overrideResult.applied.length > 0 &&
+    path.extname(configPath).toLowerCase() !== ".toml"
+  ) {
+    throw new Error(
+      `Cannot apply TOML Wrangler environment overrides (${overrideResult.applied.join(", ")}) to non-TOML config ${configPath}. Use a .toml source config (e.g. wrangler.toml) or unset the override environment variables.`,
+    );
+  }
+  return overrideResult;
+}
+
 async function runPrecheck(
   runtime: PrebuildRuntime,
   options: CommonOptions,
   devVarsOptions?: {
     configPath?: string;
     envName?: string;
+    overrideResult?: ReturnType<typeof applyWranglerEnvOverrides>;
   },
 ): Promise<void> {
   if (!shouldPrecheck(options.target)) {
@@ -103,10 +128,46 @@ async function runPrecheck(
     return;
   }
 
+  if (options.target !== "local" || !devVarsOptions?.configPath) {
+    await checkEnvironmentVariables({
+      runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
+      strict: true,
+    });
+    return;
+  }
+
+  const originalConfigPath = devVarsOptions.configPath;
+  const originalConfigDir = path.dirname(originalConfigPath);
+  const overrideResult = devVarsOptions.overrideResult;
+
+  if (overrideResult && overrideResult.applied.length > 0) {
+    const tempDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-wrangler-precheck-"),
+    );
+    try {
+      const tempConfigPath = path.join(
+        tempDir,
+        path.basename(originalConfigPath),
+      );
+      fs.writeFileSync(tempConfigPath, overrideResult.content);
+      await checkEnvironmentVariables({
+        configLabel: originalConfigPath,
+        configPath: tempConfigPath,
+        devVarsDir: originalConfigDir,
+        envName: devVarsOptions.envName,
+        runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
+        strict: true,
+      });
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+    return;
+  }
+
   await checkEnvironmentVariables({
-    configPath:
-      options.target === "local" ? devVarsOptions?.configPath : undefined,
-    envName: options.target === "local" ? devVarsOptions?.envName : undefined,
+    configPath: originalConfigPath,
+    devVarsDir: originalConfigDir,
+    envName: devVarsOptions.envName,
     runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
     strict: true,
   });
@@ -274,13 +335,23 @@ async function main(runtime: PrebuildRuntime): Promise<void> {
     initialConfigPath,
     options.envName,
   );
-  validateEffectiveTaskRunnerBinding(initialConfigPath, options);
+  const initialOverrides =
+    options.target === "demo"
+      ? undefined
+      : resolveConfigOverrides(initialConfigPath, options.envName);
+  validateEffectiveTaskRunnerBinding(
+    initialConfigPath,
+    options,
+    initialOverrides,
+  );
 
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>
       runPrecheck(runtime, options, {
         configPath: options.target === "local" ? initialConfigPath : undefined,
         envName: options.target === "local" ? effectiveEnvName : undefined,
+        overrideResult:
+          options.target === "local" ? initialOverrides : undefined,
       }),
     ),
   );
