@@ -52,7 +52,6 @@ privateAdminRoutes.all(
   "/analytics-engine-config",
   adminServiceRoute("analytics-engine-config"),
 );
-privateAdminRoutes.all("/smart-index", adminServiceRoute("smart-index"));
 privateAdminRoutes.all("/ai-config", adminServiceRoute("ai-config"));
 privateAdminRoutes.all(
   "/request-observation",

@@ -34,10 +34,6 @@ import {
   EVENT_VISITOR_ID_SQL,
   eventValueCountSql,
 } from "./core-sources";
-import {
-  SMART_INDEX_HITS,
-  smartIndexEventRecordSource,
-} from "./payload-index-query";
 import type { ScopedDatasetSql } from "./scoped-dataset";
 import { scopedDatasetFor } from "./scoped-dataset";
 // Event-record lists only need this projection for their output, filters, and
@@ -256,18 +252,15 @@ function eventRecordsSql(
   sourceColumns: string,
   eventName?: EventTargetInput,
   scopedDataset?: ScopedDatasetSql | null,
-  smartIndexCte?: string,
 ): string {
   return `
 WITH
-${smartIndexCte ? smartIndexCte + "," : ""}
 ${
   scopedDataset
     ? scopedDataset.ctes
     : `${buildVisitSourceCte()},
 ${buildEventAnalyticsSourceCte({
-  eventName: smartIndexCte ? undefined : eventName,
-  ...(smartIndexCte ? { eventHitsRelation: SMART_INDEX_HITS } : {}),
+  eventName,
   selectColumns: sourceColumns,
 })}`
 }
@@ -324,21 +317,15 @@ export async function queryEventRecordPageFromD1(
     search?: string;
     eventName?: EventTargetInput;
     cursor?: EventRecordCursor | null;
-    allowSmartIndex?: boolean;
   },
 ): Promise<EventRecordPage> {
   const eventName =
     typeof options.eventName === "object"
       ? options.eventName
       : options.eventName?.trim() || undefined;
-  const smartIndex = options.allowSmartIndex
-    ? await smartIndexEventRecordSource(env, siteId, window, filters, eventName)
-    : null;
-  const scopedDataset = smartIndex
-    ? null
-    : scopedDatasetFor(siteId, window, filters);
+  const scopedDataset = scopedDatasetFor(siteId, window, filters);
   const filter = buildEventFilterSql(
-    scopedDataset || smartIndex ? EMPTY_FILTER_DOCUMENT : filters,
+    scopedDataset ? EMPTY_FILTER_DOCUMENT : filters,
     "es",
     {
       search: options.search,
@@ -360,19 +347,13 @@ export async function queryEventRecordPageFromD1(
       eventRecordSourceColumns(filters),
       eventName,
       scopedDataset,
-      smartIndex?.sql,
     ),
     [
-      ...(smartIndex?.bindings ?? []),
       ...(scopedDataset
         ? scopedDataset.bindings.map((binding) => binding.value)
         : [
             ...visitSourceBindings(siteId, window),
-            ...eventSourceBindings(
-              siteId,
-              window,
-              smartIndex ? undefined : eventName,
-            ),
+            ...eventSourceBindings(siteId, window, eventName),
           ]),
       ...filter.bindings,
       ...(scopedDataset && eventName ? [eventTargetName(eventName)] : []),

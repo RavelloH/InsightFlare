@@ -1,7 +1,6 @@
 import { handleAccountLinksAdmin } from "@/lib/edge/admin/account-links";
 import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
 import { handleAnalyticsEngineConfigAdmin } from "@/lib/edge/admin/analytics-engine/config";
-import { handleSmartIndexAdmin } from "@/lib/edge/admin/analytics-engine/smart-index";
 import { handleApiKeysAdmin } from "@/lib/edge/admin/api-keys/handler";
 import { requireActor } from "@/lib/edge/admin/auth";
 import {
@@ -93,8 +92,6 @@ export async function executeRealAdminService(
       return handleAiConfigAdmin(request, env);
     case "analytics-engine-config":
       return handleAnalyticsEngineConfigAdmin(request, env);
-    case "smart-index":
-      return handleSmartIndexAdmin(request, env, url);
     case "request-observation":
       return handleRequestObservationAdmin(request, env, url);
     case "notification-email-preview":

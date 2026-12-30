@@ -1,5 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
 /**
  * Optional, internal-only query hints. The caller MUST submit these only
  * after an actually executed D1 query with an indexable predicate. Binding
@@ -32,80 +30,6 @@ export interface SqlSemanticObservation {
 }
 
 export const MAX_SQL_SEMANTIC_CANDIDATES = 32;
-
-export interface PayloadReadCost {
-  statements: number;
-  rowsRead: number;
-  costedStatements: number;
-  rewrittenStatements: number;
-  eligibleStatements: number;
-}
-
-export const PAYLOAD_REWRITE_MARKER = "/*insightflare_payload_rewrite*/";
-export const PAYLOAD_REWRITE_ELIGIBLE_MARKER =
-  "/*insightflare_payload_eligible*/";
-
-/** Short-lived, private attribution scope for an individual typed query. */
-const payloadReadCosts = new AsyncLocalStorage<Map<string, PayloadReadCost>>();
-
-export function withPayloadReadCosts<T>(
-  costs: Map<string, PayloadReadCost>,
-  read: () => T,
-): T {
-  return payloadReadCosts.run(costs, read);
-}
-
-export function d1PayloadMarkers(sql: string): readonly string[] | undefined {
-  if (!payloadReadCosts.getStore()) return;
-  const matches = sql.match(/\/\*insightflare_payload:[a-f0-9]{64}\*\//g);
-  if (matches && sql.includes(PAYLOAD_REWRITE_MARKER))
-    matches.push(PAYLOAD_REWRITE_MARKER);
-  if (matches && sql.includes(PAYLOAD_REWRITE_ELIGIBLE_MARKER))
-    matches.push(PAYLOAD_REWRITE_ELIGIBLE_MARKER);
-  return matches ? [...new Set(matches)] : undefined;
-}
-
-export function recordPayloadReadCost(
-  markers: readonly string[] | undefined,
-  result: unknown,
-): void {
-  const costs = payloadReadCosts.getStore();
-  if (!costs || !markers || !result || typeof result !== "object") return;
-  const observation = result as {
-    success?: unknown;
-    meta?: { rows_read?: unknown };
-  };
-  if (observation.success !== true) return;
-  const rows = observation.meta?.rows_read;
-  const rewritten = markers.includes(PAYLOAD_REWRITE_MARKER);
-  const eligible = markers.includes(PAYLOAD_REWRITE_ELIGIBLE_MARKER);
-  const candidates =
-    rewritten || eligible
-      ? markers.filter(
-          (marker) =>
-            marker !== PAYLOAD_REWRITE_MARKER &&
-            marker !== PAYLOAD_REWRITE_ELIGIBLE_MARKER,
-        )
-      : markers;
-  for (const marker of candidates) {
-    const cost = costs.get(marker);
-    if (!cost) continue;
-    cost.statements += 1;
-    if (rewritten && candidates.length === 1) cost.rewrittenStatements += 1;
-    if (eligible && candidates.length === 1) cost.eligibleStatements += 1;
-    // A statement with multiple candidate predicates provides no per-field
-    // read attribution. Whole-query reads are only a workload upper bound.
-    if (
-      candidates.length === 1 &&
-      typeof rows === "number" &&
-      Number.isSafeInteger(rows) &&
-      rows >= 0
-    ) {
-      cost.rowsRead += rows;
-      cost.costedStatements += 1;
-    }
-  }
-}
 
 /**
  * Only a reviewed, explicit field list can authorize a semantic candidate.

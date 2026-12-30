@@ -19,13 +19,11 @@ import type {
   InvocationLogger,
 } from "./logger";
 import { currentD1OverloadTelemetry, errorLogData } from "./logger";
-import { d1PayloadMarkers, recordPayloadReadCost } from "./semantic";
 const INSTRUMENTED_ENV = Symbol("insightflare.instrumented-env");
 const INVOCATION_LOGGER = Symbol("insightflare.invocation-logger");
 const RAW_D1_STATEMENT = new WeakMap<object, D1PreparedStatement>();
 const D1_STATEMENT_IDENTITY = new WeakMap<object, TrustedQueryIdentity>();
 const D1_STATEMENT_FILTER = new WeakMap<object, SafeFilterShape>();
-const D1_PAYLOAD_MARKERS = new WeakMap<object, readonly string[]>();
 const D1_META_STATE = new WeakMap<InvocationLogger, D1MetaState>();
 type D1Readable = Pick<D1Database, "prepare" | "batch">;
 /** The database behind each observed one, and whose observations they are. */
@@ -212,8 +210,6 @@ async function measureD1<T>(
   identityOverride?: TrustedQueryIdentity,
   filterOverride?: SafeFilterShape,
   batchFilters: readonly (SafeFilterShape | undefined)[] = [],
-  payloadMarkers?: readonly string[],
-  batchPayloadMarkers?: readonly (readonly string[] | undefined)[],
 ): Promise<T> {
   const collector = currentHotspotCollector(logger);
   const started = globalThis.performance?.now() ?? Date.now();
@@ -231,7 +227,6 @@ async function measureD1<T>(
         let observed = 0;
         for (let index = 0; index < slots; index += 1) {
           if (!(index in result) || result[index] == null) continue;
-          recordPayloadReadCost(batchPayloadMarkers?.[index], result[index]);
           recordD1Result(logger, result[index]);
           const meta = (result[index] as { meta?: D1MetaLike } | null)?.meta;
           collector?.record({
@@ -281,7 +276,6 @@ async function measureD1<T>(
         markUnobservedD1Results(logger, statementCount);
       }
     } else if (result != null) {
-      recordPayloadReadCost(payloadMarkers, result);
       recordD1Result(logger, result);
       const meta = (result as { meta?: D1MetaLike } | null)?.meta;
       const apiWallMs = (globalThis.performance?.now() ?? Date.now()) - started;
@@ -399,7 +393,6 @@ function wrapD1Statement(
   bindingCount = 0,
   trustedIdentity: TrustedQueryIdentity = currentQueryIdentity(),
   trustedFilter: SafeFilterShape | undefined = currentQueryFilterShape(),
-  payloadMarkers?: readonly string[],
 ): D1PreparedStatement {
   const proxy = new Proxy(statement, {
     get(target, property, receiver) {
@@ -412,7 +405,6 @@ function wrapD1Statement(
             values.length,
             trustedIdentity,
             trustedFilter,
-            payloadMarkers,
           );
       }
       if (
@@ -435,8 +427,6 @@ function wrapD1Statement(
             [],
             trustedIdentity,
             trustedFilter,
-            [],
-            payloadMarkers,
           );
       }
       const value = Reflect.get(target, property, receiver);
@@ -446,7 +436,6 @@ function wrapD1Statement(
   RAW_D1_STATEMENT.set(proxy, statement);
   D1_STATEMENT_IDENTITY.set(proxy, trustedIdentity);
   if (trustedFilter) D1_STATEMENT_FILTER.set(proxy, trustedFilter);
-  if (payloadMarkers) D1_PAYLOAD_MARKERS.set(proxy, payloadMarkers);
   return proxy;
 }
 function unwrapD1Statement(
@@ -461,20 +450,8 @@ function wrapD1Database<T extends D1Database | D1DatabaseSession>(
   return new Proxy(database, {
     get(target, property, receiver) {
       if (property === "prepare") {
-        return (sql: string) => {
-          const kind = statementKind(sql);
-          return wrapD1Statement(
-            target.prepare(sql),
-            logger,
-            kind,
-            0,
-            undefined,
-            undefined,
-            kind === "select" || kind === "with"
-              ? d1PayloadMarkers(sql)
-              : undefined,
-          );
-        };
+        return (sql: string) =>
+          wrapD1Statement(target.prepare(sql), logger, statementKind(sql));
       }
       if (property === PREPARE_TAGGED) {
         return (sql: string, tag?: string) =>
@@ -502,8 +479,6 @@ function wrapD1Database<T extends D1Database | D1DatabaseSession>(
             undefined,
             undefined,
             statements.map((item) => D1_STATEMENT_FILTER.get(item)),
-            undefined,
-            statements.map((item) => D1_PAYLOAD_MARKERS.get(item)),
           );
       }
       if (property === "exec" && "exec" in target) {

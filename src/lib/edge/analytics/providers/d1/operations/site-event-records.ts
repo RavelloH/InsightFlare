@@ -129,8 +129,6 @@ export async function readSiteEventRecords(input: ReadSiteEventRecordsInput) {
       search,
       eventName,
       cursor,
-      allowSmartIndex:
-        input.audience === "private-dashboard" || input.audience === "api-v1",
     },
   );
   return {

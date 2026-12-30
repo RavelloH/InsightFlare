@@ -3,13 +3,8 @@ import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type {
   FilterDocument,
   FilterExpression,
+  FilterValue,
 } from "@/lib/filter-contract/filters";
-
-import {
-  type PayloadFilterShape,
-  payloadFilterShape,
-  type PayloadValueType,
-} from "./payload-index-shape";
 
 /**
  * Smart Index observation (control plane only).
@@ -38,20 +33,90 @@ export const OBSERVATION_LIMITS = {
   maxShapesPerQuery: 16,
   maxNamesPerQuery: 8,
   maxWritesPerObservation: 8,
-  maxShapesPerInvocation: 32,
   maxCandidatesPerSite: 64,
-  maxCandidatesPerDatabase: 512,
   observationWindowMs: 10 * 60 * 1000,
   bucketDays: 14,
   maxTrackedShapes: 512,
+  maxPathLength: 1024,
   listLimit: 200,
 } as const;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** event_payload_indexes.value_type: 1 = string, 2 = number. */
+export type PayloadValueType = 1 | 2;
+export type PayloadOperatorClass = "equality" | "range";
+
+export interface PayloadFilterShape {
+  /** Canonical JSON pointer, always starting with "/". */
+  readonly path: string;
+  readonly valueType: PayloadValueType;
+  readonly operatorClass: PayloadOperatorClass;
+}
+
+function valueTypeOf(value: unknown): PayloadValueType | null {
+  if (typeof value === "string") return 1;
+  if (typeof value === "number" && Number.isFinite(value)) return 2;
+  return null;
+}
+
+function homogeneousType(values: readonly unknown[]): PayloadValueType | null {
+  let type: PayloadValueType | null = null;
+  for (const value of values) {
+    const next = valueTypeOf(value);
+    if (next === null) return null;
+    if (type !== null && type !== next) return null;
+    type = next;
+  }
+  return type;
+}
+
+function sargablePath(path: string): boolean {
+  return (
+    path.startsWith("/") &&
+    path.length <= OBSERVATION_LIMITS.maxPathLength &&
+    // "~2" is the array wildcard extension; scalar indexes cannot cover it.
+    !/~2/.test(path)
+  );
+}
+
+function conditionShape(
+  path: string,
+  operator: string,
+  value: unknown,
+): PayloadFilterShape | null {
+  if (!sargablePath(path)) return null;
+  switch (operator) {
+    case "eq": {
+      const valueType = valueTypeOf(value);
+      return valueType ? { path, valueType, operatorClass: "equality" } : null;
+    }
+    case "in": {
+      if (!Array.isArray(value) || value.length === 0) return null;
+      const valueType = homogeneousType(value);
+      return valueType ? { path, valueType, operatorClass: "equality" } : null;
+    }
+    case "gt":
+    case "gte":
+    case "lt":
+    case "lte": {
+      const valueType = valueTypeOf(value);
+      return valueType ? { path, valueType, operatorClass: "range" } : null;
+    }
+    case "between": {
+      if (!Array.isArray(value) || value.length !== 2) return null;
+      const valueType = homogeneousType(value);
+      return valueType ? { path, valueType, operatorClass: "range" } : null;
+    }
+    default:
+      return null;
+  }
+}
+
 /**
- * Mandatory scalar payload predicates. Alternative or negated branches cannot
- * establish an index opportunity.
+ * Pure extractor: the distinct indexable payload shapes of a Filter document.
+ * Conditions under `not` are skipped (not index-assisted); `and`/`or` are
+ * traversed. Values are inspected for their type only and never returned.
  */
 export function extractPayloadFilterShapes(
   document: FilterDocument | null | undefined,
@@ -60,12 +125,19 @@ export function extractPayloadFilterShapes(
   const visit = (node: FilterExpression | null | undefined, depth: number) => {
     if (!node || depth > 32) return;
     if (shapes.size >= OBSERVATION_LIMITS.maxShapesPerQuery) return;
-    if (node.kind === "and") {
+    if (node.kind === "and" || node.kind === "or") {
       for (const child of node.children) visit(child, depth + 1);
       return;
     }
     if (node.kind !== "condition") return;
-    const shape = payloadFilterShape(node);
+    const target = node.target;
+    if (target.kind !== "event-payload" && target.kind !== "current-payload")
+      return;
+    const shape = conditionShape(
+      target.path,
+      node.operator,
+      node.value as FilterValue | readonly FilterValue[] | undefined,
+    );
     if (!shape) return;
     shapes.set(
       `${shape.path}\u0000${shape.valueType}\u0000${shape.operatorClass}`,
@@ -80,24 +152,7 @@ interface Pending {
   requests: number;
   statements: number;
   rowsRead: number;
-  costedStatements: number;
-  managedRequests: number;
-  rewrittenStatements: number;
   lastWriteAt: number | null;
-}
-
-export interface PayloadCandidateObservation {
-  /** Public site ID, or an internal caller's already resolved site PK. */
-  readonly site: string | number;
-  /** Ordinary Event name, or a registry-verified Event name ID. */
-  readonly event: string | number;
-  readonly path: string;
-  readonly valueType: PayloadValueType;
-  readonly statements: number;
-  readonly rowsRead: number;
-  readonly costedStatements: number;
-  readonly managedEligible?: boolean;
-  readonly rewrittenStatements?: number;
 }
 
 const throttle = new Map<string, Pending>();
@@ -121,58 +176,26 @@ export interface PayloadObservationInput {
 
 function observationSql(): string {
   // ?1 site ?2 name ?3 path ?4 type ?5 requests ?6 statements ?7 rows read
-  // ?8 now(ms) ?9 now(s) ?10 day key ?11 min day ?12 window start
-  // ?13 site cap ?14 days ?15 database cap ?16 statements with rows_read
-  // ?17 measured requests eligible for the guarded compiler ?18 rewritten statements
-  const dayKey = `'$."' || ?10 || '"'`;
-  const old = "event_payload_indexes.observation_buckets_json";
-  const oldValue = (key: string) =>
-    `coalesce(json_extract(${old}, ${dayKey} || '.${key}'), 0)`;
-  const legacy = `CASE WHEN json_type(${old}, ${dayKey}) = 'integer'
-      THEN json_extract(${old}, ${dayKey}) ELSE 0 END`;
-  const newBucket = `json_object('requests', ?5, 'statements', ?6,
-      'rowsRead', ?7, 'costedStatements', ?16, 'managedRequests', ?17,
-      'rewrittenStatements', ?18)`;
-  const buckets = `(SELECT json_group_object(key, json(value)) FROM (
+  // ?8 now(ms) ?9 now(s) ?10 day key ?11 min day ?12 window start ?13 cap ?14 days
+  const buckets = `(SELECT json_group_object(key, value) FROM (
       SELECT key, value FROM json_each(
-        json_set(${old}, ${dayKey}, json_object(
-          'requests', ${legacy} + ${oldValue("requests")} + ?5,
-          'statements', ${oldValue("statements")} + ?6,
-          'rowsRead', ${oldValue("rowsRead")} + ?7,
-          'costedStatements', ${oldValue("costedStatements")} + ?16,
-          'managedRequests', ${oldValue("managedRequests")} + ?17,
-          'rewrittenStatements', ${oldValue("rewrittenStatements")} + ?18)))
+        json_set(CASE WHEN json_valid(event_payload_indexes.observation_buckets_json)
+            THEN event_payload_indexes.observation_buckets_json ELSE '{}' END,
+          '$."' || ?10 || '"',
+          coalesce(json_extract(event_payload_indexes.observation_buckets_json, '$."' || ?10 || '"'), 0) + ?5))
       WHERE CAST(key AS INTEGER) >= ?11
       ORDER BY CAST(key AS INTEGER) DESC LIMIT ?14))`;
-  return `WITH scoped_site AS (
-      SELECT ?1 AS site_pk WHERE typeof(?1) IN ('integer', 'real')
-      UNION ALL SELECT site_pk FROM site_identities WHERE site_id = ?1 AND typeof(?1) = 'text'
-    ), scoped_name AS (
-      SELECT site_pk,
-        CASE WHEN typeof(?2) IN ('integer', 'real') THEN ?2 ELSE (
-          SELECT id FROM event_names
-          WHERE owner_scope = scoped_site.site_pk AND name = ?2 AND id > 0
-        ) END AS name_id
-      FROM scoped_site
-    )
-    INSERT INTO event_payload_indexes (
+  return `INSERT INTO event_payload_indexes (
       site_pk, event_name_id, path, value_type, status, policy,
       observed_requests, observed_sql_statements, observed_sql_rows_read,
       observation_buckets_json, first_observed_at, last_observed_at,
       created_at, updated_at)
-    SELECT s.site_pk, s.name_id, ?3, ?4, 'candidate', 'auto', ?5, ?6, ?7,
-      json_object(?10, ${newBucket}), ?8, ?8, ?9, ?9
-    FROM scoped_name s
-    WHERE s.name_id IS NOT NULL AND (
-      EXISTS (SELECT 1 FROM event_payload_indexes e
-        WHERE e.site_pk = s.site_pk AND e.event_name_id = s.name_id AND e.path = ?3
+    SELECT ?1, ?2, ?3, ?4, 'candidate', 'auto', ?5, ?6, ?7,
+      json_object(?10, ?5), ?8, ?8, ?9, ?9
+    WHERE EXISTS (SELECT 1 FROM event_payload_indexes e
+        WHERE e.site_pk = ?1 AND e.event_name_id = ?2 AND e.path = ?3
           AND e.value_type = ?4 AND e.index_kind = 'scalar_btree')
-      OR (
-        NOT EXISTS (SELECT 1 FROM event_payload_indexes c WHERE c.site_pk = s.site_pk
-          LIMIT 1 OFFSET ?13)
-        AND NOT EXISTS (SELECT 1 FROM event_payload_indexes LIMIT 1 OFFSET ?15)
-      )
-    )
+      OR (SELECT count(*) FROM event_payload_indexes c WHERE c.site_pk = ?1) < ?13
     ON CONFLICT (site_pk, event_name_id, path, value_type, index_kind) DO UPDATE SET
       observed_requests = observed_requests + ?5,
       observed_sql_statements = observed_sql_statements + ?6,
@@ -184,15 +207,12 @@ function observationSql(): string {
     WHERE last_observed_at IS NULL OR last_observed_at <= ?12`;
 }
 
-export function payloadCandidateKey(
-  candidate: PayloadCandidateObservation,
+function throttleKey(
+  sitePk: number,
+  nameId: number,
+  shape: PayloadFilterShape,
 ): string {
-  return JSON.stringify([
-    candidate.site,
-    candidate.event,
-    candidate.path,
-    candidate.valueType,
-  ]);
+  return `${sitePk}\u0000${nameId}\u0000${shape.path}\u0000${shape.valueType}`;
 }
 
 function remember(key: string, pending: Pending): void {
@@ -221,38 +241,7 @@ export async function observePayloadFilterShapes(
     if (!Number.isSafeInteger(input.sitePk) || input.sitePk <= 0) return;
     if (nameIds.length === 0) return;
     const shapes = extractPayloadFilterShapes(input.filter);
-    await persistPayloadObservations(
-      input.db,
-      nameIds.flatMap((event) =>
-        shapes.map(({ path, valueType }) => ({
-          site: input.sitePk,
-          event,
-          path,
-          valueType,
-          statements: input.sqlStatements ?? 0,
-          rowsRead: input.sqlRowsRead ?? 0,
-          costedStatements:
-            input.sqlRowsRead === undefined ? 0 : (input.sqlStatements ?? 0),
-        })),
-      ),
-      input.now,
-    );
-  } catch (error) {
-    currentInvocationLogger()?.warn("payload_index_observation.failed", {
-      error: error instanceof Error ? error.name : "Error",
-    });
-  }
-}
-
-const OBSERVATION_SQL = observationSql();
-
-/** A single finalizer supplies distinct candidates from successfully executed reads. */
-export async function persistPayloadObservations(
-  db: DatabaseRuntime,
-  candidates: Iterable<PayloadCandidateObservation>,
-  now: number,
-): Promise<void> {
-  try {
+    if (shapes.length === 0) return;
     const statements: {
       sql: string;
       bindings: (string | number)[];
@@ -261,70 +250,64 @@ export async function persistPayloadObservations(
     const flushed: string[] = [];
     const eligible: {
       key: string;
-      candidate: PayloadCandidateObservation;
+      nameId: number;
+      shape: PayloadFilterShape;
       pending: Pending;
     }[] = [];
     const seen = new Set<string>();
-    const day = Math.floor(now / DAY_MS);
-    for (const candidate of candidates) {
-      const key = payloadCandidateKey(candidate);
-      // Equality and range predicates share a physical candidate. Count
-      // one observation of that candidate per query, not per predicate.
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const pending = throttle.get(key) ?? {
-        requests: 0,
-        statements: 0,
-        rowsRead: 0,
-        costedStatements: 0,
-        managedRequests: 0,
-        rewrittenStatements: 0,
-        lastWriteAt: null,
-      };
-      pending.requests += 1;
-      pending.statements += candidate.statements;
-      pending.rowsRead += candidate.rowsRead;
-      pending.costedStatements += candidate.costedStatements;
-      pending.managedRequests += Number(candidate.managedEligible === true);
-      pending.rewrittenStatements += candidate.rewrittenStatements ?? 0;
-      remember(key, pending);
-      if (
-        pending.lastWriteAt !== null &&
-        now - pending.lastWriteAt < OBSERVATION_LIMITS.observationWindowMs
-      )
-        continue;
-      eligible.push({ key, candidate, pending });
+    const day = Math.floor(input.now / DAY_MS);
+    for (const nameId of nameIds) {
+      for (const shape of shapes) {
+        const key = throttleKey(input.sitePk, nameId, shape);
+        // Equality and range predicates share a physical candidate. Count
+        // one observation of that candidate per query, not per predicate.
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const pending = throttle.get(key) ?? {
+          requests: 0,
+          statements: 0,
+          rowsRead: 0,
+          lastWriteAt: null,
+        };
+        pending.requests += 1;
+        pending.statements += Math.max(0, Math.trunc(input.sqlStatements ?? 0));
+        pending.rowsRead += Math.max(0, Math.trunc(input.sqlRowsRead ?? 0));
+        remember(key, pending);
+        if (
+          pending.lastWriteAt !== null &&
+          input.now - pending.lastWriteAt <
+            OBSERVATION_LIMITS.observationWindowMs
+        )
+          continue;
+        eligible.push({ key, nameId, shape, pending });
+      }
     }
     // Never-attempted shapes and the least recently attempted ones go first.
     // A high-cardinality query cannot consume the entire invocation budget.
     eligible.sort(
       (a, b) => (a.pending.lastWriteAt ?? -1) - (b.pending.lastWriteAt ?? -1),
     );
-    for (const { key, candidate, pending } of eligible.slice(
+    for (const { key, nameId, shape, pending } of eligible.slice(
       0,
       OBSERVATION_LIMITS.maxWritesPerObservation,
     )) {
       statements.push({
-        sql: OBSERVATION_SQL,
+        sql: observationSql(),
         bindings: [
-          candidate.site,
-          candidate.event,
-          candidate.path,
-          candidate.valueType,
+          input.sitePk,
+          nameId,
+          shape.path,
+          shape.valueType,
           pending.requests,
           pending.statements,
           pending.rowsRead,
-          now,
-          Math.trunc(now / 1000),
+          input.now,
+          Math.trunc(input.now / 1000),
           String(day),
           day - OBSERVATION_LIMITS.bucketDays + 1,
-          now - OBSERVATION_LIMITS.observationWindowMs,
-          OBSERVATION_LIMITS.maxCandidatesPerSite - 1,
+          input.now - OBSERVATION_LIMITS.observationWindowMs,
+          OBSERVATION_LIMITS.maxCandidatesPerSite,
           OBSERVATION_LIMITS.bucketDays,
-          OBSERVATION_LIMITS.maxCandidatesPerDatabase - 1,
-          pending.costedStatements,
-          pending.managedRequests,
-          pending.rewrittenStatements,
         ],
         tag: "events.payload_index.observe",
       });
@@ -338,15 +321,12 @@ export async function persistPayloadObservations(
         requests: 0,
         statements: 0,
         rowsRead: 0,
-        costedStatements: 0,
-        managedRequests: 0,
-        rewrittenStatements: 0,
-        lastWriteAt: now,
+        lastWriteAt: input.now,
       });
     }
     for (const statement of statements) {
       try {
-        await db.run(statement);
+        await input.db.run(statement);
       } catch (error) {
         // Typically FK (unknown name for this site); one bad shape must not
         // stop the others.
@@ -390,48 +370,6 @@ export interface PayloadIndexCandidate {
   lastObservedAt: number | null;
 }
 
-export interface PayloadObservationBucket {
-  readonly requests: number;
-  readonly statements: number;
-  readonly rowsRead: number;
-  readonly costedStatements: number;
-  readonly managedRequests: number;
-  readonly rewrittenStatements: number;
-}
-
-export function decodePayloadObservationBuckets(
-  raw: string,
-): Record<string, PayloadObservationBucket> {
-  const count = (value: unknown): number =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-      ? value
-      : 0;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-      return {};
-    const buckets: Record<string, PayloadObservationBucket> = {};
-    for (const [day, value] of Object.entries(parsed)) {
-      if (!/^\d{1,9}$/.test(day)) continue;
-      const bucket: Record<string, unknown> =
-        typeof value === "object" && value && !Array.isArray(value)
-          ? (value as Record<string, unknown>)
-          : { requests: value };
-      buckets[day] = {
-        requests: count(bucket.requests),
-        statements: count(bucket.statements),
-        rowsRead: count(bucket.rowsRead),
-        costedStatements: count(bucket.costedStatements),
-        managedRequests: count(bucket.managedRequests),
-        rewrittenStatements: count(bucket.rewrittenStatements),
-      };
-    }
-    return buckets;
-  } catch {
-    return {};
-  }
-}
-
 /** Read-only registry accessor for diagnostics / future admin tooling. */
 export async function listPayloadIndexCandidates(
   db: DatabaseRuntime,
@@ -467,9 +405,15 @@ export async function listPayloadIndexCandidates(
     tag: "events.payload_index.candidates",
   });
   return (result.results ?? []).map((row) => {
-    const buckets = decodePayloadObservationBuckets(
-      row.observation_buckets_json,
-    );
+    let buckets: Record<string, number> = {};
+    try {
+      const parsed: unknown = JSON.parse(row.observation_buckets_json);
+      if (parsed && typeof parsed === "object") {
+        buckets = parsed as Record<string, number>;
+      }
+    } catch {
+      // Corrupt buckets are reported as empty rather than failing diagnostics.
+    }
     return {
       id: row.id,
       eventNameId: row.event_name_id,
@@ -481,9 +425,7 @@ export async function listPayloadIndexCandidates(
       observedRequests: row.observed_requests,
       observedSqlStatements: row.observed_sql_statements,
       observedSqlRowsRead: row.observed_sql_rows_read,
-      observationBuckets: Object.fromEntries(
-        Object.entries(buckets).map(([day, bucket]) => [day, bucket.requests]),
-      ),
+      observationBuckets: buckets,
       firstObservedAt: row.first_observed_at,
       lastObservedAt: row.last_observed_at,
     };
