@@ -4611,6 +4611,7 @@ systemSettings:
     failures:
       invalid_address: "请填写不带端口的公网 https 地址，例如 https://api.example.com/v1。"
       key_required: "请重新填写 API 密钥。已保存的密钥只用于填写时的地址。"
+      changed: "测试期间，这些设置被其他人修改了。请检查后重新保存。"
       unsupported: "当前部署没有禁止访问内部网络，无法接入模型服务。请用部署工具升级 InsightFlare。"
       unauthorized: "服务拒绝了 API 密钥。"
       no_credit: "服务账户的余额不足。"

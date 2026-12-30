@@ -259,6 +259,10 @@ export async function handleChatProviderAdmin(
     );
     if (!test.ok)
       return respond(current, { reason: test.reason, detail: test.detail });
+    // The test takes seconds, and what was saved meanwhile must not be undone.
+    const latest = await readProvider(env);
+    if (JSON.stringify(latest) !== JSON.stringify(current))
+      return respond(latest, { reason: "changed", detail: "" });
     next.maxTokensField = test.maxTokensField;
     next.reportsUsage = test.reportsUsage;
     next.testedAt = Date.now();

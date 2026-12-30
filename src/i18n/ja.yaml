@@ -4625,6 +4625,7 @@ systemSettings:
     failures:
       invalid_address: "ポート番号のない公開 https アドレスを入力してください。例: https://api.example.com/v1"
       key_required: "API キーをもう一度入力してください。保存済みのキーは、入力時のアドレスにだけ使われます。"
+      changed: "テスト中に、この設定が他の人によって変更されました。確認してからもう一度保存してください。"
       unsupported: "このデプロイは内部ネットワークへのアクセスを禁止していないため、モデルサービスに接続できません。デプロイツールで InsightFlare をアップグレードしてください。"
       unauthorized: "サービスが API キーを拒否しました。"
       no_credit: "サービスのアカウントの残高が不足しています。"

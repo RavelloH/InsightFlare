@@ -33,6 +33,7 @@ export interface ChatProviderConfig {
 export type ChatFailure =
   | "invalid_address"
   | "key_required"
+  | "changed"
   | "unsupported"
   | "unauthorized"
   | "no_credit"

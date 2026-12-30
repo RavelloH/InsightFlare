@@ -96,17 +96,13 @@ export class AiUsageLedger extends DurableObject<Env> {
       requests INTEGER NOT NULL,
       PRIMARY KEY (day, unit, user_id, feature, model)
     ) WITHOUT ROWID`);
-    // Ledgers of earlier versions have no such column.
-    if (
-      sql
-        .exec(
-          "SELECT name FROM pragma_table_info('usage') WHERE name = 'cached_tokens'",
-        )
-        .toArray().length === 0
-    )
-      sql.exec(
-        "ALTER TABLE usage ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0",
-      );
+    // Not a column of "usage": the version before this one writes that table by
+    // position, and has to keep working when a deployment is rolled back.
+    sql.exec(`CREATE TABLE IF NOT EXISTS cached_input (
+      day TEXT NOT NULL, unit TEXT NOT NULL, user_id TEXT NOT NULL,
+      feature TEXT NOT NULL, model TEXT NOT NULL, tokens INTEGER NOT NULL,
+      PRIMARY KEY (day, unit, user_id, feature, model)
+    ) WITHOUT ROWID`);
     sql.exec(`CREATE TABLE IF NOT EXISTS exhausted (
       day TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (day, unit)
     ) WITHOUT ROWID`);
@@ -175,7 +171,11 @@ export class AiUsageLedger extends DurableObject<Env> {
       this.expire(now);
       const entries = this.storage.sql
         .exec<UsageRow>(
-          "SELECT user_id, feature, model, amount, input_tokens, cached_tokens, output_tokens, requests FROM usage WHERE day = ? AND unit = ? ORDER BY amount DESC",
+          `SELECT user_id, feature, model, amount, input_tokens,
+             COALESCE(tokens, 0) AS cached_tokens, output_tokens, requests
+           FROM usage LEFT JOIN cached_input
+             USING (day, unit, user_id, feature, model)
+           WHERE day = ? AND unit = ? ORDER BY amount DESC`,
           day,
           unit,
         )
@@ -232,6 +232,7 @@ export class AiUsageLedger extends DurableObject<Env> {
         )
         .toArray();
       this.storage.sql.exec("DELETE FROM usage WHERE day <= ?", oldest);
+      this.storage.sql.exec("DELETE FROM cached_input WHERE day <= ?", oldest);
       this.storage.sql.exec("DELETE FROM exhausted WHERE day <= ?", oldest);
       return Number(row?.days ?? 0);
     });
@@ -289,12 +290,11 @@ export class AiUsageLedger extends DurableObject<Env> {
     this.storage.sql.exec("DELETE FROM reservations WHERE id = ?", row.id);
     this.storage.sql.exec(
       `INSERT INTO usage (day, unit, user_id, feature, model, amount,
-         input_tokens, cached_tokens, output_tokens, requests)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+         input_tokens, output_tokens, requests)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
        ON CONFLICT (day, unit, user_id, feature, model) DO UPDATE SET
          amount = amount + excluded.amount,
          input_tokens = input_tokens + excluded.input_tokens,
-         cached_tokens = cached_tokens + excluded.cached_tokens,
          output_tokens = output_tokens + excluded.output_tokens,
          requests = requests + 1`,
       row.day,
@@ -304,9 +304,20 @@ export class AiUsageLedger extends DurableObject<Env> {
       row.model,
       amount,
       tokenCount(tokens.inputTokens),
-      tokenCount(tokens.cachedTokens),
       tokenCount(tokens.outputTokens),
     );
+    const cached = tokenCount(tokens.cachedTokens);
+    if (cached > 0)
+      this.storage.sql.exec(
+        `INSERT INTO cached_input VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET tokens = tokens + excluded.tokens`,
+        row.day,
+        row.unit,
+        row.user_id,
+        row.feature,
+        row.model,
+        cached,
+      );
   }
 
   private expire(now: number): void {

@@ -4614,6 +4614,7 @@ systemSettings:
     failures:
       invalid_address: "請填寫不含連接埠的公開 https 網址，例如 https://api.example.com/v1。"
       key_required: "請重新填寫 API 金鑰。已儲存的金鑰只用於填寫時的網址。"
+      changed: "測試期間，這些設定被其他人修改了。請檢查後重新儲存。"
       unsupported: "目前部署沒有禁止存取內部網路，無法接入模型服務。請用部署工具升級 InsightFlare。"
       unauthorized: "服務拒絕了 API 金鑰。"
       no_credit: "服務帳戶的餘額不足。"

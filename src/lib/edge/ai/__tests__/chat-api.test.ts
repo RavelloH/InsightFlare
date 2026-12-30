@@ -202,6 +202,37 @@ describe("chat request", () => {
     expect(body.tools).toHaveLength(1);
   });
 
+  it("ends with the end marker, even when the connection stays open", async () => {
+    const cancel = vi.fn();
+    fetcher.mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start: (controller) =>
+            controller.enqueue(
+              new TextEncoder().encode(
+                sse(delta({ content: "Hi" }, "stop"), "[DONE]"),
+              ),
+            ),
+          cancel,
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    );
+    expect((await requestChat(connection, request)).message.content).toBe("Hi");
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  it.each([
+    { prompt_tokens: null, completion_tokens: null },
+    { prompt_tokens: 40 },
+    { prompt_tokens: 40, completion_tokens: -1 },
+  ])("does not take %j for a report of usage", async (usage) => {
+    fetcher.mockResolvedValue(
+      stream(sse(delta({ content: "Hi" }, "stop"), { choices: [], usage })),
+    );
+    expect((await requestChat(connection, request)).usage).toBeNull();
+  });
+
   it("accepts tool calls without an index", async () => {
     fetcher.mockResolvedValue(
       stream(

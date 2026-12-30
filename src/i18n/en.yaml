@@ -4715,6 +4715,7 @@ systemSettings:
     failures:
       invalid_address: "Enter a public https address without a port, such as https://api.example.com/v1."
       key_required: "Enter the API key again. A saved key is only used for the address it was entered for."
+      changed: "Someone else changed these settings during the test. Check them and save again."
       unsupported: "This deployment does not block requests to private networks, so it cannot connect to a model service. Upgrade InsightFlare with the deployment tool."
       unauthorized: "The service refused the API key."
       no_credit: "The account at the service has no credit left."

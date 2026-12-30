@@ -256,6 +256,21 @@ describe("chat provider settings", () => {
     expect(stored).toBe(before);
   });
 
+  it("does not undo what was saved or deleted during the test", async () => {
+    await connected();
+    answers(toolCall);
+    fetcher.mockImplementationOnce(async () => {
+      await call("DELETE");
+      return stream(says("4827"));
+    });
+    const { data } = await call("PATCH", { model: "model-b" });
+    expect(data).toMatchObject({
+      failure: { reason: "changed" },
+      state: { provider: null },
+    });
+    expect(stored).toBeNull();
+  });
+
   it("switches to the other name of the token limit when it is asked to", async () => {
     answers(
       Response.json(

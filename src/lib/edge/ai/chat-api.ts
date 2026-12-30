@@ -150,10 +150,8 @@ async function readErrorText(
   return errorText(`${response.status} ${text}`, secret);
 }
 
-const count = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0
-    ? Math.round(value)
-    : 0;
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 type StreamUsage = {
   prompt_tokens?: number;
@@ -201,15 +199,16 @@ class AnswerBuilder {
         true,
       );
     }
-    if (chunk.usage?.prompt_tokens !== undefined) {
-      const { usage } = chunk;
+    const { usage } = chunk;
+    // Half a report would count the rest as free.
+    if (isCount(usage?.prompt_tokens) && isCount(usage?.completion_tokens)) {
+      const cached =
+        usage.prompt_tokens_details?.cached_tokens ??
+        usage.prompt_cache_hit_tokens;
       this.usage = {
-        inputTokens: count(usage.prompt_tokens),
-        cachedTokens: count(
-          usage.prompt_tokens_details?.cached_tokens ??
-            usage.prompt_cache_hit_tokens,
-        ),
-        outputTokens: count(usage.completion_tokens),
+        inputTokens: usage.prompt_tokens,
+        cachedTokens: isCount(cached) ? cached : 0,
+        outputTokens: usage.completion_tokens,
       };
     }
     const choice = chunk.choices?.[0];
@@ -277,9 +276,11 @@ async function readStream(
   const decoder = new TextDecoder();
   let rest = "";
   let size = 0;
+  let ended = false;
   const line = (text: string) => {
     const data = /^data:\s*(.*?)\s*$/.exec(text)?.[1];
-    if (!data || data === "[DONE]") return;
+    if (data === "[DONE]") ended = true;
+    if (!data || ended) return;
     let chunk: StreamChunk;
     try {
       chunk = JSON.parse(data) as StreamChunk;
@@ -300,6 +301,11 @@ async function readStream(
       );
       rest = lines.pop() ?? "";
       lines.forEach(line);
+      if (ended) {
+        // The connection may stay open after the end of the answer.
+        void reader.cancel().catch(() => undefined);
+        return answer.finish();
+      }
     }
     line(rest + decoder.decode());
     return answer.finish();
@@ -369,6 +375,8 @@ export async function requestChat(
     if (request.signal?.aborted) throw new ChatApiError("cancelled", "", true);
     if (timedOut) throw new ChatApiError("timeout", "", true);
     if (error instanceof ChatApiError) throw error;
+    // Before the answer starts, this is mostly a service that is down. Charging
+    // the estimate for that would use up the limits of the day with nothing.
     throw new ChatApiError("unreachable", "", started);
   } finally {
     clearTimeout(timer);

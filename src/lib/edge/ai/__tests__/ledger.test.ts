@@ -176,24 +176,40 @@ describe("AI usage ledger", () => {
     });
   });
 
-  it("keeps the usage of a ledger from before cached input", async () => {
+  it("adds up cached input and deletes it with the usage", async () => {
     const storage = new DurableSqlHarness();
-    storage.sql.exec(`CREATE TABLE usage (
-      day TEXT NOT NULL, unit TEXT NOT NULL, user_id TEXT NOT NULL,
-      feature TEXT NOT NULL, model TEXT NOT NULL, amount REAL NOT NULL,
-      input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
-      requests INTEGER NOT NULL,
-      PRIMARY KEY (day, unit, user_id, feature, model)
-    ) WITHOUT ROWID`);
+    const ledger = createLedger(storage);
+    for (const id of ["a", "b"]) {
+      await ledger.reserve(input(id, 10));
+      await ledger.settle({ id, amount: 1, inputTokens: 9, cachedTokens: 4 });
+    }
+    expect((await ledger.today("neurons")).entries).toMatchObject([
+      { inputTokens: 18, cachedTokens: 8, requests: 2 },
+    ]);
+    vi.setSystemTime(START + 2 * DAY);
+    expect(await ledger.prune(1)).toBe(1);
+    expect(
+      storage.sql.exec("SELECT * FROM cached_input").toArray(),
+    ).toHaveLength(0);
+  });
+
+  it("leaves the usage table as the version before it wrote it", async () => {
+    const storage = new DurableSqlHarness();
+    createLedger(storage);
     storage.sql.exec(
       "INSERT INTO usage VALUES ('2026-12-24', 'neurons', 'alice', 'chart_explanation', 'model-a', 5, 7, 2, 1)",
     );
-    createLedger(storage);
-    const ledger = createLedger(storage);
-    await ledger.reserve(input("a", 10));
-    await ledger.settle({ id: "a", amount: 3, inputTokens: 1 });
-    expect((await ledger.today("neurons")).entries).toMatchObject([
-      { amount: 8, inputTokens: 8, cachedTokens: 0, requests: 2 },
+    expect((await createLedger(storage).today("neurons")).entries).toEqual([
+      {
+        userId: "alice",
+        feature: "chart_explanation",
+        model: "model-a",
+        amount: 5,
+        inputTokens: 7,
+        cachedTokens: 0,
+        outputTokens: 2,
+        requests: 1,
+      },
     ]);
   });
 
