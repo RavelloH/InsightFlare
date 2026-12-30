@@ -450,7 +450,7 @@ export async function queryPagesDashboard(
         filters: comparison.reference.filters ?? filters,
       }
     : null;
-  let sharedCurrentDetails:
+  let currentDetails:
     Awaited<ReturnType<typeof queryPageCardDetailsFromD1>> | undefined;
   let currentRows: PageCardAggregateRow[];
   let hasMore: boolean;
@@ -553,47 +553,22 @@ export async function queryPagesDashboard(
       "pages-dashboard",
       pageDashboardCursor,
     );
-    // Share the measured entity-scoped first-page shapes only. Event
-    // filters can be cheaper as separate scans; other shapes retain the
-    // original path until their costs have been measured.
-    const root = filters.root;
-    const scope = effectiveScopeForPagination(filters);
-    const measuredFilter =
-      (root?.kind === "and" &&
-        root.children.some(
-          (child) => child.kind === "or" || child.kind === "not",
-        )) ||
-      (root?.kind === "condition" &&
-        root.target.kind === "field" &&
-        root.target.field === "geo.country" &&
-        root.operator === "eq");
-    const shareCurrent =
-      !page.cursor &&
-      !input.search?.trim() &&
-      (input.sort?.key ?? "views") === "views" &&
-      (input.sort?.direction ?? "desc") === "desc" &&
-      (scope === "visitor" || scope === "session") &&
-      measuredFilter;
-    const shared = shareCurrent
-      ? await queryPageCardMetricsAndDetailsFromD1(
-          env,
-          siteId,
-          window,
-          interval,
-          filters,
-          page.limit,
-        )
-      : undefined;
-    sharedCurrentDetails = shared?.details;
-    const requestedRows =
-      shared?.metrics ??
-      (await queryPageCardMetricsFromD1(env, siteId, window, filters, {
-        limit: page.limit + 1,
-        cursor,
-        search: input.search,
-        sort: input.sort?.key,
-        direction: input.sort?.direction,
-      }));
+    const { metrics: requestedRows, details } =
+      await queryPageCardMetricsAndDetailsFromD1(
+        env,
+        siteId,
+        window,
+        interval,
+        filters,
+        page.limit,
+        {
+          cursor,
+          search: input.search,
+          sort: input.sort?.key,
+          direction: input.sort?.direction,
+        },
+      );
+    currentDetails = details;
     hasMore = requestedRows.length > page.limit;
     currentRows = hasMore ? requestedRows.slice(0, page.limit) : requestedRows;
     const lastRow = currentRows.at(-1);
@@ -662,7 +637,7 @@ export async function queryPagesDashboard(
       : queryPageCardMetricsFromD1(env, siteId, previousWindow, filters, {
           pathnames,
         }),
-    sharedCurrentDetails ??
+    currentDetails ??
       queryPageCardDetailsFromD1(
         env,
         siteId,

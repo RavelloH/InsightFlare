@@ -1607,6 +1607,7 @@ describe("edge paginated page and referrer readers", () => {
     const dashboard = createD1Env([
       [
         {
+          rowKind: "metric",
           pathname: "/docs",
           views: 10,
           sessions: 5,
@@ -1615,19 +1616,6 @@ describe("edge paginated page and referrer readers", () => {
           totalDuration: 5_000,
           durationViews: 4,
         },
-      ],
-      [
-        {
-          pathname: "/docs",
-          views: 8,
-          sessions: 4,
-          visitors: 3,
-          bounces: 2,
-          totalDuration: 4_000,
-          durationViews: 3,
-        },
-      ],
-      [
         {
           rowKind: "title",
           pathname: "/docs",
@@ -1673,6 +1661,17 @@ describe("edge paginated page and referrer readers", () => {
           rowOrder: 1,
         },
       ],
+      [
+        {
+          pathname: "/docs",
+          views: 8,
+          sessions: 4,
+          visitors: 3,
+          bounces: 2,
+          totalDuration: 4_000,
+          durationViews: 3,
+        },
+      ],
     ]);
     await expect(
       queryPagesDashboard(dashboard.env, siteId, {
@@ -1691,11 +1690,12 @@ describe("edge paginated page and referrer readers", () => {
       ],
       pagination: { limit: 3, returned: 1, hasMore: false, nextCursor: null },
     });
-    expect(dashboard.calls).toHaveLength(3);
+    expect(dashboard.calls).toHaveLength(2);
   });
 
   it("decodes a dashboard cursor before loading the next page", async () => {
     const rows = (pathname: string, views: number, sessions: number) => ({
+      rowKind: "metric",
       pathname,
       views,
       sessions,
@@ -1707,7 +1707,6 @@ describe("edge paginated page and referrer readers", () => {
     const first = createD1Env([
       [rows("/first", 10, 5), rows("/second", 8, 4)],
       [],
-      [],
     ]);
     const firstPage = await queryPagesDashboard(first.env, siteId, {
       window,
@@ -1717,7 +1716,7 @@ describe("edge paginated page and referrer readers", () => {
     });
     expect(firstPage.pagination.nextCursor).toEqual(expect.any(String));
 
-    const second = createD1Env([[rows("/second", 8, 4)], [], []]);
+    const second = createD1Env([[rows("/second", 8, 4)], []]);
     await expect(
       queryPagesDashboard(second.env, siteId, {
         window,
@@ -1944,7 +1943,7 @@ describe("edge paginated page and referrer readers", () => {
     }
   });
 
-  it("shares measured entity-scoped page facts only for the first-page shape", async () => {
+  it("reads page rows, titles and trends of every page in one query", async () => {
     const sqlite = createScopedOverviewSqliteEnv();
     const calls: string[] = [];
     const env = {
@@ -2073,9 +2072,7 @@ describe("edge paginated page and referrer readers", () => {
         ...input,
         page: { limit: 2, cursor: first.pagination.nextCursor },
       });
-      expect(
-        calls.every((sql) => !sql.includes("page_rows AS MATERIALIZED")),
-      ).toBe(true);
+      expect(calls[0]).toContain("page_rows AS MATERIALIZED");
       expect(
         second.items.every(
           (row) => !first.items.some((item) => item.pathname === row.pathname),
@@ -2088,25 +2085,21 @@ describe("edge paginated page and referrer readers", () => {
       ]) {
         calls.length = 0;
         await queryPagesDashboard(env, siteId, { ...input, ...extra });
-        expect(
-          calls.every((sql) => !sql.includes("page_rows AS MATERIALIZED")),
-        ).toBe(true);
+        expect(calls[0]).toContain("page_rows AS MATERIALIZED");
       }
-      for (const [scopePreference, expression, shouldShare] of [
+      for (const [scopePreference, expression] of [
         [
           "session",
           '(geo.country eq "US" or client.browser eq "Chrome") and not (page.path eq "/docs")',
-          true,
         ],
-        ["visitor", 'geo.country eq "US"', true],
-        ["session", 'geo.country eq "US"', true],
+        ["visitor", 'geo.country eq "US"'],
+        ["session", 'geo.country eq "US"'],
         [
           "event",
           '(geo.country eq "US" or client.browser eq "Chrome") and not (page.path eq "/docs")',
-          false,
         ],
-        ["event", 'geo.country eq "US"', false],
-        ["visitor", 'client.browser eq "Chrome"', false],
+        ["event", 'geo.country eq "US"'],
+        ["visitor", 'client.browser eq "Chrome"'],
       ] as const) {
         const prepared = prepareScopedQuery("pages-dashboard", {
           context: siteQueryContext(siteId, "private-dashboard"),
@@ -2151,12 +2144,42 @@ describe("edge paginated page and referrer readers", () => {
           ...input,
           filters: prepared,
         });
-        expect(
-          calls.some((sql) => sql.includes("page_rows AS MATERIALIZED")),
-        ).toBe(shouldShare);
+        expect(calls[0]).toContain("page_rows AS MATERIALIZED");
         expect(result.items.map((row) => row.pathname)).toEqual(
           paths.map((path) => path.trim() || "/"),
         );
+      }
+      for (const options of [
+        { sort: "avgDurationMs" as const, direction: "asc" as const },
+        { sort: "visitors" as const, search: "/" },
+      ]) {
+        const metrics = await queryPageCardMetricsFromD1(
+          env,
+          siteId,
+          window,
+          filters,
+          { ...options, limit: 3 },
+        );
+        const details = await queryPageCardDetailsFromD1(
+          env,
+          siteId,
+          window,
+          "hour",
+          filters,
+          metrics.slice(0, 2).map((row) => row.pathname),
+          3,
+        );
+        expect(
+          await queryPageCardMetricsAndDetailsFromD1(
+            env,
+            siteId,
+            window,
+            "hour",
+            filters,
+            2,
+            options,
+          ),
+        ).toEqual({ metrics, details });
       }
       calls.length = 0;
       const emptyWindow = {
@@ -2539,7 +2562,8 @@ describe("edge pages handlers", () => {
       },
     });
     expect(calls).toHaveLength(1);
-    expect(calls[0].bindings.at(-1)).toBe(5);
+    // One row more than the page, then the page whose details are read.
+    expect(calls[0].bindings.join()).toContain(",5,4,");
   });
 
   it("compiles URL visitor scope before invoking the page dashboard provider", async () => {
@@ -2678,19 +2702,8 @@ describe("edge pages handlers", () => {
       },
     ];
     const { env, calls } = createD1Env([
-      currentRows,
       [
-        {
-          pathname: "/pricing",
-          views: 5,
-          sessions: 5,
-          visitors: 2,
-          entrances: 5,
-          bounces: 2,
-          totalDuration: 25000,
-        },
-      ],
-      [
+        ...currentRows.map((row) => ({ ...row, rowKind: "metric" })),
         {
           rowKind: "title",
           pathname: "/pricing",
@@ -2717,6 +2730,17 @@ describe("edge pages handlers", () => {
           bucket: 1,
           views: 4,
           visitors: 2,
+        },
+      ],
+      [
+        {
+          pathname: "/pricing",
+          views: 5,
+          sessions: 5,
+          visitors: 2,
+          entrances: 5,
+          bounces: 2,
+          totalDuration: 25000,
         },
       ],
     ]);
@@ -2801,11 +2825,12 @@ describe("edge pages handlers", () => {
         },
       },
     });
-    expect(calls).toHaveLength(3);
-    expect(calls[0].bindings.slice(-2)).toEqual([window.endExclusiveMs, 3]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].bindings.join()).toContain(
+      `,${window.endExclusiveMs},3,2,`,
+    );
+    expect(calls[0].sql).toContain("filtered_visits AS MATERIALIZED");
     expect(calls[1].bindings.slice(-2)).toEqual(["/pricing", "/docs"]);
-    expect(calls[2].bindings.slice(-3)).toEqual(["/pricing", "/docs", 3]);
-    expect(calls[2].sql).toContain("filtered_visits AS MATERIALIZED");
   });
 });
 describe("edge overview D1 queries and handlers", () => {
