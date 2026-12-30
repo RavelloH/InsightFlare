@@ -227,9 +227,9 @@ describe("payload index observation middleware", () => {
         ],
         options,
       );
-      expect(
-        trace.preparedSql.some((sql) => sql.includes("events_for_test")),
-      ).toBe(true);
+      expect(trace.preparedSql).toContainEqual(
+        expect.stringContaining("events_for_test"),
+      );
       expect(rows(db)).toEqual([]);
     },
   );
