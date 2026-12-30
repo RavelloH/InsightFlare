@@ -143,12 +143,12 @@ export const TrackingSettingsSchema = z
     allowedDomains: z
       .array(z.string())
       .describe(
-        "Legacy domain allowlist projection. When the site does not use versioned (v2) domain blocking rules, a non-empty list allows only those hostnames (include the site's primary domain if it should remain allowed) and an empty list imposes no domain allowlist restriction. When versioned (v2) domain blocking rules are active, this legacy field is empty and effective domain filtering is governed by the v2 blocking rules.",
+        "Legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, a non-empty list allows only those hostnames (include the site's primary domain if it should remain allowed) and an empty list imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules.",
       ),
     excludedPaths: z
       .array(z.string())
       .describe(
-        "Legacy excluded path list projection. Empty when versioned (v2) path blocking rules are active.",
+        "Legacy excluded path list projection. Empty when versioned blocking rules (blockingRules v1 or v2) govern paths.",
       ),
   })
   .strict();

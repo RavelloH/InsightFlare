@@ -1,9 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handlePlannedResourceRoute } from "@/lib/api-v1/resources/handler";
 import { parseBlockingRules } from "@/lib/blocking";
 import { handleCollectRequest } from "@/lib/edge/collector/collect";
-import { readSiteTrackingConfigDirect } from "@/lib/edge/sites/settings-store";
+import {
+  readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
+} from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 
 const CHROME_UA =
@@ -51,13 +54,39 @@ function makeEnv() {
     idFromName: vi.fn((name: string) => name),
     get: vi.fn(() => ({ fetch: doFetch })),
   };
+  const kvGet = vi.fn(async (key: string) => kv.get(key) ?? null);
   const kvPut = vi.fn(async (key: string, value: string) => {
     kv.set(key, value);
+  });
+  const cacheStore = new Map<string, string>();
+  const cachePut = vi.fn(async (request: RequestInfo, response: Response) => {
+    const key = typeof request === "string" ? request : request.url;
+    cacheStore.set(key, await response.clone().text());
+  });
+  const cacheMatch = vi.fn(async (request: RequestInfo) => {
+    const key = typeof request === "string" ? request : request.url;
+    const raw = cacheStore.get(key);
+    if (!raw) return undefined;
+    return new Response(raw, {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
+  });
+  const cacheDelete = vi.fn(async (request: RequestInfo) => {
+    const key = typeof request === "string" ? request : request.url;
+    return cacheStore.delete(key);
+  });
+  vi.stubGlobal("caches", {
+    open: vi.fn(async () => ({
+      match: cacheMatch,
+      put: cachePut,
+      delete: cacheDelete,
+    })),
   });
   const env = {
     DB: { prepare },
     SITE_SETTINGS_KV: {
-      get: vi.fn(async (key: string) => kv.get(key) ?? null),
+      get: kvGet,
       put: kvPut,
       delete: vi.fn(async (key: string) => {
         kv.delete(key);
@@ -69,7 +98,7 @@ function makeEnv() {
     },
     MAIN_SECRET: "integration-test-secret",
   } as unknown as Env;
-  return { env, kv, kvPut, ingestDo, doFetch };
+  return { env, kv, kvGet, kvPut, cacheStore, cachePut, ingestDo, doFetch };
 }
 
 async function patchTrackingResponse(env: Env, body: Record<string, unknown>) {
@@ -173,6 +202,10 @@ async function sendCollectFromOrigin(
 describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> collector end-to-end", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("enforces additional-only allowlist (blocks primary and unrelated origins)", async () => {
@@ -313,11 +346,12 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
     ).toEqual({ accepted: true });
   });
 
-  it("rejects invalid-only or blank-only non-empty allowedDomains without clearing an existing legacy allowlist", async () => {
-    const { env, kvPut, ingestDo } = makeEnv();
+  it("rejects non-empty allowedDomains that compile no collector rule without mutating KV or edge cache", async () => {
+    const { env, kvPut, cachePut, ingestDo } = makeEnv();
 
     await patchTracking(env, { allowedDomains: [PRIMARY_DOMAIN] });
     expect(kvPut).toHaveBeenCalledTimes(1);
+    expect(cachePut).toHaveBeenCalledTimes(1);
     expect(
       await sendCollectFromOrigin(env, ingestDo, "https://unrelated.test"),
     ).toEqual({ accepted: false });
@@ -327,6 +361,11 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
       ["   "],
       ["*.example.test"],
       ["not a domain!"],
+      ["-bad.test"],
+      ["bad-.test"],
+      ["a..b.test"],
+      ["singlelabel"],
+      [`${"a".repeat(64)}.test`],
     ]) {
       const response = await patchTrackingResponse(env, {
         allowedDomains: invalidList,
@@ -338,6 +377,7 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
     }
 
     expect(kvPut).toHaveBeenCalledTimes(1);
+    expect(cachePut).toHaveBeenCalledTimes(1);
     expect((await getTracking(env)).data.allowedDomains).toEqual([
       PRIMARY_DOMAIN,
     ]);
@@ -453,6 +493,153 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
     ).toEqual({ accepted: true });
     expect(
       await sendCollectFromOrigin(env, ingestDo, `https://${PRIMARY_DOMAIN}`),
+    ).toEqual({ accepted: false });
+  });
+
+  it("rejects allowedDomains and excludedPaths PATCH without mutating KV or edge cache when explicit versioned v1 blockingRules are active", async () => {
+    const { env, kv, kvPut, cachePut, ingestDo } = makeEnv();
+    const initialRaw = JSON.stringify({
+      siteId: SITE_ID,
+      siteDomain: PRIMARY_DOMAIN,
+      trackingStrength: "smart",
+      trackQueryParams: true,
+      trackHash: true,
+      respectPrivacySignals: false,
+      blockingRules: [
+        {
+          version: 1,
+          data: {
+            domainWhitelist: ["old.example.test"],
+            pathBlacklist: ["/secret/*"],
+          },
+        },
+      ],
+    });
+    kv.set(SITE_ID, initialRaw);
+
+    // Fresh GET distinguishes empty legacy projection from effective v1 versioned rules.
+    expect((await getTracking(env)).data).toMatchObject({
+      allowedDomains: [],
+      excludedPaths: [],
+    });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://old.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://new.example.test"),
+    ).toEqual({ accepted: false });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, `https://${PRIMARY_DOMAIN}`),
+    ).toEqual({ accepted: false });
+
+    const cacheWritesAfterRead = cachePut.mock.calls.length;
+    for (const attempted of [
+      { allowedDomains: ["new.example.test"] },
+      { allowedDomains: [] },
+      { excludedPaths: ["/admin"] },
+    ]) {
+      const rejected = await patchTrackingResponse(env, attempted);
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({
+        error: { code: "validation_failed" },
+      });
+    }
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(cachePut).toHaveBeenCalledTimes(cacheWritesAfterRead);
+    expect(kv.get(SITE_ID)).toBe(initialRaw);
+
+    // Non-domain/non-path PATCH succeeds and preserves explicit v1 rules.
+    const partial = await patchTracking(env, { trackQuery: false });
+    expect(partial.data.trackQuery).toBe(false);
+    expect(partial.data.allowedDomains).toEqual([]);
+    expect(partial.data.excludedPaths).toEqual([]);
+    expect(kvPut).toHaveBeenCalledTimes(1);
+
+    const stored = await readSiteTrackingConfigDirect(env, SITE_ID);
+    expect(parseBlockingRules(stored).fields.domains).toMatchObject({
+      source: "versioned",
+      lines: ["*", "-old.example.test"],
+    });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://old.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://new.example.test"),
+    ).toEqual({ accepted: false });
+  });
+
+  it("validates versioned rules against the single direct KV snapshot used by upsert without a separate preflight read", async () => {
+    const { env, kv, kvGet, kvPut, cachePut, ingestDo } = makeEnv();
+
+    // Seed edge cache with a stale legacy record while KV already holds versioned v2 rules.
+    kv.set(
+      SITE_ID,
+      JSON.stringify({
+        siteId: SITE_ID,
+        siteDomain: PRIMARY_DOMAIN,
+        domainWhitelist: [PRIMARY_DOMAIN],
+      }),
+    );
+    await readSiteTrackingConfig(env, SITE_ID);
+    expect(cachePut).toHaveBeenCalledTimes(1);
+
+    const versionedRaw = JSON.stringify({
+      siteId: SITE_ID,
+      siteDomain: PRIMARY_DOMAIN,
+      blockingRules: [
+        { version: 2, data: { domains: ["*", "-old.example.test"] } },
+      ],
+    });
+    kv.set(SITE_ID, versionedRaw);
+    kvGet.mockClear();
+    kvPut.mockClear();
+    cachePut.mockClear();
+
+    const rejected = await patchTrackingResponse(env, {
+      allowedDomains: ["new.example.test"],
+    });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({
+      error: { code: "validation_failed" },
+    });
+    // Single direct KV read inside upsertSiteTrackingConfig; zero KV/cache writes.
+    expect(kvGet).toHaveBeenCalledTimes(1);
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(cachePut).not.toHaveBeenCalled();
+    expect(kv.get(SITE_ID)).toBe(versionedRaw);
+
+    // If KV were to flip between hypothetical read #1 and read #2, single-snapshot
+    // execution never returns a false 200 whose write is silently dropped.
+    const legacyRaw = JSON.stringify({
+      siteId: SITE_ID,
+      siteDomain: PRIMARY_DOMAIN,
+      domainWhitelist: [PRIMARY_DOMAIN],
+    });
+    kv.set(SITE_ID, legacyRaw);
+    let reads = 0;
+    kvGet.mockImplementation(async (key: string) => {
+      reads += 1;
+      return reads === 1 ? legacyRaw : versionedRaw;
+    });
+
+    const accepted = await patchTracking(env, {
+      allowedDomains: ["new.example.test"],
+    });
+    expect(reads).toBe(1);
+    expect(accepted.data.allowedDomains).toEqual(["new.example.test"]);
+    expect(kvPut).toHaveBeenCalledTimes(1);
+    expect(cachePut).toHaveBeenCalledTimes(1);
+
+    // Restore normal KV reader and verify persisted KV + cache + collector agree.
+    kvGet.mockImplementation(async (key: string) => kv.get(key) ?? null);
+    expect((await getTracking(env)).data.allowedDomains).toEqual([
+      "new.example.test",
+    ]);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://new.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://old.example.test"),
     ).toEqual({ accepted: false });
   });
 });

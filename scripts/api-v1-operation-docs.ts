@@ -397,19 +397,19 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "settings.tracking.get": {
     summary: "Get tracking settings",
     description:
-      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and legacy allowed domains and excluded paths projections (empty when governed by versioned v2 blocking rules).",
+      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and legacy allowed domains and excluded paths projections (empty when governed by versioned blocking rules, v1 or v2).",
   },
   "settings.tracking.update": {
     summary: "Update tracking settings",
     description:
-      "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned (v2) blocking rules govern that field.",
+      "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned blocking rules (v1 or v2) govern that field.",
     fields: {
       trackingStrength:
         "How visitors are identified: `strong`, `smart` (default), or `weak`. See the tracking settings guide.",
       allowedDomains:
-        "Legacy domain allowlist. When non-empty, only these hostnames are allowed (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected if the site uses versioned (v2) domain blocking rules or if a non-empty list contains no valid hostnames.",
+        "Legacy domain allowlist. When non-empty, only these hostnames are allowed (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected if versioned blocking rules (v1 or v2) govern domains or if a non-empty list compiles no valid collector domain rule.",
       excludedPaths:
-        "Legacy path patterns that are never recorded. Rejected if the site uses versioned (v2) path blocking rules.",
+        "Legacy path patterns that are never recorded. Rejected if versioned blocking rules (v1 or v2) govern paths.",
     },
     requestExample: {
       trackQuery: true,

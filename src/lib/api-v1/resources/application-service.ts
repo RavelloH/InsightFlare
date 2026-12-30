@@ -72,7 +72,6 @@ import {
 import {
   InertQueryRulesError,
   readSiteTrackingConfig,
-  readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
 } from "@/lib/edge/sites/settings-store";
@@ -362,6 +361,17 @@ export function trackingSettings(
     excludedPaths: settings.pathBlacklist,
   };
 }
+class TrackingSettingsValidationError extends Error {}
+
+function hasExecutableDomainAllowRule(
+  allowedDomains: readonly string[],
+): boolean {
+  const compiled = parseBlockingRules({
+    domainWhitelist: parseDomainWhitelist(allowedDomains),
+  });
+  return compiled.fields.domains.rules.some((rule) => rule.action === "allow");
+}
+
 function restTrackingSettings(
   settings: Omit<SiteSettingsConfig, "plugins"> & { plugins: PluginSettings },
 ): TrackingSettings {
@@ -985,36 +995,39 @@ export function createResourceApplicationService(
           const value =
             input as ApiV1ApplicationOperationMap["settings.tracking.update"]["input"];
           if (
-            value.allowedDomains !== undefined ||
-            value.excludedPaths !== undefined
-          ) {
-            const existing = await readSiteTrackingConfigDirect(env, site.id);
-            const rules = parseBlockingRules(existing ?? DEFAULT_SITE_SETTINGS);
-            if (
-              (value.allowedDomains !== undefined &&
-                rules.fields.domains.source === "versioned") ||
-              (value.excludedPaths !== undefined &&
-                rules.fields.paths.source === "versioned")
-            ) {
-              return failed("invalid_input") as never;
-            }
-          }
-          if (
             value.allowedDomains !== undefined &&
             value.allowedDomains.length > 0 &&
-            parseDomainWhitelist(value.allowedDomains).length === 0
+            !hasExecutableDomainAllowRule(value.allowedDomains)
           ) {
             return failed("invalid_input") as never;
           }
           const next = await upsertSiteTrackingConfig(env, site.id, {
             siteDomain: site.domain,
-            settings: {
-              trackQueryParams: value.trackQuery,
-              trackHash: value.trackHash,
-              trackingStrength: value.trackingStrength,
-              domainWhitelist: value.allowedDomains,
-              pathBlacklist: value.excludedPaths,
-              plugins: trackingPlugins(value),
+            resolveSettings: (existing) => {
+              if (
+                value.allowedDomains !== undefined ||
+                value.excludedPaths !== undefined
+              ) {
+                const rules = parseBlockingRules(
+                  existing ?? DEFAULT_SITE_SETTINGS,
+                );
+                if (
+                  (value.allowedDomains !== undefined &&
+                    rules.fields.domains.source === "versioned") ||
+                  (value.excludedPaths !== undefined &&
+                    rules.fields.paths.source === "versioned")
+                ) {
+                  throw new TrackingSettingsValidationError();
+                }
+              }
+              return {
+                trackQueryParams: value.trackQuery,
+                trackHash: value.trackHash,
+                trackingStrength: value.trackingStrength,
+                domainWhitelist: value.allowedDomains,
+                pathBlacklist: value.excludedPaths,
+                plugins: trackingPlugins(value),
+              };
             },
           });
           return ok(restTrackingSettings(next)) as never;
@@ -1593,7 +1606,8 @@ export function createResourceApplicationService(
     } catch (error) {
       return failed(
         error instanceof InertQueryRulesError ||
-          error instanceof PluginSettingsError
+          error instanceof PluginSettingsError ||
+          error instanceof TrackingSettingsValidationError
           ? "invalid_input"
           : "internal_error",
       ) as never;

@@ -66184,7 +66184,7 @@
       "get": {
         "operationId": "settings.tracking.get",
         "summary": "Get tracking settings",
-        "description": "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and legacy allowed domains and excluded paths projections (empty when governed by versioned v2 blocking rules).",
+        "description": "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and legacy allowed domains and excluded paths projections (empty when governed by versioned blocking rules, v1 or v2).",
         "tags": [
           "Settings"
         ],
@@ -66381,7 +66381,7 @@
       "patch": {
         "operationId": "settings.tracking.update",
         "summary": "Update tracking settings",
-        "description": "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned (v2) blocking rules govern that field.",
+        "description": "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned blocking rules (v1 or v2) govern that field.",
         "tags": [
           "Settings"
         ],
@@ -66436,14 +66436,14 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Legacy domain allowlist. When non-empty, only these hostnames are allowed (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected if the site uses versioned (v2) domain blocking rules or if a non-empty list contains no valid hostnames."
+                    "description": "Legacy domain allowlist. When non-empty, only these hostnames are allowed (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected if versioned blocking rules (v1 or v2) govern domains or if a non-empty list compiles no valid collector domain rule."
                   },
                   "excludedPaths": {
                     "type": "array",
                     "items": {
                       "type": "string"
                     },
-                    "description": "Legacy path patterns that are never recorded. Rejected if the site uses versioned (v2) path blocking rules."
+                    "description": "Legacy path patterns that are never recorded. Rejected if versioned blocking rules (v1 or v2) govern paths."
                   }
                 },
                 "additionalProperties": false
@@ -78097,14 +78097,14 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Legacy domain allowlist projection. When the site does not use versioned (v2) domain blocking rules, a non-empty list allows only those hostnames (include the site's primary domain if it should remain allowed) and an empty list imposes no domain allowlist restriction. When versioned (v2) domain blocking rules are active, this legacy field is empty and effective domain filtering is governed by the v2 blocking rules."
+                "description": "Legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, a non-empty list allows only those hostnames (include the site's primary domain if it should remain allowed) and an empty list imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules."
               },
               "excludedPaths": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 },
-                "description": "Legacy excluded path list projection. Empty when versioned (v2) path blocking rules are active."
+                "description": "Legacy excluded path list projection. Empty when versioned blocking rules (blockingRules v1 or v2) govern paths."
               }
             },
             "required": [

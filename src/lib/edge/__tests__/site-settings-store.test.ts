@@ -723,4 +723,46 @@ describe("KV-only management versions", () => {
     expect(kv.put).toHaveBeenCalledTimes(1);
     expect(env.DB.prepare).not.toHaveBeenCalled();
   });
+
+  it("resolves settings from the direct KV snapshot and aborts without writing when resolveSettings throws", async () => {
+    const initial = JSON.stringify({
+      siteId: "site-1",
+      siteDomain: "example.com",
+      trackQueryParams: true,
+      trackHash: true,
+    });
+    const memory = new Map([["site-1", initial]]);
+    const get = vi.fn(
+      async (key: string) => memory.get(key) ?? null,
+    ) as unknown as KVNamespace["get"];
+    const put = vi.fn(async (key: string, value: string) => {
+      memory.set(key, value);
+    });
+    const cache = cacheWithResponse();
+    vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue(cache) });
+    try {
+      const env = envWithKv({ get, put });
+      await expect(
+        upsertSiteTrackingConfig(env, "site-1", {
+          resolveSettings: () => {
+            throw new Error("rejected on snapshot");
+          },
+        }),
+      ).rejects.toThrow("rejected on snapshot");
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(put).not.toHaveBeenCalled();
+      expect(cache.put).not.toHaveBeenCalled();
+
+      const updated = await upsertSiteTrackingConfig(env, "site-1", {
+        resolveSettings: (existing) => ({
+          trackQueryParams: !existing?.trackQueryParams,
+        }),
+      });
+      expect(updated.trackQueryParams).toBe(false);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(cache.put).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
