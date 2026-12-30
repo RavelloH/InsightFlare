@@ -4654,7 +4654,7 @@ aiRules:
     unreliable: "The AI model gave no usable answer. Try to put it differently."
 systemSettings:
   smartIndex:
-    evidence: "{plans} verified plan branches · {writes} index build writes · estimated net savings equivalent to {saved} row reads."
+    evidence: "{plans} plan branches in the sample probe · {writes} index build writes · projected net savings of {saved} row reads based on the probe and sampled demand."
     title: "Smart Index"
     description: "Inspect sampled event filter demand from D1."
     paused: "Automatic index management is paused."

@@ -89,6 +89,9 @@ const detailColumns =
   ", config_json AS configJson, config_version AS configVersion, created_at AS createdAt";
 const activeAnalysis =
   "id = ? AND site_id = ? AND kind = ? AND archived_at IS NULL";
+const snapshotWhere =
+  activeAnalysis +
+  " AND name = ? AND description = ? AND config_json = ? AND config_version = ? AND created_at = ? AND updated_at = ?";
 const maxActiveAnalyses = 200;
 const cursorKey = z.strictObject({
   id: z.string().max(120),
@@ -162,7 +165,7 @@ async function readDetail(
   };
 }
 
-async function validateSaveConfig(
+export async function validateCustomAnalysisSaveConfig(
   config: DashboardConfigV2,
   access: ProjectAnalysisAccess,
 ) {
@@ -265,8 +268,9 @@ export async function runCustomAnalysisResource(
     name: string,
     description: string,
     config: DashboardConfigV2,
+    sourceSnapshot?: readonly (string | number)[],
   ): Promise<AnalysisResult> {
-    const checked = await validateSaveConfig(config, access);
+    const checked = await validateCustomAnalysisSaveConfig(config, access);
     if (!checked.ok) return failure("invalid_config", checked.issues);
     const configJson = serializeDashboardConfigV2(checked.config);
     if (configJson === null) return failure("invalid_config");
@@ -302,7 +306,13 @@ export async function runCustomAnalysisResource(
         `INSERT INTO analysis_definitions (id, site_id, kind, name, description, config_json, config_version, created_at, updated_at)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
           SELECT 1 FROM analysis_definitions WHERE site_id = ? AND kind = ? AND archived_at IS NULL LIMIT 1 OFFSET ?
-        )` + (key === undefined ? "" : " ON CONFLICT(id) DO NOTHING"),
+        )` +
+        (sourceSnapshot
+          ? " AND EXISTS (SELECT 1 FROM analysis_definitions WHERE " +
+            snapshotWhere +
+            ")"
+          : "") +
+        (key === undefined ? "" : " ON CONFLICT(id) DO NOTHING"),
       bindings: [
         row.id,
         row.siteId,
@@ -316,11 +326,23 @@ export async function runCustomAnalysisResource(
         row.siteId,
         CUSTOM_ANALYSIS_KIND,
         maxActiveAnalyses - 1,
+        ...(sourceSnapshot ?? []),
       ],
       tag: "custom-analysis.create",
     });
     let saved = row;
     if (Number(inserted.meta?.changes) === 0) {
+      if (
+        sourceSnapshot &&
+        !(await db.first({
+          sql:
+            "SELECT 1 AS present FROM analysis_definitions WHERE " +
+            snapshotWhere,
+          bindings: [...sourceSnapshot],
+          tag: "custom-analysis.copy_source",
+        }))
+      )
+        return failure("conflict");
       if (key === undefined) return failure("resource_limit");
       // A live exact snapshot is sufficient to acknowledge this request. An
       // archived or edited target still reserves its original idempotency key.
@@ -376,9 +398,6 @@ export async function runCustomAnalysisResource(
     return failure("version_required");
   if (input.version !== (await snapshot(row))) return failure("conflict");
 
-  const snapshotWhere =
-    activeAnalysis +
-    " AND name = ? AND description = ? AND config_json = ? AND config_version = ? AND created_at = ? AND updated_at = ?";
   const snapshotBindings = [
     ...bindings,
     row.name,
@@ -405,13 +424,19 @@ export async function runCustomAnalysisResource(
   if (input.action === "copy") {
     const parsed = copyCustomAnalysisSchema.safeParse(input.data);
     if (!parsed.success) return failure("invalid_input");
-    return create(parsed.data.name, previous.description, previous.config);
+    return create(
+      parsed.data.name,
+      previous.description,
+      previous.config,
+      snapshotBindings,
+    );
   }
 
   const patch = updateCustomAnalysisSchema.safeParse(input.data);
   if (!patch.success) return failure("invalid_input");
   const { name = row.name, description = row.description, config } = patch.data;
-  const checked = config && (await validateSaveConfig(config, access));
+  const checked =
+    config && (await validateCustomAnalysisSaveConfig(config, access));
   if (checked && !checked.ok) return failure("invalid_config", checked.issues);
   const configJson = checked
     ? serializeDashboardConfigV2(checked.config)

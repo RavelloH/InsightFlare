@@ -115,9 +115,9 @@ function collectObservation(
     const observations = new Map<string, PayloadCandidateObservation>();
     accumulated = observations;
     invocationObservations.set(logger, observations);
-    logger.onComplete(async ({ cache }) => {
+    logger.onComplete(async ({ cache, outcome }) => {
       invocationObservations.delete(logger);
-      if (cache !== "HIT") {
+      if (cache !== "HIT" && outcome === "ok") {
         await persistPayloadObservations(
           createDatabaseRuntime(env.DB),
           observations.values(),
@@ -154,7 +154,7 @@ export function payloadObservationMiddleware(
   env: Env,
   siteId: string,
 ): TypedQueryProviderMiddleware {
-  return async (operation, input, next) => {
+  return async (operation, input, next, execution) => {
     const logger = currentInvocationLogger();
     const query = input as ObservedInput;
     if (
@@ -203,6 +203,7 @@ export function payloadObservationMiddleware(
       ]),
     );
     const result = await withPayloadReadCosts(costs, () => next(input));
+    if (execution?.signal?.aborted) return result;
     const candidates: PayloadCandidateObservation[] = [];
     for (const [marker, shape] of markers) {
       const cost = costs.get(marker);

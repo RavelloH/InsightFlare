@@ -9,8 +9,10 @@ import {
   mcpCreateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis-interfaces";
 import { ANALYSIS_PRESETS } from "@/lib/custom-dashboards/presets/analyses";
-import { validateProjectCanvasConfig } from "@/lib/custom-dashboards/server/canvas-project-config";
-import { runCustomAnalysisResource } from "@/lib/custom-dashboards/server/custom-analyses";
+import {
+  runCustomAnalysisResource,
+  validateCustomAnalysisSaveConfig,
+} from "@/lib/custom-dashboards/server/custom-analyses";
 import {
   preparePrincipalCustomAnalysis,
   type PrincipalAnalysisProject,
@@ -209,18 +211,7 @@ export async function runMcpCustomAnalysis(
         throw Error("conflict");
       if (
         patch.config &&
-        (!access.authorizeConfig(patch.config) ||
-          !(
-            await validateProjectCanvasConfig(
-              patch.config,
-              {
-                kind: "site",
-                siteId: access.site.id,
-                revision: previous.version,
-              },
-              access.authorizeQuery,
-            )
-          ).ok)
+        !(await validateCustomAnalysisSaveConfig(patch.config, access)).ok
       )
         throw Error("invalid_input");
       return previewResourceUpdate(
@@ -245,9 +236,14 @@ export async function runMcpCustomAnalysis(
     if (dryRun) {
       const detail = await read(parsed.copyFrom.id);
       if (detail.version !== parsed.copyFrom.version) throw Error("conflict");
+      const checked = await validateCustomAnalysisSaveConfig(
+        detail.config,
+        access,
+      );
+      if (!checked.ok) throw Error("invalid_input");
       return previewResourceCreate("custom_analysis", {
         ...parsed,
-        config: detail.config,
+        config: checked.config,
       });
     }
     signal.throwIfAborted();
@@ -283,17 +279,11 @@ export async function runMcpCustomAnalysis(
     config: configuration,
   });
   if (dryRun) {
-    const checked = await validateProjectCanvasConfig(
+    const checked = await validateCustomAnalysisSaveConfig(
       config.config,
-      {
-        kind: "site",
-        siteId: access.site.id,
-        revision: "draft",
-      },
-      access.authorizeQuery,
+      access,
     );
-    if (!checked.ok || !access.authorizeConfig(config.config))
-      throw Error("invalid_input");
+    if (!checked.ok) throw Error("invalid_input");
     return {
       ...previewResourceCreate("custom_analysis", config),
       config: checked.config,

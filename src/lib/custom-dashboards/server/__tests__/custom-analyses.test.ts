@@ -131,6 +131,42 @@ describe("project analysis resources over the migrated database", () => {
     ).resolves.toEqual({ ok: false, code: "version_required" });
   });
 
+  it.each(["updated", "archived"] as const)(
+    "rejects a copy when the source is %s during validation",
+    async (change) => {
+      const source = await create("Original");
+      const access = {
+        ...owner(),
+        authorizeConfig() {
+          database
+            .prepare(
+              change === "updated"
+                ? "UPDATE analysis_definitions SET name = 'Updated' WHERE id = ?"
+                : "UPDATE analysis_definitions SET archived_at = 1 WHERE id = ?",
+            )
+            .run(source.id);
+          return true;
+        },
+      };
+      await expect(
+        run(
+          {
+            action: "copy",
+            id: source.id,
+            version: source.version,
+            data: { name: "Stale copy" },
+          },
+          access,
+        ),
+      ).resolves.toEqual({ ok: false, code: "conflict" });
+      expect(
+        database
+          .prepare("SELECT count(*) AS count FROM analysis_definitions")
+          .get(),
+      ).toMatchObject({ count: 1 });
+    },
+  );
+
   it("pages by name with a stable case-insensitive order and binds the cursor to the sort", async () => {
     for (const name of ["Zulu", "beta", "Alpha"]) await create(name);
     const result = await run({

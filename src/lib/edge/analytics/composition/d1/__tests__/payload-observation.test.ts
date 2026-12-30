@@ -67,7 +67,13 @@ type TestQuery = {
 async function run(
   env: Env,
   inputs: readonly TestQuery[],
-  options: { cache?: boolean; sql?: boolean; fail?: boolean } = {},
+  options: {
+    cache?: boolean;
+    sql?: boolean;
+    fail?: boolean;
+    outcome?: "error" | "canceled";
+    abortAfterSql?: boolean;
+  } = {},
 ) {
   const pending: Promise<unknown>[] = [];
   const logger = createInvocationLogger({
@@ -77,30 +83,37 @@ async function run(
   });
   const instrumented = instrumentEnv(env, logger);
   const middleware = payloadObservationMiddleware(instrumented, "one");
+  const abort = new AbortController();
   const results = await runWithInvocationLogger(logger, () =>
     Promise.all(
       inputs.map(async (input) => {
         try {
           const op = input.eventTargets ? "explore" : "event-summary";
-          return await middleware(op, { ...input, context }, async () => {
-            if (options.sql !== false && input.filters) {
-              const { clause, bindings } = compileFilterDocument(
-                input.filters as FilterDocument,
-                { alias: "e" },
-              );
-              const sql = [
-                "WITH events_for_test AS (SELECT *, 'checkout' AS event_name, 0 AS event_system FROM events)",
-                "SELECT count(*) FROM " +
-                  (options.fail ? "bad_table" : "events_for_test") +
-                  " e",
-                clause,
-              ].join(" ");
-              await instrumented.DB.prepare(sql)
-                .bind(...bindings)
-                .all();
-            }
-            return input;
-          });
+          return await middleware(
+            op,
+            { ...input, context },
+            async () => {
+              if (options.sql !== false && input.filters) {
+                const { clause, bindings } = compileFilterDocument(
+                  input.filters as FilterDocument,
+                  { alias: "e" },
+                );
+                const sql = [
+                  "WITH events_for_test AS (SELECT *, 'checkout' AS event_name, 0 AS event_system FROM events)",
+                  "SELECT count(*) FROM " +
+                    (options.fail ? "bad_table" : "events_for_test") +
+                    " e",
+                  clause,
+                ].join(" ");
+                await instrumented.DB.prepare(sql)
+                  .bind(...bindings)
+                  .all();
+                if (options.abortAfterSql) abort.abort();
+              }
+              return input;
+            },
+            { signal: abort.signal },
+          );
         } catch (error) {
           if (!options.fail) throw error;
           return error;
@@ -109,6 +122,13 @@ async function run(
     ),
   );
   if (options.cache) logger.setPerformance({ cache: "HIT" });
+  if (options.outcome)
+    logger.setRequest({
+      route: "test",
+      method: "GET",
+      status: options.outcome === "error" ? 500 : 499,
+      outcome: options.outcome,
+    });
   await logger.emitWhenComplete();
   await Promise.all(pending);
   return results;
@@ -188,6 +208,31 @@ describe("payload index observation middleware", () => {
       input,
     );
   });
+
+  it.each([
+    { outcome: "error" },
+    { outcome: "canceled" },
+    { abortAfterSql: true },
+  ] as const)(
+    "excludes successful D1 reads from unsuccessful work (%j)",
+    async (options) => {
+      const { db, env, trace } = setup();
+      await run(
+        env,
+        [
+          {
+            filters: { version: 1, root: payload("/plan", "eq", "pro") },
+            eventName: "checkout",
+          },
+        ],
+        options,
+      );
+      expect(
+        trace.preparedSql.some((sql) => sql.includes("events_for_test")),
+      ).toBe(true);
+      expect(rows(db)).toEqual([]);
+    },
+  );
 
   it("handles several candidate statements in one D1 batch", async () => {
     const { db, env } = setup();

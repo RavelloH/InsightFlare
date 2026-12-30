@@ -228,7 +228,11 @@ export function registerResponsiveControlsScenario(context: E2eContext) {
       const tzTrigger = page.locator("#account-timezone-select");
       await expect(tzTrigger).toBeVisible();
       await expect(tzTrigger).toContainText("UTC");
-      await tzTrigger.scrollIntoViewIfNeeded();
+      // The browser preference hydrates and replaces the animated field.
+      await expect(async () => {
+        await expect(tzTrigger).toBeDisabled({ timeout: 1_000 });
+        await tzTrigger.scrollIntoViewIfNeeded({ timeout: 1_000 });
+      }).toPass({ timeout: 10_000 });
 
       const metrics = await measureSelectTrigger(
         page,

@@ -837,4 +837,61 @@ describe("custom analysis MCP resources", () => {
       db.close();
     }
   });
+
+  it("applies the same event payload permissions to previewing and executing a copy", async () => {
+    const { db, env } = openPresetDatabase();
+    const subject = { type: "site", id: "site-a" } as const;
+    const principal: Principal = {
+      kind: "oauth",
+      teamId: "team-a",
+      userId: "owner",
+      grantId: "grant-a",
+      siteIds: ["site-a"],
+      scopes: baseKey.scopes,
+    };
+    const signal = new AbortController().signal;
+    const full = toolsFor(
+      env,
+      {
+        ...principal,
+        scopes: [
+          ...principal.scopes,
+          "event_schema:read",
+          "analytics_detail:read",
+        ],
+      },
+      signal,
+    );
+    const limited = toolsFor(env, principal, signal);
+    try {
+      const request = { type: "custom_analysis", subject, action: "create" };
+      const {
+        data: { id, version },
+      } = (await full("save_resource", {
+        ...request,
+        dryRun: false,
+        idempotencyKey: "mcp-full-create",
+        data: {
+          name: "Event payload analysis",
+          prepare: { kind: "events", eventKeys: ["custom:signup"], timeRange },
+        },
+      })) as { data: { id: string; version: string } };
+      const copy = {
+        ...request,
+        data: { name: "Restricted copy", copyFrom: { id, version } },
+      };
+      await expect(
+        limited("save_resource", {
+          ...copy,
+          dryRun: false,
+          idempotencyKey: "mcp-scope-copy",
+        }),
+      ).rejects.toThrow("invalid_input");
+      await expect(limited("save_resource", copy)).rejects.toThrow(
+        "invalid_input",
+      );
+    } finally {
+      db.close();
+    }
+  });
 });
