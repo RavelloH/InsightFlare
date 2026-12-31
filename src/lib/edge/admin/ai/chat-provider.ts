@@ -198,6 +198,7 @@ export async function handleChatProviderAdmin(
     reportsUsage: false,
     testedAt: 0,
     userDailyLimit: null,
+    shareDetails: false,
     enabled: true,
     ...current,
     ...input,

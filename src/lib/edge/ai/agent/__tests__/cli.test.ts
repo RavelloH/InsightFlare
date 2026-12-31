@@ -445,11 +445,22 @@ describe("cli", () => {
       "revenue --compare prev",
       "revenue --by channel --compare prev",
       "attribution add --by campaign --compare prev",
+      "traffic --by city --compare prev",
+      "traffic --by region --and source --compare prev",
+      "props add",
+      "events add --by prop.product --compare prev",
+      "events add --metric prop.price --by day",
+      "attribution add --by path --and source --compare prev",
+      "attribution add --by delay",
+      "paths --after /tee --compare prev",
+      "notes",
       "retention --range 60d",
       "speed --by device --compare prev",
     ]) {
       queries = 0;
-      const { failed } = await openCli({ ...env }).exec(line);
+      const { failed } = await openCli({ ...env }, { details: true }).exec(
+        line,
+      );
       expect([line, failed]).toEqual([line, 0]);
       expect([
         line,

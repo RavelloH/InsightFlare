@@ -24,6 +24,11 @@ export interface ChatProviderConfig {
   dailyLimit: number;
   /** Tokens per UTC day for one user. Null is a quarter of the daily limit. */
   userDailyLimit: number | null;
+  /**
+   * Whether conversations may read event properties, regions and cities, whose
+   * values then go to the provider. Sites can write personal data into them.
+   */
+  shareDetails: boolean;
   testedAt: number;
   updatedAt: number;
 }
@@ -56,6 +61,7 @@ export type PublicChatProvider = Pick<
   | "reportsUsage"
   | "dailyLimit"
   | "userDailyLimit"
+  | "shareDetails"
   | "testedAt"
 >;
 
@@ -78,6 +84,7 @@ export interface ChatProviderUpdate {
   apiKey?: string;
   dailyLimit?: number;
   userDailyLimit?: number | null;
+  shareDetails?: boolean;
 }
 
 export function chatUserDailyLimit(
@@ -125,6 +132,7 @@ export function normalizeChatProvider(
     userDailyLimit: isChatTokenLimit(raw.userDailyLimit)
       ? raw.userDailyLimit
       : null,
+    shareDetails: raw.shareDetails === true,
     testedAt: at(raw.testedAt),
     updatedAt: at(raw.updatedAt),
   };
@@ -135,7 +143,7 @@ export function publicChatProvider(
 ): PublicChatProvider | null {
   if (!config) return null;
   const { enabled, baseUrl, model, apiKeyHint, reportsUsage } = config;
-  const { dailyLimit, userDailyLimit, testedAt } = config;
+  const { dailyLimit, userDailyLimit, shareDetails, testedAt } = config;
   return {
     enabled,
     baseUrl,
@@ -144,6 +152,7 @@ export function publicChatProvider(
     reportsUsage,
     dailyLimit,
     userDailyLimit,
+    shareDetails,
     testedAt,
   };
 }
@@ -155,10 +164,12 @@ export function parseChatProviderUpdate(
     return { ok: false, message: "Invalid request body" };
   const body = raw as Record<string, unknown>;
   const input: ChatProviderUpdate = {};
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== "boolean")
-      return { ok: false, message: "enabled must be a boolean" };
-    input.enabled = body.enabled;
+  for (const key of ["enabled", "shareDetails"] as const) {
+    const value = body[key];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean")
+      return { ok: false, message: `${key} must be a boolean` };
+    input[key] = value;
   }
   for (const [key, max] of [
     ["baseUrl", 2048],

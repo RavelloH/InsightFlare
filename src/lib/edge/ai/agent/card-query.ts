@@ -21,6 +21,8 @@ import {
   VISITOR_EXPLORE_NUMERIC_FIELDS,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
+import { assertShared, PLACES } from "./details";
+import { isPropertyName } from "./properties";
 import { CliUsageError } from "./ranges";
 
 export type Json = Record<string, unknown>;
@@ -88,8 +90,10 @@ export const FACTS: Readonly<
 };
 export type FactName = keyof typeof FACTS;
 /** The fields to group by, without the times that an interval stands for. */
-export const groupsOf = (from: FactName) =>
-  FACTS[from].by.filter((field) => !field.endsWith("At"));
+export const groupsOf = (from: FactName, details: boolean) =>
+  FACTS[from].by.filter(
+    (field) => !field.endsWith("At") && (details || !PLACES.includes(field)),
+  );
 
 /** Names that models use for the same field. */
 const FIELD_ALIASES: Readonly<Record<string, string>> = {
@@ -139,6 +143,8 @@ export function onlyKeys(value: Json, keys: readonly string[], where: string) {
 
 /** What a card needs to know about the sites it reads. */
 export interface CardLookup {
+  /** Whether an administrator shares event properties, regions and cities. */
+  readonly details: boolean;
   source(site: unknown): DataSource;
   /** The id of a saved goal or funnel. */
   definition(
@@ -151,7 +157,20 @@ export interface CardLookup {
   range(text: string): { from: number; to: number };
   /** The key of an event. */
   event(name: string, source: DataSource): Promise<string>;
+  /** A property that this event carried in the range, as a field. */
+  property(
+    name: string,
+    event: string,
+    source: DataSource,
+    range: unknown,
+  ): Promise<PropertyField>;
 }
+export interface PropertyField {
+  kind: "property";
+  path: string;
+  valueType: "string" | "number" | "boolean";
+}
+type Properties = ReadonlyMap<string, PropertyField>;
 
 export interface BuiltQuery {
   id: string;
@@ -181,15 +200,23 @@ const DATA_KEYS = [
   "funnel",
 ];
 
-function groupField(name: string, from: FactName): object {
+function groupField(
+  name: string,
+  from: FactName,
+  properties: Properties,
+  details: boolean,
+): object {
   const { fact, by } = FACTS[from];
+  const property = properties.get(name);
+  if (property) return property;
+  assertShared(details, PLACES.includes(name));
   if (!by.includes(name))
     refuse(
       name === "channel"
         ? `${from} have no channel. Use "from":"traffic.sessions" with "by":"source.channel".`
         : /hour|week/i.test(name)
           ? `${from} cannot be grouped by "${name}". For hours and weekdays use {"from":"traffic.views","by":"hour_of_week"} with the chart heatmap.`
-          : `${from} cannot be grouped by "${name}". By: ${[...INTERVALS, ...groupsOf(from)].join(", ")}.`,
+          : `${from} cannot be grouped by "${name}". By: ${[...INTERVALS, ...groupsOf(from, details)].join(", ")}.`,
     );
   if (fact !== "event") return { kind: fact, field: name };
   return name === "event"
@@ -198,7 +225,12 @@ function groupField(name: string, from: FactName): object {
 }
 
 /** Reads "views", "avg(durationMs)" or "x = p75(durationMs)", also turned round. */
-function measureOf(text: string, from: FactName) {
+function measureOf(
+  text: string,
+  from: FactName,
+  properties: Properties,
+  details: boolean,
+) {
   const { fact, metrics, numbers, by } = FACTS[from];
   const [left = "", right] = text
     .split(/=|\sas\s/i, 2)
@@ -234,16 +266,26 @@ function measureOf(text: string, from: FactName) {
   const id = alias ?? idOf(`${operation}_${number}`);
   if (operation === "count_distinct") {
     const field = FIELD_ALIASES[number] ?? number;
-    if ((fact !== "event" && fact !== "visit") || !by.includes(field)) wrong();
+    if (
+      (fact !== "event" && fact !== "visit") ||
+      !(by.includes(field) || properties.has(field))
+    )
+      wrong();
     return {
       id,
       body,
       label,
-      measure: { operation, field: groupField(field, from) },
+      measure: {
+        operation,
+        field: groupField(field, from, properties, details),
+      },
     };
   }
-  if (!numbers.includes(number)) wrong();
-  const field = { kind: fact, field: number };
+  const property = properties.get(number);
+  if (property && property.valueType !== "number")
+    refuse(`${number} is a ${property.valueType}, not a number. Group by it.`);
+  if (!property && !numbers.includes(number)) wrong();
+  const field = property ?? { kind: fact, field: number };
   if (["sum", "avg", "min", "max", "count_present"].includes(operation))
     return { id, body, label, measure: { operation, field } };
   const percent = /^p(\d{1,2}(?:\.\d+)?)$/.exec(operation);
@@ -291,17 +333,37 @@ async function factQuery(
   source: DataSource,
   context: object,
   lookup: CardLookup,
+  range: unknown,
 ): Promise<BuiltQuery> {
   const { fact, time, metrics } = FACTS[from];
+  const { details } = lookup;
   const names = new Map<string, string>();
-  const measures = textsOf(input.measures, "measures").map((text) =>
-    measureOf(text, from),
+  const groups = textsOf(input.by, "by");
+  const texts = textsOf(input.measures, "measures");
+  const wanted = [
+    ...groups,
+    ...texts.flatMap((text) => text.match(/prop[./][^\s,()]+/g) ?? []),
+  ].filter(isPropertyName);
+  const properties = new Map<string, PropertyField>();
+  if (wanted.length > 0) {
+    assertShared(details, true);
+    const { event } = input;
+    if (from !== "events" || typeof event !== "string")
+      return refuse('Properties need "from":"events" with "event":"NAME".');
+    for (const name of new Set(wanted))
+      properties.set(
+        name,
+        await lookup.property(name, event, source, input.range ?? range),
+      );
+  }
+  const measures = texts.map((text) =>
+    measureOf(text, from, properties, details),
   );
   if (measures.length === 0)
     refuse(`${from} needs "measures", e.g. ["${metrics[0]!}"].`);
   const dimensions: Record<string, object> = {};
   let interval: CardInterval | undefined;
-  for (const word of textsOf(input.by, "by")) {
+  for (const word of groups) {
     if (TIME_WORDS.has(word)) {
       interval = isInterval(word) ? word : "day";
       dimensions.time = { kind: fact, field: time };
@@ -310,7 +372,7 @@ async function factQuery(
     }
     const name = FIELD_ALIASES[word] ?? word;
     const field = idOf(word);
-    dimensions[field] = groupField(name, from);
+    dimensions[field] = groupField(name, from, properties, details);
     names.set(word, field).set(name, field);
   }
   const labels = new Map<string, string>();
@@ -431,6 +493,7 @@ async function reportQuery(
     );
   const by = textsOf(input.by, "by");
   const word = by[0] === undefined ? undefined : reportGroup(from, by[0]);
+  assertShared(lookup.details, /^geo\.(?:region|city)$/.test(word ?? ""));
   if (by.length > 1)
     refuse(`${from} takes one "by". For more use "from":"visits".`);
   const names = new Map([
@@ -543,7 +606,15 @@ export async function buildQuery(
     }),
   };
   return Object.hasOwn(FACTS, from)
-    ? factQuery(id, from as FactName, input, source, context, lookup)
+    ? factQuery(
+        id,
+        from as FactName,
+        input,
+        source,
+        context,
+        lookup,
+        card.range,
+      )
     : reportQuery(id, from, input, source, context, lookup);
 }
 

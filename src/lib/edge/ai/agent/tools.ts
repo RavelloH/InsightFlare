@@ -8,6 +8,7 @@ import type { Env } from "@/lib/edge/types";
 
 import type { AgentSite } from "./access";
 import { canReuse, type CliResults, createCli } from "./cli";
+import { readablePageFilter } from "./details";
 import { cardsIn, isAgentTool, TOOL_INPUTS, toolInput } from "./store";
 
 export interface ToolContext {
@@ -15,6 +16,8 @@ export interface ToolContext {
   userId: string;
   /** What the user may read at this moment. */
   sites: readonly AgentSite[];
+  /** Whether an administrator shares event properties, regions and cities. */
+  details: boolean;
   page: ConversationPage;
   now: number;
   signal: AbortSignal;
@@ -43,7 +46,7 @@ export async function runTool(
       text: `Error: the arguments are not JSON with "${TOOL_INPUTS[name]}" and "why". Shorter arguments may help.`,
       failed: true,
     };
-  const { env, userId, sites, page, now, signal, results } = context;
+  const { env, userId, sites, details, page, now, signal, results } = context;
   try {
     if (name === "run_js") {
       // Most requests never need the interpreter.
@@ -64,11 +67,12 @@ export async function runTool(
       env,
       userId,
       sites,
+      details,
       page: {
         siteId: page.siteId ?? undefined,
         from: page.from,
         to: page.to,
-        filter: page.filter ?? undefined,
+        filter: readablePageFilter(page.filter, details) ?? undefined,
       },
       timeZone: page.timeZone,
       now,

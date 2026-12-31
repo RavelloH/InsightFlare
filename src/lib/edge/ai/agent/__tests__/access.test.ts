@@ -35,7 +35,7 @@ describe("readAgentSites", () => {
 
 describe("agentPrincipal", () => {
   it("may filter by event key, which no grant can be given", () => {
-    const { scopes } = agentPrincipal("owner", SHOP.teamId, SITES);
+    const { scopes } = agentPrincipal("owner", SHOP.teamId, SITES, false);
     expect(
       analyticsFilterFieldsForPrincipal({ kind: "oauth", scopes }),
     ).toContain("event.key");
@@ -46,14 +46,28 @@ describe("agentPrincipal", () => {
     ).not.toContain("event.key");
   });
 
+  it("may filter by regions, cities and properties only when shared", () => {
+    for (const details of [false, true]) {
+      const { scopes } = agentPrincipal("owner", SHOP.teamId, SITES, details);
+      const fields = analyticsFilterFieldsForPrincipal({
+        kind: "oauth",
+        scopes,
+      });
+      for (const field of ["geo.region", "geo.city", "event.payload"])
+        expect(fields.has(field), field).toBe(details);
+      expect(fields.has("visitor.id")).toBe(false);
+      expect(fields.has("session.id")).toBe(false);
+    }
+  });
+
   it("is limited to the sites of one team, and never to none", () => {
-    expect(agentPrincipal("owner", OTHER.teamId, SITES)).toMatchObject({
+    expect(agentPrincipal("owner", OTHER.teamId, SITES, false)).toMatchObject({
       kind: "oauth",
       teamId: OTHER.teamId,
       siteIds: [OTHER.id],
     });
     // Without sites a grant reads nothing, unlike a key.
-    expect(agentPrincipal("owner", "elsewhere", SITES)).toMatchObject({
+    expect(agentPrincipal("owner", "elsewhere", SITES, false)).toMatchObject({
       kind: "oauth",
       siteIds: [],
     });

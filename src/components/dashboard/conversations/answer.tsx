@@ -42,11 +42,15 @@ import {
 import {
   type AnswerStep,
   type ConversationPage,
+  type ConversationPlace,
   type ConversationTurn,
   MAX_QUESTION_LENGTH,
   ROUNDS_PER_ANSWER,
 } from "@/lib/ai/conversations";
 import { durationFormat, numberFormat } from "@/lib/dashboard/format";
+import { resolveCountryLabel } from "@/lib/i18n/code-labels";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
 
@@ -201,6 +205,21 @@ function Steps({
   );
 }
 
+function placeLabel(
+  { page, item }: ConversationPlace,
+  locale: Locale,
+  messages: AppMessages,
+): string {
+  if (item?.kind === "country")
+    return resolveCountryLabel(item.name, locale, messages.common.unknown)
+      .label;
+  // Goals and funnels are sent by their ID.
+  return page === "dashboard" ||
+    (item && item.kind !== "goal" && item.kind !== "funnel")
+    ? (item?.name ?? "")
+    : messages.navigation[page];
+}
+
 export function usePageLabel() {
   const { locale, messages } = useConversations();
   const { nameOf } = useConversationSites();
@@ -215,6 +234,7 @@ export function usePageLabel() {
       .filter(Boolean)
       .join(", "),
     filter: page.filter && `${copy.filter}: ${page.filter}`,
+    place: page.place && placeLabel(page.place, locale, messages),
   });
 }
 

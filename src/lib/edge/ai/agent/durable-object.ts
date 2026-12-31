@@ -30,7 +30,12 @@ import { readAgentSites } from "./access";
 import { cardQueries } from "./card-query";
 import { commandLines, queriesOf } from "./cli";
 import { hasAgentBindings, readAgentConnection } from "./connection";
-import { AGENT_TOOLS, questionWithContext, SYSTEM_PROMPT } from "./prompt";
+import {
+  agentTools,
+  pageUsesDetails,
+  questionWithContext,
+  SYSTEM_PROMPT,
+} from "./prompt";
 import { AGENT_SOCKET_LEASE_HEADER, AGENT_SOCKET_LEASE_MS } from "./socket";
 import { cardsIn, ConversationStore, toolInput } from "./store";
 import { runTool } from "./tools";
@@ -68,6 +73,8 @@ interface Work {
   text: string;
   /** How much of it was sent. */
   sent: number;
+  /** Whether more than usual was shared with the model that writes it. */
+  details: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -178,12 +185,14 @@ export class ConversationAgent extends DurableObject<Env> {
     if (!sites) return { ok: false, reason: "not_found" };
     const page = sites.some(({ id }) => id === input.page.siteId)
       ? input.page
-      : { ...input.page, siteId: null, filter: null };
+      : { ...input.page, siteId: null, filter: null, place: null };
+    const { details } = connection;
     const now = Date.now();
     const message = await questionWithContext(this.doEnv, {
       question,
       page,
       sites,
+      details,
       now,
     });
     // Another question may have come in while this one was prepared.
@@ -197,6 +206,7 @@ export class ConversationAgent extends DurableObject<Env> {
       question,
       page,
       message,
+      shared: details && pageUsesDetails(page),
       now,
       replaces,
     });
@@ -262,10 +272,11 @@ export class ConversationAgent extends DurableObject<Env> {
     if (row.status === "running") {
       const work = this.works.get(turnId);
       if (work?.text)
-        this.store.addMessage(turnId, {
-          role: "assistant",
-          content: work.text,
-        });
+        this.store.addMessage(
+          turnId,
+          { role: "assistant", content: work.text },
+          { shared: work.details },
+        );
       this.finish(turnId, "stopped", { unread: false });
       work?.controller.abort();
     }
@@ -438,6 +449,7 @@ export class ConversationAgent extends DurableObject<Env> {
       controller,
       text: "",
       sent: 0,
+      details: false,
       // Starts after the work is known.
       done: Promise.resolve()
         .then(() => this.work(turnId, work))
@@ -534,6 +546,8 @@ export class ConversationAgent extends DurableObject<Env> {
       teams: new Set(sites.map(({ teamId }) => teamId)).size,
       sites: sites.length,
     };
+    const details = connection?.details ?? false;
+    work.details = details;
     const [call] = this.store.openCalls(turnId);
     // The commands were chosen for less, so they are chosen again.
     if (
@@ -550,10 +564,11 @@ export class ConversationAgent extends DurableObject<Env> {
           env,
           userId,
           sites,
+          details,
           page: JSON.parse(row.page) as ConversationPage,
           now: row.created_at,
           signal,
-          results: this.store.results(row.conversation_id, turnId),
+          results: this.store.results(row.conversation_id, turnId, details),
           saveCard: (card) =>
             this.store.saveCard(row.conversation_id, turnId, card),
         },
@@ -566,6 +581,7 @@ export class ConversationAgent extends DurableObject<Env> {
         call.function.name === "cards"
           ? result.failed && (before?.failed ?? true)
           : result.failed || Boolean(before?.failed);
+      const shared = details || Boolean(before?.shared);
       if (result.next !== undefined) {
         const { next } = result;
         this.store.saveProgress(turnId, {
@@ -573,13 +589,14 @@ export class ConversationAgent extends DurableObject<Env> {
           next,
           text,
           failed,
+          shared,
         });
         return;
       }
       this.store.addMessage(
         turnId,
         { role: "tool", tool_call_id: call.id, content: text },
-        failed,
+        { failed, shared },
       );
       this.sendTurn(turnId);
       return;
@@ -597,7 +614,7 @@ export class ConversationAgent extends DurableObject<Env> {
       this.store.shorten(row.conversation_id, turnId);
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
-      ...this.store.history(row.conversation_id),
+      ...this.store.history(row.conversation_id, details),
     ];
     let result: MeteredChatResult;
     for (let attempt = 0; ; attempt++) {
@@ -605,7 +622,7 @@ export class ConversationAgent extends DurableObject<Env> {
       this.dropText(work, 0);
       result = await askChat(env, connection.connection, {
         messages,
-        tools: AGENT_TOOLS,
+        tools: agentTools(details),
         maxTokens: MAX_ANSWER_TOKENS,
         signal,
         onText: (text) => {
@@ -650,6 +667,7 @@ export class ConversationAgent extends DurableObject<Env> {
         : estimateInputTokens([
             { role: "user", content: JSON.stringify(messages) },
           ]),
+      details,
     );
     if (message.tool_calls) {
       work.text = "";

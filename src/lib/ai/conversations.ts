@@ -17,6 +17,78 @@ export const MAX_RUNNING_ANSWERS = 2;
 /** Requests to the model before the user is asked whether to go on. */
 export const ROUNDS_PER_ANSWER = 20;
 
+/** The reports and dashboards that a question can be about. */
+export const PLACE_PAGES = [
+  "insights",
+  "realtime",
+  "pages",
+  "referrers",
+  "sessions",
+  "paths",
+  "events",
+  "funnels",
+  "goals",
+  "revenue",
+  "campaigns",
+  "attribution",
+  "patterns",
+  "visitors",
+  "retention",
+  "geo",
+  "devices",
+  "browsers",
+  "performance",
+  "dashboard",
+] as const;
+export type PlacePage = (typeof PLACE_PAGES)[number];
+const placeName = z.string().min(1).max(500);
+/**
+ * What is open in the dashboard, so that "this" can be understood. It never
+ * holds a visitor, a session or an order, and nothing else of the address.
+ */
+export const ConversationPlaceSchema = z.strictObject({
+  page: z.enum(PLACE_PAGES),
+  /** What the user opened there. Goals and funnels are named by their ID. */
+  item: z
+    .strictObject({
+      kind: z.enum([
+        "page",
+        "event",
+        "goal",
+        "funnel",
+        "country",
+        "region",
+        "city",
+        "dashboard",
+      ]),
+      name: placeName,
+      /** The country of a region or city. */
+      country: z.string().length(2).optional(),
+    })
+    .optional(),
+  /** Choices that change the numbers of the report. */
+  settings: z
+    .array(
+      z.strictObject({
+        name: z.enum([
+          "conversion",
+          "model",
+          "lookback_days",
+          "counting",
+          "start",
+          "end",
+          "steps",
+        ]),
+        value: placeName,
+      }),
+    )
+    .max(7)
+    .optional(),
+  /** The titles on a dashboard. */
+  cards: z.array(placeName).max(40).optional(),
+});
+export type ConversationPlace = z.infer<typeof ConversationPlaceSchema>;
+
 /** Where the user was when the question was asked. */
 export const ConversationPageSchema = z.strictObject({
   siteId: z.string().min(1).max(120).nullable(),
@@ -25,6 +97,8 @@ export const ConversationPageSchema = z.strictObject({
   /** In the filter language. Null without a filter. */
   filter: z.string().min(1).max(8_000).nullable(),
   timeZone: z.string().min(1).max(100),
+  /** Null when nothing is open that a question could mean. */
+  place: ConversationPlaceSchema.nullable(),
 });
 export type ConversationPage = z.infer<typeof ConversationPageSchema>;
 

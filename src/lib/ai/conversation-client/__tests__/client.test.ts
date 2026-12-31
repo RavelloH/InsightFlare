@@ -28,6 +28,7 @@ const page: ConversationPage = {
   from: 0,
   to: 1,
   filter: null,
+  place: null,
   timeZone: "UTC",
 };
 const summary = (
@@ -470,6 +471,12 @@ describe("the words around a conversation", () => {
     expect(nextPage(open, [before])).toBe(open);
     expect(nextPage(page, [{ page }])).toBe(page);
     expect(nextPage(page, [])).toBe(page);
+    // It also goes on with what was open there, until something else is.
+    const place = { page: "browsers" } as const;
+    const there = { page: { ...before.page, place } };
+    expect(nextPage(page, [there]).place).toBe(place);
+    const dashboard = { ...page, place: { page: "dashboard" } as const };
+    expect(nextPage(dashboard, [there])).toBe(dashboard);
   });
 
   it("tells questions from what people search for", () => {

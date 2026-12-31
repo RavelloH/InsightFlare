@@ -32,6 +32,7 @@ const provider: PublicChatProvider = {
   reportsUsage: false,
   dailyLimit: 1000,
   userDailyLimit: null,
+  shareDetails: false,
   testedAt: 1,
 };
 const resultOf = (
@@ -166,6 +167,18 @@ describe("chat provider settings card", () => {
       ["PATCH", { userDailyLimit: 300 }],
       ["PATCH", { userDailyLimit: null }],
     ]);
+  });
+
+  it("shares event properties and cities only when it is switched on", async () => {
+    reply = (_, body) => resultOf({ ...provider, ...body });
+    await render();
+    const share = document.querySelector<HTMLElement>(
+      "#ai-chat-share-details",
+    )!;
+    expect(share.getAttribute("aria-checked")).toBe("false");
+    await act(async () => share.click());
+    await click(messages.systemSettings.save);
+    expect(sent()).toEqual([["PATCH", { shareDetails: true }]]);
   });
 
   it("restores the hint of the saved key when no new one is typed", async () => {

@@ -14,6 +14,8 @@ export interface AgentConnection {
   connection: ChatConnection;
   dailyLimit: number;
   userDailyLimit: number;
+  /** Whether event properties, regions and cities may be read. */
+  details: boolean;
 }
 
 export function hasAgentBindings(
@@ -56,5 +58,6 @@ export async function readAgentConnection(
     },
     dailyLimit: config.dailyLimit,
     userDailyLimit: chatUserDailyLimit(config),
+    details: config.shareDetails,
   };
 }

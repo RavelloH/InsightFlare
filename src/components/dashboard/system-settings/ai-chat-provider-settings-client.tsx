@@ -52,6 +52,7 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 
 interface Draft {
   enabled: boolean;
+  shareDetails: boolean;
   baseUrl: string;
   model: string;
   /** Empty unless a new key was typed. The saved one is never sent back. */
@@ -64,6 +65,7 @@ interface Draft {
 function draftOf(provider: PublicChatProvider | null): Draft {
   return {
     enabled: provider?.enabled ?? true,
+    shareDetails: provider?.shareDetails ?? false,
     baseUrl: provider?.baseUrl ?? "",
     model: provider?.model ?? "",
     apiKey: "",
@@ -124,6 +126,9 @@ export function AiChatProviderSettingsClient({
     try {
       const body: ChatProviderUpdate = {
         ...(differs("enabled") ? { enabled: draft.enabled } : {}),
+        ...(differs("shareDetails")
+          ? { shareDetails: draft.shareDetails }
+          : {}),
         ...(differs("baseUrl") ? { baseUrl: draft.baseUrl.trim() } : {}),
         ...(differs("model") ? { model: draft.model.trim() } : {}),
         ...(differs("apiKey") ? { apiKey: draft.apiKey.trim() } : {}),
@@ -322,6 +327,22 @@ export function AiChatProviderSettingsClient({
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">{t.limitHint}</p>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="ai-chat-share-details">
+                      {t.shareDetails}
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t.shareDetailsHint}
+                    </p>
+                  </div>
+                  <Switch
+                    id="ai-chat-share-details"
+                    checked={draft.shareDetails}
+                    disabled={locked}
+                    onCheckedChange={(shareDetails) => edit({ shareDetails })}
+                  />
+                </div>
                 <Reveal
                   id={String(unreported)}
                   empty={!unreported}

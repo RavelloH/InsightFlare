@@ -24,6 +24,9 @@ const RETENTION_MS = CONVERSATION_RETENTION_DAYS * 86_400_000;
 const MAX_LISTED = 500;
 /** Turns whose questions and answers stay in the history after it was cut. */
 const MAX_BRIEF_TURNS = 20;
+/** Stands for an answer with data that was shared at that time only. */
+const NOT_SHARED_ANYMORE =
+  "(This answer used data that is no longer shared with you.)";
 const STOPPED_RESULT = "Error: stopped by the user before it ran.";
 
 type AssistantMessage = Extract<ChatMessage, { role: "assistant" }>;
@@ -62,6 +65,7 @@ export interface CallProgress {
   next: number;
   text: string;
   failed: boolean;
+  shared: boolean;
 }
 type MessageRow = {
   seq: number;
@@ -69,6 +73,8 @@ type MessageRow = {
   body: string;
   failed: number;
   trimmed: number;
+  /** Written while event properties and places were shared. */
+  shared: number;
 };
 
 /** How much of a turn the model still gets. */
@@ -173,12 +179,14 @@ export class ConversationStore {
       `CREATE TABLE IF NOT EXISTS messages (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, turn_id INTEGER NOT NULL,
         body TEXT NOT NULL, failed INTEGER NOT NULL DEFAULT 0,
-        trimmed INTEGER NOT NULL DEFAULT 0
+        trimmed INTEGER NOT NULL DEFAULT 0,
+        shared INTEGER NOT NULL DEFAULT 0
       )`,
       `CREATE INDEX IF NOT EXISTS messages_of ON messages (turn_id, seq)`,
       `CREATE TABLE IF NOT EXISTS results (
         conversation_id TEXT NOT NULL, number INTEGER NOT NULL,
         turn_id INTEGER NOT NULL, body TEXT NOT NULL,
+        shared INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (conversation_id, number)
       ) WITHOUT ROWID`,
       // An answer keeps its card when a later one changes it.
@@ -239,6 +247,8 @@ export class ConversationStore {
     question: string;
     page: ConversationPage;
     message: string;
+    /** The message has something that an administrator shares. */
+    shared: boolean;
     now: number;
     replaces?: number;
   }): number {
@@ -268,7 +278,11 @@ export class ConversationStore {
         now,
         ROUNDS_PER_ANSWER,
       );
-      this.addMessage(row!.id, { role: "user", content: input.message });
+      this.addMessage(
+        row!.id,
+        { role: "user", content: input.message },
+        { shared: input.shared },
+      );
       return row!.id;
     });
   }
@@ -417,12 +431,17 @@ export class ConversationStore {
     );
   }
 
-  addMessage(turnId: number, message: ChatMessage, failed = false): void {
+  addMessage(
+    turnId: number,
+    message: ChatMessage,
+    { failed = false, shared = false } = {},
+  ): void {
     this.all(
-      "INSERT INTO messages (turn_id, body, failed) VALUES (?, ?, ?)",
+      "INSERT INTO messages (turn_id, body, failed, shared) VALUES (?, ?, ?, ?)",
       turnId,
       JSON.stringify(message),
       Number(failed),
+      Number(shared),
     );
   }
 
@@ -451,7 +470,7 @@ export class ConversationStore {
       this.addMessage(
         turnId,
         { role: "tool", tool_call_id: call.id, content: STOPPED_RESULT },
-        true,
+        { failed: true },
       );
   }
 
@@ -498,6 +517,7 @@ export class ConversationStore {
     message: AssistantMessage,
     usage: ChatUsage | null,
     estimatedInput: number,
+    shared: boolean,
   ): void {
     this.storage.transactionSync(() => {
       const used = new Set(
@@ -506,15 +526,19 @@ export class ConversationStore {
           return other.role === "tool" ? [other.tool_call_id] : [];
         }),
       );
-      this.addMessage(turnId, {
-        ...message,
-        // Some providers count the calls of each answer from zero again.
-        ...(message.tool_calls && {
-          tool_calls: message.tool_calls.map((call) =>
-            used.has(call.id) ? { ...call, id: crypto.randomUUID() } : call,
-          ),
-        }),
-      });
+      this.addMessage(
+        turnId,
+        {
+          ...message,
+          // Some providers count the calls of each answer from zero again.
+          ...(message.tool_calls && {
+            tool_calls: message.tool_calls.map((call) =>
+              used.has(call.id) ? { ...call, id: crypto.randomUUID() } : call,
+            ),
+          }),
+        },
+        { shared },
+      );
       this.all(
         `UPDATE turns SET rounds = rounds + 1, context_tokens = ?,
           input_tokens = input_tokens + ?, cached_tokens = cached_tokens + ?,
@@ -560,19 +584,29 @@ export class ConversationStore {
     );
   }
 
-  /** What the model gets, without the instructions. */
-  history(conversationId: string): ChatMessage[] {
-    return this.all<{ id: number; kept: Kept }>(
-      "SELECT id, kept FROM turns WHERE conversation_id = ? ORDER BY id",
+  /**
+   * What the model gets, without the instructions. What was written while more
+   * was shared is left out once it is not shared anymore.
+   */
+  history(conversationId: string, details: boolean): ChatMessage[] {
+    return this.all<{ id: number; kept: Kept; status: AnswerStatus }>(
+      "SELECT id, kept, status FROM turns WHERE conversation_id = ? ORDER BY id",
       conversationId,
-    ).flatMap(({ id, kept }): ChatMessage[] => {
+    ).flatMap(({ id, kept, status }): ChatMessage[] => {
       if (kept === Kept.None) return [];
-      const messages = this.messagesOf(id).map((row): ChatMessage => {
+      const all = this.messagesOf(id);
+      const rows = details ? all : withoutShared(all);
+      const messages = rows.map((row): ChatMessage => {
         const message = JSON.parse(row.body) as ChatMessage;
         return row.trimmed && message.role === "tool"
           ? { ...message, content: headsOf(message.content) }
           : message;
       });
+      if (rows.length < all.length && messages.at(-1)?.role !== "assistant") {
+        // The answer that is written now begins again with its question.
+        if (status === "running") return messages;
+        messages.push({ role: "assistant", content: NOT_SHARED_ANYMORE });
+      }
       if (kept === Kept.All) return messages;
       const last = messages.at(-1);
       return [
@@ -643,23 +677,29 @@ export class ConversationStore {
   }
 
   /** The numbered results of a conversation. */
-  results(conversationId: string, turnId: number): CliResults {
+  results(
+    conversationId: string,
+    turnId: number,
+    details: boolean,
+  ): CliResults {
     return {
       get: (id) => {
         const number = /^r([1-9]\d*)$/.exec(id)?.[1];
         const [row] = number
           ? this.all<{ body: string }>(
-              "SELECT body FROM results WHERE conversation_id = ? AND number = ?",
+              "SELECT body FROM results WHERE conversation_id = ? AND number = ? AND shared <= ?",
               conversationId,
               Number(number),
+              Number(details),
             )
           : [];
         return row && (JSON.parse(row.body) as CliResult);
       },
       ids: () =>
         this.all<{ number: number }>(
-          "SELECT number FROM results WHERE conversation_id = ? ORDER BY number DESC LIMIT 30",
+          "SELECT number FROM results WHERE conversation_id = ? AND shared <= ? ORDER BY number DESC LIMIT 30",
           conversationId,
+          Number(details),
         )
           .map(({ number }) => `r${number}`)
           .reverse(),
@@ -667,17 +707,40 @@ export class ConversationStore {
         // The conversation may be deleted while its commands run.
         if (this.turn(turnId)?.conversation_id !== conversationId) return "r0";
         const [row] = this.all<{ number: number }>(
-          `INSERT INTO results (conversation_id, number, turn_id, body)
-            SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, ?3 FROM results
+          `INSERT INTO results (conversation_id, number, turn_id, body, shared)
+            SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, ?3, ?4 FROM results
             WHERE conversation_id = ?1 RETURNING number`,
           conversationId,
           turnId,
           JSON.stringify(result),
+          Number(details),
         );
         return `r${row!.number}`;
       },
     };
   }
+}
+
+/** The messages that may still be sent. A call goes with all its results. */
+function withoutShared(rows: readonly MessageRow[]): MessageRow[] {
+  const calls = new Set<string>();
+  return rows.flatMap((row) => {
+    const message = JSON.parse(row.body) as ChatMessage;
+    if (message.role === "user") {
+      if (!row.shared) return [row];
+      const content = String(message.content).replace(
+        /^<context>[^]*?<\/context>\n/,
+        "",
+      );
+      return [{ ...row, body: JSON.stringify({ ...message, content }) }];
+    }
+    if (row.shared) return [];
+    if (message.role === "tool")
+      return calls.has(message.tool_call_id) ? [row] : [];
+    if (message.role === "assistant")
+      for (const { id } of message.tool_calls ?? []) calls.add(id);
+    return [row];
+  });
 }
 
 /** The first lines of each result in an output, without its rows. */

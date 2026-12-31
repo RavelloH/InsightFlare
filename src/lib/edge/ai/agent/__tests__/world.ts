@@ -97,6 +97,45 @@ export function createWorld() {
     ],
   });
 
+  insert("annotations", {
+    id: "note",
+    site_id: SHOP.id,
+    occurred_at: TODAY - 2 * DAY + 9 * HOUR,
+    title: "Release",
+    description: "New | shop\npage",
+  });
+  const day = Math.floor(TODAY / DAY) + 1;
+  insert("site_insights", {
+    id: "change",
+    site_id: SHOP.id,
+    family: "traffic",
+    direction: "up",
+    status: "open",
+    start_day: day - 3,
+    last_day: day - 1,
+    time_zone: TIME_ZONE,
+    data_json: JSON.stringify({
+      signals: [
+        {
+          metric: "source",
+          name: "news.example",
+          value: 90,
+          expected: 10,
+          window: "day",
+          change: 8,
+          strong: true,
+          day: day - 3,
+        },
+      ],
+      peak: 80,
+      automated: true,
+      weekly: false,
+      rebased: false,
+    }),
+    created_at: 1,
+    updated_at: 1,
+  });
+
   let seed = 7;
   const next = (max: number) => {
     seed = (seed * 48_271) % 2_147_483_647;
@@ -108,8 +147,8 @@ export function createWorld() {
     ["mobile", "Safari", "iOS"],
   ];
   const places = [
-    ["CN", "AS", "zh-CN"],
-    ["US", "NA", "en-US"],
+    ["CN", "AS", "zh-CN", "Zhejiang", "Hangzhou"],
+    ["US", "NA", "en-US", "Oregon", "Portland"],
   ];
   let sessions = 0;
   let events = 0;
@@ -142,7 +181,7 @@ export function createWorld() {
         const campaign = i === 0 && ago < 10 && next(3) === 0;
         const source = campaign ? "" : sources[next(3)]!;
         const [device, browser, os] = clients[next(2)]!;
-        const [country, continent, language] = places[next(2)]!;
+        const [country, continent, language, region, city] = places[next(2)]!;
         const visitor = `v${i}-${next(60)}`;
         const depth = 1 + next(3);
         for (let p = 0; p < depth; p++) {
@@ -171,6 +210,8 @@ export function createWorld() {
             country: country!,
             continent: continent!,
             language: language!,
+            region: region!,
+            city: city!,
             device_type: device!,
             browser: browser!,
             os: os!,
@@ -181,7 +222,13 @@ export function createWorld() {
             perf_inp_ms: 60 + next(100),
           });
           if (i === 0 && p === depth - 1 && next(3) === 0) {
-            event(101, start + 1000, visit, { product: "tee" });
+            event(101, start + 1000, visit, {
+              product: ["tee", "mug", "tee"][events % 3]!,
+              price: 10 + (events % 5),
+              gift: events % 2 === 0,
+              code: `c${events}`,
+              tags: ["new"],
+            });
             if (next(2) === 0)
               event(-1, start + 2000, visit, {
                 orderId: `o${sessions}`,
@@ -225,10 +272,12 @@ export function openCli(
   env: Env,
   {
     sites = SITES,
+    details = false,
     page = LAST_7_DAYS,
     signal = new AbortController().signal,
   }: {
     sites?: readonly AgentSite[];
+    details?: boolean;
     page?: CliPage;
     signal?: AbortSignal;
   } = {},
@@ -238,6 +287,7 @@ export function openCli(
     env,
     userId: "owner",
     sites,
+    details,
     page,
     timeZone: TIME_ZONE,
     now: NOW,

@@ -15,6 +15,7 @@ import {
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
 import type { Env } from "@/lib/edge/types";
+import { toolsFor } from "@/lib/mcp/analytics";
 
 import { agentPrincipal, type AgentSite } from "./access";
 import { buildCard, type BuiltCard } from "./card-build";
@@ -28,9 +29,16 @@ import {
 } from "./card-query";
 import type { CliPage, CliResults } from "./cli";
 import { compareTables } from "./cli";
-import { FILTER_HELP } from "./cli-help";
+import { filterHelp } from "./cli-help";
 import { round } from "./cli-read";
+import { assertShared, usesDetails } from "./details";
 import { createLookup, withSystemEvents } from "./lookup";
+import {
+  type EventProperty,
+  findProperty,
+  refuseIdentifiers,
+  SYSTEM_PROPERTIES,
+} from "./properties";
 import { type CliRange, CliUsageError, Ranges } from "./ranges";
 import { type CliTable, type CliValue, printResult } from "./table";
 
@@ -45,6 +53,8 @@ export interface CardInput {
   userId: string;
   /** What the user may read at this moment. */
   sites: readonly AgentSite[];
+  /** Whether an administrator shares event properties, regions and cities. */
+  details: boolean;
   page: CliPage;
   timeZone: string;
   now: number;
@@ -109,8 +119,11 @@ const siteIdsOf = (source: DataSource, sites: readonly AgentSite[]) =>
 
 /** Builds, checks and reads the cards that an answer can show. */
 export function createCards(input: CardInput) {
-  const { env, userId, sites, page, now, signal, results } = input;
+  const { env, userId, sites, details, page, now, signal, results } = input;
   const ranges = new Ranges(now, input.timeZone);
+  const principalOfTeam = (teamId: string) =>
+    agentPrincipal(userId, teamId, sites, details);
+  const eventProperties = new Map<string, Promise<EventProperty[]>>();
   const { siteOf, readDefinitions, checkEventNames } = createLookup(
     env,
     sites,
@@ -144,6 +157,7 @@ export function createCards(input: CardInput) {
       : { type: "sites", siteIds: chosen.map(({ id }) => id) };
   };
   const lookup: CardLookup = {
+    details,
     source: sourceOf,
     async definition(kind, name, source) {
       if (source.type !== "site")
@@ -172,7 +186,8 @@ export function createCards(input: CardInput) {
       }
       if (text === "none" || text === "") return "";
       if (typeof text !== "string")
-        return refuse(`A filter is a text.\n${FILTER_HELP}`);
+        return refuse(`A filter is a text.\n${filterHelp(details)}`);
+      assertShared(details, usesDetails(text));
       const filter = withSystemEvents(text);
       if (source.type === "site") await checkEventNames(source.siteId, filter);
       return filter;
@@ -190,16 +205,53 @@ export function createCards(input: CardInput) {
         );
       return key;
     },
+    async property(name, event, source, wanted) {
+      if (source.type !== "site")
+        return refuse("Properties of events are read for one site.");
+      const { teamId } = sites.find(({ id }) => id === source.siteId)!;
+      const { from, to } =
+        typeof wanted === "string"
+          ? ranges.read(wanted)
+          : ranges.ofPage(page.from, page.to);
+      const key = [source.siteId, event, from, to].join(" ");
+      const known =
+        eventProperties.get(key) ??
+        (event.startsWith("@")
+          ? Promise.resolve([...SYSTEM_PROPERTIES])
+          : toolsFor(
+              env,
+              principalOfTeam(teamId),
+              signal,
+              now,
+            )("query", {
+              type: "events",
+              view: "fields",
+              subject: { type: "site", id: source.siteId },
+              timeRange: {
+                kind: "absolute",
+                from: new Date(from).toISOString(),
+                to: new Date(to).toISOString(),
+                timeZone: input.timeZone,
+              },
+              params: { eventName: event, limit: 100 },
+            }).then(
+              (result) =>
+                (result as { data: { items: EventProperty[] } }).data.items,
+            ));
+      eventProperties.set(key, known);
+      const { path, valueType } = findProperty(name, event, await known);
+      return { kind: "property", path, valueType };
+    },
   };
 
   const principalOf = (siteId: string) => {
     const teamId = sites.find(({ id }) => id === siteId)?.teamId;
-    return teamId === undefined ? null : agentPrincipal(userId, teamId, sites);
+    return teamId === undefined ? null : principalOfTeam(teamId);
   };
   const executeFixed = principalCanvasFixedExecutor(
     env,
     async ({ type, id }) =>
-      type === "site" ? principalOf(id) : agentPrincipal(userId, id, sites),
+      type === "site" ? principalOf(id) : principalOfTeam(id),
     now,
   );
   const executeExplore = principalCanvasExploreExecutor(
@@ -211,7 +263,7 @@ export function createCards(input: CardInput) {
     env,
     async (source) =>
       source.type === "team"
-        ? agentPrincipal(userId, source.teamId, sites)
+        ? principalOfTeam(source.teamId)
         : principalOf(source.siteIds[0]!),
     now,
   );
@@ -348,6 +400,26 @@ export function createCards(input: CardInput) {
     ];
     if (data.status === "unavailable" || problems.length > 0)
       refuse(`Its data cannot be read. ${[...new Set(problems)].join("; ")}`);
+    const byProperty = new Set(
+      built.card.queries.flatMap((query) =>
+        query.kind === "explore"
+          ? query.definition.dimensions.flatMap(({ id: field, field: of }) =>
+              of.kind === "property" ? [field] : [],
+            )
+          : [],
+      ),
+    );
+    for (const { columns, rows } of data.datasets) {
+      const group = columns.find((column) => byProperty.has(column.id));
+      if (group && columns.some((column) => column.id === "events"))
+        refuseIdentifiers(
+          group.id,
+          rows.map(({ values }) => {
+            const cell = values.events;
+            return cell?.kind === "value" ? Number(cell.value) : 0;
+          }),
+        );
+    }
     // Some charts only show whether they can be drawn once the data is there.
     const { issues } = buildCanvasViewModel(
       built.card.visualization,

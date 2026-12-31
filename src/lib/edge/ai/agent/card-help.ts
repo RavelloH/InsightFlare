@@ -7,6 +7,7 @@ import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 
 import { describeRoles, STEP_FORMS } from "./card-build";
 import { type FactName, FACTS, groupsOf } from "./card-query";
+import { PLACES } from "./details";
 import { RANGE_HELP } from "./ranges";
 
 const charts = P3_PRESETS.filter(
@@ -18,28 +19,40 @@ const charts = P3_PRESETS.filter(
   })
   .join("\n");
 
-const facts = (Object.keys(FACTS) as FactName[])
-  .map((name) => {
-    const { metrics, numbers } = FACTS[name];
-    return `${name} — by ${groupsOf(name).join(", ")}; measures ${metrics.join(", ")}${numbers.length > 0 ? `; numbers ${numbers.join(", ")}` : ""}`;
-  })
-  .join("\n");
+const factsOf = (details: boolean) =>
+  (Object.keys(FACTS) as FactName[])
+    .map((name) => {
+      const { metrics, numbers } = FACTS[name];
+      return `${name} — by ${groupsOf(name, details).join(", ")}; measures ${metrics.join(", ")}${numbers.length > 0 ? `; numbers ${numbers.join(", ")}` : ""}`;
+    })
+    .join("\n");
 
 const named = (prefix: string) =>
   Object.keys(DATA_DEFINITIONS).filter((id) => id.startsWith(prefix));
 const traffic = named("traffic.");
 const grouped = traffic.filter((id) => dimensionsFor(id).length > 0);
 
+const reportGroups = (details: boolean) =>
+  dimensionsFor("traffic.views").filter(
+    (group) => details || !PLACES.some((place) => group === `geo.${place}`),
+  );
+
 /** The whole tool, made from the registries that dashboards use. */
-export const CARDS_DESCRIPTION = `Makes cards with charts for the answer, like those of a custom dashboard. You choose the chart, the data and the calculations. Each card is checked and read at once, and you get its numbers as a result (r1, ...); take what you write about it from there. Put [[card:ID]] on a line of its own in the answer to show a card there; cards you do not mention are not shown. Making a card with the same id again replaces it.
+export const cardsDescription = (
+  details: boolean,
+) => `Makes cards with charts for the answer, like those of a custom dashboard. You choose the chart, the data and the calculations. Each card is checked and read at once, and you get its numbers as a result (r1, ...); take what you write about it from there. Put [[card:ID]] on a line of its own in the answer to show a card there; cards you do not mention are not shown. Making a card with the same id again replaces it.
 
 A card: {"id":"trend","title":"…","chart":"line","data":[…],"steps":[…],"bind":{…},"options":{…},"styles":{…},"size":"fat"}. Only id, title, chart and data are needed. "site" (a name, a list of names, or "all"), "range", "filter" and "compare":true (adds the period before) can be set for the card or for one entry of data; without them it reads the user's page. Ranges and filters are written as for cli.
 
 data — rows, grouped and measured: {"id":"q1","from":"visits","by":["day","referrerHost"],"measures":["views","avg(durationMs)"],"sort":"-views"}
-${facts}
-At most 3 groups and 5 measures. by hour, day, week or month gives the field "time"; other groups and plain measures keep their name, avg(durationMs) becomes avg_durationMs; "x = avg(durationMs)" names it x. Functions of a number: avg, sum, min, max, median, p75, box_summary, histogram(durationMs,12), density, cdf, with the last three also edges in ms: histogram(durationMs,[0,10000,60000]). "event":"signup" reads only that event; @purchase is an order. Fields ending in Ms are in ms: 60000 is a minute. Rates are 0 to 1. Rows cannot be written by hand.
+${factsOf(details)}
+At most 3 groups and 5 measures. by hour, day, week or month gives the field "time"; other groups and plain measures keep their name, avg(durationMs) becomes avg_durationMs; "x = avg(durationMs)" names it x. Functions of a number: avg, sum, min, max, median, p75, box_summary, histogram(durationMs,12), density, cdf, with the last three also edges in ms: histogram(durationMs,[0,10000,60000]). "event":"signup" reads only that event; @purchase is an order.${
+  details
+    ? ' With "event", the properties of that event can be groups and numbers: "by":["prop.product"], "measures":["avg(prop.price)"]; props of cli lists them.'
+    : ""
+} Fields ending in Ms are in ms: 60000 is a minute. Rates are 0 to 1. Rows cannot be written by hand.
 data — ready figures, with the field "value": {"from":"traffic.sessions","by":"source.channel"}
-${traffic.join(", ")} — by day; ${grouped.join(", ")} also by ${dimensionsFor("traffic.views").join(", ")} (gives "category") or, except visitors, by hour_of_week (gives x: 0 is Monday, y: the hour)
+${traffic.join(", ")} — by day; ${grouped.join(", ")} also by ${reportGroups(details).join(", ")} (gives "category") or, except visitors, by hour_of_week (gives x: 0 is Monday, y: the hour)
 ${named("performance.").join(", ")} — "statistic": p75, p50, p95, avg; by day
 ${named("goal.").join(", ")} — "goal":"NAME"; by day
 funnel.steps — "funnel":"NAME", for the chart funnel; retention.cohorts — for the chart retention, by day or week

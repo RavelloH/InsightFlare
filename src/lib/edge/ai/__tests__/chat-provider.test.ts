@@ -170,6 +170,7 @@ describe("chat provider settings", () => {
       reportsUsage: true,
       dailyLimit: 1000,
       userDailyLimit: null,
+      shareDetails: false,
       testedAt: expect.any(Number),
     });
     expect(JSON.stringify(stored)).not.toContain(KEY);
@@ -375,6 +376,7 @@ describe("chat provider values", () => {
       maxTokensField: "max_tokens",
       reportsUsage: false,
       userDailyLimit: null,
+      shareDetails: false,
       testedAt: 0,
       updatedAt: 0,
     } satisfies ChatProviderConfig);

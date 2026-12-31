@@ -24,6 +24,11 @@ import {
   createDemoConversations,
   type DemoConversationOptions,
 } from "@/lib/ai/conversation-client/demo-backend";
+import {
+  dashboardIdOf,
+  isCovered,
+  placeOf,
+} from "@/lib/ai/conversation-client/place";
 import { serverConversations } from "@/lib/ai/conversation-client/server-backend";
 import {
   type AskRefusal,
@@ -33,6 +38,8 @@ import {
   type ConversationPage,
   MAX_QUESTION_LENGTH,
 } from "@/lib/ai/conversations";
+import { canvasDashboardDetailQueryOptions } from "@/lib/custom-dashboards/client/api";
+import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import type { RangePreset } from "@/lib/dashboard/query-state";
 import { formatFilterDsl } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
@@ -79,6 +86,7 @@ export interface QuestionChoice {
   siteId?: string | null;
   range?: RangePreset;
   withoutFilter?: boolean;
+  withoutPlace?: boolean;
   at: number;
 }
 
@@ -256,6 +264,24 @@ export function ConversationsProvider({
   const [choice, setChoice] = useState<QuestionChoice | null>(null);
   const [connected, setConnected] = useState(false);
   const [watching, setWatching] = useState(0);
+  const search = useLiveSearchParams();
+  // What the page itself has read of the dashboard.
+  const dashboard = useQuery({
+    ...canvasDashboardDetailQueryOptions(userId, dashboardIdOf(pathname) ?? ""),
+    enabled: false,
+  }).data?.dashboard;
+  const place = useMemo(
+    () =>
+      placeOf(
+        pathname,
+        search,
+        dashboard && {
+          name: dashboard.name,
+          cards: dashboard.config.cards.map(({ title }) => title),
+        },
+      ),
+    [pathname, search, dashboard],
+  );
   const page = useMemo<ConversationPage>(
     () => ({
       siteId,
@@ -263,8 +289,9 @@ export function ConversationsProvider({
       to,
       timeZone,
       filter: (siteId && formatFilterDsl(filters)) || null,
+      place,
     }),
-    [siteId, from, to, timeZone, filters],
+    [siteId, from, to, timeZone, filters, place],
   );
 
   // Shows what others have read, and reads nothing for itself.
@@ -330,6 +357,8 @@ export function ConversationsProvider({
     );
   }, [opened, panel, running, setPanel]);
 
+  // The address may follow later than the answer to the request.
+  const toPage = useRef(false);
   // The search can ask while another question is still on its way.
   const lastRequest = useRef(0);
   const ask = useCallback(
@@ -360,7 +389,7 @@ export function ConversationsProvider({
           const { opened, panel } = latest.current;
           const next = result.conversation.id;
           setChoice((now) => (now?.id === null ? { ...now, id: next } : now));
-          if (opened === null) {
+          if (opened === null || toPage.current) {
             setBegun(next);
             router.replace(hrefOf(next), { scroll: false });
           } else if (opened === undefined && panel?.id === null) {
@@ -378,7 +407,10 @@ export function ConversationsProvider({
       } catch {
         refuse("failed");
       } finally {
-        if (isLast()) setAsking(null);
+        if (isLast()) {
+          setAsking(null);
+          toPage.current = false;
+        }
       }
     },
     [backend, cache, client, hrefOf, messages, router, setPanel, userId],
@@ -410,12 +442,14 @@ export function ConversationsProvider({
   const onPage = opened !== undefined;
   const begin = useCallback(
     (question: string | null) => {
-      if (onPage) router.push(hrefOf(null));
+      // The panel would be below what is open, out of reach.
+      toPage.current = !onPage && isCovered(search);
+      if (onPage || toPage.current) router.push(hrefOf(null));
       else setPanel({ id: null, collapsed: false });
       setProblem(null);
       if (question) void ask({ id: null, question, page });
     },
-    [ask, hrefOf, onPage, page, router, setPanel],
+    [ask, hrefOf, onPage, page, router, search, setPanel],
   );
   const clearProblem = useCallback(() => setProblem(null), []);
 

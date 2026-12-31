@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { AnswerCard } from "@/lib/ai/conversations";
 import type { AgentSite } from "@/lib/edge/ai/agent/access";
-import { CARDS_DESCRIPTION } from "@/lib/edge/ai/agent/card-help";
+import { cardsDescription } from "@/lib/edge/ai/agent/card-help";
 import { cardQueries } from "@/lib/edge/ai/agent/card-query";
 import { createCards, MAX_CARDS } from "@/lib/edge/ai/agent/cards";
 
@@ -24,6 +24,7 @@ async function make(
     page = LAST_7_DAYS as object,
     part = {},
     sites = SITES as readonly AgentSite[],
+    details = false,
     signal = new AbortController().signal,
   } = {},
 ) {
@@ -33,6 +34,7 @@ async function make(
     env: world.env,
     userId: "owner",
     sites,
+    details,
     page: page as typeof LAST_7_DAYS,
     timeZone: TIME_ZONE,
     now: NOW,
@@ -623,6 +625,60 @@ describe("cards", () => {
     expect(await filters({ filter: "none" })).toBe("");
   });
 
+  it("reads properties of an event and cities once they are shared", async () => {
+    const data = (part: object) => [{ id: "c", title: "T", ...part }];
+    const products = data({
+      chart: "category-bar",
+      data: {
+        from: "events",
+        event: "add",
+        by: ["prop.product"],
+        measures: ["events", "avg(prop.price)"],
+      },
+    });
+    const cities = data({
+      chart: "category-bar",
+      data: visits("city", ["views"]),
+    });
+    for (const specs of [products, cities]) {
+      const { text, saved } = await make(specs);
+      expect(saved).toEqual([]);
+      expect(text).toContain("not shared with this assistant");
+    }
+    const shared = await make(products, { details: true });
+    expect(shared.text).not.toContain("Error:");
+    expect(shared.text).toMatch(/tee[^]*mug/);
+    expect(shared.saved).toHaveLength(1);
+    expect((await make(cities, { details: true })).text).toContain("Portland");
+
+    for (const [by, measures, message] of [
+      ["prop.size", ["events"], 'no property "prop.size"'],
+      ["prop.code", ["events"], "as with an id"],
+      ["prop.product", ["sum(prop.product)"], "is a string, not a number"],
+    ] as const) {
+      const { text, saved } = await make(
+        data({
+          chart: "table",
+          data: { from: "events", event: "add", by: [by], measures },
+        }),
+        {
+          details: true,
+          page: { ...LAST_7_DAYS, from: NOW - 40 * 86_400_000 },
+        },
+      );
+      expect(saved, by).toEqual([]);
+      expect(text).toContain(message);
+    }
+    const { text } = await make(
+      data({
+        chart: "category-bar",
+        data: { from: "events", by: ["prop.product"], measures: ["events"] },
+      }),
+      { details: true },
+    );
+    expect(text).toContain('with "event":"NAME"');
+  });
+
   it("does not mix the sites of two teams", async () => {
     const sites = SITES.map((site, i) => ({ ...site, teamId: `t${i}` }));
     const { text } = await make(
@@ -674,8 +730,8 @@ describe("cards", () => {
       "rollingAvg",
       "utmCampaign",
     ])
-      expect(CARDS_DESCRIPTION).toContain(word);
-    expect(CARDS_DESCRIPTION.length).toBeLessThan(9_000);
+      expect(cardsDescription(false)).toContain(word);
+    expect(cardsDescription(true).length).toBeLessThan(9_000);
     expect(cardQueries("nothing")).toEqual([]);
   });
 });

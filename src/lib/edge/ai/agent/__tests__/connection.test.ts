@@ -47,6 +47,7 @@ describe("readAgentConnection", () => {
       },
       dailyLimit: 1000,
       userDailyLimit: 250,
+      details: false,
     });
   });
 

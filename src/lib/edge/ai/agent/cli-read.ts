@@ -5,13 +5,24 @@ import {
   type CommandName,
   DIMENSIONS,
   ENTRY_FIELDS,
+  EVENT_FIELDS,
   FILTERED,
+  JOURNEY_BY,
   MAX_FILTERED_VALUES,
   REVENUE_BY,
   SESSION_FIELDS,
   SPEED_METRICS,
-  TRAFFIC_BY,
+  trafficBy,
 } from "./cli-help";
+import { NOT_SHARED, PLACES, sharedCondition } from "./details";
+import {
+  type EventProperty,
+  findProperty,
+  isPropertyName,
+  propertyName,
+  refuseIdentifiers,
+  SYSTEM_PROPERTIES,
+} from "./properties";
 import { type CliRange, CliUsageError, type Ranges } from "./ranges";
 import type { CliColumn, CliTable, CliValue } from "./table";
 
@@ -31,6 +42,8 @@ export interface CliOptions {
   by?: string;
   and?: string;
   metric?: string;
+  after?: string;
+  before?: string;
 }
 
 /** One query of the core. The shapes below are the parts of its results in use. */
@@ -46,6 +59,8 @@ export interface ReadInput {
   name: CommandName;
   args: readonly string[];
   options: CliOptions;
+  /** Whether an administrator shares event properties, regions and cities. */
+  details: boolean;
   site: { name: string };
   definitions: readonly SavedDefinition[];
   filter?: string;
@@ -89,6 +104,7 @@ interface ExploreRows {
   rows: Array<{
     dimensions: Record<string, { value: string | number | null } | undefined>;
     measures: Record<string, ExploreValue>;
+    statistics?: Record<string, object | undefined>;
   }>;
   pagination?: { hasMore?: boolean };
   page?: { nextCursor?: string | null };
@@ -130,6 +146,8 @@ export const wideOf = (x: Measures): CliValue[] => [
   x.sessions ? round(x.totalDurationMs / x.sessions / 1000, 1) : null,
 ];
 
+const BOX_NAMES: Record<string, string> = { lower: "min", upper: "max" };
+
 /** Reads one period of a command as a table. */
 export async function readCommand(
   input: ReadInput,
@@ -137,6 +155,7 @@ export async function readCommand(
   limit: number,
 ): Promise<CliTable> {
   const { name, args, options, ranges, definitions, note, cut } = input;
+  const TRAFFIC_BY = trafficBy(input.details);
   const { by, and } = options;
   const [subject] = args;
   const query = <T>(type: string, view?: string, params?: object, at = time) =>
@@ -471,6 +490,33 @@ export async function readCommand(
         ]),
       };
     }
+    if (PLACES.includes(by)) {
+      const rows = await explore(
+        "visit",
+        [by],
+        {
+          views: "views",
+          sessions: "sessions",
+          visitors: "visitors",
+          bounce: "bounceRate",
+          duration: "avgDurationMs",
+        },
+        limit,
+      );
+      return {
+        columns: [key(), ...COUNTS, ...RATES],
+        rows: rows.map(
+          ({ keys, values: [views, sessions, visitors, bounce, duration] }) => [
+            ...keys,
+            views!,
+            sessions!,
+            visitors!,
+            round(bounce ?? 0),
+            round((duration ?? 0) / 1000, 1),
+          ],
+        ),
+      };
+    }
     const [{ items }, extra] = await Promise.all([
       query<{ items: Array<Counts & { label: string }> }>(
         "traffic",
@@ -515,7 +561,148 @@ export async function readCommand(
     };
   };
 
+  const eventName = subject === "purchase" ? "@purchase" : (subject ?? "");
+  /** What the events carry, also outside the filter. */
+  const readProperties = async (): Promise<EventProperty[]> => {
+    if (eventName.startsWith("@")) return [...SYSTEM_PROPERTIES];
+    const { items } = await input.query<{ items: EventProperty[] }>(
+      "events",
+      "fields",
+      { eventName, limit: 100 },
+      time,
+      undefined,
+    );
+    return items;
+  };
+  const readProps = async (): Promise<CliTable> => {
+    allow([]);
+    if (!subject) throw new CliUsageError("props needs the name of an event.");
+    const properties = await readProperties();
+    if (eventName.startsWith("@"))
+      note("The amount of orders is in the command revenue.");
+    if (!input.details) note(NOT_SHARED);
+    return {
+      columns: [key("property"), { name: "type" }, { name: "events" }],
+      rows: properties.map(({ path, valueType, events }) => [
+        propertyName(path),
+        valueType,
+        events || null,
+      ]),
+    };
+  };
+  /** Events counted by a property, or a number that they carry. */
+  const readEventValues = async (): Promise<CliTable> => {
+    const { metric } = options;
+    const fields = Object.keys(EVENT_FIELDS).filter(
+      (field) => input.details || !PLACES.includes(field),
+    );
+    if (metric !== undefined && !isPropertyName(metric))
+      throw new CliUsageError(
+        `--metric takes a property that is a number, such as prop.price, not "${metric}".`,
+      );
+    if (!isPropertyName(by)) allow(["day", "prop.NAME", ...fields]);
+    const properties =
+      metric || isPropertyName(by) ? await readProperties() : [];
+    const propertyOf = (wanted: string) => {
+      const { path, valueType } = findProperty(wanted, eventName, properties);
+      return { kind: "property", path, valueType };
+    };
+    const measured = metric ? propertyOf(metric) : null;
+    if (measured && measured.valueType !== "number")
+      throw new CliUsageError(
+        `${metric} is a ${measured.valueType}, not a number. Use --by ${metric}.`,
+      );
+    const count = (entity: string) => ({
+      id: `${entity}s`,
+      operation: "count",
+      entity,
+    });
+    const out = await query<ExploreRows>("explore", undefined, {
+      source: "event",
+      eventTargets: [
+        `${eventName.startsWith("@") ? "system" : "custom"}:${eventName}`,
+      ],
+      dimensions: by
+        ? [
+            {
+              id: "k",
+              field: isPropertyName(by)
+                ? propertyOf(by)
+                : by === "day"
+                  ? { kind: "event", field: "occurredAt" }
+                  : { kind: "visit", field: EVENT_FIELDS[by] },
+            },
+          ]
+        : [],
+      measures: measured
+        ? [
+            { id: "events", operation: "count_present", field: measured },
+            { id: "sum", operation: "sum", field: measured },
+            { id: "avg", operation: "avg", field: measured },
+          ]
+        : ["event", "session", "visitor"].map(count),
+      ...(measured && {
+        statistics: [{ id: "box", operation: "box_summary", field: measured }],
+      }),
+      ...(by === "day" && { interval: "day" }),
+      ...(by && {
+        sort:
+          by === "day"
+            ? { id: "k", direction: "asc" }
+            : { id: "events", direction: "desc" },
+      }),
+      page: { limit: by === "day" ? 100 : limit },
+    });
+    if (out.pagination?.hasMore || out.page?.nextCursor) cut();
+    if (isPropertyName(by))
+      refuseIdentifiers(
+        by,
+        out.rows.map(({ measures }) => numberOf(measures.events) ?? 0),
+      );
+    const box = measured ? ["lower", "q1", "median", "q3", "upper"] : [];
+    const names = measured
+      ? ["events", "sum", "avg"]
+      : ["events", "sessions", "visitors"];
+    const labelOf = (value: string | number | null) =>
+      by === "day"
+        ? ranges.dayOf(
+            typeof value === "number" ? value : Date.parse(String(value)),
+          )
+        : value === null || value === ""
+          ? "(none)"
+          : String(value);
+    return {
+      columns: [
+        ...(by ? [key()] : []),
+        ...names.map((column) => ({
+          name: column,
+          add: column === "events" || column === "sum",
+        })),
+        ...box.map((column) => ({
+          name: BOX_NAMES[column] ?? column,
+        })),
+      ],
+      rows: out.rows.map(({ dimensions, measures, statistics }) => {
+        const spread = (statistics?.box ?? {}) as Record<string, ExploreValue>;
+        return [
+          ...(by ? [labelOf(dimensions.k?.value ?? null)] : []),
+          ...[
+            ...names.map((column) => numberOf(measures[column])),
+            ...box.map((column) => numberOf(spread[column])),
+          ].map((x) => (x === null ? null : round(x))),
+        ];
+      }),
+    };
+  };
+
   const readEvents = async (): Promise<CliTable> => {
+    if (
+      subject &&
+      (options.metric !== undefined ||
+        isPropertyName(by) ||
+        PLACES.includes(by ?? ""))
+    )
+      return readEventValues();
     allow(subject ? ["day", ...Object.keys(FILTERED)] : ["day"]);
     const columns: CliColumn[] = [
       { name: "events", add: true },
@@ -564,7 +751,7 @@ export async function readCommand(
       };
     }
     if (by && by !== "day") return splitRows(columns);
-    const wanted = subject === "purchase" ? "@purchase" : subject;
+    const wanted = eventName;
     // Both lists hold the most frequent events only, and this one may be rare.
     const system = wanted.startsWith("@");
     const only = both(
@@ -671,7 +858,7 @@ export async function readCommand(
         { name: "rate_from_previous" },
       ],
       rows: data.analysis.steps.map(({ sessions, progression }, i) => [
-        `${i + 1}. ${data.funnel.steps[i]?.filterDsl ?? ""}`,
+        `${i + 1}. ${sharedCondition(data.funnel.steps[i]?.filterDsl ?? "", input.details)}`,
         sessions,
         round(progression.conversionRate ?? 0),
         round(progression.stepConversionRate ?? 0),
@@ -784,8 +971,112 @@ export async function readCommand(
     };
   };
 
+  /** The visits before each conversion, without any credit. */
+  const readJourneys = async (conversion: object): Promise<CliTable> => {
+    if (and !== undefined && !ATTRIBUTION_BY[and])
+      throw new CliUsageError(
+        `--and takes ${Object.keys(ATTRIBUTION_BY).join(", ")} here, not "${and}".`,
+      );
+    const { groups } = await query<{
+      groups: Array<{
+        currency?: string;
+        conversions: number;
+        attributed: number;
+        paths: Array<{
+          steps: string[];
+          earlier: boolean;
+          conversions: number;
+          averageDelayMs: number | null;
+        }>;
+        other: { paths: number; conversions: number } | null;
+        sessions: Array<{
+          from: number;
+          to: number | null;
+          conversions: number;
+        }>;
+        delays: Array<{
+          fromMs: number;
+          toMs: number | null;
+          conversions: number;
+        }>;
+      }>;
+    }>("attribution", "paths", {
+      conversion,
+      dimension: ATTRIBUTION_BY[and ?? "channel"],
+      limit,
+    });
+    const paid = groups.some(({ currency }) => currency);
+    note(
+      "Only visits in the 30 days before the conversion are known. The visit with the conversion counts as well.",
+    );
+    const hours = (ms: number) => {
+      const count = ms / 3_600_000;
+      return count < 24 ? `${count}h` : `${count / 24}d`;
+    };
+    const rows = groups.flatMap((group) => {
+      const row = (label: string, ...values: CliValue[]): CliValue[] => [
+        label,
+        ...(paid ? [group.currency ?? ""] : []),
+        ...values,
+      ];
+      if (by === "path") {
+        if (group.other) {
+          cut();
+          note(
+            `Not listed: ${group.other.paths} more paths with ${group.other.conversions} conversions.`,
+          );
+        }
+        return group.paths.map(
+          ({ steps, earlier, conversions, averageDelayMs }) =>
+            row(
+              steps.length > 0
+                ? (earlier ? "… > " : "") +
+                    steps.map((step) => step || "(none)").join(" > ")
+                : "(no known visit)",
+              conversions,
+              averageDelayMs === null
+                ? null
+                : round(averageDelayMs / 3_600_000, 1),
+            ),
+        );
+      }
+      const unknown = group.conversions - group.attributed;
+      return [
+        ...(by === "visits"
+          ? group.sessions.map(({ from, to, conversions }) =>
+              row(
+                to === null
+                  ? `${from} or more`
+                  : to - from > 1
+                    ? `${from} to ${to - 1}`
+                    : String(from),
+                conversions,
+              ),
+            )
+          : group.delays.map(({ fromMs, toMs, conversions }) =>
+              row(
+                toMs === null
+                  ? `over ${hours(fromMs)}`
+                  : `${hours(fromMs)} to ${hours(toMs)}`,
+                conversions,
+              ),
+            )),
+        ...(unknown > 0 ? [row("(no known visit)", unknown)] : []),
+      ];
+    });
+    return {
+      columns: [
+        key(),
+        ...(paid ? [key("currency")] : []),
+        { name: "conversions", add: true },
+        ...(by === "path" ? [{ name: "avg_hours" }] : []),
+      ],
+      rows,
+    };
+  };
+
   const readAttribution = async (): Promise<CliTable> => {
-    allow(Object.keys(ATTRIBUTION_BY));
+    allow([...Object.keys(ATTRIBUTION_BY), ...JOURNEY_BY]);
     if (!subject)
       throw new CliUsageError(
         "attribution needs purchase, an event name or a goal name.",
@@ -798,6 +1089,7 @@ export async function readCommand(
       : goal
         ? { kind: "goal", goalId: goal.id }
         : { kind: "event", eventKey: `custom:${subject}` };
+    if (JOURNEY_BY.includes(by ?? "")) return readJourneys(conversion);
     const column = by ?? "channel";
     interface Credited {
       credits: Record<string, { conversions: number; netMinor?: string }>;
@@ -963,8 +1255,56 @@ export async function readCommand(
     };
   };
 
+  /** The step next to one page, from all paths and not only the frequent. */
+  const readNextTo = async (
+    page: string,
+    side: "after" | "before",
+  ): Promise<CliTable> => {
+    const node = `page:${page}`;
+    const { sessions, flows } = await query<{
+      sessions: number;
+      flows: Array<{ step: number; next: string | null; sessions: number }>;
+    }>("session_paths", undefined, {
+      ...(side === "after"
+        ? { start: node }
+        : { end: node, direction: "backward" }),
+      mergeIds: false,
+      includeFlows: true,
+      limit: 1,
+    });
+    note(
+      sessions > 0
+        ? `${sessions} sessions have the page. Counted from its first view in a session; a reload is no step.`
+        : `No session has the page ${page}. traffic --by page lists them.`,
+    );
+    const none =
+      side === "after" ? "(end of the session)" : "(start of the session)";
+    return {
+      columns: [
+        key(side === "after" ? "next_page" : "previous_page"),
+        { name: "sessions", add: true },
+        { name: "share" },
+      ],
+      rows: flows
+        .filter(({ step }) => step === 1)
+        .sort((a, b) => b.sessions - a.sessions)
+        .map(({ next, sessions: count }) => [
+          next === null
+            ? none
+            : next.replace(/^page:/, "").replace(/^other$/, "(other pages)"),
+          count,
+          `${round((count / sessions) * 100, 1)}%`,
+        ]),
+    };
+  };
+
   const readPaths = async (): Promise<CliTable> => {
     allow([]);
+    const { after, before } = options;
+    if (after !== undefined && before !== undefined)
+      throw new CliUsageError("Use either --after or --before.");
+    if (after !== undefined) return readNextTo(after, "after");
+    if (before !== undefined) return readNextTo(before, "before");
     const { paths, other } = await query<{
       paths: Array<{ steps: string[]; more?: boolean; sessions: number }>;
       other?: { paths: number; sessions: number };
@@ -986,6 +1326,8 @@ export async function readCommand(
       return readTraffic();
     case "events":
       return readEvents();
+    case "props":
+      return readProps();
     case "goal":
       return readGoal();
     case "funnel":

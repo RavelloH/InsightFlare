@@ -31,6 +31,7 @@ const PAGE: ConversationPage = {
   to: TODAY + DAY,
   filter: null,
   timeZone: TIME_ZONE,
+  place: null,
 };
 const usage = { inputTokens: 100, cachedTokens: 40, outputTokens: 10 };
 const says = (content: string, finishReason = "stop"): MeteredChatResult => ({
@@ -117,6 +118,7 @@ describe("ConversationAgent", () => {
       },
       dailyLimit: 1_000_000,
       userDailyLimit: 250_000,
+      details: false,
     });
     askChat.mockReset();
   });
@@ -686,6 +688,82 @@ describe("ConversationAgent", () => {
     expect(outputs[1]).toContain("has no access to any site");
     expect(outputs[1]).toContain("no longer read the site of r1");
     expect(outputs[2]).toContain("Error");
+  });
+
+  it("sends nothing on that is no longer shared", async () => {
+    const connection = await readAgentConnection();
+    const share = (details: boolean) =>
+      readAgentConnection.mockResolvedValue({ ...connection, details });
+    const page = {
+      ...PAGE,
+      place: {
+        page: "geo",
+        item: { kind: "city", name: "Portland", country: "US" },
+      },
+    };
+    const cities = calls([
+      "cli",
+      { commands: "traffic --by city", why: "Reads cities" },
+    ]);
+    askChat
+      .mockResolvedValueOnce(says("There were many."))
+      .mockResolvedValueOnce(cities)
+      .mockResolvedValueOnce(says("Most were in Portland."))
+      .mockResolvedValue(says("Yes."));
+    const { id } = await ask();
+    await settle();
+    share(true);
+    await ask("And here?", { conversationId: id, page });
+    await settle();
+    expect(JSON.stringify(sent(-1))).toContain("Hangzhou");
+    await ask("Is that a lot?", { conversationId: id });
+    await settle();
+    expect(JSON.stringify(sent(-1))).toContain("Most were in Portland.");
+
+    share(false);
+    await ask("Are you sure?", { conversationId: id });
+    await settle();
+    const messages = sent(-1);
+    expect(JSON.stringify(messages)).not.toMatch(/Portland|Hangzhou/);
+    expect(
+      messages.slice(1).map(({ role, content }) => [role, content]),
+    ).toEqual([
+      ["user", expect.stringContaining("How many visits?")],
+      ["assistant", "There were many."],
+      ["user", "And here?"],
+      ["assistant", expect.stringContaining("no longer shared")],
+      ["user", expect.stringContaining("Is that a lot?")],
+      ["assistant", expect.stringContaining("no longer shared")],
+      ["user", expect.stringContaining("Are you sure?")],
+    ]);
+    // The user still sees what was said.
+    expect((await turnsOf(id))[1]!.text).toBe("Most were in Portland.");
+    share(true);
+    await ask("Once more?", { conversationId: id });
+    await settle();
+    expect(JSON.stringify(sent(-1))).toContain("Hangzhou");
+  });
+
+  it("begins an answer again when sharing ends in the middle of it", async () => {
+    const connection = await readAgentConnection();
+    readAgentConnection.mockResolvedValue({ ...connection, details: true });
+    askChat
+      .mockImplementationOnce(async () => {
+        readAgentConnection.mockResolvedValue(connection);
+        return calls([
+          "cli",
+          { commands: "events add --by prop.product", why: "Reads products" },
+        ]);
+      })
+      .mockResolvedValue(says("That is not shared."));
+    const { id } = await ask();
+    await settle();
+    expect(JSON.stringify(sent(-1))).not.toContain("mug");
+    expect(sent(-1).at(-1)!.role).toMatch(/user|tool/);
+    expect((await turnsOf(id))[0]).toMatchObject({
+      status: "done",
+      text: "That is not shared.",
+    });
   });
 
   it("does not take a page that the user cannot read", async () => {

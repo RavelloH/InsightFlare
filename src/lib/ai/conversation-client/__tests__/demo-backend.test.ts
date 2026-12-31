@@ -45,6 +45,7 @@ const page: ConversationPage = {
   from: 0,
   to: 86_400_000,
   filter: null,
+  place: null,
   timeZone: "UTC",
 };
 const metrics = (views: number) => ({

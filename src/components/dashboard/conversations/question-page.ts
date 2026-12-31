@@ -40,7 +40,10 @@ export interface QuestionPage {
   page: ConversationPage;
   range: RangePreset;
   choose: (
-    part: Pick<QuestionChoice, "siteId" | "range" | "withoutFilter">,
+    part: Pick<
+      QuestionChoice,
+      "siteId" | "range" | "withoutFilter" | "withoutPlace"
+    >,
   ) => void;
 }
 
@@ -54,6 +57,7 @@ export function useQuestionPage(
   const subject = JSON.stringify([
     now.siteId,
     now.filter,
+    now.place,
     range,
     // The other ranges move on with the clock.
     range === "custom" && [now.from, now.to],
@@ -65,6 +69,7 @@ export function useQuestionPage(
   if (choice?.siteId !== undefined) page.siteId = choice.siteId;
   // A filter is about the site it was made on.
   if (choice?.withoutFilter || page.siteId !== usual.siteId) page.filter = null;
+  if (choice?.withoutPlace || page.siteId !== usual.siteId) page.place = null;
   if (choice?.range) {
     const { from, to } = resolveTimeWindow(choice.range, choice.at, {
       timeZone: now.timeZone,

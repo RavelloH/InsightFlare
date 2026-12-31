@@ -36,6 +36,7 @@ const page: ConversationPage = {
   from: 1,
   to: 2,
   filter: null,
+  place: null,
   timeZone: "Europe/Berlin",
 };
 

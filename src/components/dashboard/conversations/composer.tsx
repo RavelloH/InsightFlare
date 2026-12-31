@@ -10,11 +10,13 @@ import {
   ResponsiveDropdownMenuTrigger,
 } from "@insightflare/ui/responsive-dropdown-menu";
 import {
+  type RemixiconComponentType,
   RiArrowDownSLine,
   RiArrowUpLine,
   RiCalendarLine,
   RiCloseLine,
   RiFilter3Line,
+  RiFocus3Line,
   RiGlobalLine,
   RiStopFill,
 } from "@remixicon/react";
@@ -159,26 +161,45 @@ function TimePart({ page, range, choose }: QuestionPage) {
   );
 }
 
-function FilterPart({ page, choose }: Pick<QuestionPage, "page" | "choose">) {
+/** Something that is on the page, and that the question can go without. */
+function PagePart({
+  icon: Icon,
+  text,
+  onRemove,
+}: {
+  icon: RemixiconComponentType;
+  text: string | null;
+  onRemove: () => void;
+}) {
   const copy = useConversations().messages.conversations.context;
   return (
-    <Fitting id={page.filter ?? ""}>
-      {page.filter ? (
+    <Fitting id={text ?? ""}>
+      {text ? (
         <span className={cn("inline-flex items-center", part)}>
-          <RiFilter3Line aria-hidden className="size-3 shrink-0" />
-          <span className={partText} title={page.filter}>
-            {page.filter}
+          <Icon aria-hidden className="size-3 shrink-0" />
+          <span className={partText} title={text}>
+            {text}
           </span>
           <Clickable
             className="size-4 shrink-0 hover:text-foreground"
-            aria-label={formatI18nTemplate(copy.remove, { name: page.filter })}
-            onClick={() => choose({ withoutFilter: true })}
+            aria-label={formatI18nTemplate(copy.remove, { name: text })}
+            onClick={onRemove}
           >
             <RiCloseLine className="size-3" />
           </Clickable>
         </span>
       ) : null}
     </Fitting>
+  );
+}
+
+function PlacePart({ page, choose }: Pick<QuestionPage, "page" | "choose">) {
+  return (
+    <PagePart
+      icon={RiFocus3Line}
+      text={usePageLabel()(page).place}
+      onRemove={() => choose({ withoutPlace: true })}
+    />
   );
 }
 
@@ -296,7 +317,12 @@ export function Composer({
           >
             <SitePart {...about} />
             <TimePart {...about} />
-            <FilterPart {...about} />
+            <PlacePart {...about} />
+            <PagePart
+              icon={RiFilter3Line}
+              text={about.page.filter}
+              onRemove={() => about.choose({ withoutFilter: true })}
+            />
           </div>
           <AutoTransition
             initial={false}

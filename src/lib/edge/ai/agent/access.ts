@@ -1,5 +1,8 @@
 import { createDatabaseRuntime } from "@/lib/db";
-import { EVENT_KEY_FILTER_SCOPE } from "@/lib/edge/analytics/contract/filter-access";
+import {
+  EVENT_KEY_FILTER_SCOPE,
+  PLACES_FILTER_SCOPE,
+} from "@/lib/edge/analytics/contract/filter-access";
 import {
   canAccessMemberSite,
   parseMemberSiteIdsJson,
@@ -24,6 +27,8 @@ const AGENT_SCOPES = [
   "event_schema:read",
   EVENT_KEY_FILTER_SCOPE,
 ] as const;
+/** Event properties, regions and cities, once an administrator shares them. */
+const DETAIL_SCOPES = ["analytics_detail:read", PLACES_FILTER_SCOPE] as const;
 
 /**
  * What the user may read now, by the rules of the dashboard. A conversation
@@ -85,6 +90,7 @@ export function agentPrincipal(
   userId: string,
   teamId: string,
   sites: readonly AgentSite[],
+  details: boolean,
 ): OAuthPrincipal {
   return {
     kind: "oauth",
@@ -92,6 +98,6 @@ export function agentPrincipal(
     grantId: `conversation:${userId}`,
     teamId,
     siteIds: sites.filter((s) => s.teamId === teamId).map((s) => s.id),
-    scopes: [...AGENT_SCOPES],
+    scopes: [...AGENT_SCOPES, ...(details ? DETAIL_SCOPES : [])],
   };
 }

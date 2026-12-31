@@ -4,11 +4,11 @@ import { describeMcpError, mcpErrorCode } from "@/lib/mcp/errors";
 
 import { agentPrincipal, type AgentSite } from "./access";
 import {
+  commandHelp,
   type CommandName,
-  COMMANDS,
   DIMENSIONS,
-  FILTER_HELP,
   FILTERED,
+  filterHelp,
   MAX_FILTERED_VALUES,
   SESSION_FIELDS,
 } from "./cli-help";
@@ -22,7 +22,10 @@ import {
   WIDE,
   wideOf,
 } from "./cli-read";
+import { assertShared, PLACES, sharedCondition, usesDetails } from "./details";
 import { createLookup, withSystemEvents } from "./lookup";
+import { readNotes } from "./notes";
+import { isPropertyName } from "./properties";
 import { type CliRange, CliUsageError, Ranges } from "./ranges";
 import {
   type CliColumn,
@@ -58,6 +61,8 @@ const OPTIONS = [
   "limit",
   "metric",
   "from",
+  "after",
+  "before",
 ] as const;
 type Option = (typeof OPTIONS)[number];
 /** Names that models use for the same breakdown. */
@@ -90,6 +95,8 @@ export interface CliInput {
   userId: string;
   /** What the user may read at this moment. */
   sites: readonly AgentSite[];
+  /** Whether an administrator shares event properties, regions and cities. */
+  details: boolean;
   page: CliPage;
   timeZone: string;
   now: number;
@@ -178,7 +185,7 @@ export function queriesOf(
   const and = aliasOf(options.and);
   const groups = 1 + 3 * MAX_FILTERED_VALUES;
   let queries = name === "revenue" ? 6 : 4;
-  if (by && and) {
+  if (by && and && name === "traffic") {
     const together = [DIMENSIONS, SESSION_FIELDS].some(
       (fields) => fields[by] && fields[and],
     );
@@ -318,14 +325,21 @@ function limitConcurrency(max: number) {
  * uses as well, with its validation, its limits and its checks of access.
  */
 export function createCli(input: CliInput) {
-  const { env, userId, sites, page, now, signal, results } = input;
+  const { env, userId, sites, details, page, now, signal, results } = input;
+  const COMMANDS = commandHelp(details);
+  const FILTER_HELP = filterHelp(details);
   const ranges = new Ranges(now, input.timeZone);
   const limited = limitConcurrency(MAX_CONCURRENT_QUERIES);
   const cores = new Map<string, ReturnType<typeof toolsFor>>();
   const coreOf = (teamId: string) => {
     let core = cores.get(teamId);
     if (!core) {
-      core = toolsFor(env, agentPrincipal(userId, teamId, sites), signal, now);
+      core = toolsFor(
+        env,
+        agentPrincipal(userId, teamId, sites, details),
+        signal,
+        now,
+      );
       cores.set(teamId, core);
     }
     return core;
@@ -385,8 +399,12 @@ export function createCli(input: CliInput) {
         steps?: Array<{ filterDsl: string }>;
       };
       condition =
-        config.filterDsl ??
-        config.steps?.map((step) => step.filterDsl).join("  ->  ") ??
+        (config.filterDsl === undefined
+          ? undefined
+          : sharedCondition(config.filterDsl, details)) ??
+        config.steps
+          ?.map((step) => sharedCondition(step.filterDsl, details))
+          .join("  ->  ") ??
         "";
     } catch {
       // The name still says that it exists.
@@ -491,15 +509,36 @@ export function createCli(input: CliInput) {
       throw new CliUsageError(
         `${command} takes one name. Put a name or condition with spaces into single quotes.`,
       );
-    const takesName = ["events", "goal", "funnel", "attribution"];
+    const takesName = ["events", "props", "goal", "funnel", "attribution"];
     if (args.length > 0 && !takesName.includes(command))
       throw new CliUsageError(
         `${command} takes no name, only options such as --by and --filter.`,
       );
-    if (options.and !== undefined && command !== "traffic")
-      throw new CliUsageError("Only traffic takes --and. Use --filter here.");
-    const by = aliasOf(options.by);
+    const by =
+      command === "attribution" && options.by === "path"
+        ? options.by
+        : aliasOf(options.by);
     const and = aliasOf(options.and);
+    if (
+      and !== undefined &&
+      command !== "traffic" &&
+      !(command === "attribution" && by === "path")
+    )
+      throw new CliUsageError("Only traffic takes --and. Use --filter here.");
+    if (
+      command !== "paths" &&
+      (options.after !== undefined || options.before !== undefined)
+    )
+      throw new CliUsageError("Only paths takes --after and --before.");
+    if (command === "notes" && (by || options.compare !== undefined))
+      throw new CliUsageError("notes takes only --site, --range and --limit.");
+    assertShared(
+      details,
+      [by, and].some((x) => x !== undefined && PLACES.includes(x)),
+      isPropertyName(by) || isPropertyName(options.metric),
+      usesDetails(options.filter),
+      command === "goal" && usesDetails(args[0]),
+    );
     const limit = wholeNumber(options.limit, "limit", 20, 100);
     const everywhere = command === "sites";
     const site = everywhere ? undefined : siteOf(options.site);
@@ -509,7 +548,9 @@ export function createCli(input: CliInput) {
         : ranges.read(options.range);
     // The filter of a page is about its own site.
     const inherited =
-      everywhere || (site && page.siteId && site.id !== page.siteId)
+      everywhere ||
+      command === "notes" ||
+      (site && page.siteId && site.id !== page.siteId)
         ? undefined
         : page.filter;
     const filter =
@@ -560,31 +601,41 @@ export function createCli(input: CliInput) {
       size: number,
       part: Partial<ReadInput> = {},
     ) =>
-      query && site
-        ? readCommand(
-            {
-              name: command,
-              args: names,
-              options: { by, and, metric: options.metric },
-              site,
-              definitions,
-              filter,
-              ranges,
-              query,
-              note,
-              cut,
-              ...part,
-            },
-            time,
-            size,
-          )
-        : readAllSites(time, filter, note, cut, before ? 2 : 1);
+      command === "notes" && site
+        ? readNotes(env, site.id, time, size, ranges, cut)
+        : query && site
+          ? readCommand(
+              {
+                name: command,
+                args: names,
+                options: {
+                  by,
+                  and,
+                  metric: options.metric,
+                  after: options.after,
+                  before: options.before,
+                },
+                details,
+                site,
+                definitions,
+                filter,
+                ranges,
+                query,
+                note,
+                cut,
+                ...part,
+              },
+              time,
+              size,
+            )
+          : readAllSites(time, filter, note, cut, before ? 2 : 1);
 
     // The rows of a day of revenue are one for each currency.
     const interval =
       (by === "day" || by === "hour") &&
       and === undefined &&
-      !["retention", "revenue"].includes(command)
+      !["retention", "revenue"].includes(command) &&
+      !(command === "events" && options.metric)
         ? by
         : null;
     const readRows = async (time: CliRange, size: number) => {
@@ -624,7 +675,7 @@ export function createCli(input: CliInput) {
         series,
         cut: more,
         sort:
-          !["funnel", "speed", "sites"].includes(command) &&
+          !["funnel", "speed", "sites", "props"].includes(command) &&
           !timeKeys.includes(by ?? ""),
       });
       if (

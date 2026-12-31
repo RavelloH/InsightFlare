@@ -10,11 +10,13 @@ import type { ConversationListener } from "@/lib/ai/conversation-client/backend"
 import type {
   AnswerCard,
   ConversationDetail,
+  ConversationPage,
   ConversationTurn,
 } from "@/lib/ai/conversations";
 import { getCardPreset } from "@/lib/custom-dashboards/presets/cards";
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import { getMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 import { registerPageTransitionHandler } from "@/lib/page-transition";
 
 import { AnswerMarkdown } from "./answer-markdown";
@@ -35,7 +37,7 @@ const { backend, route, router } = vi.hoisted(() => ({
     output: vi.fn(),
     listen: vi.fn(),
   },
-  route: { pathname: "" },
+  route: { pathname: "", search: "" },
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 vi.mock("@/lib/ai/conversation-client/server-backend", () => ({
@@ -73,6 +75,10 @@ vi.mock("@/lib/router", () => ({
   ),
   usePathname: () => route.pathname,
   useRouter: () => router,
+}));
+vi.mock("@/lib/dashboard/client/history", async (original) => ({
+  ...(await original<object>()),
+  useLiveSearchParams: () => new URLSearchParams(route.search),
 }));
 vi.mock("@/components/dashboard/shell/dashboard-query-provider", () => {
   const window = {
@@ -128,6 +134,7 @@ const turn: ConversationTurn = {
     from: 0,
     to: 86_400_000,
     filter: null,
+    place: null,
     timeZone: "UTC",
   },
   status: "running",
@@ -248,6 +255,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   route.pathname = "/en/app/acme/shop";
+  route.search = "";
   stored = null;
   for (const mock of [...Object.values(backend), ...Object.values(router)])
     mock.mockReset();
@@ -494,6 +502,51 @@ describe("a conversation in the panel", () => {
     });
   });
 
+  it("sends what is open in the dashboard, unless it is removed", async () => {
+    route.pathname = "/en/app/acme/shop/pages";
+    route.search = "pagePath=/pricing&secret=1";
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [done],
+    };
+    sessionStorage.setItem(
+      "insightflare-conversation-panel:u",
+      JSON.stringify({ id: "c1", collapsed: false }),
+    );
+    await render();
+    await settle();
+    const pageOf = () =>
+      (backend.act.mock.lastCall![1] as { page: ConversationPage }).page;
+    await type(field(), "How is it?");
+    await press(field(), "Enter");
+    expect(pageOf().place).toEqual({
+      page: "pages",
+      item: { kind: "page", name: "/pricing" },
+    });
+    await click(
+      labelled(formatI18nTemplate(copy.context.remove, { name: "/pricing" })),
+    );
+    await type(field(), "How is it?");
+    await press(field(), "Enter");
+    expect(pageOf()).toMatchObject({ siteId: SITE, place: null });
+  });
+
+  it("goes to the page when something covers the panel", async () => {
+    route.pathname = "/en/app/acme/shop/events";
+    route.search = "detail=signup";
+    backend.create.mockResolvedValue({ ok: true, conversation, turn });
+    await render();
+    await click(button("begin"));
+    expect(router.push).toHaveBeenCalledWith("/en/app/conversations");
+    expect(backend.create.mock.lastCall![0]).toMatchObject({
+      page: { place: { page: "events", item: { name: "signup" } } },
+    });
+    expect(router.replace).toHaveBeenCalledWith("/en/app/conversations/c1", {
+      scroll: false,
+    });
+    expect(field()).toBeNull();
+  });
+
   it("changes the last question with what it was asked about", async () => {
     stored = {
       conversation: { ...conversation, running: false },
@@ -626,6 +679,15 @@ describe("the page of conversations", () => {
         { ...done, id: 3, page: all },
         // The site has been deleted since.
         { ...done, id: 4, page: { ...all, siteId: "gone" } },
+        { ...done, id: 5, page: { ...done.page, place: { page: "browsers" } } },
+        {
+          ...done,
+          id: 6,
+          page: {
+            ...done.page,
+            place: { page: "geo", item: { kind: "country", name: "US" } },
+          },
+        },
       ],
     };
     await at("/en/app/conversations/c1");
@@ -634,11 +696,13 @@ describe("the page of conversations", () => {
       host.querySelectorAll("article"),
       (article) => article.querySelector("p[title]")?.textContent,
     );
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toContain("Shop");
     expect(lines[1]).toBeUndefined();
     expect(lines[2]).toContain(copy.context.allSites);
     expect(lines[3]).not.toContain(copy.context.allSites);
+    expect(lines[4]).toContain(messages.navigation.browsers);
+    expect(lines[5]).toContain("United States");
   });
 
   it("tells ranges within a day apart, but not as the clock moves", async () => {

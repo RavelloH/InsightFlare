@@ -210,8 +210,13 @@ export function ConversationView({
   const about = useQuestionPage(id, turns);
   const pageLabel = usePageLabel();
   const contextOf = (page: ConversationPage) => {
-    const { site, time, filter } = pageLabel(page);
-    return [page.siteId ? site : copy.context.allSites, time, filter]
+    const { site, time, filter, place } = pageLabel(page);
+    return [
+      page.siteId ? site : place ? null : copy.context.allSites,
+      place,
+      time,
+      filter,
+    ]
       .filter(Boolean)
       .join(" · ");
   };

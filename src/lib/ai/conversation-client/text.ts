@@ -35,15 +35,22 @@ export const runningStep = (
 
 /**
  * What is sent with the next question. Where no site is open, it goes on with
- * the site of the question before.
+ * the site of the question before, and with what was open there.
  */
 export function nextPage(
   now: ConversationPage,
   turns: readonly Pick<ConversationTurn, "page">[],
 ): ConversationPage {
   const before = turns.at(-1)?.page;
-  return now.siteId === null && before?.siteId
-    ? { ...now, siteId: before.siteId, filter: before.filter }
+  return now.siteId === null &&
+    now.place === null &&
+    (before?.siteId || before?.place)
+    ? {
+        ...now,
+        siteId: before.siteId,
+        filter: before.filter,
+        place: before.place,
+      }
     : now;
 }
 

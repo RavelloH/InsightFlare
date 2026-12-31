@@ -41,7 +41,7 @@ export function distinctColumns(columns: readonly CliColumn[]): CliColumn[] {
 }
 
 const MAX_OUTPUT_CHARS = 6_000;
-const MAX_CELL_CHARS = 200;
+const MAX_CELL_CHARS = 300;
 
 /** Page titles and event names are free text and must not look like rows. */
 function cell(value: CliValue): string {
