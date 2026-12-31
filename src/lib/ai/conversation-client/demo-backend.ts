@@ -35,7 +35,8 @@ const ROWS = 5;
 const THINK_MS = 700;
 const WRITE_MS = 60;
 const LETTERS = 6;
-const STORAGE_KEY = "insightflare-demo-conversations";
+/** The number goes up when the shape of what is kept changes. */
+const STORAGE_KEY = "insightflare-demo-conversations:2";
 
 const QUESTIONS = ["compare", "sources", "pages"] as const;
 type Question = (typeof QUESTIONS)[number];

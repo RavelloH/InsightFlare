@@ -287,6 +287,20 @@ describe("conversations of the demo", () => {
     expect(await backend.output(id, 1, "none")).toBe("");
   });
 
+  it("leaves out what an older version of the page kept", async () => {
+    saved.set(
+      "insightflare-demo-conversations",
+      JSON.stringify([
+        [["old", { conversation: { id: "old" }, turns: [{ id: 1 }] }]],
+        [],
+        1,
+      ]),
+    );
+    const backend = createDemoConversations(() => options);
+    expect((await backend.list()).conversations).toEqual([]);
+    expect(await backend.detail("old")).toBeNull();
+  });
+
   it("works without storage", async () => {
     vi.stubGlobal("sessionStorage", undefined);
     const backend = createDemoConversations(() => options);
