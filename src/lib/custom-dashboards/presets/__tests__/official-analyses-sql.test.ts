@@ -395,7 +395,7 @@ function verifyAnswer(
   const counts = {} as Record<string, number>;
   for (const { values } of positive) {
     expect(values.time).toEqual({ kind: "value", value: day });
-    const series = values.series;
+    const series = values.series ?? values.unit;
     const key = series?.kind === "value" ? String(series.value) : "total";
     expect(counts).not.toHaveProperty(key);
     if (values.value?.kind === "value")

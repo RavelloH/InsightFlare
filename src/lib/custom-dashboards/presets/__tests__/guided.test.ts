@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { focusTotal } from "@/components/dashboard/custom-dashboards/canvas-render";
+import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { executeCanvasCardTransforms } from "@/lib/analytics/canvas-transforms";
 import type { TypedDataset } from "@/lib/analytics/dataset";
 import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
@@ -666,5 +668,94 @@ describe("guided event analysis", () => {
         text("/planName", ["Free", "Professional"]),
       ),
     ).toBe(1);
+  });
+
+  it("asks which unit a nested number is in when the event has only one", () => {
+    const all = [
+      field("/unit", "string", ["C", "F"]),
+      field("/sensor/temperature", "number", [21, 70]),
+      field("/sensor/humidity", "number", [40, 55]),
+    ];
+    for (const entry of all.slice(1)) {
+      const guess = guessField(eventKey, entry, all);
+      expect(
+        answerWith("reading", guess).unitField,
+        entry.path,
+      ).toBeUndefined();
+    }
+  });
+
+  it("keeps two fields that only share their values", () => {
+    const merged = (first: GuidedField, second: GuidedField) =>
+      redundantFields(
+        [first, second],
+        {
+          [first.path]: { role: "category" },
+          [second.path]: { role: "category" },
+        },
+        [[first.path, second.path]],
+      ).size;
+    const text = (path: string, values: readonly string[]) =>
+      field(path, "string", values);
+    expect(
+      merged(
+        text("/sourceLang", ["zh", "en"]),
+        text("/targetLang", ["en", "zh"]),
+      ),
+    ).toBe(0);
+    expect(
+      merged(
+        text("/account_id", ["1", "2"]),
+        text("/plan", ["plan1", "plan2"]),
+      ),
+    ).toBe(0);
+  });
+
+  it("gives no total across units", async () => {
+    const { db, env } = openPresetDatabase();
+    const insert = db.prepare(`INSERT INTO events(
+      site_pk, event_name_id, event_id, occurred_at, received_at, source,
+      properties_json, node_count, payload_bytes
+    ) VALUES (1, 12, ?, ?, ?, 'server', ?, 8, ?)`);
+    for (const [index, currency] of ["CNY", "JPY", "KWD"].entries()) {
+      const payload = JSON.stringify({ amount: 1500, currency });
+      const at = REPORT.to - 1_000 - index;
+      insert.run(`mixed-${index}`, at, at, payload, payload.length);
+    }
+    const result = generateGuidedAnalysis({
+      siteId: "site-a",
+      eventKey,
+      fields: [
+        field("/amount", "number", [1500]),
+        field("/currency", "string", ["CNY", "JPY", "KWD"]),
+      ],
+      answers: {
+        "/amount": { role: "additive", unitField: "/currency", scale: 1 },
+      },
+      unit: "event",
+      titles,
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    const card = result.config.cards.find(({ title }) =>
+      title.startsWith("amount total"),
+    )!;
+    const read = (await readProjectPresetCard(
+      env,
+      result.config,
+      card,
+    )) as unknown as { queries: { current: TypedDataset }[] };
+    const { current } = executeCanvasCardTransforms(
+      [read.queries[0]!.current],
+      [],
+      card.transforms ?? [],
+    );
+    const model = buildCanvasViewModel(
+      card.visualization,
+      current.datasets,
+      [],
+      "fat",
+    );
+    expect(model.roles.value).toHaveLength(1);
+    expect(focusTotal(model, "en")).toBeNull();
   });
 });

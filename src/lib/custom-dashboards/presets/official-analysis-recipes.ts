@@ -1,3 +1,4 @@
+import { UNIT_DIMENSION } from "@/lib/analytics/dataset";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { EventFieldRef } from "@/lib/edge/analytics/contract/operations/events";
@@ -562,7 +563,7 @@ export function eventSumTrend(
   id: string,
   targets: EventTargets,
   field: string,
-  series: string,
+  unit: string,
   filterDsl: string,
 ): OfficialCardRecipe {
   return {
@@ -579,7 +580,7 @@ export function eventSumTrend(
           {
             dimensions: {
               time: eventTime,
-              series: property("/" + series, "string"),
+              [UNIT_DIMENSION]: property("/" + unit, "string"),
             },
             measures: {
               value: reduce("sum", property("/" + field, "number")),
@@ -589,8 +590,8 @@ export function eventSumTrend(
           filterDsl,
         ),
       ],
-      bind: { time: ["time"], value: ["value"], series: ["series"] },
-      styles: named(labelColumn, { series, value: field }),
+      bind: { time: ["time"], value: ["value"], series: [UNIT_DIMENSION] },
+      styles: named(labelColumn, { [UNIT_DIMENSION]: unit, value: field }),
     }),
   };
 }

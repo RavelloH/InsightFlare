@@ -1,4 +1,4 @@
-/** Cards for one event, built from what its owner says each field means. */
+/** Cards for one event, built from what its owner says each field means. */ import { UNIT_DIMENSION } from "@/lib/analytics/dataset";
 import type { LayoutItem } from "@/lib/custom-dashboards/contract/config";
 import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
 import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
@@ -233,7 +233,8 @@ function describes(
       fields.filter(
         (field) =>
           field.valueType === "number" &&
-          parentOf(field.path) === parentOf(unit.path),
+          parentOf(field.path).startsWith(parentOf(unit.path)) &&
+          !environmentField(field.path),
       ).length <= 1
     );
   const stem = words(own).filter(Boolean);
@@ -526,8 +527,15 @@ function renames(first: GuidedField, second: GuidedField) {
   const [short, long] = [texts(first), texts(second)].sort(
     (a, b) => a.join("").length - b.join("").length,
   );
+  // Equal or embedded codes, as in "1" and "plan1", are not a renaming: only
+  // a part of an address or a path is.
   const found = short!.map((value) =>
-    long!.filter((other) => other.includes(value)),
+    long!.filter(
+      (other) =>
+        other !== value &&
+        /[/\\]/.test(other) &&
+        other.split(/[^\p{L}\p{N}]+/u).includes(value),
+    ),
   );
   return (
     found.every((matches) => matches.length === 1) &&
@@ -1028,6 +1036,7 @@ export function generateGuidedAnalysis({
               keys,
               grouped(unitBy),
               { value: reduce("avg", field) },
+              UNIT_DIMENSION,
             ) as RecipeCard);
         cards.push(
           scaled(

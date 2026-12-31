@@ -1,5 +1,6 @@
 import { systemEventRegistry } from "@insightflare/sdk-core/registry";
 
+import { UNIT_DIMENSION } from "@/lib/analytics/dataset";
 import {
   type DataSource,
   dataSourceSchema,
@@ -164,6 +165,7 @@ export function breakdown(
   keys: readonly string[],
   field: EventFieldRef,
   measures: Parameters<typeof explore>[3]["measures"] = eventCount,
+  dimension = "category",
 ): AnalysisCard {
   return {
     id,
@@ -173,12 +175,12 @@ export function breakdown(
       chart: "category-bar",
       queries: [
         eventQuery("groups", source, keys, {
-          dimensions: { category: field },
+          dimensions: { [dimension]: field },
           measures,
           top: "value",
         }),
       ],
-      bind: { category: ["category"], value: ["value"] },
+      bind: { category: [dimension], value: ["value"] },
       options: { orientation: "horizontal", displayLimit: 10 },
     },
   };
@@ -928,12 +930,12 @@ export function currencyCard(
       chart: "category-bar",
       queries: [
         eventQuery("totals", source, [key], {
-          dimensions: { category: propertyField(currency, "string") },
+          dimensions: { [UNIT_DIMENSION]: propertyField(currency, "string") },
           measures: { value: reduce("sum", field) },
           top: "value",
         }),
       ],
-      bind: { category: ["category"], value: ["value"] },
+      bind: { category: [UNIT_DIMENSION], value: ["value"] },
       options: { orientation: "horizontal", displayLimit: 10 },
     },
   };
