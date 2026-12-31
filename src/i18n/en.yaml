@@ -8,6 +8,9 @@ uiPrimitives:
   loading: Loading
   breadcrumb: breadcrumb
   more: More
+  copy: Copy
+  copied: Copied
+  copyFailed: Copy failed
 uiGallery:
   searchLabel: Search UI components
   searchPlaceholder: Search components
@@ -67,6 +70,11 @@ navigation:
   visitorList: All visitors
   conversions: Conversions
 common:
+  rowActions:
+    filter: Filter
+    clearFilter: Clear filter
+    details: View details
+    location: View location
   deviceLabels:
     desktop: Desktop
     mobile: Mobile

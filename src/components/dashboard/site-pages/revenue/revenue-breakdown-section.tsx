@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
 
+import { filterRowAction } from "@/components/dashboard/common/row-actions";
 import {
   TabbedDataTableCard,
   type TabbedDataTableColumn,
@@ -320,6 +321,15 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
               tab,
               revenueRowActive(filters, tab, row.value!) ? null : row.value,
             );
+        },
+        getActions: (row, { tab }) => {
+          if (!selectable(row)) return [];
+          const active = revenueRowActive(filters, tab, row.value!);
+          return [
+            filterRowAction(messages, active, () =>
+              onSelect(tab, active ? null : row.value),
+            ),
+          ];
         },
       }}
       sortActionLabel={(label) =>

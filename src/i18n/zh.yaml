@@ -8,6 +8,9 @@ uiPrimitives:
   loading: 加载中
   breadcrumb: 面包屑导航
   more: 更多
+  copy: 复制
+  copied: 已复制
+  copyFailed: 复制失败
 uiGallery:
   searchLabel: 搜索 UI 组件
   searchPlaceholder: 搜索组件
@@ -67,6 +70,11 @@ navigation:
   visitorList: 访客列表
   conversions: 转化
 common:
+  rowActions:
+    filter: 筛选
+    clearFilter: 取消筛选
+    details: 查看详情
+    location: 查看位置
   deviceLabels:
     desktop: 桌面端
     mobile: 移动端

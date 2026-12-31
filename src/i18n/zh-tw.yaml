@@ -8,6 +8,9 @@ uiPrimitives:
   loading: 載入中
   breadcrumb: 麵包屑導航
   more: 更多
+  copy: 複製
+  copied: 已複製
+  copyFailed: 複製失敗
 uiGallery:
   searchLabel: 搜尋 UI 元件
   searchPlaceholder: 搜尋元件
@@ -67,6 +70,11 @@ navigation:
   visitorList: 訪客清單
   conversions: 轉換
 common:
+  rowActions:
+    filter: 篩選
+    clearFilter: 取消篩選
+    details: 檢視詳情
+    location: 檢視位置
   deviceLabels:
     desktop: 電腦端
     mobile: 行動裝置

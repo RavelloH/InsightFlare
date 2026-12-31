@@ -2,6 +2,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { RiArrowDownSLine, RiArrowUpSLine } from "@remixicon/react";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 
+import { useIsCoarsePointer } from "../../../hooks/use-coarse-pointer";
 import { cn } from "../../../lib/utils";
 import {
   DataTableSkeletonRows as TabbedDataTableSkeletonRows,
@@ -9,6 +10,7 @@ import {
 } from "../data-table-switch";
 import type {
   TabbedDataTableColumn,
+  TabbedDataTableRowAction,
   TabbedDataTableRowAdapter,
   TabbedDataTableRowBase,
   TabbedDataTableRowContext,
@@ -22,6 +24,7 @@ import {
 } from "../tabbed-table.utils";
 import { TableCell, TableHead, TableRow } from "../table";
 import { AnimatedDataTableRow } from "./animated-data-table-row";
+import { RowActionsDrawer } from "./row-actions-drawer";
 import { TabbedScrollMaskCard } from "./tabbed-scroll-mask-card";
 import { useLoadMoreSentinel } from "./use-load-more-sentinel";
 
@@ -45,6 +48,8 @@ type ViewRowAdapter<
   | "getInteractive"
   | "getClassName"
   | "onClick"
+  | "getActions"
+  | "getExportLabel"
 >;
 
 export interface TabbedDataTableViewProps<
@@ -102,6 +107,11 @@ export interface TabbedDataTableViewProps<
     row: TRow,
     context: TabbedDataTableRowContext<TRow, TTab, TKey>,
   ) => void;
+  getRowActions?: (
+    row: TRow,
+    context: TabbedDataTableRowContext<TRow, TTab, TKey>,
+  ) => readonly TabbedDataTableRowAction[];
+  getRowCopyText?: (row: TRow, tab: TTab) => string;
   formatNumber?: (value: number, row: TRow, tab: TTab) => ReactNode;
   animate?: boolean;
   /** The rows keep their own order until a header is pressed, so no
@@ -252,6 +262,11 @@ interface TabbedDataTableRowsProps<
     row: TRow,
     context: TabbedDataTableRowContext<TRow, TTab, TKey>,
   ) => void;
+  getRowActions?: (
+    row: TRow,
+    context: TabbedDataTableRowContext<TRow, TTab, TKey>,
+  ) => readonly TabbedDataTableRowAction[];
+  getRowCopyText?: (row: TRow, tab: TTab) => string;
   formatNumber?: (value: number, row: TRow, tab: TTab) => ReactNode;
   progressBasis?: "total" | "max";
   progressReference?: (row: TRow, tab: TTab) => number | null | undefined;
@@ -277,12 +292,40 @@ export function TabbedDataTableRows<
   getRowInteractive,
   getRowClassName,
   onRowClick,
+  getRowActions,
+  getRowCopyText,
   formatNumber,
   progressBasis = "total",
   progressReference,
   progressReferenceColor = "var(--muted-foreground)",
 }: TabbedDataTableRowsProps<TTab, TRow, TKey>) {
   const reduceMotion = useReducedMotion() ?? false;
+  const touch = useIsCoarsePointer();
+  const [tapped, setTapped] = useState<TRow | null>(null);
+  const click = rowAdapter?.onClick ?? onRowClick;
+  const actionsOf = rowAdapter?.getActions ?? getRowActions;
+  // A clickable row that declares no actions keeps its direct click.
+  const opensDrawer = touch && (actionsOf !== undefined || !click);
+  const labelOf = (
+    row: TRow,
+    context: TabbedDataTableRowContext<TRow, TTab, TKey>,
+  ) =>
+    (
+      rowAdapter?.renderLabel ??
+      renderLabel ??
+      ((fallbackRow: TRow) => fallbackRow.key ?? "")
+    )(row, context);
+  const valueOf = (
+    row: TRow,
+    column: TabbedDataTableColumn<TRow, TKey, TTab>,
+  ) => {
+    const value = column.getValue(row, tab);
+    return (
+      column.format?.(value, row, tab) ??
+      formatNumber?.(value, row, tab) ??
+      value
+    );
+  };
   const progressColumn =
     progress === false
       ? null
@@ -313,7 +356,8 @@ export function TabbedDataTableRows<
   const share = (value: number) =>
     progressTotal > 0 ? Math.min(100, (value / progressTotal) * 100) : 0;
 
-  return (
+  const tappedContext = tapped && { row: tapped, tab, sort, source };
+  const list = (
     <AnimatePresence initial={false} mode="popLayout">
       {rows.map((row, index) => {
         const key =
@@ -329,9 +373,10 @@ export function TabbedDataTableRows<
           getRowActive?.(row, tab) ??
           false;
         const interactive =
-          rowAdapter?.getInteractive?.(row, tab) ??
-          getRowInteractive?.(row, tab) ??
-          Boolean(rowAdapter?.onClick ?? onRowClick);
+          opensDrawer ||
+          (rowAdapter?.getInteractive?.(row, tab) ??
+            getRowInteractive?.(row, tab) ??
+            Boolean(click));
 
         return (
           <AnimatedDataTableRow
@@ -362,19 +407,16 @@ export function TabbedDataTableRows<
                       backgroundPosition: "left top",
                     }
             }
-            onClick={() => (rowAdapter?.onClick ?? onRowClick)?.(row, context)}
+            onClick={() =>
+              opensDrawer ? setTapped(row) : click?.(row, context)
+            }
           >
             <TableCell className="whitespace-normal p-0 align-top">
               <div className="px-4 py-2 leading-5 whitespace-normal break-words">
-                {(
-                  rowAdapter?.renderLabel ??
-                  renderLabel ??
-                  ((fallbackRow: TRow) => fallbackRow.key ?? "")
-                )(row, context)}
+                {labelOf(row, context)}
               </div>
             </TableCell>
             {columns.map((column, columnIndex) => {
-              const value = column.getValue(row, tab);
               return (
                 <TableCell key={column.key} className="p-0">
                   <div
@@ -386,9 +428,7 @@ export function TabbedDataTableRows<
                       column.className,
                     )}
                   >
-                    {column.format?.(value, row, tab) ??
-                      formatNumber?.(value, row, tab) ??
-                      value}
+                    {valueOf(row, column)}
                   </div>
                 </TableCell>
               );
@@ -397,6 +437,30 @@ export function TabbedDataTableRows<
         );
       })}
     </AnimatePresence>
+  );
+
+  return (
+    <>
+      {list}
+      {tappedContext ? (
+        <RowActionsDrawer
+          title={labelOf(tappedContext.row, tappedContext)}
+          details={columns.map((column) => ({
+            key: column.key,
+            label: column.label,
+            value: valueOf(tappedContext.row, column),
+          }))}
+          actions={actionsOf?.(tappedContext.row, tappedContext) ?? []}
+          copyText={
+            rowAdapter?.getExportLabel?.(tappedContext.row, tab) ??
+            getRowCopyText?.(tappedContext.row, tab) ??
+            tappedContext.row.key ??
+            ""
+          }
+          onClose={() => setTapped(null)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -444,6 +508,8 @@ export function TabbedDataTableView<
   getRowInteractive,
   getRowClassName,
   onRowClick,
+  getRowActions,
+  getRowCopyText,
   formatNumber,
   animate = true,
   sortIdle = false,
@@ -574,6 +640,8 @@ export function TabbedDataTableView<
         getRowInteractive={getRowInteractive}
         getRowClassName={getRowClassName}
         onRowClick={onRowClick}
+        getRowActions={getRowActions}
+        getRowCopyText={getRowCopyText}
         formatNumber={formatNumber}
         progressBasis={progressBasis}
         progressReference={progressReference}
