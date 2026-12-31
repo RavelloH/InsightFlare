@@ -299,7 +299,7 @@ export function unitsConverted(
       path === field.path && operator === "is" && values.length,
   )?.values;
   return {
-    units: kept ?? choicesOf(field),
+    units: kept ? [...new Set(kept)] : choicesOf(field),
     complete: kept !== undefined || !field.moreValues,
   };
 }

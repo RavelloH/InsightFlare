@@ -160,9 +160,17 @@ function FieldChoice({
           aria-label={copy.path}
           placeholder={copy.pathHint}
           value={typing.text}
-          onChange={(event) =>
-            setTyping({ ...typing, text: event.target.value })
-          }
+          onChange={(event) => {
+            const text = event.target.value;
+            const path = typedPath(text);
+            const known = fields.find((field) => field.path === path);
+            setTyping({
+              text,
+              // One that was typed before keeps its type until it is changed.
+              type:
+                TYPES.find((type) => type === known?.valueType) ?? typing.type,
+            });
+          }}
         />
         {use !== "number" && !only && (
           <Choice
@@ -178,14 +186,13 @@ function FieldChoice({
           disabled={!typed}
           onClick={() => {
             if (!typed) return;
-            if (!fields.some(({ path }) => path === typed))
-              onField({
-                path: typed,
-                valueType: only ?? (use === "number" ? "number" : typing.type),
-                events: 0,
-                values: [],
-                moreValues: true,
-              });
+            onField({
+              path: typed,
+              valueType: only ?? (use === "number" ? "number" : typing.type),
+              events: 0,
+              values: [],
+              moreValues: true,
+            });
             onChange(typed);
             setTyping(null);
           }}
@@ -234,6 +241,69 @@ function FieldChoice({
   );
 }
 
+/** The values of a condition: ticked where they are listed, or typed. What is
+ * typed may be a listed one on the way to a longer one, so it stays apart. */
+function Values({
+  field,
+  choices,
+  values,
+  onChange,
+  messages,
+}: {
+  field: GuidedField;
+  choices: readonly string[];
+  values: readonly string[];
+  onChange: (values: string[]) => void;
+  messages: AppMessages;
+}) {
+  const copy = messages.customAnalyses.metric;
+  const [ticked, setTicked] = useState(() =>
+    values.filter((value) => choices.includes(value)),
+  );
+  const [typed, setTyped] = useState(
+    () => values.find((value) => !choices.includes(value)) ?? "",
+  );
+  const label = choices.length ? copy.otherValue : copy.value;
+  const say = (ticked: readonly string[], typed: string) =>
+    onChange([...new Set([...ticked, ...(typed ? [typed] : [])])]);
+  return (
+    <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
+      {choices.map((value) => (
+        <Label key={value} className="flex min-w-0 gap-2 font-mono">
+          <Checkbox
+            checked={ticked.includes(value)}
+            onCheckedChange={(checked) => {
+              const next = checked
+                ? [...ticked, value]
+                : ticked.filter((item) => item !== value);
+              setTicked(next);
+              say(next, typed);
+            }}
+          />
+          <span className="truncate">{value}</span>
+        </Label>
+      ))}
+      {(!choices.length || field.moreValues) && (
+        <Input
+          className={WIDTH}
+          aria-label={label}
+          placeholder={label}
+          inputMode={
+            field.valueType === "number" || field.numbers
+              ? "decimal"
+              : undefined
+          }
+          value={typed}
+          onChange={(event) => {
+            setTyped(event.target.value);
+            say(ticked, event.target.value);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 /** Conditions that all hold at once. */
 function Conditions({
   list,
@@ -244,6 +314,8 @@ function Conditions({
   onChange: (list: MetricCondition[]) => void;
 }) {
   const copy = shared.messages.customAnalyses.metric;
+  // Those after a removed one move up, and are drawn anew.
+  const [removed, setRemoved] = useState(0);
   const set = (index: number, next: Partial<MetricCondition>) =>
     onChange(
       list.map((condition, at) =>
@@ -263,15 +335,9 @@ function Conditions({
           field && !compares && !privateField(shared.eventKey, field)
             ? choicesOf(field)
             : [];
-        const other = condition.values.find(
-          (value) => !choices.includes(value),
-        );
-        const known = condition.values.filter((value) =>
-          choices.includes(value),
-        );
         return (
           <fieldset
-            key={index}
+            key={`${removed} ${index}`}
             className="flex w-full min-w-0 flex-wrap items-center gap-2 border p-2"
           >
             <legend className="sr-only">
@@ -283,6 +349,7 @@ function Conditions({
               value={condition.path}
               use={compares ? "number" : "any"}
               onChange={(path) => {
+                if (path === condition.path) return;
                 const mixed = shared.fields.find(
                   (item) => item.path === path,
                 )?.mixed;
@@ -314,48 +381,22 @@ function Conditions({
               size="icon"
               className="ml-auto"
               aria-label={copy.removeCondition}
-              onClick={() => onChange(list.filter((_, at) => at !== index))}
+              onClick={() => {
+                setRemoved(removed + 1);
+                onChange(list.filter((_, at) => at !== index));
+              }}
             >
               <RiCloseLine />
             </Button>
             {field && valued && (
-              <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
-                {choices.map((value) => (
-                  <Label key={value} className="flex min-w-0 gap-2 font-mono">
-                    <Checkbox
-                      checked={known.includes(value)}
-                      onCheckedChange={(checked) =>
-                        set(index, {
-                          values: [
-                            ...(checked
-                              ? [...known, value]
-                              : known.filter((item) => item !== value)),
-                            ...(other === undefined ? [] : [other]),
-                          ],
-                        })
-                      }
-                    />
-                    <span className="truncate">{value}</span>
-                  </Label>
-                ))}
-                {(!choices.length || field.moreValues) && (
-                  <Input
-                    className={WIDTH}
-                    aria-label={choices.length ? copy.otherValue : copy.value}
-                    placeholder={choices.length ? copy.otherValue : copy.value}
-                    inputMode={numeric ? "decimal" : undefined}
-                    value={other ?? ""}
-                    onChange={(event) =>
-                      set(index, {
-                        values: [
-                          ...known,
-                          ...(event.target.value ? [event.target.value] : []),
-                        ],
-                      })
-                    }
-                  />
-                )}
-              </div>
+              <Values
+                key={condition.path + condition.operator + field.valueType}
+                field={field}
+                choices={choices}
+                values={condition.values}
+                messages={shared.messages}
+                onChange={(values) => set(index, { values })}
+              />
             )}
           </fieldset>
         );
@@ -613,7 +654,12 @@ function withOperation(metric: Metric, operation: MetricOperation): Metric {
     operation,
     conditions: metric.conditions,
     groups: metric.groups,
-    unit: needsNumber(operation) ? metric.unit : { kind: "none" },
+    // Only a total is brought to one unit from several.
+    unit:
+      needsNumber(operation) &&
+      (operation === "sum" || metric.unit.kind !== "convert")
+        ? metric.unit
+        : { kind: "none" },
     ...(needsField(operation) && metric.path ? { path: metric.path } : {}),
     ...(operation === "share"
       ? {

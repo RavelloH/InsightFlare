@@ -179,7 +179,15 @@ export function MetricDialog({
               metric={metric}
               messages={messages}
               onChange={setMetric}
-              onField={(field) => setTyped((current) => [...current, field])}
+              onField={(field) => {
+                // What was read of a field counts for more than what is typed.
+                if (read.data.fields.some(({ path }) => path === field.path))
+                  return;
+                setTyped((current) => [
+                  ...current.filter(({ path }) => path !== field.path),
+                  field,
+                ]);
+              }}
             />
           ) : (
             chosen && (

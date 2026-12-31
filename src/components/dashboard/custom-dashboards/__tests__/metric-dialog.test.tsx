@@ -8,6 +8,7 @@ import {
   BUSINESS,
   type BusinessRow,
   fieldsOf,
+  times,
 } from "@/lib/custom-dashboards/presets/__tests__/business-events";
 import type { compileMetric } from "@/lib/custom-dashboards/presets/metrics";
 import { type Metric } from "@/lib/custom-dashboards/presets/metrics";
@@ -231,8 +232,10 @@ async function press(text: string, index = 0) {
   if (!button) throw new Error(`no ${text} button`);
   await act(async () => button.click());
 }
-async function tick(value: string) {
-  const label = all("label").find((item) => item.textContent === value);
+async function tick(value: string, index = 0) {
+  const label = all("label").filter((item) => item.textContent === value)[
+    index
+  ];
   await act(async () =>
     (label!.querySelector("[role=checkbox]") as HTMLElement).click(),
   );
@@ -375,6 +378,17 @@ describe("writing out a figure", () => {
     expect(said().textContent).toBe(
       "Records, only status_code ≥ 500 and enabled = true",
     );
+    // Entered again, it can be of another type.
+    await press(copy.manual, 1);
+    await type(copy.path, "enabled");
+    expect(at(copy.type).value).toBe("boolean");
+    await choose(copy.type, "number");
+    await press(copy.usePath);
+    await choose(copy.condition, "lt", 1);
+    await type(copy.value, "3", 1);
+    expect(said().textContent).toBe(
+      "Records, only status_code ≥ 500 and enabled < 3",
+    );
     await press(copy.removeCondition, 1);
 
     await choose(copy.operation, "difference");
@@ -406,6 +420,38 @@ describe("writing out a figure", () => {
         inputs[index]!.dispatchEvent(new Event("input", { bubbles: true }));
       });
     expect(said().textContent).toBe("Total weight (kg)");
+    // An average cannot be brought to one unit.
+    await choose(copy.operation, "avg");
+    expect(metric().unit).toEqual({ kind: "none" });
+  });
+
+  it("takes a value that begins like a listed one", async () => {
+    await open(
+      times(40, (index) => ({ code: index + 1 })),
+      "custom:code",
+    );
+    await press(copy.addCondition);
+    await choose(copy.field, "/code");
+    await tick("2");
+    for (const text of ["1", "10", "100"]) await type(copy.otherValue, text);
+    expect(metric().conditions[0]!.values).toEqual(["2", "100"]);
+    // What is ticked and typed counts once.
+    await type(copy.otherValue, "2");
+    expect(metric().conditions[0]!.values).toEqual(["2"]);
+    await type(copy.otherValue, "7000");
+    expect(metric().conditions[0]!.values).toEqual(["2", "7000"]);
+    // Choosing the same field again keeps them.
+    await choose(copy.field, "/code");
+    expect(metric().conditions[0]!.values).toEqual(["2", "7000"]);
+    // The next one takes the place of one that is removed, with its values.
+    await press(copy.addCondition);
+    await choose(copy.field, "/code", 1);
+    await tick("3", 1);
+    await press(copy.removeCondition);
+    await tick("4");
+    expect(metric().conditions).toEqual([
+      { path: "/code", operator: "is", values: ["3", "4"] },
+    ]);
   });
 
   it("says when a total means little, and what is skipped", async () => {
