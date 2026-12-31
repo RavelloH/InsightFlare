@@ -8,6 +8,7 @@ import {
   createCustomAnalysis,
   customAnalysisDetailQueryOptions,
   customAnalysisListQueryOptions,
+  type GuidedFields,
   officialAnalysisStatusQueryOptions,
   readCustomAnalysisCardBatch,
   readCustomAnalysisCatalog,
@@ -384,7 +385,7 @@ it("reads an event's fields with their values, and what its records carry", asyn
       { first: "y", second: "Yearly", events: 1 },
     ]),
   });
-  const { fields, context } = await readGuidedFields(
+  const { fields, context, more } = await readGuidedFields(
     "site",
     "custom:signup",
     window,
@@ -398,12 +399,57 @@ it("reads an event's fields with their values, and what its records carry", asyn
     { path: "/amount", mixed: true, events: 3, values: [] },
     { path: "/email", values: [] },
   ]);
+  expect(more).toBe(0);
   expect(context).toEqual({
     visitors: "some",
     sessions: "none",
     pages: false,
     twins: [["/planCode", "/planName"]],
   });
+});
+
+it("lists every field of a wide event, and reads the rest when asked", async () => {
+  const names = Array.from(
+    { length: 46 },
+    (_, index) => `/m${String(index).padStart(2, "0")}`,
+  );
+  const asked = guidedServer(
+    names.map((path, index) => ({
+      path,
+      valueType: "number",
+      events: 99 - index,
+    })),
+    Object.fromEntries(names.map((path) => [path, { items: codes }])),
+    {
+      sources: probeRead([]),
+      pages: probeRead([]),
+      ...Object.fromEntries(
+        Array.from({ length: 8 }, (_, index) => [
+          `pair-${index}`,
+          probeRead([]),
+        ]),
+      ),
+    },
+  );
+  const read = (limit?: number, known?: GuidedFields["fields"]) =>
+    readGuidedFields(
+      "site",
+      "custom:wide",
+      window,
+      new AbortController().signal,
+      limit,
+      known,
+    );
+  const first = await read();
+  expect(first).toMatchObject({ more: 6, open: false });
+  const { fields } = first;
+  expect(fields.map(({ path }) => path)).toEqual(names.slice(0, 40));
+  expect(asked).toHaveLength(40);
+  const all = await read(80, fields);
+  expect(all).toMatchObject({ more: 0 });
+  expect(all.fields.map(({ path }) => path)).toEqual(names);
+  // Only the new ones were read.
+  expect(asked.slice(40).sort()).toEqual(names.slice(40));
 });
 
 it("never takes a failed read of an event for an empty one", async () => {

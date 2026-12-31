@@ -282,16 +282,33 @@ export async function readCustomAnalysisCatalog(
   return data;
 }
 
+/** The fields whose values are read at first, and with every further step. */
+export const GUIDED_FIELDS = 40;
+/** The most fields one catalog read lists. */
+const CATALOG_FIELDS = 200;
+
+export interface GuidedFields {
+  readonly fields: GuidedField[];
+  readonly context: GuidedContext;
+  /** Fields of the event that are not among them yet. */
+  readonly more: number;
+  /** Whether there are more than the catalog lists, so `more` is a minimum. */
+  readonly open: boolean;
+}
+
 /**
  * One event's fields with their most frequent values, and what its records
  * carry besides them. A failed read fails the whole, never reads as empty.
+ * Fields already read are taken from `known`.
  */
 export async function readGuidedFields(
   siteId: string,
   eventKey: string,
   window: TimeWindow,
   signal: AbortSignal,
-): Promise<{ fields: GuidedField[]; context: GuidedContext }> {
+  limit = GUIDED_FIELDS,
+  known: readonly GuidedField[] = [],
+): Promise<GuidedFields> {
   const [events, guided] = await Promise.all([
     import("@/lib/dashboard/client/data/events"),
     import("@/lib/custom-dashboards/presets/guided"),
@@ -302,7 +319,7 @@ export async function readGuidedFields(
     window,
     undefined,
     undefined,
-    { eventKey, signal, limit: 40, strict: true },
+    { eventKey, signal, limit: CATALOG_FIELDS, strict: true },
   );
   const byPath = new Map<string, GuidedField>();
   for (const { path, valueType, events: count } of data.items) {
@@ -318,8 +335,11 @@ export async function readGuidedFields(
     });
   }
   const parsed = parseEventKey(eventKey);
+  const listed = [...byPath.values()];
   const fields = await Promise.all(
-    [...byPath.values()].map(async (field) => {
+    listed.slice(0, limit).map(async (field) => {
+      const read = known.find(({ path }) => path === field.path);
+      if (read) return read;
       if (!answerable(field) || sensitiveField(eventKey, field.path))
         return field;
       const values = await events.fetchEventTypeFieldValues(
@@ -383,7 +403,12 @@ export async function readGuidedFields(
       guided.oneToOne(paired[index]!) ? [[first.path, second.path]] : [],
     ),
   };
-  return { fields, context };
+  return {
+    fields,
+    context,
+    more: listed.length - fields.length,
+    open: data.pagination.hasMore,
+  };
 }
 
 export async function readCustomAnalysisDraft(

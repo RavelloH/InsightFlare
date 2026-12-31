@@ -1,4 +1,7 @@
-/** Cards for one event, built from what its owner says each field means. */ import { UNIT_DIMENSION } from "@/lib/analytics/dataset";
+/** Cards for one event, built from what its owner says each field means. */
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
+
+import { UNIT_DIMENSION } from "@/lib/analytics/dataset";
 import type { LayoutItem } from "@/lib/custom-dashboards/contract/config";
 import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
 import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
@@ -19,14 +22,7 @@ import {
   validTargets,
 } from "./analyses";
 import { eventHistogram } from "./official-analysis-recipes";
-import {
-  countOf,
-  eventTime,
-  formula,
-  nonEmptyText,
-  ratio,
-  reduce,
-} from "./recipes";
+import { align, countOf, eventTime, formula, ratio, reduce } from "./recipes";
 
 /** Numbers are told apart by what can be done with them, not what they are for. */
 export type FieldRole =
@@ -54,6 +50,7 @@ export const SCALES = [1, 100, 1000, 1000000, 1048576] as const;
 const RESCALE: Readonly<Record<number, (value: string) => string>> = {
   100: (value) => `${value} * 0.01`,
   1000: (value) => `${value} * 0.001`,
+  10000: (value) => `${value} * 0.0001`,
   1000000: (value) => `${value} * 0.000001`,
   // 1/1024 twice: exact decimals stop at 18 places.
   1048576: (value) => `round(${value} * 0.0009765625, 8) * 0.0009765625`,
@@ -157,11 +154,37 @@ export function answerable(field: GuidedField) {
   );
 }
 
-export function rolesFor(valueType: GuidedField["valueType"]): FieldRole[] {
-  if (valueType === "number")
-    return [...MEASURE_ROLES, "category", "identifier", "ignore"];
-  if (valueType === "boolean") return ["flag", "status", "ignore"];
-  return ["category", "status", "identifier", "ignore"];
+/** How yes and no are written where there is no boolean, yes first. */
+const YES_NO = [
+  ["1", "0"],
+  ["true", "false"],
+  ["yes", "no"],
+] as const;
+
+/** The values that mean yes, or null when the field holds anything else. */
+export function yesValues(field: GuidedField): readonly string[] | null {
+  if (field.valueType === "boolean") return ["true"];
+  const values = choicesOf(field);
+  if (field.moreValues || !values.length) return null;
+  const pair = YES_NO.find((words) =>
+    values.every((value) => words.some((word) => word === value.toLowerCase())),
+  );
+  if (!pair || (field.valueType === "number" && pair[0] !== "1")) return null;
+  // The usual spelling counts too, though only "no" was recorded so far.
+  return [
+    ...new Set([
+      pair[0],
+      ...values.filter((value) => value.toLowerCase() === pair[0]),
+    ]),
+  ];
+}
+
+export function rolesFor(field: GuidedField): FieldRole[] {
+  const flag = yesValues(field) ? (["flag"] as const) : [];
+  if (field.valueType === "number")
+    return [...MEASURE_ROLES, ...flag, "category", "identifier", "ignore"];
+  if (field.valueType === "boolean") return ["flag", "status", "ignore"];
+  return ["category", ...flag, "status", "identifier", "ignore"];
 }
 
 const PERSONAL_WORDS = [
@@ -401,6 +424,18 @@ export interface GuidedContext {
   readonly twins: readonly (readonly [string, string])[];
 }
 
+/** Why cards could not be built, told apart as far as the owner can act. */
+export function failureReason(
+  issues: Extract<AnalysisPresetResult, { ok: false }>["issues"],
+): "event" | "values" | "card" {
+  const [issue] = issues;
+  if (issue?.code === "invalid_event_targets") return "event";
+  // Chosen values are written into a filter, which has a length.
+  return issue?.code === "invalid_card" && /filter/i.test(issue.detail ?? "")
+    ? "values"
+    : "card";
+}
+
 /** One row of a probe: its groups and figures by name. */
 export type ProbeRow = Readonly<Record<string, string | null>>;
 
@@ -609,6 +644,11 @@ export interface GuidedTitles {
   readonly distribution: (field: string) => string;
   readonly successRate: (field: string, values: string) => string;
   readonly share: (field: string) => string;
+  /** What a share, its records and the records it is taken from are called. */
+  readonly shareOf: string;
+  readonly matched: (values: string) => string;
+  readonly base: (field: string) => string;
+  readonly shareBy: (title: string, group: string) => string;
   readonly overTime: (field: string) => string;
   readonly byValue: (field: string) => string;
   readonly distinct: (field: string) => string;
@@ -634,19 +674,25 @@ export interface GuidedInput {
   readonly titles: GuidedTitles;
 }
 
-/** Currencies whose minor unit is not a hundredth. */
-const NOT_CENTS = [
-  "BHD",
-  "CLP",
-  "ISK",
-  "JOD",
-  "JPY",
-  "KRW",
-  "KWD",
-  "OMR",
-  "TND",
-  "VND",
-];
+/** How many decimals a currency has, null for a code that is none. */
+const digitsOf = (code: string) => currencyExponent(code.trim().toUpperCase());
+
+/** Codes whose recorded minor units are divided alike. */
+function minorUnits(codes: readonly string[]) {
+  const parts = new Map<number | null, string[]>();
+  for (const code of codes)
+    parts.set(digitsOf(code), [...(parts.get(digitsOf(code)) ?? []), code]);
+  return [...parts].map(([digits, part]) => ({
+    codes: part,
+    // What cannot be told stays as it was recorded.
+    factor: digits === null ? 1 : 10 ** digits,
+    raw: digits === null,
+  }));
+}
+
+/** The decimals that show every one of these currencies in full. */
+const decimalsOf = (codes: readonly string[]) =>
+  codes.length ? Math.max(...codes.map((code) => digitsOf(code) ?? 2)) : 2;
 
 const keysOf = (path: string) =>
   path
@@ -655,9 +701,9 @@ const keysOf = (path: string) =>
     .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
 
 const matching = (field: GuidedField, values: readonly string[]) =>
-  field.valueType === "boolean"
-    ? `(${values.map((value) => `${payload(field.path)} eq ${value}`).join(" OR ")})`
-    : `(${payload(field.path)} in ${JSON.stringify(values)})`;
+  field.valueType === "string"
+    ? `(${payload(field.path)} in ${JSON.stringify(values)})`
+    : `(${values.map((value) => `${payload(field.path)} eq ${value}`).join(" OR ")})`;
 
 const grouped = (field: GuidedField) =>
   propertyField(field.path, field.valueType as "string" | "number");
@@ -776,16 +822,9 @@ export function generateGuidedAnalysis({
       grouped(field),
       measures,
     ) as RecipeCard;
-    const size = choicesOf(field).length > 5 ? "bigCube" : card.size;
-    if (field.valueType !== "string") return { ...card, size };
-    // Events without the value would otherwise lead the list.
     return {
       ...card,
-      size,
-      recipe: {
-        ...card.recipe,
-        transforms: [nonEmptyText("filled", "groups", "category")],
-      },
+      size: choicesOf(field).length > 5 ? "bigCube" : card.size,
     };
   };
 
@@ -811,37 +850,49 @@ export function generateGuidedAnalysis({
     const name = nameOf(entry.path);
     const answer = answers[entry.path]!;
     const flag = answer.role === "flag";
+    const values = flag ? (yesValues(entry) ?? []) : answer.success!;
+    const title = flag
+      ? titles.share(name)
+      : titles.successRate(name, values.join(", "));
     // Rates are per event: one visitor can both succeed and fail.
-    const count = (id: string, values: readonly string[]) =>
+    const count = (id: string, filterDsl: string, by?: GuidedField) =>
       eventQuery(id, source, keys, {
-        context: { filterDsl: matching(entry, values) },
+        context: { filterDsl },
+        ...(by ? { dimensions: { category: grouped(by) }, top: "value" } : {}),
         measures: { value: countOf("event") },
       });
+    const reads = (by?: GuidedField) => [
+      count("matched", matching(entry, values), by),
+      // Values first seen later still count against the rate.
+      count("known", `${payload(entry.path)} exists`, by),
+    ];
+    const label = (text: string) => ({ label: text.slice(0, 120) });
+    const percent = { format: "percent", decimals: 1 } as const;
     cards.push(
-      custom(
-        "success-rate",
-        flag
-          ? titles.share(name)
-          : titles.successRate(name, answer.success!.join(", ")),
-        "cube",
-        {
-          chart: "metric",
-          queries: [
-            count("matched", flag ? ["true"] : answer.success!),
-            // Values first seen later still count against the rate.
-            eventQuery("known", source, keys, {
-              context: { filterDsl: `${payload(entry.path)} exists` },
-              measures: { value: countOf("event") },
-            }),
-          ],
-          transforms: [ratio("share", "matched", "known")],
-          bind: { value: ["value"] },
-          options: { trend: "off" },
-          styles: [
-            { field: "value", style: { format: "percent", decimals: 1 } },
+      // The records it is taken from stand beside the share.
+      custom("success-rate", title, "fat", {
+        chart: "metric-list",
+        queries: reads(),
+        transforms: [ratio("share", "matched", "known")],
+        bind: {
+          values: [
+            ["share", "value"],
+            ["matched", "value"],
+            ["known", "value"],
           ],
         },
-      ),
+        styles: [
+          {
+            field: ["share", "value"],
+            style: { ...percent, ...label(titles.shareOf) },
+          },
+          {
+            field: ["matched", "value"],
+            style: label(titles.matched(values.join(", "))),
+          },
+          { field: ["known", "value"], style: label(titles.base(name)) },
+        ],
+      }),
       overTime(
         "value-over-time",
         titles.overTime(name),
@@ -851,6 +902,38 @@ export function generateGuidedAnalysis({
         "fat",
       ),
     );
+    if (split)
+      cards.push(
+        custom(
+          "success-rate-by",
+          titles.shareBy(title, nameOf(split.path)),
+          "fat",
+          {
+            chart: "category-bar",
+            queries: reads(split),
+            transforms: [
+              align(
+                "joined",
+                ["known", "matched"],
+                "category",
+                { value: "matched" },
+                "left",
+              ),
+              // A group without a match is at zero, not unknown.
+              formula(
+                "share",
+                "joined",
+                "share",
+                "coalesce(matched, 0) / value",
+                ["matched", "value"],
+              ),
+            ],
+            bind: { category: ["category"], value: ["share"] },
+            options: { orientation: "horizontal", displayLimit: 10 },
+            styles: [{ field: "share", style: percent }],
+          },
+        ),
+      );
     if (entry.valueType === "string") cards.push(byValue(entry));
   }
 
@@ -893,13 +976,10 @@ export function generateGuidedAnalysis({
     const only =
       unitBy && !unitBy.moreValues && codes.length === 1 ? codes[0] : undefined;
     const currency = Boolean(unitBy && namesCurrency(unitBy));
-    const uneven =
-      currency && answer.scale === 100
-        ? codes.filter((code) => NOT_CENTS.includes(code.toUpperCase()))
-        : [];
-    // A yen is its own minor unit, so it is never divided.
-    const mixedCents = uneven.length > 0 && uneven.length < codes.length;
-    const factor = uneven.length && !mixedCents ? 1 : answer.scale!;
+    // A yen is its own minor unit and a dinar has a thousand.
+    const minor = currency && answer.scale === 100 ? minorUnits(codes) : [];
+    const factor = minor.length === 1 ? minor[0]!.factor : answer.scale!;
+    const decimals = currency ? decimalsOf(codes) : 2;
     const label = only ?? (unitBy ? undefined : answer.unit?.trim());
     const name = label ? `${nameOf(path)} (${label})` : nameOf(path);
     const filterDsl = [additive && scope, only && matching(unitBy!, [only])]
@@ -910,6 +990,7 @@ export function generateGuidedAnalysis({
       input: string,
       by = factor,
       columns: readonly string[] = ["value"],
+      digits = decimals,
     ): AnalysisCard => {
       const slot = columns.length > 1 ? "values" : "value";
       const rescaled = by === 1 ? columns : columns.map((id) => `${id}Major`);
@@ -943,7 +1024,7 @@ export function generateGuidedAnalysis({
             ? {
                 styles: rescaled.map((id) => ({
                   field: id,
-                  style: { format: "decimal" as const, decimals: 2 },
+                  style: { format: "decimal" as const, decimals: digits },
                 })),
               }
             : {}),
@@ -955,6 +1036,9 @@ export function generateGuidedAnalysis({
       additive && scope && sumScope && sumScope !== "all"
         ? titles.scoped(title, sumScope.values.join(", "))
         : title;
+    const unscaled = minor.length === 1 && minor[0]!.raw;
+    const shown = (title: string, raw = unscaled) =>
+      raw ? titles.rawValue(title) : title;
     const histogram = (label?: string, filter = filterDsl) => {
       const spread = eventHistogram(
         "distribution",
@@ -966,7 +1050,7 @@ export function generateGuidedAnalysis({
         "distribution",
         counted(
           factor === 1
-            ? titles.distribution(label ?? name)
+            ? shown(titles.distribution(label ?? name))
             : titles.rawValue(titles.distribution(label ?? nameOf(path))),
         ),
         "fat",
@@ -1009,13 +1093,14 @@ export function generateGuidedAnalysis({
         );
         continue;
       }
-      // Currencies without cents get a chart of their own.
-      const parts = mixedCents
-        ? [codes.filter((code) => !uneven.includes(code)), uneven]
-        : [undefined];
+      // Currencies divided unlike the others get a chart of their own.
+      const parts =
+        minor.length > 1
+          ? minor
+          : [{ codes: undefined, factor, raw: unscaled }];
       for (const part of parts) {
-        const label = part ? `${name} (${part.join(", ")})` : name;
-        const narrowed = [filterDsl, part && matching(unitBy, part)]
+        const label = part.codes ? `${name} (${part.codes.join(", ")})` : name;
+        const narrowed = [filterDsl, part.codes && matching(unitBy, part.codes)]
           .filter(Boolean)
           .join(" AND ");
         const card = additive
@@ -1027,11 +1112,11 @@ export function generateGuidedAnalysis({
                 unitBy.path,
                 name,
               ) as RecipeCard),
-              title: counted(titles.total(label)),
+              title: counted(shown(titles.total(label), part.raw)),
             }
           : (breakdown(
               "average-by-unit",
-              titles.averageBy(label, nameOf(unitBy.path)),
+              shown(titles.averageBy(label, nameOf(unitBy.path)), part.raw),
               source,
               keys,
               grouped(unitBy),
@@ -1042,7 +1127,9 @@ export function generateGuidedAnalysis({
           scaled(
             where(card, narrowed),
             additive ? "totals" : "groups",
-            part === uneven ? 1 : factor,
+            part.factor,
+            ["value"],
+            decimalsOf(part.codes ?? codes),
           ),
         );
       }
@@ -1051,7 +1138,7 @@ export function generateGuidedAnalysis({
     if (additive) {
       cards.push(
         scaled(
-          custom("total", counted(titles.total(name)), "cube", {
+          custom("total", counted(shown(titles.total(name))), "cube", {
             chart: "metric",
             queries: [
               eventQuery("total", source, keys, {
@@ -1067,7 +1154,7 @@ export function generateGuidedAnalysis({
         scaled(
           overTime(
             "daily-total",
-            counted(titles.dailyTotal(name)),
+            counted(shown(titles.dailyTotal(name))),
             reduce("sum", field),
             undefined,
             filterDsl || undefined,
@@ -1080,7 +1167,7 @@ export function generateGuidedAnalysis({
         cards.push(
           grouping(
             "total-by",
-            counted(titles.totalBy(name, nameOf(split.path))),
+            counted(shown(titles.totalBy(name, nameOf(split.path)))),
             split,
             "sum",
           ),
@@ -1097,7 +1184,7 @@ export function generateGuidedAnalysis({
       scaled(
         {
           ...where(summary!, filterDsl),
-          title: titles.statistics(name),
+          title: shown(titles.statistics(name)),
         },
         "statistics",
         factor,
@@ -1107,7 +1194,7 @@ export function generateGuidedAnalysis({
       scaled(
         overTime(
           "daily-average",
-          titles.dailyAverage(name),
+          shown(titles.dailyAverage(name)),
           reduce("avg", field),
           undefined,
           filterDsl || undefined,
@@ -1119,7 +1206,7 @@ export function generateGuidedAnalysis({
       cards.push(
         grouping(
           "average-by",
-          titles.averageBy(name, nameOf(split.path)),
+          shown(titles.averageBy(name, nameOf(split.path))),
           split,
           "avg",
         ),

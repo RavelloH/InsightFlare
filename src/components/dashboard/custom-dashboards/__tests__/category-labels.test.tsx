@@ -2,16 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import {
   canvasAutoValueDisplay,
+  canvasCellText,
   canvasValueDisplay,
   presentCategory,
 } from "@/components/dashboard/custom-dashboards/category-labels";
-import type { DatasetColumn } from "@/lib/analytics/dataset";
+import type { DatasetColumn, DatasetValue } from "@/lib/analytics/dataset";
 import {
   type CanvasValueDisplay,
   presetVisualizationSchema,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import type { CanvasBoundField } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { getMessages } from "@/lib/i18n/messages";
+import { loadRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 const present = (display: CanvasValueDisplay, raw: string) =>
   presentCategory(display, raw, "zh", getMessages("zh"));
@@ -82,6 +84,35 @@ describe("automatic value display", () => {
     expect(canvasValueDisplay(field(), { ...visual, overrides: [] })).toBe(
       "plain",
     );
+  });
+});
+
+describe("records that leave a property out", () => {
+  const visual = presetVisualizationSchema.parse({
+    mode: "preset",
+    presetId: "table",
+    presetVersion: 1,
+  });
+  const text = (identity: string[], cell: DatasetValue) =>
+    canvasCellText(
+      {
+        ref: { datasetId: "d", fieldId: "c" },
+        column: column(JSON.stringify(identity)),
+      } as CanvasBoundField,
+      cell,
+      "zh",
+      visual,
+    );
+
+  it("are named, and told apart by how they do it", async () => {
+    await loadRuntimeMessages("zh");
+    const reason = ["property", "/reason", "string"];
+    expect(text(reason, { kind: "missing" })).toBe("未填写");
+    expect(text(reason, { kind: "null" })).toBe("未填写（null）");
+    expect(text(reason, { kind: "value", value: "" })).toBe("未填写（空文字）");
+    expect(text(reason, { kind: "value", value: "late" })).toBe("late");
+    // What a visit lacks was not for the event to fill in.
+    expect(text(["visit", "utmSource"], { kind: "missing" })).toBeUndefined();
   });
 });
 

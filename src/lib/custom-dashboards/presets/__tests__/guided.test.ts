@@ -23,6 +23,7 @@ import {
 } from "@/lib/custom-dashboards/presets/guided";
 import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 
+import { guidedTitles as titles } from "./guided-titles";
 import { openPresetDatabase, readProjectPresetCard, REPORT } from "./real-data";
 
 const eventKey = "custom:open";
@@ -61,26 +62,6 @@ const one = (role: FieldAnswer["role"], scale = 1): FieldAnswer => ({
   unitField: "",
   scale,
 });
-
-const titles = {
-  activity: "Activity",
-  trend: "Trend",
-  page: "By page",
-  total: (name: string) => `${name} total`,
-  dailyTotal: (name: string) => `${name} daily`,
-  statistics: (name: string) => `${name} statistics`,
-  distribution: (name: string) => `${name} distribution`,
-  successRate: (name: string, values: string) => `${name} = ${values}`,
-  share: (name: string) => `${name} share`,
-  overTime: (name: string) => `${name} over time`,
-  byValue: (name: string) => `By ${name}`,
-  distinct: (name: string) => `${name} distinct`,
-  averageBy: (name: string, group: string) => `${name} by ${group}`,
-  totalBy: (name: string, group: string) => `${name} total by ${group}`,
-  dailyAverage: (name: string) => `${name} daily average`,
-  rawValue: (title: string) => `${title} (raw)`,
-  scoped: (title: string, values: string) => `${title} [${values}]`,
-};
 
 describe("guided event analysis", () => {
   it("guesses only what is plain and leaves the rest to the owner", () => {
@@ -633,12 +614,14 @@ describe("guided event analysis", () => {
   });
 
   it("offers each type its uses and waits for the records that count", () => {
-    expect(rolesFor("boolean")).toEqual(["flag", "status", "ignore"]);
-    expect(rolesFor("string")).not.toContain("additive");
-    expect(rolesFor("number")).toEqual(
+    const roles = (valueType: GuidedField["valueType"]) =>
+      rolesFor(field("/x", valueType));
+    expect(roles("boolean")).toEqual(["flag", "status", "ignore"]);
+    expect(roles("string")).not.toContain("additive");
+    expect(roles("number")).toEqual(
       expect.arrayContaining(["additive", "reading", "cumulative"]),
     );
-    expect(rolesFor("number")).not.toContain("status");
+    expect(roles("number")).not.toContain("status");
     expect(sumScopeResolved(undefined)).toBe(false);
     expect(sumScopeResolved({ path: "/plan", values: [] })).toBe(false);
     expect(sumScopeResolved({ path: "/plan", values: ["pro"] })).toBe(true);

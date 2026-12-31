@@ -172,10 +172,16 @@ export function canvasValueDisplay(
   );
 }
 
+/** Whether a field groups an event's records by one of their properties. */
+function groupsByProperty({ role, dimensionIdentity }: DatasetColumn) {
+  return role === "dimension" && /^\["property",/.test(dimensionIdentity ?? "");
+}
+
 /**
  * A text value of a field as a chart writes it on axes, legends and tips:
  * read the way the field's value display says. Undefined for any other
- * value, which each chart formats its own way.
+ * value, which each chart formats its own way. A property that a record left
+ * out is named, not drawn as a sign.
  */
 export function canvasCellText(
   field: CanvasBoundField,
@@ -183,6 +189,17 @@ export function canvasCellText(
   locale: Locale,
   visual: VisualizationV2,
 ): string | undefined {
+  if (
+    (cell.kind !== "value" || cell.value === "") &&
+    groupsByProperty(field.column)
+  ) {
+    const { card } = getRuntimeMessages(locale).customDashboards;
+    return cell.kind === "missing"
+      ? card.notSet
+      : cell.kind === "null"
+        ? card.notSetNull
+        : card.notSetEmpty;
+  }
   if (cell.kind !== "value" || typeof cell.value !== "string") return undefined;
   const display = canvasValueDisplay(field, visual);
   return display === "plain"
