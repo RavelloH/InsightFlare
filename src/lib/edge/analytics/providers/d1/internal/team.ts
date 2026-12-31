@@ -342,17 +342,21 @@ function teamOverviewCtes(metricSource: string, verifyBounce = false): string {
       )
     : "visit_count = 1";
   return `session_rollup AS (
-  SELECT site_id AS siteId, session_id, count(*) AS visit_count
+  SELECT
+    site_id AS siteId,
+    trim(session_id) AS trimmed_session_id,
+    min(session_id) AS session_id,
+    count(*) AS visit_count
   FROM ${metricSource}
   WHERE is_visit = 1 AND trim(coalesce(session_id, '')) != ''
-  GROUP BY siteId, session_id
+  GROUP BY siteId, trimmed_session_id
 ),
 combined AS (
   SELECT
     site_id AS siteId,
     count(CASE WHEN is_visit = 1 THEN 1 END) AS views,
-    count(DISTINCT CASE WHEN trim(coalesce(session_id, '')) != '' THEN session_id END) AS sessions,
-    count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN visitor_id END) AS visitors,
+    count(DISTINCT CASE WHEN trim(coalesce(session_id, '')) != '' THEN trim(session_id) END) AS sessions,
+    count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN trim(visitor_id) END) AS visitors,
     0 AS bounces,
     COALESCE(sum(CASE WHEN is_visit = 1 AND duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
     COALESCE(sum(CASE WHEN is_visit = 1 AND duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationViews
@@ -593,7 +597,7 @@ SELECT
   site_id AS siteId,
   ${bucket.sql} AS bucket,
   count(CASE WHEN is_visit = 1 THEN 1 END) AS views,
-  count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN visitor_id END) AS visitors
+  count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN trim(visitor_id) END) AS visitors
 FROM team_trend_observations
 GROUP BY siteId, bucket
 ORDER BY bucket ASC, siteId ASC
@@ -670,7 +674,7 @@ team_trend AS (
   SELECT site_id AS siteId,
     ${bucket.sql} AS bucket,
     count(CASE WHEN is_visit = 1 THEN 1 END) AS views,
-    count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN visitor_id END) AS visitors
+    count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN trim(visitor_id) END) AS visitors
   FROM shared_team_observations
   GROUP BY siteId, bucket
 )

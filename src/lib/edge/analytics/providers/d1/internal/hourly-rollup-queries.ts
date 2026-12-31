@@ -39,7 +39,11 @@ import {
   REALTIME_LOW_CARDINALITY_MAX_KEYS,
 } from "@/lib/realtime/types";
 
-import { analyticsReader } from "./core-sources";
+import {
+  analyticsReader,
+  EVENT_SESSION_ID_SQL,
+  EVENT_VISITOR_ID_SQL,
+} from "./core-sources";
 import {
   buildTimeBuckets,
   type TimeBucket,
@@ -82,12 +86,15 @@ type RollupReadRow = Pick<
   | "durationMsCount"
   | "visitorSetJson"
   | "sessionCountsJson"
->;
+> & {
+  rowKind?: "rollup" | "event";
+};
 interface OverviewDetailVisitRow {
   siteId: string;
   visitorId: string;
   sessionId: string;
   durationMs: number | null;
+  isVisit?: number;
 }
 interface DetailVisitRow extends OverviewDetailVisitRow {
   startedAt: number;
@@ -151,21 +158,21 @@ function createBucketAccumulator(
 }
 function addOverviewSessionCount(
   counts: Map<string, number>,
-  sessionId: string,
+  sessionId: string | null | undefined,
   count: number,
 ): void {
-  const normalized = sessionId.trim();
+  const normalized = String(sessionId ?? "").trim();
   if (!normalized) return;
   counts.set(normalized, (counts.get(normalized) ?? 0) + count);
 }
 function addSessionCount(
   counts: Map<string, number>,
   firstAt: Map<string, number>,
-  sessionId: string,
+  sessionId: string | null | undefined,
   count: number,
   seenAt: number,
 ): void {
-  const normalized = sessionId.trim();
+  const normalized = String(sessionId ?? "").trim();
   if (!normalized) return;
   counts.set(normalized, (counts.get(normalized) ?? 0) + count);
   const existing = firstAt.get(normalized);
@@ -177,11 +184,16 @@ function addDetailVisit(
   accumulator: MetricAccumulator,
   row: OverviewDetailVisitRow,
 ) {
-  accumulator.views += 1;
-  const visitorId = row.visitorId.trim();
+  const isVisit = row.isVisit !== 0;
+  if (isVisit) accumulator.views += 1;
+  const visitorId = String(row.visitorId ?? "").trim();
   if (visitorId) accumulator.visitors.add(visitorId);
-  addOverviewSessionCount(accumulator.sessionCounts, row.sessionId, 1);
-  if (typeof row.durationMs === "number" && row.durationMs >= 0) {
+  addOverviewSessionCount(
+    accumulator.sessionCounts,
+    row.sessionId,
+    isVisit ? 1 : 0,
+  );
+  if (isVisit && typeof row.durationMs === "number" && row.durationMs >= 0) {
     accumulator.durationMsSum += row.durationMs;
     accumulator.durationMsCount += 1;
   }
@@ -218,6 +230,16 @@ function addStoredRollup(
   accumulator: MetricAccumulator,
   row: RollupReadRow,
 ): void {
+  if (row.rowKind === "event") {
+    const visitorId = String(row.visitorSetJson ?? "").trim();
+    if (visitorId) accumulator.visitors.add(visitorId);
+    addOverviewSessionCount(
+      accumulator.sessionCounts,
+      String(row.sessionCountsJson ?? ""),
+      0,
+    );
+    return;
+  }
   accumulator.views += Number(row.views ?? 0);
   accumulator.durationMsSum += Number(row.durationMsSum ?? 0);
   accumulator.durationMsCount += Number(row.durationMsCount ?? 0);
@@ -392,14 +414,35 @@ async function queryDetailAccumulatorsForSites(
       () =>
         analyticsReader(env).all<OverviewDetailVisitRow>({
           sql: `
+      WITH
+        selected_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(chunk.length)},
+        edge_window AS MATERIALIZED (SELECT ? AS start_ms, ? AS end_ms)
       SELECT
         site_id AS siteId,
         COALESCE(visitor_id, '') AS visitorId,
         COALESCE(session_id, '') AS sessionId,
-        duration_ms AS durationMs
+        duration_ms AS durationMs,
+        1 AS isVisit
       FROM visits
-      WHERE site_pk IN ${sitePksFromSiteIdsSql(chunk.length)}
-        AND started_at >= ? AND started_at < ?
+      CROSS JOIN edge_window w
+      WHERE site_pk IN (SELECT site_pk FROM selected_sites)
+        AND started_at >= w.start_ms AND started_at < w.end_ms
+      UNION ALL
+      SELECT DISTINCT
+        ce_site.site_id AS siteId,
+        COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitorId,
+        COALESCE(${EVENT_SESSION_ID_SQL}, '') AS sessionId,
+        NULL AS durationMs,
+        0 AS isVisit
+      FROM edge_window w
+      CROSS JOIN events ce
+      INNER JOIN site_identities ce_site
+        ON ce_site.site_pk = ce.site_pk
+      LEFT JOIN visits v
+        ON v.site_pk = ce.site_pk
+       AND v.visit_id = ce.visit_id
+      WHERE ce.site_pk IN (SELECT site_pk FROM selected_sites)
+        AND ce.occurred_at >= w.start_ms AND ce.occurred_at < w.end_ms
     `,
           bindings: [...chunk, window.startMs, window.endExclusiveMs],
           tag: "analytics.visits.all",
@@ -431,18 +474,43 @@ async function queryStoredRollupsForSites(
       () =>
         analyticsReader(env).all<RollupReadRow>({
           sql: `
+      WITH
+        selected_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(chunk.length)},
+        rollup_bounds AS MATERIALIZED (SELECT ? AS start_hour, ? AS end_hour)
       SELECT
-        site_id AS siteId,
-        hour_bucket AS hourBucket,
-        views,
-        duration_ms_sum AS durationMsSum,
-        duration_ms_count AS durationMsCount,
-        visitor_set_json AS visitorSetJson,
-        session_counts_json AS sessionCountsJson
-      FROM visit_hourly_rollups
-      WHERE site_pk IN ${sitePksFromSiteIdsSql(chunk.length)}
-        AND hour_bucket >= ? AND hour_bucket < ?
-      ORDER BY hour_bucket ASC
+        'rollup' AS rowKind,
+        r.site_id AS siteId,
+        r.hour_bucket AS hourBucket,
+        r.views,
+        r.duration_ms_sum AS durationMsSum,
+        r.duration_ms_count AS durationMsCount,
+        r.visitor_set_json AS visitorSetJson,
+        r.session_counts_json AS sessionCountsJson
+      FROM rollup_bounds b
+      CROSS JOIN visit_hourly_rollups r
+      WHERE r.site_pk IN (SELECT site_pk FROM selected_sites)
+        AND r.hour_bucket >= b.start_hour AND r.hour_bucket < b.end_hour
+      UNION ALL
+      SELECT DISTINCT
+        'event' AS rowKind,
+        ce_site.site_id AS siteId,
+        CAST(ce.occurred_at / ${ONE_HOUR_MS} AS INTEGER) AS hourBucket,
+        0 AS views,
+        0 AS durationMsSum,
+        0 AS durationMsCount,
+        COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitorSetJson,
+        COALESCE(${EVENT_SESSION_ID_SQL}, '') AS sessionCountsJson
+      FROM rollup_bounds b
+      CROSS JOIN events ce
+      INNER JOIN site_identities ce_site
+        ON ce_site.site_pk = ce.site_pk
+      LEFT JOIN visits v
+        ON v.site_pk = ce.site_pk
+       AND v.visit_id = ce.visit_id
+      WHERE ce.site_pk IN (SELECT site_pk FROM selected_sites)
+        AND ce.occurred_at >= b.start_hour * ${ONE_HOUR_MS}
+        AND ce.occurred_at < b.end_hour * ${ONE_HOUR_MS}
+      ORDER BY hourBucket ASC
     `,
           bindings: [...chunk, startHour, endExclusiveHour],
           tag: "analytics.visit_hourly_rollups.all",
@@ -597,6 +665,18 @@ function addRollupToTrend(
     bucket,
     timeBucketTimestamp(buckets, bucket),
   );
+  if (rollup.rowKind === "event") {
+    const visitorId = String(rollup.visitorSetJson ?? "").trim();
+    if (visitorId) bucketAccumulator.visitors.add(visitorId);
+    addSessionCount(
+      trend.sessionCounts,
+      trend.sessionFirstAt,
+      String(rollup.sessionCountsJson ?? ""),
+      0,
+      hourStartMs,
+    );
+    return;
+  }
   bucketAccumulator.views += Number(rollup.views ?? 0);
   bucketAccumulator.durationMsSum += Number(rollup.durationMsSum ?? 0);
   bucketAccumulator.durationMsCount += Number(rollup.durationMsCount ?? 0);
@@ -722,6 +802,43 @@ function addStoredRollupToOverviewAndTrend(
   recent?: ReturnType<typeof createRecentIdentityCollector>,
 ): void {
   const hourStartMs = row.hourBucket * ONE_HOUR_MS;
+  if (row.rowKind === "event") {
+    const visitorId = String(row.visitorSetJson ?? "").trim();
+    const sessionId = String(row.sessionCountsJson ?? "").trim();
+    let bucketAccumulator: BucketAccumulator | null = null;
+    if (trend) {
+      const bucket = bucketIndexForTimestamp(buckets, hourStartMs);
+      if (bucket !== null) {
+        bucketAccumulator = ensureTrendBucket(
+          trend,
+          bucket,
+          timeBucketTimestamp(buckets, bucket),
+        );
+      }
+    }
+    const hourEndMs = hourStartMs + ONE_HOUR_MS - 1;
+    if (visitorId) {
+      overview.visitors.add(visitorId);
+      bucketAccumulator?.visitors.add(visitorId);
+      if (recent?.wantsVisitors(hourEndMs))
+        recent.visitor(visitorId, hourEndMs);
+    }
+    if (sessionId) {
+      addOverviewSessionCount(overview.sessionCounts, sessionId, 0);
+      if (recent?.wantsSessions(hourEndMs))
+        recent.session(sessionId, hourEndMs);
+      if (trend) {
+        addSessionCount(
+          trend.sessionCounts,
+          trend.sessionFirstAt,
+          sessionId,
+          0,
+          hourStartMs,
+        );
+      }
+    }
+    return;
+  }
   const visitors = parseJsonStringArray(row.visitorSetJson);
   const sessions = parseSessionCountsJson(row.sessionCountsJson);
 
@@ -774,15 +891,16 @@ function addDetailToTrend(
 ): void {
   const bucket = bucketIndexForTimestamp(buckets, row.startedAt);
   if (bucket === null) return;
+  const isVisit = row.isVisit !== 0;
   const bucketAccumulator = ensureTrendBucket(
     trend,
     bucket,
     timeBucketTimestamp(buckets, bucket),
   );
-  bucketAccumulator.views += 1;
-  const visitorId = row.visitorId.trim();
+  if (isVisit) bucketAccumulator.views += 1;
+  const visitorId = String(row.visitorId ?? "").trim();
   if (visitorId) bucketAccumulator.visitors.add(visitorId);
-  if (typeof row.durationMs === "number" && row.durationMs >= 0) {
+  if (isVisit && typeof row.durationMs === "number" && row.durationMs >= 0) {
     bucketAccumulator.durationMsSum += row.durationMs;
     bucketAccumulator.durationMsCount += 1;
   }
@@ -790,7 +908,7 @@ function addDetailToTrend(
     trend.sessionCounts,
     trend.sessionFirstAt,
     row.sessionId,
-    1,
+    isVisit ? 1 : 0,
     row.startedAt,
   );
 }
@@ -821,6 +939,9 @@ async function queryDetailVisitBatchesForSites(
       () =>
         analyticsReader(env).all<DetailVisitRow>({
           sql: `
+      WITH
+        selected_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(chunk.length)},
+        edge_window AS MATERIALIZED (SELECT ? AS start_ms, ? AS end_ms)
       SELECT
         site_id AS siteId,
         started_at AS startedAt,
@@ -831,21 +952,44 @@ async function queryDetailVisitBatchesForSites(
         ${captureDimensions ? "COALESCE(country, '') AS country, COALESCE(device_type, '') AS deviceType," : ""}
         COALESCE(visitor_id, '') AS visitorId,
         COALESCE(session_id, '') AS sessionId,
-        duration_ms AS durationMs
+        duration_ms AS durationMs,
+        1 AS isVisit
       FROM visits
-      WHERE site_pk IN ${sitePksFromSiteIdsSql(chunk.length)}
-        AND started_at >= ? AND started_at < ?
-
+      CROSS JOIN edge_window w
+      WHERE site_pk IN (SELECT site_pk FROM selected_sites)
+        AND started_at >= w.start_ms AND started_at < w.end_ms
+      UNION ALL
+      SELECT
+        ce_site.site_id AS siteId,
+        ce.occurred_at AS startedAt,
+        ${captureActivity ? "NULL AS lastActivityAt," : ""}
+        ${durationFromMs === undefined ? "" : "NULL AS durationVisitId, NULL AS durationStatus,"}
+        ${edgeFromMs === undefined ? "" : "NULL AS edgeVisitId, NULL AS edgePathname,"}
+        ${tailFromMs === undefined ? "" : "NULL AS visitId,"}
+        ${captureDimensions ? "'' AS country, '' AS deviceType," : ""}
+        COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitorId,
+        COALESCE(${EVENT_SESSION_ID_SQL}, '') AS sessionId,
+        NULL AS durationMs,
+        0 AS isVisit
+      FROM edge_window w
+      CROSS JOIN events ce
+      INNER JOIN site_identities ce_site
+        ON ce_site.site_pk = ce.site_pk
+      LEFT JOIN visits v
+        ON v.site_pk = ce.site_pk
+       AND v.visit_id = ce.visit_id
+      WHERE ce.site_pk IN (SELECT site_pk FROM selected_sites)
+        AND ce.occurred_at >= w.start_ms AND ce.occurred_at < w.end_ms
     `,
           bindings: [
+            ...chunk,
+            window.startMs,
+            window.endExclusiveMs,
             ...(durationFromMs === undefined
               ? []
               : [durationFromMs, Math.max(0, durationFromMs - 30 * 60_000)]),
             ...(edgeFromMs === undefined ? [] : [edgeFromMs, edgeFromMs]),
             ...(tailFromMs === undefined ? [] : [tailFromMs]),
-            ...chunk,
-            window.startMs,
-            window.endExclusiveMs,
           ],
           tag: "analytics.visits.all",
         }),
@@ -1024,7 +1168,8 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
     for (const { edge: detailWindow, captureTail, batches } of details) {
       for (const rows of batches)
         for (const row of rows) {
-          if (dimensionCounts) {
+          const isVisit = row.isVisit !== 0;
+          if (isVisit && dimensionCounts) {
             dimensionRows++;
             if (dimensionRows > 5000 || row.siteId !== siteIds[0])
               dimensionCounts = null;
@@ -1052,7 +1197,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
                 map.set(value, (previous ?? 0) + 1);
               }
           }
-          if (captureTail !== undefined && tailIds && !invalidTail) {
+          if (isVisit && captureTail !== undefined && tailIds && !invalidTail) {
             if (
               !Number.isSafeInteger(row.startedAt) ||
               row.siteId !== siteIds[0] ||
@@ -1074,41 +1219,49 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
               }
             }
           }
-          pathSeeds?.add(
-            row.sessionId.trim(),
-            row.edgeVisitId,
-            row.startedAt,
-            row.edgePathname,
-          );
-          if (typeof row.durationStatus === "string")
-            durationProjectionPresent = true;
-          if (durationSeeds && row.durationVisitId) {
-            const id = row.durationVisitId,
-              status = row.durationStatus;
-            const terminal = status === "complete" || status === "timeout";
-            const open = status === "open" || status === "hidden_pending";
-            const value = row.durationMs;
-            durationSeedBytes += id.length * 2 + 96;
-            if (
-              typeof id !== "string" ||
-              !id ||
-              id.length > 128 ||
-              !Number.isSafeInteger(row.startedAt) ||
-              !(open || terminal) ||
-              (value !== null && (!Number.isSafeInteger(value) || value < 0)) ||
-              (open && value !== null) ||
-              durationSeedBytes > MAX_DURATION_BASELINE_BYTES ||
-              durationSeeds.length >= MAX_DURATION_TRACKED_VISITS
-            )
-              durationSeeds = null;
-            else
-              durationSeeds.push([id, row.startedAt, terminal ? 1 : 0, value]);
+          if (isVisit) {
+            pathSeeds?.add(
+              String(row.sessionId ?? "").trim(),
+              row.edgeVisitId,
+              row.startedAt,
+              row.edgePathname,
+            );
+            if (typeof row.durationStatus === "string")
+              durationProjectionPresent = true;
+            if (durationSeeds && row.durationVisitId) {
+              const id = row.durationVisitId,
+                status = row.durationStatus;
+              const terminal = status === "complete" || status === "timeout";
+              const open = status === "open" || status === "hidden_pending";
+              const value = row.durationMs;
+              durationSeedBytes += id.length * 2 + 96;
+              if (
+                typeof id !== "string" ||
+                !id ||
+                id.length > 128 ||
+                !Number.isSafeInteger(row.startedAt) ||
+                !(open || terminal) ||
+                (value !== null &&
+                  (!Number.isSafeInteger(value) || value < 0)) ||
+                (open && value !== null) ||
+                durationSeedBytes > MAX_DURATION_BASELINE_BYTES ||
+                durationSeeds.length >= MAX_DURATION_TRACKED_VISITS
+              )
+                durationSeeds = null;
+              else
+                durationSeeds.push([
+                  id,
+                  row.startedAt,
+                  terminal ? 1 : 0,
+                  value,
+                ]);
+            }
           }
           addDetailVisit(ensureOverview(row.siteId), row);
           if (recent) {
-            recent.visitor(row.visitorId.trim(), row.startedAt);
+            recent.visitor(String(row.visitorId ?? "").trim(), row.startedAt);
             recent.session(
-              row.sessionId.trim(),
+              String(row.sessionId ?? "").trim(),
               Math.max(
                 row.startedAt,
                 typeof row.lastActivityAt === "number" &&

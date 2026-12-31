@@ -863,14 +863,14 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
       "CASE WHEN started_at >= ? THEN visit_id ELSE NULL END AS visitId",
     );
     expect(candidate.bind.mock.calls[2]).toEqual([
+      "site-1",
+      2 * baselineHour,
+      3 * baselineHour,
       baselineTail,
       Math.max(0, baselineTail - 30 * 60_000),
       baselineHour,
       baselineHour,
       baselineTail,
-      "site-1",
-      2 * baselineHour,
-      3 * baselineHour,
     ]);
   });
 

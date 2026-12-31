@@ -130,6 +130,15 @@ function createEnv() {
       last_error TEXT
     );
 
+    CREATE TABLE events (
+      event_pk INTEGER PRIMARY KEY,
+      site_pk INTEGER NOT NULL,
+      occurred_at INTEGER NOT NULL,
+      visit_id TEXT,
+      session_id TEXT,
+      visitor_id TEXT
+    );
+
     CREATE INDEX idx_visits_site_pk_started_at
       ON visits(site_pk, started_at);
     CREATE INDEX idx_visits_open_last_activity

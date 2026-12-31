@@ -48,7 +48,9 @@ import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import {
   queryLatestSiteActivity,
+  queryOverviewAggregate,
   queryOverviewFromD1,
+  queryTrendAggregate,
   queryTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import {
@@ -66,6 +68,10 @@ import {
   readRawVisitSiteMetricPartitionsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
+import { readTeamOverview } from "@/lib/edge/analytics/providers/d1/operations/team-overview";
+import { readTeamSites } from "@/lib/edge/analytics/providers/d1/operations/team-sites";
+import { readTeamTimeseries } from "@/lib/edge/analytics/providers/d1/operations/team-timeseries";
+import { runHourlyAggregation } from "@/lib/edge/scheduled-tasks/hourly-rollup";
 import type { Env } from "@/lib/edge/types";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
@@ -5603,6 +5609,668 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
       });
     } finally {
       f.db.close();
+    }
+  });
+
+  it("preserves identical per-site and combined metrics across raw, mixed, and fully covered checkpoint transitions on migrated SQLite", async () => {
+    const db = createMigratedDatabase();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    try {
+      const hourMs = 3_600_000;
+      const baseMs = Date.UTC(2026, 10, 1, 10, 0);
+      const baseHour = baseMs / hourMs;
+      const alignedWindow = {
+        startMs: baseMs,
+        endExclusiveMs: baseMs + 2 * hourMs,
+        nowMs: baseMs + 24 * hourMs,
+        timeZone: "UTC",
+      };
+      const alignedTime = createQueryTime(
+        alignedWindow.startMs,
+        alignedWindow.endExclusiveMs,
+        "UTC",
+        alignedWindow.nowMs,
+      );
+      const siteIds = ["site-cp-a", "site-cp-b"];
+
+      db.exec(`
+        INSERT INTO users(id, email, username, system_role)
+          VALUES ('owner-cp', 'owner-cp@example.test', 'owner-cp', 'user');
+        INSERT INTO teams(id, name, slug, owner_user_id)
+          VALUES ('team-cp', 'Checkpoint Team', 'team-cp', 'owner-cp');
+        INSERT INTO sites(id, team_id, name, domain, created_at) VALUES
+          ('site-cp-a', 'team-cp', 'Site A', 'cpa.example.test', 2),
+          ('site-cp-b', 'team-cp', 'Site B', 'cpb.example.test', 1);
+        INSERT INTO site_identities(site_pk, site_id) VALUES
+          (1, 'site-cp-a'),
+          (2, 'site-cp-b');
+        INSERT INTO event_names(site_pk, id, name) VALUES
+          (1, 301, 'purchase'),
+          (2, 302, 'webhook_paid');
+      `);
+
+      const insertVisit = db.prepare(`
+        INSERT INTO visits(
+          site_pk, site_id, visit_id, session_id, visitor_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms
+        ) VALUES (?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?, ?)
+      `);
+      const insertEvent = db.prepare(`
+        INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 1, 2)
+      `);
+
+      // Previous period [08:00, 10:00):
+      // Site A has a visit that also links to a cross-window event in hour 11.
+      insertVisit.run(
+        1,
+        "site-cp-a",
+        "v-a-prev",
+        "sess-cross-a",
+        "vis-cross-a",
+        baseMs - 30 * 60_000,
+        baseMs - 25 * 60_000,
+        "/cart",
+        "cpa.example.test",
+        9_000,
+      );
+      // Site B has a previous-period standalone server event (event-only site).
+      insertEvent.run(
+        2,
+        "ev-b-prev",
+        302,
+        baseMs - 40 * 60_000,
+        baseMs - 40 * 60_000,
+        "server",
+        null,
+        "sess-b-prev",
+        "vis-b-prev",
+      );
+
+      // Current period [10:00, 12:00):
+      // Site A (visit + events):
+      // 1. Single-page visit in hour 10 reusing site-local IDs also used on Site B (bounce = 1)
+      insertVisit.run(
+        1,
+        "site-cp-a",
+        "v-a-single",
+        "sess-shared",
+        "vis-shared",
+        baseMs + 10 * 60_000,
+        baseMs + 11 * 60_000,
+        "/home",
+        "cpa.example.test",
+        12_000,
+      );
+      // 2. Multi-page session across hour 10 & hour 11 with whitespace-padded IDs (trimmed dedup -> 1 session, 1 visitor, 0 bounces)
+      insertVisit.run(
+        1,
+        "site-cp-a",
+        "v-a-multi-1",
+        "sess-trim",
+        "vis-trim",
+        baseMs + 20 * 60_000,
+        baseMs + 21 * 60_000,
+        "/home",
+        "cpa.example.test",
+        5_000,
+      );
+      insertVisit.run(
+        1,
+        "site-cp-a",
+        "v-a-multi-2",
+        " sess-trim ",
+        " vis-trim ",
+        baseMs + 70 * 60_000,
+        baseMs + 71 * 60_000,
+        "/pricing",
+        "cpa.example.test",
+        7_000,
+      );
+      // 3. Cross-window visit-linked browser event in hour 11 (visit started in hour 9)
+      insertEvent.run(
+        1,
+        "ev-a-cross",
+        301,
+        baseMs + 75 * 60_000,
+        baseMs + 75 * 60_000,
+        "browser",
+        "v-a-prev",
+        null,
+        null,
+      );
+      // 4. Standalone server event in hour 11 with whitespace-padded IDs
+      insertEvent.run(
+        1,
+        "ev-a-server",
+        301,
+        baseMs + 80 * 60_000,
+        baseMs + 80 * 60_000,
+        "server",
+        null,
+        " sess-srv-a ",
+        " vis-srv-a ",
+      );
+      // 5. Whitespace-only standalone event (ignored for sessions/visitors)
+      insertEvent.run(
+        1,
+        "ev-a-blank",
+        301,
+        baseMs + 85 * 60_000,
+        baseMs + 85 * 60_000,
+        "server",
+        null,
+        "   ",
+        "   ",
+      );
+
+      // Site B (event-only standalone server identity, zero visits in window):
+      // Reuses the exact same local session/visitor IDs as Site A, plus a whitespace-padded duplicate in hour 11.
+      insertEvent.run(
+        2,
+        "ev-b-1",
+        302,
+        baseMs + 15 * 60_000,
+        baseMs + 15 * 60_000,
+        "server",
+        null,
+        "sess-shared",
+        "vis-shared",
+      );
+      insertEvent.run(
+        2,
+        "ev-b-2",
+        302,
+        baseMs + 90 * 60_000,
+        baseMs + 90 * 60_000,
+        "server",
+        null,
+        " sess-shared ",
+        " vis-shared ",
+      );
+
+      const env = {
+        DB: createSqliteD1Database(db, trace),
+        MAIN_SECRET: "vitest-checkpoint-parity-secret",
+      } as Env;
+
+      const expectedSiteA = {
+        views: 3,
+        sessions: 4,
+        visitors: 4,
+        bounces: 1,
+        totalDurationMs: 24_000,
+        avgDurationMs: 6_000,
+      };
+      const expectedSiteB = {
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+        totalDurationMs: 0,
+        avgDurationMs: 0,
+      };
+      const expectedPrevA = {
+        views: 1,
+        sessions: 1,
+        visitors: 1,
+        bounces: 1,
+        totalDurationMs: 9_000,
+      };
+      const expectedPrevB = {
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+        totalDurationMs: 0,
+      };
+      const expectedTrend = [
+        {
+          bucket: 0,
+          timestampMs: baseMs,
+          sites: [
+            { siteId: "site-cp-a", views: 2, visitors: 2 },
+            { siteId: "site-cp-b", views: 0, visitors: 1 },
+          ],
+        },
+        {
+          bucket: 1,
+          timestampMs: baseMs + hourMs,
+          sites: [
+            { siteId: "site-cp-a", views: 1, visitors: 3 },
+            { siteId: "site-cp-b", views: 0, visitors: 1 },
+          ],
+        },
+      ];
+      const expectedCombined = {
+        views: 3,
+        sessions: 5,
+        visitors: 5,
+        bounces: 1,
+        totalDurationMs: 24_000,
+        durationViews: 3,
+      };
+      const expectedCombinedTrend = [
+        { bucket: 0, views: 2, visitors: 3 },
+        { bucket: 1, views: 1, visitors: 4 },
+      ];
+
+      const assertAllSurfacesMatch = async (
+        expectedDashboardSource: "raw" | "mixed" | "rollup",
+      ) => {
+        const dashboard = await queryTeamDashboardForTeam(
+          env,
+          "team-cp",
+          alignedWindow,
+          "hour",
+          siteIds,
+        );
+        expect(dashboard.source).toBe(expectedDashboardSource);
+        const siteA = dashboard.data.sites.find((s) => s.id === "site-cp-a")!;
+        const siteB = dashboard.data.sites.find((s) => s.id === "site-cp-b")!;
+        expect(siteA.overview).toMatchObject(expectedSiteA);
+        expect(siteB.overview).toMatchObject(expectedSiteB);
+        expect(siteA.previousOverview).toMatchObject(expectedPrevA);
+        expect(siteB.previousOverview).toMatchObject(expectedPrevB);
+        expect(siteA.overview.bounceRate).toBeCloseTo(1 / 4, 6);
+        expect(siteB.overview.bounceRate).toBe(0);
+        expect(
+          dashboard.data.trend.map((point) => ({
+            ...point,
+            sites: [...point.sites].sort((l, r) =>
+              l.siteId.localeCompare(r.siteId),
+            ),
+          })),
+        ).toEqual(expectedTrend);
+
+        // Combined totals from dashboard match independent canonical single-site overview/trend,
+        // team comparison, readTeamOverview, readTeamSites, and readTeamTimeseries.
+        const combinedFromDashboard = {
+          views: siteA.overview.views + siteB.overview.views,
+          sessions: siteA.overview.sessions + siteB.overview.sessions,
+          visitors: siteA.overview.visitors + siteB.overview.visitors,
+          bounces: siteA.overview.bounces + siteB.overview.bounces,
+          totalDurationMs:
+            siteA.overview.totalDurationMs + siteB.overview.totalDurationMs,
+        };
+        expect(combinedFromDashboard).toMatchObject({
+          views: expectedCombined.views,
+          sessions: expectedCombined.sessions,
+          visitors: expectedCombined.visitors,
+          bounces: expectedCombined.bounces,
+          totalDurationMs: expectedCombined.totalDurationMs,
+        });
+
+        // Independent single-site canonical overview & trend (both unprepared and prepared)
+        for (const siteId of siteIds) {
+          const prepared = prepareScopedQuery("overview", {
+            context: siteQueryContext(siteId, "private-dashboard"),
+            time: alignedTime,
+            filters: { version: 1, root: null },
+          }).filters!;
+          for (const doc of [{ version: 1 as const, root: null }, prepared]) {
+            const singleOv = await queryOverviewAggregate(
+              env,
+              siteId,
+              alignedWindow,
+              doc,
+            );
+            const expected =
+              siteId === "site-cp-a" ? expectedSiteA : expectedSiteB;
+            expect(singleOv.value).toMatchObject({
+              views: expected.views,
+              sessions: expected.sessions,
+              visitors: expected.visitors,
+              bounces: expected.bounces,
+              totalDuration: expected.totalDurationMs,
+            });
+            const singleTr = await queryTrendAggregate(
+              env,
+              siteId,
+              alignedWindow,
+              "hour",
+              doc,
+            );
+            expect(
+              singleTr.value.map(({ bucket, views, visitors }) => ({
+                bucket,
+                views,
+                visitors,
+              })),
+            ).toEqual(
+              expectedTrend.map((point) => {
+                const entry = point.sites.find((s) => s.siteId === siteId)!;
+                return {
+                  bucket: point.bucket,
+                  views: entry.views,
+                  visitors: entry.visitors,
+                };
+              }),
+            );
+          }
+        }
+
+        // Independent team comparison (both unprepared and prepared)
+        const comparison = createComparisonProviders({
+          env,
+          teamId: "team-cp",
+          allowedSiteIds: siteIds,
+        });
+        const teamCtx = teamQueryContext(
+          "team-cp",
+          "private-dashboard",
+          siteIds,
+        );
+        const compOv = await comparison.overview({
+          side: "current",
+          context: teamCtx,
+          query: { time: alignedTime, filters: { version: 1, root: null } },
+          comparison: {
+            metrics: ["views", "sessions", "visitors", "bounces"],
+          } as never,
+        });
+        expect(compOv.value).toMatchObject(expectedCombined);
+        const compTr = await comparison.trend({
+          side: "current",
+          context: teamCtx,
+          query: { time: alignedTime, filters: { version: 1, root: null } },
+          comparison: {
+            interval: "hour",
+            trendMetrics: ["views", "visitors"],
+          } as never,
+        });
+        expect(
+          compTr.value.points.map(({ bucket, views, visitors }) => ({
+            bucket,
+            views,
+            visitors,
+          })),
+        ).toEqual(expectedCombinedTrend);
+
+        // Team operations (readTeamOverview, readTeamSites, readTeamTimeseries)
+        const teamOvOp = await readTeamOverview({
+          env,
+          teamId: "team-cp",
+          window: alignedWindow,
+          filters: { version: 1, root: null },
+          allowedSiteIds: siteIds,
+        });
+        expect(teamOvOp.data).toEqual(expectedCombined);
+
+        const teamSitesOp = await readTeamSites({
+          env,
+          teamId: "team-cp",
+          window: alignedWindow,
+          interval: "hour",
+          filters: { version: 1, root: null },
+          allowedSiteIds: siteIds,
+        });
+        expect(
+          teamSitesOp.data.items.find((i) => i.siteId === "site-cp-a")?.metrics,
+        ).toMatchObject({
+          views: expectedSiteA.views,
+          sessions: expectedSiteA.sessions,
+          visitors: expectedSiteA.visitors,
+          bounces: expectedSiteA.bounces,
+          totalDurationMs: expectedSiteA.totalDurationMs,
+        });
+        expect(
+          teamSitesOp.data.items.find((i) => i.siteId === "site-cp-b")?.metrics,
+        ).toMatchObject({
+          views: expectedSiteB.views,
+          sessions: expectedSiteB.sessions,
+          visitors: expectedSiteB.visitors,
+          bounces: expectedSiteB.bounces,
+          totalDurationMs: expectedSiteB.totalDurationMs,
+        });
+
+        const teamTsOp = await readTeamTimeseries({
+          env,
+          teamId: "team-cp",
+          window: alignedWindow,
+          interval: "hour",
+          filters: { version: 1, root: null },
+          allowedSiteIds: siteIds,
+        });
+        expect(
+          teamTsOp.data.points.map(({ bucket, views, visitors }) => ({
+            bucket,
+            views,
+            visitors,
+          })),
+        ).toEqual(expectedCombinedTrend);
+      };
+
+      // 1. Fully raw (no aggregation checkpoints)
+      await assertAllSurfacesMatch("raw");
+
+      // 2. Mixed site coverage: ONLY advance Site B's hour aggregation checkpoint
+      //    (reproduces RavelloH's exact review scenario without touching visit_hourly_rollups)
+      db.prepare(
+        `
+        INSERT INTO visit_hourly_aggregation_state(site_id, site_pk, aggregated_until_hour, lag_hours)
+        VALUES ('site-cp-b', 2, ?, 12)
+      `,
+      ).run(baseHour);
+      await assertAllSurfacesMatch("mixed");
+
+      // 3. Mixed partial-hour coverage: run production hourly aggregation through hour 10
+      //    (so hour 10 is in visit_hourly_rollups, hour 11 is raw suffix)
+      await runHourlyAggregation(env, (baseHour + 1 + 12) * hourMs);
+      db.prepare(
+        "UPDATE visit_hourly_aggregation_state SET aggregated_until_hour = ? WHERE site_pk IN (1, 2)",
+      ).run(baseHour);
+      await assertAllSurfacesMatch("rollup");
+
+      // 4. Fully covered: aggregate through hour 11 (both hours sealed in visit_hourly_rollups)
+      await runHourlyAggregation(env, (baseHour + 2 + 12) * hourMs);
+      db.prepare(
+        "UPDATE visit_hourly_aggregation_state SET aggregated_until_hour = ? WHERE site_pk IN (1, 2)",
+      ).run(baseHour + 1);
+      await assertAllSurfacesMatch("rollup");
+
+      // 5. Mixed prefix + covered middle + raw suffix (non-hour-aligned window [09:30, 11:30))
+      const mixedEdgeWindow = {
+        startMs: baseMs - 30 * 60_000,
+        endExclusiveMs: baseMs + 90 * 60_000,
+        nowMs: baseMs + 24 * hourMs,
+        timeZone: "UTC",
+      };
+      // Set checkpoint so ONLY hour 10 (baseHour) is covered; [09:30,10:00) is prefix and [11:00,11:30) is suffix.
+      db.prepare(
+        "UPDATE visit_hourly_aggregation_state SET aggregated_until_hour = ? WHERE site_pk IN (1, 2)",
+      ).run(baseHour);
+      const mixedDashboard = await queryTeamDashboardForTeam(
+        env,
+        "team-cp",
+        mixedEdgeWindow,
+        "hour",
+        siteIds,
+      );
+      // Compare with fully raw by temporarily clearing checkpoints
+      db.exec("DELETE FROM visit_hourly_aggregation_state");
+      const rawEdgeDashboard = await queryTeamDashboardForTeam(
+        env,
+        "team-cp",
+        mixedEdgeWindow,
+        "hour",
+        siteIds,
+      );
+      expect(rawEdgeDashboard.source).toBe("raw");
+      expect(mixedDashboard.data.sites.map((s) => s.overview)).toEqual(
+        rawEdgeDashboard.data.sites.map((s) => s.overview),
+      );
+
+      // 6. Verify EXPLAIN QUERY PLAN for rollup + raw-edge queries uses indexed lookups (no full table SCAN on visits/events/visit_hourly_rollups)
+      db.prepare(
+        `
+        INSERT INTO visit_hourly_aggregation_state(site_id, site_pk, aggregated_until_hour, lag_hours)
+        VALUES ('site-cp-a', 1, ?, 12), ('site-cp-b', 2, ?, 12)
+      `,
+      ).run(baseHour, baseHour);
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      await queryTeamDashboardForTeam(
+        env,
+        "team-cp",
+        mixedEdgeWindow,
+        "hour",
+        siteIds,
+      );
+      expect(
+        Math.max(...trace.bindings.map((args) => args.length)),
+      ).toBeLessThanOrEqual(100);
+      const rollupSqls = trace.preparedSql.filter(
+        (sql) =>
+          sql.includes("visit_hourly_rollups") || sql.includes("edge_window"),
+      );
+      expect(rollupSqls.length).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < trace.preparedSql.length; i++) {
+        const sql = trace.preparedSql[i]!;
+        if (
+          !sql.includes("visit_hourly_rollups") &&
+          !sql.includes("edge_window")
+        )
+          continue;
+        const plan = db
+          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .all(...trace.bindings[i]!) as Array<{ detail: string }>;
+        const details = plan.map((row) => row.detail).join("\n");
+        expect(details).not.toMatch(
+          /\bSCAN (?:visits|events|visit_hourly_rollups)\b/,
+        );
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("enforces site-local identity isolation and trimmed IDs on filtered team queries", async () => {
+    const db = createMigratedDatabase();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    try {
+      const hourMs = 3_600_000;
+      const baseMs = Date.UTC(2026, 10, 1, 10, 0);
+      const testWindow = {
+        startMs: baseMs,
+        endExclusiveMs: baseMs + 2 * hourMs,
+        nowMs: baseMs + 3 * hourMs,
+        timeZone: "UTC",
+      };
+      const testTime = createQueryTime(
+        testWindow.startMs,
+        testWindow.endExclusiveMs,
+        "UTC",
+        testWindow.nowMs,
+      );
+      const siteIds = ["site-iso-a", "site-iso-b"];
+
+      db.exec(`
+        INSERT INTO users(id, email, username, system_role)
+          VALUES ('owner-iso', 'owner-iso@example.test', 'owner-iso', 'user');
+        INSERT INTO teams(id, name, slug, owner_user_id)
+          VALUES ('team-iso', 'Isolation Team', 'team-iso', 'owner-iso');
+        INSERT INTO sites(id, team_id, name, domain, created_at) VALUES
+          ('site-iso-a', 'team-iso', 'Iso A', 'isoa.example.test', 2),
+          ('site-iso-b', 'team-iso', 'Iso B', 'isob.example.test', 1);
+        INSERT INTO site_identities(site_pk, site_id) VALUES
+          (1, 'site-iso-a'),
+          (2, 'site-iso-b');
+        INSERT INTO event_names(site_pk, id, name) VALUES
+          (1, 401, 'purchase'),
+          (2, 402, 'other_event');
+        INSERT INTO visits(
+          site_pk, site_id, visit_id, session_id, visitor_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms
+        ) VALUES
+          (1, 'site-iso-a', 'v-a1', 'shared-sess', 'shared-vis', 'complete',
+            ${baseMs + 5 * 60_000}, ${baseMs + 6 * 60_000}, '/home', 'isoa.example.test', 1000),
+          (2, 'site-iso-b', 'v-b1', 'shared-sess', 'shared-vis', 'complete',
+            ${baseMs + 5 * 60_000}, ${baseMs + 6 * 60_000}, '/home', 'isob.example.test', 2000);
+        INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES
+          (1, 'e-a1', 401, ${baseMs + 10 * 60_000}, ${baseMs + 10 * 60_000},
+            'server', NULL, ' srv-a ', ' vis-a ', '{}', 1, 2),
+          (1, 'e-a2', 401, ${baseMs + 70 * 60_000}, ${baseMs + 70 * 60_000},
+            'server', NULL, 'srv-a', 'vis-a', '{}', 1, 2),
+          (1, 'e-a3', 401, ${baseMs + 15 * 60_000}, ${baseMs + 15 * 60_000},
+            'browser', 'v-a1', NULL, NULL, '{}', 1, 2),
+          (2, 'e-b1', 402, ${baseMs + 15 * 60_000}, ${baseMs + 15 * 60_000},
+            'browser', 'v-b1', NULL, NULL, '{}', 1, 2);
+      `);
+
+      const env = {
+        DB: createSqliteD1Database(db, trace),
+        MAIN_SECRET: "vitest-iso-parity-secret",
+      } as Env;
+
+      const parsed = parseFilterDsl(
+        'event.name eq "purchase"',
+        analyticsFilterRegistry,
+      );
+      for (const scopePreference of ["event", "session", "visitor"] as const) {
+        const teamFilters = prepareScopedQuery("team-dashboard", {
+          context: teamQueryContext("team-iso", "private-dashboard", siteIds),
+          time: testTime,
+          filters: parsed,
+          scopePreference,
+        }).filters!;
+        const dashboard = await queryTeamDashboardForTeam(
+          env,
+          "team-iso",
+          testWindow,
+          "hour",
+          siteIds,
+          undefined,
+          undefined,
+          teamFilters,
+        );
+        const siteA = dashboard.data.sites.find((s) => s.id === "site-iso-a")!;
+        const siteB = dashboard.data.sites.find((s) => s.id === "site-iso-b")!;
+        // Site B shares local 'shared-sess'/'shared-vis' with Site A, but never matches 'purchase'
+        expect(siteB.overview).toMatchObject({
+          views: 0,
+          sessions: 0,
+          visitors: 0,
+          bounces: 0,
+        });
+        // Site A deduplicates ' srv-a ' and 'srv-a' -> 2 sessions ('shared-sess', 'srv-a'), 2 visitors;
+        // 'e-a3' is linked to in-window visit 'v-a1' -> 1 view, 1 bounce across all scopes.
+        expect(siteA.overview).toMatchObject({
+          views: 1,
+          sessions: 2,
+          visitors: 2,
+          bounces: 1,
+        });
+
+        // Match independent single-site overview.ts
+        const siteAFilters = prepareScopedQuery("overview", {
+          context: siteQueryContext("site-iso-a", "private-dashboard"),
+          time: testTime,
+          filters: parsed,
+          scopePreference,
+        }).filters!;
+        const singleA = await queryOverviewFromD1(
+          env,
+          "site-iso-a",
+          testWindow,
+          siteAFilters,
+        );
+        expect(singleA).toMatchObject({
+          views: 1,
+          sessions: 2,
+          visitors: 2,
+          bounces: 1,
+        });
+      }
+    } finally {
+      db.close();
     }
   });
 });

@@ -3434,14 +3434,7 @@ describe("edge overview D1 queries and handlers", () => {
           "hour",
           filters,
         );
-        expect(calls[before]).toMatch(
-          /CAST\((observed_at|started_at) AS INTEGER\)/,
-        );
-        // A scoped session takes its bucket from the observations.
-        if (filters === EMPTY_FILTER_DOCUMENT)
-          expect(calls[before]).toMatch(
-            /CAST\(session_started_at AS INTEGER\)/,
-          );
+        expect(calls[before]).toMatch(/CAST\(observed_at AS INTEGER\)/);
         expect(trend).toEqual(
           await queryTrendFromD1(baseline, siteId, longWindow, "hour", filters),
         );

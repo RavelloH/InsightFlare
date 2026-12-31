@@ -5,6 +5,7 @@ import {
   queryTrendForSitesFromHourlyRollups,
 } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import { canUseHourlyRollupsForFilter } from "@/lib/edge/analytics/providers/d1/internal/rollup-eligibility";
+import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import type { RealtimeViewsBaseline } from "@/lib/realtime/types";
 
@@ -29,6 +30,7 @@ import {
   timeBucketTimestamp,
   visitSourceBindings,
 } from "./core";
+import { EVENT_SESSION_ID_SQL, EVENT_VISITOR_ID_SQL } from "./core-sources";
 import {
   type D1ReadDiagnostics,
   recordScopedFilterDiagnostics,
@@ -88,16 +90,15 @@ function overviewRead(
   const metricSource = scopedDataset
     ? scopedDataset.visitRelation
     : "filtered_visits";
-  // This is a single-site reader. Count nonempty identities over both
+  const unfilteredRawObservations =
+    scopedDataset === null && filters.root === null;
+  const usesObservations = scopedDataset !== null || unfilteredRawObservations;
+  // This is a single-site reader. Count nonempty trimmed identities over both
   // observations, while only visits contribute views, duration and bounces.
   // A matching Event may refer to a Visit outside the report window.
-  const entityCounts = scopedDataset
-    ? `
-  count(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions,
-  count(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) AS visitors,`
-    : `
-  count(DISTINCT CASE WHEN trim(coalesce(session_id, '')) != '' THEN session_id END) AS sessions,
-  count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors,`;
+  const entityCounts = `
+  count(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN TRIM(session_id) END) AS sessions,
+  count(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN TRIM(visitor_id) END) AS visitors,`;
   const metadata = scopedFilterMetadata(filters);
   // Empty observation scopes can seek Visits directly for the bounce rollup.
   // Filtered scopes reuse the qualified observation relation to avoid
@@ -118,26 +119,52 @@ report_observations AS ${directBounce ? "" : "MATERIALIZED "}(
   SELECT DISTINCT session_id, visitor_id, NULL AS duration_ms, 0 AS is_visit
   FROM ${scopedDataset.eventRelation}
 ),`
-    : `${visitSource},
+    : unfilteredRawObservations
+      ? `selected_site AS MATERIALIZED (SELECT ${SITE_PK_FROM_SITE_ID_SQL} AS site_pk),
+report_window AS MATERIALIZED (SELECT ? AS start_ms, ? AS end_ms),
+report_observations AS MATERIALIZED (
+  SELECT v.session_id, v.visitor_id, v.duration_ms, 1 AS is_visit
+  FROM report_window rw
+  CROSS JOIN visits v
+  WHERE v.site_pk = (SELECT site_pk FROM selected_site)
+    AND v.started_at >= rw.start_ms AND v.started_at < rw.end_ms
+  UNION ALL
+  SELECT DISTINCT
+    ${EVENT_SESSION_ID_SQL} AS session_id,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    NULL AS duration_ms,
+    0 AS is_visit
+  FROM report_window rw
+  CROSS JOIN events ce
+  LEFT JOIN visits v
+    ON v.site_pk = ce.site_pk
+   AND v.visit_id = ce.visit_id
+  WHERE ce.site_pk = (SELECT site_pk FROM selected_site)
+    AND ce.occurred_at >= rw.start_ms AND ce.occurred_at < rw.end_ms
+),`
+      : `${visitSource},
 filtered_visits AS MATERIALIZED (
   SELECT *
   FROM visit_source
   ${filter.clause}
 ),`;
-  const reportSource = scopedDataset ? "report_observations" : metricSource;
-  const visitOnly = scopedDataset ? "is_visit = 1 AND " : "";
+  const reportSource = usesObservations ? "report_observations" : metricSource;
+  const visitOnly = usesObservations ? "is_visit = 1 AND " : "";
   const verifyBounce = restrictReportBounces(filters);
   const sql = `
 WITH
 ${sourceSql}
 session_rollup AS (
-  SELECT vs.session_id, count(*) AS visit_count
+  SELECT
+    TRIM(vs.session_id) AS trimmed_session_id,
+    MIN(vs.session_id) AS session_id,
+    count(*) AS visit_count
   FROM ${directBounce ? scopedDataset!.visitRelation : reportSource} vs
   WHERE ${directBounce ? "" : visitOnly}trim(coalesce(vs.session_id, '')) != ''
-  GROUP BY vs.session_id
+  GROUP BY trimmed_session_id
 )
 SELECT
-  ${scopedDataset ? "count(CASE WHEN is_visit = 1 THEN 1 END)" : "count(*)"} AS views,
+  ${usesObservations ? "count(CASE WHEN is_visit = 1 THEN 1 END)" : "count(*)"} AS views,
 ${entityCounts}
   COALESCE((SELECT count(*) FROM session_rollup sr WHERE visit_count = 1${verifyBounce ? " AND " + reportSingleVisitSessionSql("sr.session_id") : ""}), 0) AS bounces,
   COALESCE(sum(CASE WHEN ${visitOnly}duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
@@ -238,13 +265,16 @@ function trendRead(
     "visit_source AS (",
     "visit_source AS MATERIALIZED (",
   );
+  const unfilteredRawObservations =
+    scopedDataset === null && filters.root === null;
+  const usesObservations = scopedDataset !== null || unfilteredRawObservations;
   const buckets = buildTimeBuckets(window, interval);
   const visitBucket = timeBucketCase(
     buckets,
-    scopedDataset ? "observed_at" : "started_at",
+    usesObservations ? "observed_at" : "started_at",
     { compactUniform: true },
   );
-  const sessionBucket = scopedDataset
+  const sessionBucket = usesObservations
     ? { sql: "sr.bucket", bindings: [] }
     : timeBucketCase(buckets, "session_started_at", { compactUniform: true });
   const metricSource = scopedDataset
@@ -252,27 +282,50 @@ function trendRead(
     : "filtered_visits";
   // One row for each visitor and session of a bucket, because everything below
   // counts from it again. A session starts in the first of its buckets.
-  const scopedEntityObservations = scopedDataset
+  const scopedEntityObservations = usesObservations
     ? `
 scope_entity_observations AS MATERIALIZED (
   SELECT
     ${visitBucket.sql} AS bucket,
-    visitor_id,
-    session_id,
+    TRIM(COALESCE(visitor_id, '')) AS visitor_id,
+    TRIM(COALESCE(session_id, '')) AS session_id,
+    MIN(CASE WHEN is_visit_observation = 1 THEN session_id END) AS raw_session_id,
     sum(is_visit_observation) AS views,
     sum(CASE WHEN duration_ms >= 0 THEN duration_ms ELSE 0 END) AS totalDuration,
     count(CASE WHEN duration_ms >= 0 THEN 1 END) AS durationViews
   FROM (
-    SELECT visitor_id, session_id, started_at AS observed_at, 1 AS is_visit_observation, duration_ms
+    ${
+      scopedDataset
+        ? `SELECT visitor_id, session_id, started_at AS observed_at, 1 AS is_visit_observation, duration_ms
     FROM ${scopedDataset.visitRelation}
     UNION ALL
     SELECT visitor_id, session_id, occurred_at AS observed_at, 0 AS is_visit_observation, NULL AS duration_ms
-    FROM ${scopedDataset.eventRelation}
+    FROM ${scopedDataset.eventRelation}`
+        : `SELECT v.visitor_id, v.session_id, v.started_at AS observed_at, 1 AS is_visit_observation, v.duration_ms
+    FROM report_window rw
+    CROSS JOIN visits v
+    WHERE v.site_pk = (SELECT site_pk FROM selected_site)
+      AND v.started_at >= rw.start_ms AND v.started_at < rw.end_ms
+    UNION ALL
+    SELECT
+      ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+      ${EVENT_SESSION_ID_SQL} AS session_id,
+      ce.occurred_at AS observed_at,
+      0 AS is_visit_observation,
+      NULL AS duration_ms
+    FROM report_window rw
+    CROSS JOIN events ce
+    LEFT JOIN visits v
+      ON v.site_pk = ce.site_pk
+     AND v.visit_id = ce.visit_id
+    WHERE ce.site_pk = (SELECT site_pk FROM selected_site)
+      AND ce.occurred_at >= rw.start_ms AND ce.occurred_at < rw.end_ms`
+    }
   )
-  GROUP BY bucket, visitor_id, session_id
+  GROUP BY bucket, TRIM(COALESCE(visitor_id, '')), TRIM(COALESCE(session_id, ''))
 ),`
     : "";
-  const visitBucketRollup = scopedDataset
+  const visitBucketRollup = usesObservations
     ? `
 visit_bucket_rollup AS (
   SELECT
@@ -289,41 +342,43 @@ visit_bucket_rollup AS (
   SELECT
     ${visitBucket.sql} AS bucket,
     count(*) AS views,
-    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors,
+    count(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN TRIM(visitor_id) ELSE NULL END) AS visitors,
     COALESCE(sum(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
     COALESCE(sum(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationViews
   FROM ${metricSource}
   GROUP BY bucket
 ),`;
-  // Counts identities as the summary does, which trims scoped ones.
+  // Counts identities as the summary does, which trims them.
   const periodVisitors = !withPeriodVisitors
     ? ""
-    : scopedDataset
+    : usesObservations
       ? `,
-  (SELECT count(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN visitor_id END) FROM scope_entity_observations) AS periodVisitors`
+  (SELECT count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) FROM scope_entity_observations) AS periodVisitors`
       : `,
-  (SELECT count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) FROM ${metricSource}) AS periodVisitors`;
+  (SELECT count(DISTINCT CASE WHEN TRIM(COALESCE(visitor_id, '')) != '' THEN TRIM(visitor_id) END) FROM ${metricSource}) AS periodVisitors`;
   const verifyBounce = restrictReportBounces(filters);
-  const sessionRollup = scopedDataset
+  const sessionRollup = usesObservations
     ? `
 session_rollup AS (
   SELECT
     session_id,
+    MIN(raw_session_id) AS raw_session_id,
     MIN(bucket) AS bucket,
     sum(views) AS visit_count
   FROM scope_entity_observations
-  WHERE trim(coalesce(session_id, '')) != ''
+  WHERE session_id != ''
   GROUP BY session_id
 ),`
     : `
 session_rollup AS (
   SELECT
-    vs.session_id,
+    TRIM(vs.session_id) AS session_id,
+    MIN(vs.session_id) AS raw_session_id,
     MIN(vs.started_at) AS session_started_at,
     count(*) AS visit_count
   FROM ${metricSource} vs
   WHERE trim(coalesce(vs.session_id, '')) != ''
-  GROUP BY vs.session_id
+  GROUP BY TRIM(vs.session_id)
 ),`;
   const combined = `
 combined AS (
@@ -334,7 +389,11 @@ combined AS (
   const sourceSql = scopedDataset
     ? `${scopedDataset.ctes},
 ${scopedEntityObservations}`
-    : `${visitSource},
+    : unfilteredRawObservations
+      ? `selected_site AS MATERIALIZED (SELECT ${SITE_PK_FROM_SITE_ID_SQL} AS site_pk),
+report_window AS MATERIALIZED (SELECT ? AS start_ms, ? AS end_ms),
+${scopedEntityObservations}`
+      : `${visitSource},
 filtered_visits AS MATERIALIZED (
   SELECT *
   FROM visit_source
@@ -349,7 +408,7 @@ session_bucket_rollup AS (
   SELECT
     ${sessionBucket.sql} AS bucket,
     count(*) AS sessions,
-    COALESCE(sum(CASE WHEN visit_count = 1${verifyBounce ? " AND " + reportSingleVisitSessionSql("sr.session_id") : ""} THEN 1 ELSE 0 END), 0) AS bounces
+    COALESCE(sum(CASE WHEN visit_count = 1${verifyBounce ? " AND " + reportSingleVisitSessionSql("sr.raw_session_id") : ""} THEN 1 ELSE 0 END), 0) AS bounces
   FROM session_rollup sr
   GROUP BY bucket
 ),
