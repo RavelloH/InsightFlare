@@ -118,6 +118,9 @@ export interface CliInput {
 const aliasOf = (value: string | undefined) =>
   value === undefined ? undefined : (BY_ALIASES[value] ?? value);
 
+/** Names of events may have brackets and quotes as well. */
+const CONDITION =
+  /^[\s(]*(?:not\b[\s(]*)?(?:(?:visitor|session|event|page)\s*\{|count\w*\s*\(|(?:\$|[a-z]\w*)\.\S+\s+(?:n?eq|[gl]te?|in|notIn|exists|contains|[a-z]+With|[a-z]*Contains?|matches)\b)/i;
 const ORDER = 'event.key eq "system:@purchase"';
 
 const HOUR_MS = 3_600_000;
@@ -673,11 +676,13 @@ export function createCli(input: CliInput) {
       if (event) {
         const { key, name: value } = event;
         const text = JSON.parse(value!) as string;
-        if (key) return text.replace(/^system:/, "");
-        // Not an order or a goal that is called the same.
-        return text.startsWith("@") ? text : `custom:${text}`;
+        // The whole key, as an order or a goal can be called the same.
+        const id = key
+          ? text
+          : `${text.startsWith("@") ? "system" : "custom"}:${text}`;
+        return id === "system:@purchase" ? "@purchase" : id;
       }
-      if (/["{[(]/.test(name))
+      if (CONDITION.test(name))
         throw new CliUsageError(
           "attribution takes purchase, the name of an event or of a saved goal, and no other condition. Use --filter for a part of the visits.",
         );
@@ -706,9 +711,7 @@ export function createCli(input: CliInput) {
                 names[0] &&
                 !/^@?purchase$/.test(names[0]) &&
                 !saved(names[0], "goal")
-              ? [
-                  `event.${names[0].startsWith("custom:") ? "key" : "name"} eq ${JSON.stringify(names[0])}`,
-                ]
+              ? [`event.key eq ${JSON.stringify(names[0])}`]
               : []),
         ].join(" "),
       );

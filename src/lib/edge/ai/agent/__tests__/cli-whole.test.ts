@@ -133,7 +133,13 @@ describe("conditions about whole sessions and visitors", () => {
       "read traffic with the condition",
     ],
     [`attribution 'page.path eq "/tee"'`, "no other condition"],
+    [`attribution 'VISITOR { $.views gte 2 } exists'`, "no other condition"],
+    [`attribution 'NOT (count(EVENT) gte 2)'`, "no other condition"],
     ["attribution nope", 'No event "nope"'],
+    // Names may look like this, too.
+    ["attribution 'checkout (done)'", 'No event "checkout (done)"'],
+    [`attribution 'event.key eq "system:#nope"'`, 'no event "#nope"'],
+    [`attribution 'event.key eq "add"'`, "custom:"],
     ["funnel Buying --within 7d", "A saved one has its own time"],
     ["traffic --within 7d", "Only a funnel"],
     [
@@ -184,6 +190,10 @@ describe("names and steps", () => {
     expect((await cli.exec("attribution custom:add")).text).toContain(
       'No event "custom:add"',
     );
+    // Another event of the system is known, though it never occurred here.
+    expect(
+      await cli.exec(`attribution 'event.key eq "system:#share"'`),
+    ).toMatchObject({ failed: 0 });
     // An event that is called like an order or a goal is still an event.
     for (const name of ["purchase", "Added"])
       expect(
