@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { createDatabaseRuntime } from "@/lib/db";
 import { extractApiKeyToken } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
+import { errorLogData } from "@/lib/edge/observability/logger";
 import type { AppEnv } from "@/lib/hono/types";
 import { instanceSettings, readInstance } from "@/lib/oauth/instance";
 import { UserGrantService } from "@/lib/oauth/user-grants";
@@ -103,9 +104,14 @@ for (const path of [
           path === "/oauth/consent" ? "consent" : "edit",
         );
       } else if (path === "/mcp") {
-        const { mcp } = await import("@/lib/mcp/server");
-        response = await mcp(request, c.env, store, issuer, () =>
-          c.get("observabilityLogger")?.warn("mcp.failed"),
+        const { createMcpFailureLogger, mcp } =
+          await import("@/lib/mcp/server");
+        response = await mcp(
+          request,
+          c.env,
+          store,
+          issuer,
+          createMcpFailureLogger(c.get("observabilityLogger")),
         );
       } else if (path === "/authorize") {
         const { beginUserConsent } = await import("@/lib/oauth/user-consent");
@@ -118,7 +124,11 @@ for (const path of [
       headers.set("Cache-Control", "no-store");
       headers.set("Referrer-Policy", "no-referrer");
       return new Response(response.body, { status: response.status, headers });
-    } catch {
+    } catch (error) {
+      c.get("observabilityLogger")?.error("integrations.unhandled_error", {
+        ...errorLogData(error),
+        route: path,
+      });
       return Response.json(
         { error: "temporarily_unavailable" },
         { status: 503, headers: { "Cache-Control": "no-store" } },

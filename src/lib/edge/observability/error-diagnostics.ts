@@ -44,6 +44,8 @@ const CODES = [
   "ae_reader_upstream_failed",
   "ae_reader_invalid_response",
   "ae_reader_config_failed",
+  "integrations_unhandled_error",
+  "mcp_tool_failed",
   "unclassified_logged_error",
 ] as const;
 const OPERATIONS = [
@@ -63,6 +65,8 @@ const OPERATIONS = [
   "do.flush.custom_event",
   "query.application",
   "ae.reader.sql",
+  "integrations.route",
+  "mcp.tool",
 ] as const;
 const CATEGORIES = [
   "database",
@@ -177,7 +181,10 @@ const FILES = [
   "src/lib/edge/ingest/alarm-sweep.ts",
   "src/lib/hono/middleware/error-boundary.ts",
   "src/lib/hono/middleware/observability.ts",
+  "src/lib/hono/routes/integrations.ts",
   "src/lib/hono/routes/public/widgets.ts",
+  "src/lib/mcp/server.ts",
+  "src/lib/mcp/user-dispatch.ts",
 ] as const;
 const VIEWS = ["overview", "routes", "hotspots", "errors", "samples"] as const;
 const STATEMENTS = [

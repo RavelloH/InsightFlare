@@ -10,6 +10,11 @@ import {
   extractApiKeyToken,
 } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
+import {
+  errorLogData,
+  type InvocationLogData,
+  type InvocationLogger,
+} from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import { parseProtocolJson } from "@/lib/oauth/json";
@@ -38,6 +43,56 @@ import {
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
 
+export type McpFailureStage =
+  | "authorization"
+  | "input_validation"
+  | "tool_execution"
+  | "response_body"
+  | "protocol";
+
+export interface McpFailureEvent {
+  readonly tool?: string;
+  readonly errorCode: string;
+  readonly stage: McpFailureStage;
+  readonly severity: "error" | "warn";
+  readonly error?: unknown;
+}
+
+export type McpFailureReporter = (event: McpFailureEvent) => void;
+
+const MCP_SERVER_ERROR_CODES = new Set([
+  "unavailable",
+  "temporarily_unavailable",
+  "deadline_exceeded",
+  "data_unavailable",
+  "response_too_large",
+]);
+
+export function isMcpServerErrorCode(errorCode: string): boolean {
+  return MCP_SERVER_ERROR_CODES.has(errorCode);
+}
+
+export function createMcpFailureLogger(
+  logger: InvocationLogger | undefined,
+): McpFailureReporter {
+  return (event) => {
+    if (!logger) return;
+    const fields: InvocationLogData = {
+      ...(event.tool ? { tool: event.tool } : {}),
+      errorCode: event.errorCode,
+      stage: event.stage,
+    };
+    if (event.severity === "error") {
+      logger.error("mcp.tool.failed", {
+        ...(event.error !== undefined ? errorLogData(event.error) : {}),
+        ...fields,
+      });
+    } else {
+      logger.warn("mcp.client_rejected", fields);
+    }
+  };
+}
+
 function isDashboardResourceCall(tool: unknown, args: unknown) {
   if (!args || typeof args !== "object") return false;
   const input = args as { type?: unknown; resourceType?: unknown };
@@ -53,8 +108,16 @@ export async function mcp(
   env: Env,
   store: UserOAuthStore,
   issuer: string,
-  failed: () => void,
+  failed: McpFailureReporter,
 ) {
+  let reportedFailure = false;
+  const reportFailure = (event: Omit<McpFailureEvent, "severity">) => {
+    reportedFailure = true;
+    failed({
+      ...event,
+      severity: isMcpServerErrorCode(event.errorCode) ? "error" : "warn",
+    });
+  };
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const token = extractApiKeyToken(request);
@@ -163,11 +226,15 @@ export async function mcp(
       ...needed.flatMap(requiredScopes),
     ]);
     if (combined.size > new Set(principal.scopes).size) {
-      failed();
-      if (
+      const dynamicDenied =
         principal.kind === "oauth-user" &&
-        principal.authorizationModel === "dynamic"
-      )
+        principal.authorizationModel === "dynamic";
+      reportFailure({
+        tool,
+        errorCode: dynamicDenied ? "permission_denied" : "insufficient_scope",
+        stage: "authorization",
+      });
+      if (dynamicDenied)
         return Response.json(
           {
             error: "permission_denied",
@@ -284,6 +351,12 @@ export async function mcp(
                 args,
                 argumentSchema,
               );
+              reportFailure({
+                tool: name,
+                errorCode: diagnostic.code,
+                stage: "tool_execution",
+                error,
+              });
               if (
                 isDashboardResourceCall(name, args) &&
                 diagnostic.code !== "conflict" &&
@@ -338,7 +411,11 @@ export async function mcp(
         status: response.status,
         headers: response.headers,
       });
-    failed();
+    reportFailure({
+      tool: typeof tool === "string" ? tool : undefined,
+      errorCode: "response_too_large",
+      stage: "response_body",
+    });
     return Response.json(
       {
         jsonrpc: "2.0",
@@ -398,7 +475,12 @@ export async function mcp(
         });
         const headers = new Headers(response.headers);
         headers.delete("content-length");
-        failed();
+        reportFailure({
+          tool,
+          errorCode: diagnostic.code,
+          stage: "input_validation",
+          error: validation.error,
+        });
         return new Response(
           event
             ? body.slice(0, event.index) +
@@ -411,13 +493,28 @@ export async function mcp(
       }
     }
     if (
-      response.status >= 400 ||
-      envelope?.error ||
-      envelope?.result?.isError === true
+      !reportedFailure &&
+      (response.status >= 400 ||
+        envelope?.error ||
+        envelope?.result?.isError === true)
     )
-      failed();
+      reportFailure({
+        tool: typeof tool === "string" ? tool : undefined,
+        errorCode:
+          response.status >= 500
+            ? "unavailable"
+            : envelope?.result?.isError === true
+              ? "invalid_params"
+              : "protocol_error",
+        stage: "protocol",
+      });
   } catch {
-    if (response.status >= 400) failed();
+    if (!reportedFailure && response.status >= 400)
+      reportFailure({
+        tool: typeof tool === "string" ? tool : undefined,
+        errorCode: response.status >= 500 ? "unavailable" : "protocol_error",
+        stage: "protocol",
+      });
   }
   return new Response(bytes, {
     status: response.status,
