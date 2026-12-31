@@ -12,6 +12,10 @@ import {
 } from "@remixicon/react";
 
 import {
+  filterRowAction,
+  openRowAction,
+} from "@/components/dashboard/common/row-actions";
+import {
   TabbedDataTableCard,
   type TabbedDataTableColumn,
   type TabbedDataTableLoader,
@@ -260,7 +264,7 @@ export const ReferrerBreakdownCard = memo(function ReferrerBreakdownCard({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Clickable
-                  className="inline-flex shrink-0 items-center justify-center rounded-sm min-h-6 min-w-6 p-1 -my-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 pointer-coarse:min-h-8 pointer-coarse:min-w-8 pointer-coarse:p-1.5 pointer-coarse:-my-1.5 hover:text-foreground"
+                  className="inline-flex shrink-0 items-center justify-center rounded-sm min-h-6 min-w-6 p-1 -my-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden hover:text-foreground"
                   onClick={(event) => openTarget(row.targetUrl!, event)}
                   aria-label={`${messages.common.open}: ${displayLabel}`}
                 >
@@ -290,6 +294,17 @@ export const ReferrerBreakdownCard = memo(function ReferrerBreakdownCard({
       row: ReferrerBreakdownRow,
       { tab: activeTab }: { tab: ReferrerTab },
     ) => toggleRowFilter(activeTab, row.filterValue),
+    getActions: (
+      row: ReferrerBreakdownRow,
+      { tab: activeTab }: { tab: ReferrerTab },
+    ) => [
+      filterRowAction(
+        messages,
+        activeFilterValueByTab[activeTab] === row.filterValue,
+        () => toggleRowFilter(activeTab, row.filterValue),
+      ),
+      ...(row.targetUrl ? [openRowAction(messages, row.targetUrl)] : []),
+    ],
   };
   const filterRows = (
     rows: readonly ReferrerBreakdownRow[],

@@ -8,6 +8,9 @@ uiPrimitives:
   loading: 読み込み中
   breadcrumb: パンくずリスト
   more: その他
+  copy: コピー
+  copied: コピーしました
+  copyFailed: コピーに失敗しました
 uiGallery:
   searchLabel: UI コンポーネントを検索
   searchPlaceholder: コンポーネントを検索
@@ -67,6 +70,11 @@ navigation:
   visitorList: 訪問者一覧
   conversions: コンバージョン
 common:
+  rowActions:
+    filter: 絞り込む
+    clearFilter: 絞り込みを解除
+    details: 詳細を表示
+    location: 場所を表示
   deviceLabels:
     desktop: デスクトップ
     mobile: モバイル

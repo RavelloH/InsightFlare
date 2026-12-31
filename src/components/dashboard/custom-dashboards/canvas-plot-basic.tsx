@@ -17,6 +17,7 @@ import {
   TabbedDataTableView,
 } from "@insightflare/ui/tabbed-table";
 
+import { filterRowAction } from "@/components/dashboard/common/row-actions";
 import {
   arithmeticCanvasNumeric,
   canvasNumericValue,
@@ -1371,6 +1372,22 @@ export function CanvasDataTable({
                   values: [canvasFieldValue(labelField, row.row)],
                 })
             : undefined
+        }
+        getRowCopyText={(row) =>
+          String(canvasFieldValue(labelField, row.row) ?? "")
+        }
+        getRowActions={(row) =>
+          filterable
+            ? [
+                filterRowAction(messages, false, () =>
+                  filterable({
+                    kind: "category",
+                    field: labelField.ref,
+                    values: [canvasFieldValue(labelField, row.row)],
+                  }),
+                ),
+              ]
+            : []
         }
         renderLabel={(row) => (
           <CanvasTableText
