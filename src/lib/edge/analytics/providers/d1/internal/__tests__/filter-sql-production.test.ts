@@ -398,7 +398,7 @@ describe("FSQL-07 ordinary Event Payload through real ScopedDataset SQL", () => 
     const document = parseFilterDsl(expression, analyticsFilterRegistry);
     expect(filterDocumentUsesAdvancedExpressions(document)).toBe(false);
     const sql = dataset(expression, "event");
-    expect(sql.ctes).toContain("pointer_nodes");
+    expect(sql.ctes).toContain("root.properties_json");
     expect(sql.ctes).not.toContain("custom_event_json");
     return select(
       db,
