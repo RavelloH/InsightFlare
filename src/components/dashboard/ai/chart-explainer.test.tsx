@@ -131,7 +131,7 @@ describe("chart explanations", () => {
     expect(document.body.textContent).toContain(copy.notice);
     const [url, init] = fetcher.mock.calls[1]!;
     expect(url).toBe("/api/private/ai/explain-chart?siteId=site-a");
-    expect(JSON.parse(init.body)).toEqual(input);
+    expect(JSON.parse(init.body)).toEqual({ ...input, detailed: false });
 
     await click(button(copy.sourceData));
     expect(document.body.textContent).toContain("1,702");
@@ -206,6 +206,50 @@ describe("chart explanations", () => {
     expect(
       document.querySelector(`input[aria-label="${copy.ask}"]`),
     ).toBeNull();
+  });
+
+  it("does not send charts of places that are not shared", async () => {
+    const places = (ask?: () => void) => (
+      <ChartExplainerProvider
+        siteId="site-a"
+        locale="en"
+        messages={messages}
+        ask={ask}
+      >
+        <ExplainChartButton detailed getInput={() => input} />
+      </ChartExplainerProvider>
+    );
+    fetcher.mockImplementation(async () =>
+      json({ available: true, conversations: true, detailed: false }),
+    );
+    await render(places());
+    expect(icon()).toBeNull();
+    expect(document.querySelector(`[aria-label="${copy.ask}"]`)).toBeNull();
+    await render(places(vi.fn()));
+    await click(document.querySelector(`[aria-label="${copy.ask}"]`));
+    expect(
+      document.querySelector(`input[aria-label="${copy.ask}"]`),
+    ).not.toBeNull();
+    expect(document.body.textContent).not.toContain(copy.notice);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what kind of rows are sent to be explained", async () => {
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Fine."] })
+        : json({ available: true, detailed: true }),
+    );
+    await render(
+      <ChartExplainerProvider siteId="site-a" locale="en" messages={messages}>
+        <ExplainChartButton detailed getInput={() => input} />
+      </ChartExplainerProvider>,
+    );
+    await click(icon());
+    expect(JSON.parse(fetcher.mock.calls[1]![1].body)).toEqual({
+      ...input,
+      detailed: true,
+    });
   });
 
   it("shows the trend points beside the rows", async () => {
@@ -356,6 +400,11 @@ describe("AI settings card", () => {
     });
     await render(settings);
     expect(document.body.textContent).toContain(t.bindingMissing);
+    expect(document.body.textContent).not.toContain(t.assisting);
+    await render(
+      <AiSettingsClient messages={messages} userId="admin" assisting />,
+    );
+    expect(document.body.textContent).toContain(t.assisting);
 
     client.clear();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -20,6 +20,15 @@ import {
   parseJson,
 } from "@/lib/edge/admin/response";
 import {
+  askService,
+  SERVICE_TIMEOUT_MS,
+  type ServiceAnswer,
+} from "@/lib/edge/ai/assist";
+import {
+  testChartExplanation,
+  testRuleFilling,
+} from "@/lib/edge/ai/assist-test";
+import {
   askChat,
   type ChatConnection,
   type ChatMessage,
@@ -129,6 +138,41 @@ async function testConnection(
   };
 }
 
+/**
+ * One real round of each task with made-up data, as a service can pass the
+ * connection test and still not keep to the prompts. Null when both work.
+ */
+async function testAssist(
+  env: LedgerEnv,
+  connection: ChatConnection,
+  userId: string,
+): Promise<ChatProviderResult["failure"]> {
+  let last = undefined as ServiceAnswer | undefined;
+  for (const test of [testChartExplanation, testRuleFilling]) {
+    const passed = await test(async (prompt) => {
+      last = await askService(env, connection, {
+        ...prompt,
+        timeoutMs: SERVICE_TIMEOUT_MS,
+        userId,
+        feature: AI_CONNECTION_TEST_FEATURE,
+        // Counted, but never refused: limits are for real use.
+        dailyLimit: Number.MAX_SAFE_INTEGER,
+        userDailyLimit: Number.MAX_SAFE_INTEGER,
+      });
+      return last.ok ? last : { ok: false, reason: "failed" };
+    });
+    if (passed) continue;
+    // What is wrong with the service says more than that a task failed.
+    if (last && !last.ok && !["too_long", "wrong_answer"].includes(last.reason))
+      return { reason: last.reason as ChatFailure, detail: last.detail };
+    return {
+      reason: "assist_failed",
+      detail: last?.ok ? last.text.slice(0, 300) : "",
+    };
+  }
+  return null;
+}
+
 async function readProvider(env: Env): Promise<ChatProviderConfig | null> {
   return normalizeChatProvider(await readConfig(env, SYSTEM_CHAT_PROVIDER_KEY));
 }
@@ -199,6 +243,8 @@ export async function handleChatProviderAdmin(
     testedAt: 0,
     userDailyLimit: null,
     shareDetails: false,
+    assist: false,
+    backgroundDailyLimit: null,
     enabled: true,
     ...current,
     ...input,
@@ -209,7 +255,13 @@ export async function handleChatProviderAdmin(
   };
 
   const moved = current !== null && current.baseUrl !== baseUrl;
-  if (!current || moved || current.model !== model || newKey) {
+  if (
+    !current ||
+    moved ||
+    current.model !== model ||
+    newKey ||
+    (next.assist && !current.assist)
+  ) {
     // The saved key was given for the saved address only.
     if (
       moved &&
@@ -250,6 +302,14 @@ export async function handleChatProviderAdmin(
       return respond(current, { reason: test.reason, detail: test.detail });
     next.maxTokensField = test.maxTokensField;
     next.reportsUsage = test.reportsUsage;
+    if (next.assist) {
+      const failure = await testAssist(
+        env as LedgerEnv,
+        { baseUrl, model, apiKey, maxTokensField: test.maxTokensField },
+        actor.user.id,
+      );
+      if (failure) return respond(current, failure);
+    }
     next.testedAt = Date.now();
   }
   // What was saved or deleted meanwhile must not be undone.

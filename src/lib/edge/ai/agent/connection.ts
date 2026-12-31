@@ -24,6 +24,21 @@ export function hasAgentBindings(
   return Boolean(env.AI_AGENT_DO && env.AI_LEDGER_DO);
 }
 
+/** Null when the saved key can no longer be decrypted. */
+export async function openConnection(
+  env: Env,
+  config: ChatProviderConfig,
+): Promise<ChatConnection | null> {
+  const apiKey = await decryptSecret(
+    env,
+    config.apiKeyEncrypted,
+    SECRET_PURPOSES.chatProviderSecretEncryption,
+  ).catch(() => null);
+  if (!apiKey) return null;
+  const { baseUrl, model, maxTokensField } = config;
+  return { baseUrl, model, apiKey, maxTokensField };
+}
+
 async function readUsable(env: Env): Promise<ChatProviderConfig | null> {
   if (!hasAgentBindings(env)) return null;
   const config = normalizeChatProvider(
@@ -43,19 +58,10 @@ export async function readAgentConnection(
 ): Promise<AgentConnection | null> {
   const config = await readUsable(env);
   if (!config) return null;
-  const apiKey = await decryptSecret(
-    env,
-    config.apiKeyEncrypted,
-    SECRET_PURPOSES.chatProviderSecretEncryption,
-  ).catch(() => null);
-  if (!apiKey) return null;
+  const connection = await openConnection(env, config);
+  if (!connection) return null;
   return {
-    connection: {
-      baseUrl: config.baseUrl,
-      model: config.model,
-      apiKey,
-      maxTokensField: config.maxTokensField,
-    },
+    connection,
     dailyLimit: config.dailyLimit,
     userDailyLimit: chatUserDailyLimit(config),
     details: config.shareDetails,
