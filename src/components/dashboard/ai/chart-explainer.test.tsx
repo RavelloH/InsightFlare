@@ -12,6 +12,7 @@ import {
   defaultAiConfig,
   type PublicAiConfig,
 } from "@/lib/ai/config";
+import type { PlaceChart } from "@/lib/ai/conversations";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -92,8 +93,14 @@ const button = (label: string) =>
 const explained = (
   getInput: () =>
     ChartExplainInput | null | Promise<ChartExplainInput | null> = () => input,
+  ask?: (question: string, chart: PlaceChart) => void,
 ) => (
-  <ChartExplainerProvider siteId="site-a" locale="en" messages={messages}>
+  <ChartExplainerProvider
+    siteId="site-a"
+    locale="en"
+    messages={messages}
+    ask={ask}
+  >
     <ExplainChartButton getInput={getInput} />
   </ChartExplainerProvider>
 );
@@ -131,6 +138,74 @@ describe("chart explanations", () => {
     await click(document.querySelector('[data-slot="dialog-close"]'));
     await click(icon());
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on in a conversation that knows the chart and the findings", async () => {
+    const ask = vi.fn();
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Google leads."] })
+        : json({ available: true, conversations: true }),
+    );
+    await render(explained(undefined, ask));
+    await click(icon());
+    await click(button("Why did the Views of Google change this much?"));
+    const chart = {
+      title: "Sources",
+      dimension: "Source",
+      metrics: ["Views"],
+      findings: ["Google leads."],
+      detailed: false,
+    };
+    expect(ask).toHaveBeenCalledWith(
+      "Why did the Views of Google change this much?",
+      chart,
+    );
+
+    await click(icon());
+    const field = document.querySelector<HTMLInputElement>(
+      `input[aria-label="${copy.ask}"]`,
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field, "And Bing?");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(
+      document.querySelector(`[aria-label="${messages.conversations.send}"]`),
+    );
+    expect(ask).toHaveBeenLastCalledWith("And Bing?", chart);
+    // Reopening asks for no second explanation.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("only takes questions when charts cannot be explained", async () => {
+    const ask = vi.fn();
+    fetcher.mockResolvedValue(json({ available: false, conversations: true }));
+    await render(explained(undefined, ask));
+    expect(icon()).toBeNull();
+    await click(document.querySelector(`[aria-label="${copy.ask}"]`));
+    expect(document.body.textContent).not.toContain(copy.loading);
+    expect(document.body.textContent).not.toContain(copy.notice);
+    await click(button("Why did the Views of Google"));
+    expect(ask.mock.lastCall![1]).not.toHaveProperty("findings");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no questions without a model service for conversations", async () => {
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Fine."] })
+        : json({ available: true, conversations: false }),
+    );
+    await render(explained(undefined, vi.fn()));
+    await click(icon());
+    expect(document.body.textContent).toContain("Fine.");
+    expect(
+      document.querySelector(`input[aria-label="${copy.ask}"]`),
+    ).toBeNull();
   });
 
   it("shows the trend points beside the rows", async () => {
@@ -209,38 +284,8 @@ describe("AI settings card", () => {
     ...defaultAiConfig(),
     bindingAvailable: true,
     models: AI_MODELS.map(({ id, label }) => ({ id, label, available: false })),
-    usage: {
-      day: "2026-12-24",
-      usedNeurons: 1200.44,
-      reservedNeurons: 10,
-      providerExhausted: true,
-      entries: [
-        {
-          userId: "u1",
-          feature: "chart_explanation",
-          model: AI_MODELS[0].id,
-          neurons: 1200.44,
-          requests: 9,
-        },
-      ],
-    },
-    trend: {
-      days: 30,
-      // Not the day of the browser: the server decides which days are shown.
-      today: "2026-12-24",
-      points: [
-        { day: "2026-12-01", neurons: 0, requests: 1 },
-        {
-          day: "2026-12-24",
-          neurons: 1200.44,
-          requests: 9,
-        },
-      ],
-    },
   };
-  const settings = (
-    <AiSettingsClient locale="en" messages={messages} userId="admin" />
-  );
+  const settings = <AiSettingsClient messages={messages} userId="admin" />;
   const type = async (selector: string, value: string) => {
     const element = document.querySelector<HTMLInputElement>(selector)!;
     await act(async () => {
@@ -252,23 +297,14 @@ describe("AI settings card", () => {
     });
   };
 
-  it("shows usage by user and saves a valid limit", async () => {
+  it("names an unavailable model and saves a valid limit", async () => {
     vi.mocked(requestAdminService).mockImplementation((async (
-      route: string,
+      _route: string,
       options?: { body?: object },
-    ) =>
-      route === "users"
-        ? [{ id: "u1", name: "Alice", username: "alice", email: "" }]
-        : { ...config, ...options?.body }) as never);
+    ) => ({ ...config, ...options?.body })) as never);
     await render(settings);
     await settle();
-    const text = document.body.textContent!;
-    expect(text).toContain("1,210.4 / 8,000");
-    expect(text).toContain("Alice");
-    expect(text).toContain(t.features.chart_explanation);
-    expect(text).toContain(t.providerExhausted);
-    expect(text).toContain(t.modelUnavailable);
-    expect(text).toContain("1,200 neurons in the last 30 days");
+    expect(document.body.textContent).toContain(t.modelUnavailable);
 
     const save = () => button(messages.systemSettings.save)!;
     expect(save().disabled).toBe(true);
@@ -281,16 +317,18 @@ describe("AI settings card", () => {
       method: "PATCH",
       body: { dailyLimit: 12_000 },
     });
-    expect(document.body.textContent).toContain("/ 12,000");
+    expect(
+      document.querySelector<HTMLInputElement>("#ai-daily-limit")!.value,
+    ).toBe("12000");
+    expect(save().disabled).toBe(true);
   });
 
   it("keeps an edit but follows changes made elsewhere", async () => {
     let stored = config;
     vi.mocked(requestAdminService).mockImplementation((async (
-      route: string,
+      _route: string,
       options?: { body?: object },
     ) => {
-      if (route === "users") return [];
       stored = { ...stored, ...options?.body };
       return stored;
     }) as never);
@@ -315,13 +353,9 @@ describe("AI settings card", () => {
     vi.mocked(requestAdminService).mockResolvedValue({
       ...config,
       bindingAvailable: false,
-      usage: null,
-      trend: null,
     });
     await render(settings);
     expect(document.body.textContent).toContain(t.bindingMissing);
-    expect(document.body.textContent).not.toContain(t.usageTitle);
-    expect(document.body.textContent).not.toContain(t.trendTitle);
 
     client.clear();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

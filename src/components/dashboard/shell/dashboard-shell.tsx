@@ -32,6 +32,7 @@ import {
   RiArrowRightLine,
   RiArrowRightUpLine,
   RiBookOpenLine,
+  RiChatAiLine,
   RiCodeSSlashLine,
   RiDashboardLine,
   RiFeedbackLine,
@@ -50,6 +51,9 @@ import {
   groupSiteSections,
   type SiteNavigationSection,
 } from "@/components/dashboard/common/site-navigation";
+import { ConversationPanelHost } from "@/components/dashboard/conversations/conversation-panel-host";
+import { ConversationsStatus } from "@/components/dashboard/conversations/conversation-status";
+import { ConversationsProvider } from "@/components/dashboard/conversations/conversations-provider";
 import {
   CustomDashboardsSidebarGroup,
   useDashboardBreadcrumbName,
@@ -524,6 +528,27 @@ export function DashboardShell({
           },
         ]
       : [];
+  const aiServicesBase = `/${locale}/app/manage/ai`;
+  const aiServiceSections: typeof integrationSections =
+    normalizeLocalePath(livePathname) === "/app/manage/ai"
+      ? [
+          {
+            key: "ai-conversations",
+            href: aiServicesBase,
+            label: messages.systemSettings.aiChat.title,
+            queryKey: "service",
+            queryValue: "conversations",
+            queryDefault: true,
+          },
+          {
+            key: "ai-workers",
+            href: aiServicesBase + "?service=workers-ai",
+            label: "Workers AI",
+            queryKey: "service",
+            queryValue: "workers-ai",
+          },
+        ]
+      : [];
   const siteNavigation = useMemo(
     () => groupSiteSections(analyticsSections, mainSiteSection || "overview"),
     [analyticsSections, mainSiteSection],
@@ -543,7 +568,9 @@ export function DashboardShell({
         ? requestObservationSections
         : systemPerformanceSections.length > 0
           ? systemPerformanceSections
-          : integrationSections;
+          : aiServiceSections.length > 0
+            ? aiServiceSections
+            : integrationSections;
   const importantInsight = useQuery({
     queryKey: insightKeys.important(activeSiteId ?? ""),
     queryFn: async ({ signal }) =>
@@ -601,14 +628,17 @@ export function DashboardShell({
     mainSiteSection === "visitors" &&
     mainSiteSubSection === "detail",
   );
-  const contentContainerClassName = isGeoRoute
-    ? "flex min-h-0 flex-1 min-w-0 w-full flex-col md:overflow-hidden [&>[data-page-transition]]:flex [&>[data-page-transition]]:h-full [&>[data-page-transition]]:min-h-0 [&>[data-page-transition]]:flex-1 [&>[data-page-transition]]:flex-col"
-    : isRealtimeRoute ||
-        isRequestObservationRoute ||
-        isSessionDetailRoute ||
-        isVisitorDetailRoute
-      ? "min-w-0 w-full"
-      : "mx-auto min-w-0 w-full max-w-[1400px] p-4 md:p-6";
+  const isConversationsRoute =
+    routeState.activeRootSectionKey === "conversations";
+  const contentContainerClassName =
+    isGeoRoute || isConversationsRoute
+      ? "flex min-h-0 flex-1 min-w-0 w-full flex-col md:overflow-hidden [&>[data-page-transition]]:flex [&>[data-page-transition]]:h-full [&>[data-page-transition]]:min-h-0 [&>[data-page-transition]]:flex-1 [&>[data-page-transition]]:flex-col"
+      : isRealtimeRoute ||
+          isRequestObservationRoute ||
+          isSessionDetailRoute ||
+          isVisitorDetailRoute
+        ? "min-w-0 w-full"
+        : "mx-auto min-w-0 w-full max-w-[1400px] p-4 md:p-6";
   const mobileCurrentLevelName = hasActiveSite
     ? activeSiteName
     : activeDashboardName || activeTeamName || messages.appName;
@@ -836,6 +866,17 @@ export function DashboardShell({
     rememberCurrentPerceptionNavigation(mainSiteSection || "overview");
   }, [user.id, activeTeamId, activeSiteId, mainSiteSection]);
 
+  const siteNames = useMemo(
+    () =>
+      new Map(
+        [
+          ...(authorizedActiveSite ? [authorizedActiveSite] : []),
+          ...sidebarSites,
+        ].map((site) => [site.id, site.name] as const),
+      ),
+    [authorizedActiveSite, sidebarSites],
+  );
+
   const recentSiteId = authorizedActiveSite?.id;
   const recentSiteSlug = authorizedActiveSite?.slug;
   const recentSiteName = authorizedActiveSite?.name;
@@ -900,268 +941,144 @@ export function DashboardShell({
       initialFilters={initialFilters}
       initialScopePreference={initialScopePreference}
     >
-      <AppShellLayout
-        sidebar={
-          <Sidebar variant="inset" collapsible="icon">
-            <SidebarHeader>
-              <AppSidebarBrand
-                href={APP_WEBSITE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                appName={messages.appName}
-                suffix={import.meta.env.VITE_DEMO_MODE === "1" ? "Demo" : "v1"}
-              />
-            </SidebarHeader>
+      <ConversationsProvider
+        locale={locale}
+        messages={messages}
+        userId={user.id}
+        isAdmin={user.systemRole === "admin"}
+        siteId={activeSiteId || null}
+        siteNames={siteNames}
+        teams={teams}
+      >
+        <AppShellLayout
+          sidebar={
+            <Sidebar variant="inset" collapsible="icon">
+              <SidebarHeader>
+                <AppSidebarBrand
+                  href={APP_WEBSITE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  appName={messages.appName}
+                  suffix={
+                    import.meta.env.VITE_DEMO_MODE === "1" ? "Demo" : "v1"
+                  }
+                />
+              </SidebarHeader>
 
-            <div className="shrink-0">
-              {teamSelector}
+              <div className="shrink-0">
+                {teamSelector}
 
-              {routeState.mode !== "root" ? (
-                <>
-                  <SidebarGroup>
-                    <SidebarGroupContent>
-                      <SidebarMenu>
-                        <SidebarMenuItem>
-                          <SidebarMenuButton asChild tooltip={backLabel}>
-                            <Link
-                              href={
-                                routeState.mode === "site"
-                                  ? teamRootHref
-                                  : appRootHref
-                              }
-                            >
-                              <RiArrowLeftLine />
-                              <span>{backLabel}</span>
-                            </Link>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      </SidebarMenu>
-                    </SidebarGroupContent>
-                  </SidebarGroup>
-
-                  <SidebarSeparator
-                    className={`!mx-2 !w-auto ${SIDEBAR_COLLAPSE_SEPARATOR_CLASS}`}
-                  />
-                </>
-              ) : null}
-            </div>
-
-            <VerticalScrollMask
-              className="min-h-0 flex-1"
-              contentClassName="flex min-h-0 flex-col"
-              maskClassName="from-sidebar via-sidebar/80 to-transparent"
-              syncKey={`${routeState.mode}:${liveActiveTeamSlug ?? "root"}:${resolvedSites.length}`}
-            >
-              <SidebarContent className="flex-none overflow-hidden">
-                <SidebarMenuStage mode={sidebarContextMode}>
-                  {routeState.mode === "root" ? (
-                    <>
-                      <SidebarGroup>
-                        <SidebarGroupContent>
-                          <SidebarMenu>
-                            <SidebarMenuItem>
-                              <SidebarMenuButton
-                                asChild
-                                isActive={isWorkspace}
-                                tooltip={workspace.title}
+                {routeState.mode !== "root" ? (
+                  <>
+                    <SidebarGroup>
+                      <SidebarGroupContent>
+                        <SidebarMenu>
+                          <SidebarMenuItem>
+                            <SidebarMenuButton asChild tooltip={backLabel}>
+                              <Link
+                                href={
+                                  routeState.mode === "site"
+                                    ? teamRootHref
+                                    : appRootHref
+                                }
                               >
-                                <Link
-                                  href={appRootHref}
-                                  aria-current={
-                                    isWorkspace ? "page" : undefined
-                                  }
-                                >
-                                  <RiDashboardLine />
-                                  <span>{workspace.title}</span>
-                                </Link>
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                          </SidebarMenu>
-                        </SidebarGroupContent>
-                      </SidebarGroup>
-                      {teams.length > 0 ? (
+                                <RiArrowLeftLine />
+                                <span>{backLabel}</span>
+                              </Link>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        </SidebarMenu>
+                      </SidebarGroupContent>
+                    </SidebarGroup>
+
+                    <SidebarSeparator
+                      className={`!mx-2 !w-auto ${SIDEBAR_COLLAPSE_SEPARATOR_CLASS}`}
+                    />
+                  </>
+                ) : null}
+              </div>
+
+              <VerticalScrollMask
+                className="min-h-0 flex-1"
+                contentClassName="flex min-h-0 flex-col"
+                maskClassName="from-sidebar via-sidebar/80 to-transparent"
+                syncKey={`${routeState.mode}:${liveActiveTeamSlug ?? "root"}:${resolvedSites.length}`}
+              >
+                <SidebarContent className="flex-none overflow-hidden">
+                  <SidebarMenuStage mode={sidebarContextMode}>
+                    {routeState.mode === "root" ? (
+                      <>
                         <SidebarGroup>
-                          <SidebarGroupLabel>
-                            {messages.common.team}
-                          </SidebarGroupLabel>
                           <SidebarGroupContent>
                             <SidebarMenu>
-                              {teams.map((team) => {
-                                const RoleIcon = getTeamRoleIcon(
-                                  team.membershipRole,
-                                );
-                                const roleLabel = getTeamRoleLabel(
-                                  messages,
-                                  team.membershipRole,
-                                );
-                                return (
-                                  <SidebarMenuItem key={team.id}>
-                                    <SidebarMenuButton
-                                      asChild
-                                      tooltip={team.name}
-                                      className="relative pr-8"
-                                    >
-                                      <Link
-                                        href={`/${locale}/app/${team.slug}`}
-                                      >
-                                        <Tooltip>
-                                          <TooltipTrigger asChild>
-                                            <span
-                                              aria-label={roleLabel}
-                                              className={
-                                                team.membershipRole === "owner"
-                                                  ? "text-primary"
-                                                  : undefined
-                                              }
-                                            >
-                                              <RoleIcon aria-hidden="true" />
-                                            </span>
-                                          </TooltipTrigger>
-                                          <TooltipContent side="right">
-                                            {roleLabel}
-                                          </TooltipContent>
-                                        </Tooltip>
-                                        <RiArrowRightLine
-                                          aria-hidden="true"
-                                          className={sidebarTrailingIconClass}
-                                        />
-                                        <span>{team.name}</span>
-                                      </Link>
-                                    </SidebarMenuButton>
-                                  </SidebarMenuItem>
-                                );
-                              })}
+                              <SidebarMenuItem>
+                                <SidebarMenuButton
+                                  asChild
+                                  isActive={isWorkspace}
+                                  tooltip={workspace.title}
+                                >
+                                  <Link
+                                    href={appRootHref}
+                                    aria-current={
+                                      isWorkspace ? "page" : undefined
+                                    }
+                                  >
+                                    <RiDashboardLine />
+                                    <span>{workspace.title}</span>
+                                  </Link>
+                                </SidebarMenuButton>
+                              </SidebarMenuItem>
                             </SidebarMenu>
                           </SidebarGroupContent>
                         </SidebarGroup>
-                      ) : null}
-
-                      <CustomDashboardsSidebarGroup
-                        label={workspace.personalDashboards}
-                        createLabel={workspace.newDashboard}
-                        messages={messages}
-                        userId={user.id}
-                        teamId={null}
-                        hrefFor={(id) => `${appRootHref}/dashboards/${id}`}
-                        activeDashboardId={routeState.activeDashboardId}
-                      />
-                      <SidebarGroup>
-                        <SidebarGroupLabel>
-                          {workspace.personal}
-                        </SidebarGroupLabel>
-                        <SidebarGroupContent>
-                          <SidebarMenu>
-                            <SidebarMenuItem>
-                              <SidebarMenuButton
-                                asChild
-                                isActive={
-                                  routeState.activeRootSectionKey === "inbox"
-                                }
-                                tooltip={messages.notificationCenter.title}
-                              >
-                                <Link
-                                  href={notificationsHref}
-                                  aria-current={
-                                    routeState.activeRootSectionKey === "inbox"
-                                      ? "page"
-                                      : undefined
-                                  }
-                                >
-                                  <RiNotification3Line />
-                                  <span>
-                                    {messages.notificationCenter.title}
-                                  </span>
-                                  {unreadAttentionCount > 0 ? (
-                                    <span className="ml-auto text-xs tabular-nums text-primary">
-                                      {unreadAttentionCount > 99
-                                        ? "99+"
-                                        : unreadAttentionCount}
-                                    </span>
-                                  ) : null}
-                                </Link>
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                            <SidebarMenuItem>
-                              <SidebarMenuButton
-                                asChild
-                                isActive={
-                                  routeState.activeRootSectionKey ===
-                                  "integrations"
-                                }
-                                tooltip={messages.integrations.title}
-                              >
-                                <Link
-                                  href={`/${locale}/app/integrations`}
-                                  aria-current={
-                                    routeState.activeRootSectionKey ===
-                                    "integrations"
-                                      ? "page"
-                                      : undefined
-                                  }
-                                >
-                                  <RiPlugLine />
-                                  <span>{messages.integrations.title}</span>
-                                </Link>
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                            <SidebarMenuItem>
-                              <SidebarMenuButton
-                                asChild
-                                isActive={
-                                  routeState.activeRootSectionKey === "account"
-                                }
-                                tooltip={messages.accountSettings.title}
-                              >
-                                <Link
-                                  href={accountHref}
-                                  aria-current={
-                                    routeState.activeRootSectionKey ===
-                                    "account"
-                                      ? "page"
-                                      : undefined
-                                  }
-                                >
-                                  <RiSettings3Line />
-                                  <span>{messages.accountSettings.title}</span>
-                                </Link>
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                          </SidebarMenu>
-                        </SidebarGroupContent>
-                      </SidebarGroup>
-
-                      {hasManagementSections ? (
-                        <>
-                          <SidebarSeparator
-                            className={SIDEBAR_COLLAPSE_SEPARATOR_CLASS}
-                          />
+                        {teams.length > 0 ? (
                           <SidebarGroup>
                             <SidebarGroupLabel>
-                              {workspace.systemManagement}
+                              {messages.common.team}
                             </SidebarGroupLabel>
                             <SidebarGroupContent>
                               <SidebarMenu>
-                                {managementSections?.map((item) => {
-                                  const isActive =
-                                    routeState.activeManagementSectionKey ===
-                                    item.key;
-                                  const SectionIcon = getManagementSectionIcon(
-                                    item.key,
+                                {teams.map((team) => {
+                                  const RoleIcon = getTeamRoleIcon(
+                                    team.membershipRole,
+                                  );
+                                  const roleLabel = getTeamRoleLabel(
+                                    messages,
+                                    team.membershipRole,
                                   );
                                   return (
-                                    <SidebarMenuItem key={item.key}>
+                                    <SidebarMenuItem key={team.id}>
                                       <SidebarMenuButton
                                         asChild
-                                        isActive={isActive}
+                                        tooltip={team.name}
+                                        className="relative pr-8"
                                       >
                                         <Link
-                                          href={item.href}
-                                          aria-current={
-                                            isActive ? "page" : undefined
-                                          }
+                                          href={`/${locale}/app/${team.slug}`}
                                         >
-                                          <SectionIcon />
-                                          <span>{item.label}</span>
+                                          <Tooltip>
+                                            <TooltipTrigger asChild>
+                                              <span
+                                                aria-label={roleLabel}
+                                                className={
+                                                  team.membershipRole ===
+                                                  "owner"
+                                                    ? "text-primary"
+                                                    : undefined
+                                                }
+                                              >
+                                                <RoleIcon aria-hidden="true" />
+                                              </span>
+                                            </TooltipTrigger>
+                                            <TooltipContent side="right">
+                                              {roleLabel}
+                                            </TooltipContent>
+                                          </Tooltip>
+                                          <RiArrowRightLine
+                                            aria-hidden="true"
+                                            className={sidebarTrailingIconClass}
+                                          />
+                                          <span>{team.name}</span>
                                         </Link>
                                       </SidebarMenuButton>
                                     </SidebarMenuItem>
@@ -1170,37 +1087,159 @@ export function DashboardShell({
                               </SidebarMenu>
                             </SidebarGroupContent>
                           </SidebarGroup>
-                        </>
-                      ) : null}
-                      {helpMenu}
-                    </>
-                  ) : (
-                    <>
-                      <SidebarMenuStage
-                        mode={routeState.mode}
-                        storageKey="insightflare-sidebar-team-mode"
-                      >
-                        {routeState.mode === "team" ? (
+                        ) : null}
+
+                        <CustomDashboardsSidebarGroup
+                          label={workspace.personalDashboards}
+                          createLabel={workspace.newDashboard}
+                          messages={messages}
+                          userId={user.id}
+                          teamId={null}
+                          hrefFor={(id) => `${appRootHref}/dashboards/${id}`}
+                          activeDashboardId={routeState.activeDashboardId}
+                        />
+                        <SidebarGroup>
+                          <SidebarGroupLabel>
+                            {workspace.personal}
+                          </SidebarGroupLabel>
+                          <SidebarGroupContent>
+                            <SidebarMenu>
+                              <SidebarMenuItem>
+                                <SidebarMenuButton
+                                  asChild
+                                  isActive={
+                                    routeState.activeRootSectionKey === "inbox"
+                                  }
+                                  tooltip={messages.notificationCenter.title}
+                                >
+                                  <Link
+                                    href={notificationsHref}
+                                    aria-current={
+                                      routeState.activeRootSectionKey ===
+                                      "inbox"
+                                        ? "page"
+                                        : undefined
+                                    }
+                                  >
+                                    <RiNotification3Line />
+                                    <span>
+                                      {messages.notificationCenter.title}
+                                    </span>
+                                    {unreadAttentionCount > 0 ? (
+                                      <span className="ml-auto text-xs tabular-nums text-primary">
+                                        {unreadAttentionCount > 99
+                                          ? "99+"
+                                          : unreadAttentionCount}
+                                      </span>
+                                    ) : null}
+                                  </Link>
+                                </SidebarMenuButton>
+                              </SidebarMenuItem>
+                              <SidebarMenuItem>
+                                <SidebarMenuButton
+                                  asChild
+                                  isActive={
+                                    routeState.activeRootSectionKey ===
+                                    "conversations"
+                                  }
+                                  tooltip={messages.conversations.title}
+                                >
+                                  <Link
+                                    href={`/${locale}/app/conversations`}
+                                    // The page changes only what it shows.
+                                    data-skip-page-transition={
+                                      routeState.activeRootSectionKey ===
+                                      "conversations"
+                                    }
+                                    aria-current={
+                                      routeState.activeRootSectionKey ===
+                                      "conversations"
+                                        ? "page"
+                                        : undefined
+                                    }
+                                  >
+                                    <RiChatAiLine />
+                                    <span>{messages.conversations.title}</span>
+                                    <span className="ml-auto flex">
+                                      <ConversationsStatus />
+                                    </span>
+                                  </Link>
+                                </SidebarMenuButton>
+                              </SidebarMenuItem>
+                              <SidebarMenuItem>
+                                <SidebarMenuButton
+                                  asChild
+                                  isActive={
+                                    routeState.activeRootSectionKey ===
+                                    "integrations"
+                                  }
+                                  tooltip={messages.integrations.title}
+                                >
+                                  <Link
+                                    href={`/${locale}/app/integrations`}
+                                    aria-current={
+                                      routeState.activeRootSectionKey ===
+                                      "integrations"
+                                        ? "page"
+                                        : undefined
+                                    }
+                                  >
+                                    <RiPlugLine />
+                                    <span>{messages.integrations.title}</span>
+                                  </Link>
+                                </SidebarMenuButton>
+                              </SidebarMenuItem>
+                              <SidebarMenuItem>
+                                <SidebarMenuButton
+                                  asChild
+                                  isActive={
+                                    routeState.activeRootSectionKey ===
+                                    "account"
+                                  }
+                                  tooltip={messages.accountSettings.title}
+                                >
+                                  <Link
+                                    href={accountHref}
+                                    aria-current={
+                                      routeState.activeRootSectionKey ===
+                                      "account"
+                                        ? "page"
+                                        : undefined
+                                    }
+                                  >
+                                    <RiSettings3Line />
+                                    <span>
+                                      {messages.accountSettings.title}
+                                    </span>
+                                  </Link>
+                                </SidebarMenuButton>
+                              </SidebarMenuItem>
+                            </SidebarMenu>
+                          </SidebarGroupContent>
+                        </SidebarGroup>
+
+                        {hasManagementSections ? (
                           <>
+                            <SidebarSeparator
+                              className={SIDEBAR_COLLAPSE_SEPARATOR_CLASS}
+                            />
                             <SidebarGroup>
                               <SidebarGroupLabel>
-                                {messages.common.team}
+                                {workspace.systemManagement}
                               </SidebarGroupLabel>
                               <SidebarGroupContent>
                                 <SidebarMenu>
-                                  {resolvedTeamSections?.map((item) => {
-                                    const SectionIcon = getTeamSectionIcon(
-                                      item.key,
-                                    );
+                                  {managementSections?.map((item) => {
                                     const isActive =
-                                      routeState.activeTeamSectionKey ===
+                                      routeState.activeManagementSectionKey ===
                                       item.key;
+                                    const SectionIcon =
+                                      getManagementSectionIcon(item.key);
                                     return (
                                       <SidebarMenuItem key={item.key}>
                                         <SidebarMenuButton
                                           asChild
                                           isActive={isActive}
-                                          tooltip={item.label}
                                         >
                                           <Link
                                             href={item.href}
@@ -1218,216 +1257,271 @@ export function DashboardShell({
                                 </SidebarMenu>
                               </SidebarGroupContent>
                             </SidebarGroup>
-                            {activeTeamId && liveActiveTeamSlug ? (
-                              <CustomDashboardsSidebarGroup
-                                label={workspace.teamDashboards}
-                                createLabel={workspace.newDashboard}
-                                messages={messages}
-                                userId={user.id}
-                                teamId={activeTeamId}
-                                hrefFor={(id) =>
-                                  `${appRootHref}/${liveActiveTeamSlug}/dashboards/${id}`
-                                }
-                                activeDashboardId={routeState.activeDashboardId}
-                              />
-                            ) : null}
                           </>
-                        ) : (
-                          <>
-                            <SidebarGroup>
-                              <SidebarGroupContent>
-                                <SidebarSiteDetails
-                                  locale={locale}
+                        ) : null}
+                        {helpMenu}
+                      </>
+                    ) : (
+                      <>
+                        <SidebarMenuStage
+                          mode={routeState.mode}
+                          storageKey="insightflare-sidebar-team-mode"
+                        >
+                          {routeState.mode === "team" ? (
+                            <>
+                              <SidebarGroup>
+                                <SidebarGroupLabel>
+                                  {messages.common.team}
+                                </SidebarGroupLabel>
+                                <SidebarGroupContent>
+                                  <SidebarMenu>
+                                    {resolvedTeamSections?.map((item) => {
+                                      const SectionIcon = getTeamSectionIcon(
+                                        item.key,
+                                      );
+                                      const isActive =
+                                        routeState.activeTeamSectionKey ===
+                                        item.key;
+                                      return (
+                                        <SidebarMenuItem key={item.key}>
+                                          <SidebarMenuButton
+                                            asChild
+                                            isActive={isActive}
+                                            tooltip={item.label}
+                                          >
+                                            <Link
+                                              href={item.href}
+                                              aria-current={
+                                                isActive ? "page" : undefined
+                                              }
+                                            >
+                                              <SectionIcon />
+                                              <span>{item.label}</span>
+                                            </Link>
+                                          </SidebarMenuButton>
+                                        </SidebarMenuItem>
+                                      );
+                                    })}
+                                  </SidebarMenu>
+                                </SidebarGroupContent>
+                              </SidebarGroup>
+                              {activeTeamId && liveActiveTeamSlug ? (
+                                <CustomDashboardsSidebarGroup
+                                  label={workspace.teamDashboards}
+                                  createLabel={workspace.newDashboard}
                                   messages={messages}
+                                  userId={user.id}
                                   teamId={activeTeamId}
-                                  teamSlug={liveActiveTeamSlug || ""}
-                                  activeSiteSlug={resolvedActiveSiteSlug}
-                                  currentSection={currentAnalyticsSection}
-                                  sites={sidebarSites}
-                                  deferredSnapshot={deferredSidebarSnapshot}
-                                  loading={isSidebarSitesLoading}
-                                  loadingLabel={messages.common.loading}
-                                  labels={sidebarLabels}
-                                  typeLabels={messages.projects.types}
+                                  hrefFor={(id) =>
+                                    `${appRootHref}/${liveActiveTeamSlug}/dashboards/${id}`
+                                  }
+                                  activeDashboardId={
+                                    routeState.activeDashboardId
+                                  }
                                 />
-                              </SidebarGroupContent>
-                            </SidebarGroup>
+                              ) : null}
+                            </>
+                          ) : (
+                            <>
+                              <SidebarGroup>
+                                <SidebarGroupContent>
+                                  <SidebarSiteDetails
+                                    locale={locale}
+                                    messages={messages}
+                                    teamId={activeTeamId}
+                                    teamSlug={liveActiveTeamSlug || ""}
+                                    activeSiteSlug={resolvedActiveSiteSlug}
+                                    currentSection={currentAnalyticsSection}
+                                    sites={sidebarSites}
+                                    deferredSnapshot={deferredSidebarSnapshot}
+                                    loading={isSidebarSitesLoading}
+                                    loadingLabel={messages.common.loading}
+                                    labels={sidebarLabels}
+                                    typeLabels={messages.projects.types}
+                                  />
+                                </SidebarGroupContent>
+                              </SidebarGroup>
+                            </>
+                          )}
+                          {routeState.mode === "team" ? helpMenu : null}
+                        </SidebarMenuStage>
+                      </>
+                    )}
+                  </SidebarMenuStage>
+                </SidebarContent>
+              </VerticalScrollMask>
+
+              <SidebarFooter className="!m-0 !gap-0 !p-0">
+                <SidebarFooterMenus
+                  locale={locale}
+                  user={user}
+                  switchToEn={switchToEn}
+                  switchToZh={switchToZh}
+                  switchToZhTw={switchToZhTw}
+                  switchToJa={switchToJa}
+                  accountHref={accountHref}
+                  notificationsHref={notificationsHref}
+                  unreadAttentionCount={unreadAttentionCount}
+                  messages={messages}
+                />
+              </SidebarFooter>
+            </Sidebar>
+          }
+          header={
+            <>
+              <div className="p-3">
+                <div className="flex min-h-9 min-w-0 items-center gap-2">
+                  <SidebarTrigger />
+                  <div className="min-w-0 flex-1">
+                    <Breadcrumb className="md:hidden">
+                      <BreadcrumbList className="flex-nowrap">
+                        <BreadcrumbItem className="min-w-0">
+                          <BreadcrumbPage className="block truncate">
+                            {mobileCurrentLevelName}
+                          </BreadcrumbPage>
+                        </BreadcrumbItem>
+                      </BreadcrumbList>
+                    </Breadcrumb>
+
+                    <Breadcrumb className="hidden md:block">
+                      <BreadcrumbList className="flex-nowrap">
+                        <BreadcrumbItem className="min-w-0">
+                          {hasActiveSite || activeDashboardName ? (
+                            <BreadcrumbLink asChild>
+                              <Link
+                                href={teamRootHref}
+                                className="block max-w-[28vw] truncate"
+                              >
+                                {activeTeamName || messages.appName}
+                              </Link>
+                            </BreadcrumbLink>
+                          ) : activeTeamName ? (
+                            <BreadcrumbPage className="block max-w-[28vw] truncate">
+                              {activeTeamName}
+                            </BreadcrumbPage>
+                          ) : (
+                            <BreadcrumbPage className="block max-w-[28vw] truncate">
+                              {messages.appName}
+                            </BreadcrumbPage>
+                          )}
+                        </BreadcrumbItem>
+
+                        {activeDashboardName ? (
+                          <>
+                            <BreadcrumbSeparator />
+                            <BreadcrumbItem className="min-w-0">
+                              <BreadcrumbPage className="block max-w-[28vw] truncate">
+                                {activeDashboardName}
+                              </BreadcrumbPage>
+                            </BreadcrumbItem>
                           </>
-                        )}
-                        {routeState.mode === "team" ? helpMenu : null}
-                      </SidebarMenuStage>
-                    </>
-                  )}
-                </SidebarMenuStage>
-              </SidebarContent>
-            </VerticalScrollMask>
+                        ) : null}
 
-            <SidebarFooter className="!m-0 !gap-0 !p-0">
-              <SidebarFooterMenus
-                locale={locale}
-                user={user}
-                switchToEn={switchToEn}
-                switchToZh={switchToZh}
-                switchToZhTw={switchToZhTw}
-                switchToJa={switchToJa}
-                accountHref={accountHref}
-                notificationsHref={notificationsHref}
-                unreadAttentionCount={unreadAttentionCount}
-                messages={messages}
-              />
-            </SidebarFooter>
-          </Sidebar>
-        }
-        header={
-          <>
-            <div className="p-3">
-              <div className="flex min-h-9 min-w-0 items-center gap-2">
-                <SidebarTrigger />
-                <div className="min-w-0 flex-1">
-                  <Breadcrumb className="md:hidden">
-                    <BreadcrumbList className="flex-nowrap">
-                      <BreadcrumbItem className="min-w-0">
-                        <BreadcrumbPage className="block truncate">
-                          {mobileCurrentLevelName}
-                        </BreadcrumbPage>
-                      </BreadcrumbItem>
-                    </BreadcrumbList>
-                  </Breadcrumb>
-
-                  <Breadcrumb className="hidden md:block">
-                    <BreadcrumbList className="flex-nowrap">
-                      <BreadcrumbItem className="min-w-0">
-                        {hasActiveSite || activeDashboardName ? (
-                          <BreadcrumbLink asChild>
-                            <Link
-                              href={teamRootHref}
-                              className="block max-w-[28vw] truncate"
-                            >
-                              {activeTeamName || messages.appName}
-                            </Link>
-                          </BreadcrumbLink>
-                        ) : activeTeamName ? (
-                          <BreadcrumbPage className="block max-w-[28vw] truncate">
-                            {activeTeamName}
-                          </BreadcrumbPage>
-                        ) : (
-                          <BreadcrumbPage className="block max-w-[28vw] truncate">
-                            {messages.appName}
-                          </BreadcrumbPage>
-                        )}
-                      </BreadcrumbItem>
-
-                      {activeDashboardName ? (
-                        <>
-                          <BreadcrumbSeparator />
-                          <BreadcrumbItem className="min-w-0">
-                            <BreadcrumbPage className="block max-w-[28vw] truncate">
-                              {activeDashboardName}
-                            </BreadcrumbPage>
-                          </BreadcrumbItem>
-                        </>
-                      ) : null}
-
-                      {hasActiveSite ? (
-                        <>
-                          <BreadcrumbSeparator />
-                          <BreadcrumbItem className="min-w-0">
-                            <BreadcrumbPage className="block max-w-[28vw] truncate">
-                              {activeSiteName}
-                            </BreadcrumbPage>
-                          </BreadcrumbItem>
-                        </>
-                      ) : null}
-                    </BreadcrumbList>
-                  </Breadcrumb>
-                </div>
-                <div className="ml-auto flex min-w-0 items-center gap-2">
-                  {isCustomDashboardRoute && !isNewDashboardRoute ? (
-                    <div
-                      id={
-                        "dashboard-auto-refresh-" + routeState.activeDashboardId
+                        {hasActiveSite ? (
+                          <>
+                            <BreadcrumbSeparator />
+                            <BreadcrumbItem className="min-w-0">
+                              <BreadcrumbPage className="block max-w-[28vw] truncate">
+                                {activeSiteName}
+                              </BreadcrumbPage>
+                            </BreadcrumbItem>
+                          </>
+                        ) : null}
+                      </BreadcrumbList>
+                    </Breadcrumb>
+                  </div>
+                  <div className="ml-auto flex min-w-0 items-center gap-2">
+                    {isCustomDashboardRoute && !isNewDashboardRoute ? (
+                      <div
+                        id={
+                          "dashboard-auto-refresh-" +
+                          routeState.activeDashboardId
+                        }
+                        className="flex shrink-0 items-center"
+                      />
+                    ) : null}
+                    <DashboardHeaderControls
+                      locale={locale}
+                      messages={messages}
+                      siteId={activeSiteId}
+                      resolvedScope={dashboardFilterResolvedScope}
+                      showControls={
+                        !isNewDashboardRoute &&
+                        // Insights come with their own days.
+                        currentAnalyticsSection !== "insights" &&
+                        routeState.activeTeamSectionKey !== "insights" &&
+                        (Boolean(liveActiveTeamSlug) ||
+                          isAdminObservabilityRoute ||
+                          isWorkspace ||
+                          isCustomDashboardRoute)
                       }
-                      className="flex shrink-0 items-center"
+                      // Dashboards filter across their bindings' own sources.
+                      showFilterSheet={hasActiveSite || isCustomDashboardRoute}
+                      comparisonDisabled={
+                        hasActiveSite && isComparisonDisabledRoute
+                      }
+                      filterDisabled={isRealtimeRoute}
+                      showRealtimeBadge={
+                        !isAdminObservabilityRoute && !isCustomDashboardRoute
+                      }
+                      realtimeHref={
+                        activeSiteBase
+                          ? `${activeSiteBase}/realtime`
+                          : undefined
+                      }
                     />
-                  ) : null}
-                  <DashboardHeaderControls
-                    locale={locale}
-                    messages={messages}
-                    siteId={activeSiteId}
-                    resolvedScope={dashboardFilterResolvedScope}
-                    showControls={
-                      !isNewDashboardRoute &&
-                      // Insights come with their own days.
-                      currentAnalyticsSection !== "insights" &&
-                      routeState.activeTeamSectionKey !== "insights" &&
-                      (Boolean(liveActiveTeamSlug) ||
-                        isAdminObservabilityRoute ||
-                        isWorkspace ||
-                        isCustomDashboardRoute)
-                    }
-                    // Dashboards filter across their bindings' own sources.
-                    showFilterSheet={hasActiveSite || isCustomDashboardRoute}
-                    comparisonDisabled={
-                      hasActiveSite && isComparisonDisabledRoute
-                    }
-                    filterDisabled={isRealtimeRoute}
-                    showRealtimeBadge={
-                      !isAdminObservabilityRoute && !isCustomDashboardRoute
-                    }
-                    realtimeHref={
-                      activeSiteBase ? `${activeSiteBase}/realtime` : undefined
-                    }
-                  />
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <HeaderReveal
-              fade
-              open={topbarSections.length > 0}
-              className="shrink-0 px-3"
-            >
-              <AnalyticsTabs
-                label={messages.navigation.primary}
-                items={topbarSections.map((item) => ({
-                  key: item.key,
-                  href: item.href,
-                  label: analyticsTabLabel(item, messages),
-                  active: item.active,
-                  queryKey: item.queryKey,
-                  queryValue: item.queryValue,
-                  queryDefault: item.queryDefault,
-                  notice:
-                    item.key === "insights" && importantInsight.data
-                      ? {
-                          label: messages.insights.openImportant,
-                          tone: "news" as const,
-                        }
-                      : undefined,
-                }))}
-              />
-            </HeaderReveal>
-          </>
-        }
-        subheader={
-          topbarSubsections.length > 0 ? (
-            <div className="px-3">
-              <AnalyticsTabs
-                items={topbarSubsections}
-                label={
-                  siteNavigation.group && siteNavigation.group !== "settings"
-                    ? messages.navigation[siteNavigation.group]
-                    : messages.siteSettings.sections.nav
-                }
-              />
-            </div>
-          ) : null
-        }
-        contentClassName={contentContainerClassName}
-        contentDataAttributes={{ "data-dashboard-content": "" }}
-      >
-        {children}
-      </AppShellLayout>
+              <HeaderReveal
+                fade
+                open={topbarSections.length > 0}
+                className="shrink-0 px-3"
+              >
+                <AnalyticsTabs
+                  label={messages.navigation.primary}
+                  items={topbarSections.map((item) => ({
+                    key: item.key,
+                    href: item.href,
+                    label: analyticsTabLabel(item, messages),
+                    active: item.active,
+                    queryKey: item.queryKey,
+                    queryValue: item.queryValue,
+                    queryDefault: item.queryDefault,
+                    notice:
+                      item.key === "insights" && importantInsight.data
+                        ? {
+                            label: messages.insights.openImportant,
+                            tone: "news" as const,
+                          }
+                        : undefined,
+                  }))}
+                />
+              </HeaderReveal>
+            </>
+          }
+          subheader={
+            topbarSubsections.length > 0 ? (
+              <div className="px-3">
+                <AnalyticsTabs
+                  items={topbarSubsections}
+                  label={
+                    siteNavigation.group && siteNavigation.group !== "settings"
+                      ? messages.navigation[siteNavigation.group]
+                      : messages.siteSettings.sections.nav
+                  }
+                />
+              </div>
+            ) : null
+          }
+          contentClassName={contentContainerClassName}
+          contentDataAttributes={{ "data-dashboard-content": "" }}
+        >
+          {children}
+        </AppShellLayout>
+        <ConversationPanelHost />
+      </ConversationsProvider>
     </DashboardQueryProvider>
   );
 }

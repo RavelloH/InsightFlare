@@ -36,13 +36,13 @@ import {
 } from "@/components/dashboard/custom-dashboards/canvas-plot-basic";
 import { label } from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
 import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
   type DatasetTable,
   datasetValue as value,
 } from "@/lib/analytics/dataset";
 import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 /** Radix tabs switch on mouse down, not on click. */

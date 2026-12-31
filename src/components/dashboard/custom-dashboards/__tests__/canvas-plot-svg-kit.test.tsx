@@ -17,13 +17,13 @@ import {
   svgTipFromText,
   SvgTooltipLayer,
 } from "@/components/dashboard/custom-dashboards/canvas-plot-svg-kit";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
   type DatasetTable,
   datasetValue as cell,
 } from "@/lib/analytics/dataset";
 import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 const messages = {

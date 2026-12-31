@@ -24,7 +24,10 @@ import {
   getCanvasDashboard,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
-import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  DashboardCardV2,
+  DashboardConfigV2,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import {
   DASHBOARD_NAME_MAX,
   type DashboardSummary,
@@ -71,14 +74,22 @@ function failureText(error: unknown, messages: AppMessages) {
 }
 
 export interface AddCardItem {
-  readonly card: DashboardCardV2;
-  readonly size: CardSize;
-  /** What the card shows, as it is titled where it comes from. */
+  readonly cards: readonly {
+    readonly card: DashboardCardV2;
+    readonly size: CardSize;
+  }[];
+  /** What they show, as it is titled where they come from. */
   readonly name: string;
 }
 
+const withCopies = (config: DashboardConfigV2, { cards }: AddCardItem) =>
+  cards.reduce<DashboardConfigV2 | null>(
+    (to, { card, size }) => to && withCardCopy(to, card, size),
+    config,
+  );
+
 /**
- * Puts a copy of a card on a dashboard the viewer edits, or on a new one.
+ * Puts a copy of one card or several on a dashboard the viewer edits, or on a new one.
  * The dashboard is read again right before it is saved, under the revision
  * just read, so nobody's change is overwritten; the server repeats every
  * access check. The original card is not touched.
@@ -109,6 +120,7 @@ export function AddCardDialog({
   const router = useRouter();
   const queryClient = useQueryClient();
   const [target, setTarget] = useState<string>();
+  const many = (item?.cards.length ?? 0) > 1;
   const scopes = [
     { teamId: null, name: messages.workspace.personalDashboards },
     ...catalog.teams.map((team) => ({ teamId: team.id, name: team.name })),
@@ -124,7 +136,9 @@ export function AddCardDialog({
     fits:
       !item ||
       scope.teamId === null ||
-      cardFitsTeam(item.card, scope.teamId, catalog.sites),
+      item.cards.every(({ card }) =>
+        cardFitsTeam(card, scope.teamId, catalog.sites),
+      ),
     dashboards: (lists[index]?.data?.items ?? []).filter(
       (dashboard) => dashboard.canEdit && dashboard.id !== currentId,
     ),
@@ -147,8 +161,7 @@ export function AddCardDialog({
           {},
           { cards: {}, titles: {} },
         );
-        const config =
-          blank.ok && withCardCopy(blank.config, item.card, item.size);
+        const config = blank.ok && withCopies(blank.config, item);
         if (!config) throw new Error("A new dashboard could not be made");
         return createCanvasDashboard({
           teamId: null,
@@ -161,7 +174,7 @@ export function AddCardDialog({
         });
       }
       const { dashboard } = await getCanvasDashboard(to.id);
-      const config = withCardCopy(dashboard.config, item.card, item.size);
+      const config = withCopies(dashboard.config, item);
       if (!config) throw new DashboardFullError();
       return updateCanvasDashboard(to.id, {
         expectedRevision: dashboard.revision,
@@ -180,7 +193,9 @@ export function AddCardDialog({
       onOpenChange(false);
       const href = dashboardHref?.(dashboard.id, dashboard.teamId);
       toast.success(
-        formatI18nTemplate(copy.added, { name: dashboard.name }),
+        formatI18nTemplate(many ? copy.addedMany : copy.added, {
+          name: dashboard.name,
+        }),
         href
           ? {
               action: {
@@ -217,7 +232,7 @@ export function AddCardDialog({
         <div className="shrink-0 border-b p-4 sm:p-6">
           <ResponsiveDialogHeader>
             <ResponsiveDialogTitle icon={RiFileCopyLine}>
-              {copy.title}
+              {many ? copy.titleMany : copy.title}
             </ResponsiveDialogTitle>
             <ResponsiveDialogDescription>
               {copy.description}
@@ -296,7 +311,7 @@ export function AddCardDialog({
             ) : (
               <RiAddLine data-icon="inline-start" />
             )}
-            {copy.confirm}
+            {many ? copy.confirmMany : copy.confirm}
           </Button>
         </ResponsiveDialogFooter>
       </ResponsiveDialogContent>

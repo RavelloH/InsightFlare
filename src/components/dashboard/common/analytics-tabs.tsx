@@ -16,6 +16,7 @@ import {
 import {
   RiAlertLine,
   RiCalendar2Line,
+  RiChatAiLine,
   RiComputerLine,
   RiDashboardLine,
   RiDatabase2Line,
@@ -41,6 +42,7 @@ import {
   RiSettings3Line,
   RiShareForwardLine,
   RiShieldCheckLine,
+  RiSparkling2Line,
   RiSpeedUpLine,
   RiStackLine,
   RiTargetLine,
@@ -86,6 +88,8 @@ type AnalyticsTabKey =
   | "perf-errors"
   | "perf-samples"
   | "perf-do"
+  | "ai-conversations"
+  | "ai-workers"
   | "integration-mcp"
   | "integration-grants"
   | "settings-basic"
@@ -127,6 +131,8 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "perf-errors") return RiErrorWarningLine;
   if (key === "perf-samples") return RiListCheck3;
   if (key === "perf-do") return RiStackLine;
+  if (key === "ai-conversations") return RiChatAiLine;
+  if (key === "ai-workers") return RiSparkling2Line;
   if (key === "integration-mcp") return RiPlugLine;
   if (key === "integration-grants") return RiShieldCheckLine;
   if (key === "insights" || key === "settings-insights") return RiLightbulbLine;

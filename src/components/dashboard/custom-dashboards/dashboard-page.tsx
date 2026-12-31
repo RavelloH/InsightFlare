@@ -53,7 +53,6 @@ import {
   RiAddLine,
   RiArrowGoBackLine,
   RiArrowGoForwardLine,
-  RiBarChartBoxLine,
   RiCalendarCheckLine,
   RiCheckLine,
   RiCloseLine,
@@ -154,7 +153,7 @@ import {
   rememberCanvasExpand,
   restoreCanvasExpand,
 } from "./canvas-expand-focus";
-import { canvasPresetHeaderGlyph } from "./canvas-preset-glyph";
+import { canvasHeaderIcon } from "./canvas-preset-glyph";
 import { dashboardCanvasReadHost } from "./canvas-read-host";
 import { filterFromCanvasMark } from "./canvas-selection-client";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
@@ -200,16 +199,6 @@ function errorToast(messages: AppMessages, error: unknown) {
       return toast.error(copy.incomplete);
   }
   return toast.error(copy.saveFailed);
-}
-
-/** The card's chart glyph, the same one the chart list shows. */
-function canvasHeaderIcon(card: Pick<DashboardCardV2, "visualization">) {
-  const id =
-    card.visualization.mode === "preset"
-      ? card.visualization.presetId
-      : card.visualization.presetHint;
-  if (id === "metric" || id === "metric-list" || id === "text") return null;
-  return (id && canvasPresetHeaderGlyph(id)) || RiBarChartBoxLine;
 }
 
 function EditableCard({
@@ -1211,8 +1200,7 @@ function DashboardBody({
                     }
                     onCopy={() => {
                       setCopying({
-                        card,
-                        size: placement.size,
+                        cards: [{ card, size: placement.size }],
                         name: canvasDefaultTitle(card, messages),
                       });
                       setCopyingOpen(true);

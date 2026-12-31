@@ -21,6 +21,18 @@ import {
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { canvasStatisticOutput } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
+import {
+  type CanvasBoundField,
+  canvasFieldValue,
+  canvasInterval,
+  canvasNumber,
+  canvasPreviousShareWhole,
+  canvasShareWhole,
+  type CanvasViewModel,
+  completeReferenceRoles,
+  formatCanvasFieldCell,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -66,18 +78,6 @@ import {
   svgTipFromText,
 } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldValue,
-  canvasInterval,
-  canvasNumber,
-  canvasPreviousShareWhole,
-  canvasShareWhole,
-  type CanvasViewModel,
-  completeReferenceRoles,
-  formatCanvasFieldCell,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 

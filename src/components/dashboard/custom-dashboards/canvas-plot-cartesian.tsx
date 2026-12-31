@@ -9,6 +9,11 @@ import {
 } from "@insightflare/product-ui/canvas-charts";
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+import {
+  type CanvasBoundField,
+  completeReferenceRoles,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 
 import { chartReferenceLabels } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
@@ -39,11 +44,6 @@ import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import { svgNiceTicks, type SvgTip } from "./canvas-plot-svg-kit";
 import { CanvasXyPlot } from "./canvas-plot-xy";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  completeReferenceRoles,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 
 const PRIMARY = resolveCanvasColor();
 const EMPHASIS = "var(--foreground)";

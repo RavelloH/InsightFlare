@@ -21,6 +21,11 @@ function isDashboardDetailRoute(pathname: string): boolean {
   return /\/(?:visitors|sessions)\/detail(?:\/|$)/.test(pathname);
 }
 
+/** Opens at the end of the conversation. */
+function isConversationRoute(pathname: string): boolean {
+  return /\/app\/conversations\/[^/]/.test(pathname);
+}
+
 function scrollPageToTop(behavior: ScrollBehavior) {
   const pageScrollContainer = document.querySelector<HTMLElement>(
     "[data-page-scroll-container], [data-dashboard-scroll-container]",
@@ -225,7 +230,8 @@ export function PageTransition({ children }: PageTransitionProps) {
     previousPathnameRef.current = pathname;
     if (
       isDashboardDetailRoute(previousPathname) ||
-      isDashboardDetailRoute(pathname)
+      isDashboardDetailRoute(pathname) ||
+      isConversationRoute(pathname)
     ) {
       return;
     }
