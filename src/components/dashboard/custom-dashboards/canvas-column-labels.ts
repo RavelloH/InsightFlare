@@ -207,6 +207,9 @@ function columnNames(
             ? step.params.rowFields
             : step.params.keyFields)
             take(input, key, key);
+          // The values of one field are still that field.
+          if (step.kind === "unpivot" && step.params.fields.length === 1)
+            take(input, step.params.fields[0]!, step.params.valueField);
           break;
         // A calculated field is not the field it was made from.
         case "formula":

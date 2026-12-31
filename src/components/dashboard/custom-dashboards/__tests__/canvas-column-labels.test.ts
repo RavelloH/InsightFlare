@@ -442,7 +442,7 @@ describe("names kept through a card's steps", () => {
         nameField: "name",
         valueField: "other",
       },
-      "sessions",
+      "Sessions",
     ],
     [
       "pivot",
