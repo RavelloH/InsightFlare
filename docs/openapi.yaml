@@ -63189,6 +63189,7 @@ components:
                 enum:
                   - plain
                   - mono
+                  - event
                   - path
                   - domain
                   - link
