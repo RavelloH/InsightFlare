@@ -14,8 +14,10 @@ import {
   type PayloadFilterShape,
   payloadFilterShape,
   payloadIndexExpressions,
+  payloadServedMarker,
   type PayloadValueType,
 } from "@/lib/edge/events/payload-index-shape";
+import { SMART_INDEX_ENABLED_KEY } from "@/lib/edge/events/smart-index-diagnostics";
 import { underlyingDatabase } from "@/lib/edge/observability/bindings";
 import {
   currentInvocationLogger,
@@ -139,7 +141,7 @@ export function compileSmartIndexHits(
       : "";
   return {
     sql: `${targetCte}${trimCte}${SMART_INDEX_HITS} AS MATERIALIZED (
-      ${PAYLOAD_REWRITE_MARKER}
+      ${PAYLOAD_REWRITE_MARKER}${payloadServedMarker(shape)}
       SELECT event_pk FROM events e
       WHERE ${scopeSql} AND (${safe})=1 AND ${scalar.sql}${scopeCheck}
       UNION ALL
@@ -216,6 +218,7 @@ async function readIndexMatch(
           AND (i.path, i.value_type) IN (SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?4))
           AND i.status='effective' AND i.policy<>'disabled' AND i.physical_status='ready'
           AND i.definition_version=1 AND i.physical_index_name IS NOT NULL
+          AND EXISTS(SELECT 1 FROM configs WHERE config_key='${SMART_INDEX_ENABLED_KEY}')
           AND (?5=0 OR (${uniqueTrimmedName("n.owner_scope", "n.id", "n.name")})) LIMIT ${MAX_CANDIDATES}`,
       bindings: [...bindings],
       tag: "events.payload_index.read_scope",
@@ -373,8 +376,7 @@ export async function smartIndexExploreHits(
   window: QueryWindow,
   eligible: NonNullable<ReturnType<typeof eligibleSmartIndexExplore>>,
 ) {
-  if (env.INSIGHTFLARE_SMART_INDEX_MODE !== "managed" || env.DEMO_MODE === "1")
-    return null;
+  if (env.DEMO_MODE === "1") return null;
   const scope = await resolveIndexScope(
     env,
     siteId,
@@ -398,8 +400,7 @@ export async function smartIndexEventRecordSource(
   filters: FilterDocument,
   eventName: EventTargetInput | undefined,
 ) {
-  if (env.INSIGHTFLARE_SMART_INDEX_MODE !== "managed" || !eventName)
-    return null;
+  if (env.DEMO_MODE === "1" || !eventName) return null;
   const eligible = eligibleSmartIndexEventRecord(siteId, filters);
   if (!eligible) return null;
   const scope = await resolveIndexScope(

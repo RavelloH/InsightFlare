@@ -460,31 +460,23 @@ function wrapD1Database<T extends D1Database | D1DatabaseSession>(
 ): T {
   return new Proxy(database, {
     get(target, property, receiver) {
-      if (property === "prepare") {
-        return (sql: string) => {
+      if (property === "prepare" || property === PREPARE_TAGGED) {
+        return (sql: string, tag?: string) => {
           const kind = statementKind(sql);
           return wrapD1Statement(
             target.prepare(sql),
             logger,
             kind,
             0,
-            undefined,
+            property === PREPARE_TAGGED
+              ? preparedQueryIdentity(tag)
+              : undefined,
             undefined,
             kind === "select" || kind === "with"
               ? d1PayloadMarkers(sql)
               : undefined,
           );
         };
-      }
-      if (property === PREPARE_TAGGED) {
-        return (sql: string, tag?: string) =>
-          wrapD1Statement(
-            target.prepare(sql),
-            logger,
-            statementKind(sql),
-            0,
-            preparedQueryIdentity(tag),
-          );
       }
       if (property === "batch") {
         return <T>(statements: D1PreparedStatement[]) =>

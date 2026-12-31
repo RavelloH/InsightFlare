@@ -46,7 +46,8 @@ function setup(replica?: D1Database) {
   const db = createMigratedDatabase();
   databases.push(db);
   db.exec(`INSERT INTO site_identities(site_pk, site_id) VALUES(1,'one'),(2,'two');
-    INSERT INTO event_names(id,site_pk,name) VALUES(11,1,'evt'),(12,2,'evt');`);
+    INSERT INTO event_names(id,site_pk,name) VALUES(11,1,'evt'),(12,2,'evt');
+    INSERT INTO configs(config_key,value_json) VALUES('events.payload-index.enabled','true');`);
   const insert =
     db.prepare(`INSERT INTO events(site_pk,event_name_id,event_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
     VALUES(?,?,?,?,?,'server',?,3,?)`);
@@ -79,7 +80,6 @@ function setup(replica?: D1Database) {
   };
   const env = {
     DB: createSqliteD1Database(db, trace),
-    INSIGHTFLARE_SMART_INDEX_MODE: "managed",
     MAIN_SECRET: "fixture-secret",
   } as Env;
   if (replica)
@@ -180,9 +180,7 @@ describe("managed payload indexes in canonical Event records", () => {
     expect(await run((runtime) => read(runtime, true))).toEqual(base);
     trace.preparedSql.length = 0;
     expect(
-      await run((runtime) =>
-        read({ ...runtime, INSIGHTFLARE_SMART_INDEX_MODE: undefined }, true),
-      ),
+      await run((runtime) => read({ ...runtime, DEMO_MODE: "1" }, true)),
     ).toEqual(base);
     expect(
       trace.preparedSql.every((sql) => !sql.includes("smart_index_event_hits")),
@@ -357,9 +355,7 @@ function exploreInput(
 }
 
 function readExplore(runtime: Env, input: ExploreEventQuery, managed: boolean) {
-  const env = managed
-    ? runtime
-    : { ...runtime, INSIGHTFLARE_SMART_INDEX_MODE: undefined };
+  const env = managed ? runtime : { ...runtime, DEMO_MODE: "1" };
   return createD1SiteQueryRuntime({ env, siteId: "one" }).execute(
     "explore",
     input,

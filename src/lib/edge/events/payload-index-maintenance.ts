@@ -17,6 +17,7 @@ import {
 import {
   isScalarIndexPath,
   type PayloadValueType,
+  scalarJsonPath,
 } from "./payload-index-shape";
 import { SITE_AUTOMATION_OFF_PREFIX } from "./smart-index-diagnostics";
 
@@ -41,6 +42,12 @@ const MAX_OWNED = 4;
 const MAX_SITE_OWNED = 2;
 const READ_WINDOW_MS = 14 * DAY_MS;
 const MIN_PERSISTENT_DEMAND = 8;
+const MAX_TRIAL_ATTEMPTS = 8;
+// The Free plan's daily quota ratio. The paid overage ratio (1,000) would
+// leave self-hosted sites without indexes to save cents.
+const WRITE_COST_IN_READS = 50;
+// A trial that failed its evaluation waits for a new observation window.
+const FAILED_TRIAL_COOLDOWN_MS = OBSERVATION_LIMITS.bucketDays * DAY_MS;
 
 /** What one CREATE INDEX may cost, judged from the database's own size. */
 export function payloadIndexBuildLimits(size: number) {
@@ -82,8 +89,8 @@ const eventExtentSql = `SELECT
 const targetVolumeSql = (
   facts: number,
 ) => `SELECT count(*) AS scoped, coalesce(max(bytes),0) AS max_bytes,
-  coalesce(sum(bytes),0) AS payload_bytes
-  FROM (SELECT max(payload_bytes,length(CAST(properties_json AS BLOB))) AS bytes
+  coalesce(sum(bytes),0) AS payload_bytes, coalesce(sum(received_at>=?),0) AS recent
+  FROM (SELECT received_at, max(payload_bytes,length(CAST(properties_json AS BLOB))) AS bytes
     FROM events WHERE site_pk=? AND event_name_id=? LIMIT ${facts + 1})`;
 
 interface EventExtent {
@@ -94,6 +101,7 @@ interface TargetVolume {
   readonly scoped: number;
   readonly max_bytes: number;
   readonly payload_bytes: number;
+  readonly recent: number;
 }
 
 function eventSpan(extent: EventExtent | undefined) {
@@ -158,7 +166,12 @@ function recentDemand(row: ManagedCandidate, now: number) {
   };
 }
 
-async function trialBudget(db: DatabaseRuntime, row: ManagedCandidate) {
+async function trialBudget(
+  db: DatabaseRuntime,
+  row: ManagedCandidate,
+  demand: ReturnType<typeof recentDemand>,
+  now: number,
+) {
   const owned = await db.all<{ total: number; sites: number; names: number }>({
     sql: `SELECT count(*) AS total, coalesce(sum(site_pk=?),0) AS sites,
       coalesce(sum(site_pk=? AND event_name_id=?),0) AS names
@@ -184,16 +197,19 @@ async function trialBudget(db: DatabaseRuntime, row: ManagedCandidate) {
   const measuredFrom = Date.now();
   const facts = await db.all<TargetVolume>({
     sql: targetVolumeSql(PAID_PLAN.facts),
-    bindings: [row.site_pk, row.event_name_id],
+    bindings: [now - READ_WINDOW_MS, row.site_pk, row.event_name_id],
     tag: "events.payload_index.build_budget",
   });
   const estimate = facts.results[0];
   const size = facts.meta?.size_after;
   if (
     !estimate ||
-    [estimate.scoped, estimate.max_bytes, estimate.payload_bytes].some(
-      (value) => !Number.isSafeInteger(value) || value < 0,
-    )
+    [
+      estimate.scoped,
+      estimate.max_bytes,
+      estimate.payload_bytes,
+      estimate.recent,
+    ].some((value) => !Number.isSafeInteger(value) || value < 0)
   )
     return "build_extent_unavailable";
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0)
@@ -206,6 +222,14 @@ async function trialBudget(db: DatabaseRuntime, row: ManagedCandidate) {
     estimate.payload_bytes > limits.payloadBytes
   )
     return "build_target_budget";
+  // Promotion needs savings above the write cost of one entry per scoped event
+  // plus one per recent event. An index that cannot reach that would only be built and dropped.
+  if (
+    row.policy !== "pinned" &&
+    demand.requests * (demand.rowsRead / demand.measured) <
+      WRITE_COST_IN_READS * (estimate.scoped + estimate.recent)
+  )
+    return "build_low_benefit";
   const storageHeadroom = limits.databaseBytes - DATABASE_GROWTH_RESERVE - size;
   if (
     Math.max(8192, 2 * (estimate.payload_bytes + estimate.scoped * 128)) >
@@ -222,13 +246,7 @@ async function trialCondition(
   row: ManagedCandidate,
   now: number,
 ) {
-  const path =
-    "$" +
-    row.path
-      .slice(1)
-      .split("/")
-      .map((key) => `."${key}"`)
-      .join("");
+  const path = scalarJsonPath(row.path);
   const sample = await db.all<{ value: string | number }>({
     sql: `WITH recent AS MATERIALIZED (
         SELECT properties_json FROM events
@@ -344,15 +362,14 @@ async function evaluateReadyCandidate(
   // Count sampled demand only, assuming one relevant read per request.
   const demand = recentDemand(row, now);
   const saved = (before - after) * demand.requests;
-  // The regression probe reports a read-equivalent score. D1 paid marginal
-  // writes cost 1,000 times a read. Budget for the CREATE's observed writes,
+  // The regression probe reports a read-equivalent score. Budget for the CREATE's observed writes,
   // an additional index write for each recent target fact, and this probe.
   const budget =
     span +
     2 * buildWrites +
     before +
     after +
-    1000 * (buildWrites + volume.recent);
+    WRITE_COST_IN_READS * (buildWrites + volume.recent);
   if (saved <= budget || after * 2 > before) return false;
   const { meta } = await db.run({
     sql: `UPDATE event_payload_indexes SET status='effective', observed_index_plan_uses=?,
@@ -364,7 +381,12 @@ async function evaluateReadyCandidate(
   return meta.changes === 1;
 }
 
-async function retire(db: DatabaseRuntime, row: ManagedCandidate, now: number) {
+async function retire(
+  db: DatabaseRuntime,
+  row: ManagedCandidate,
+  now: number,
+  cooldownMs = DAY_MS,
+) {
   const owner = await payloadIndexOwnership(identity(row), now);
   if (row.physical_index_name !== owner.name) return false;
   const lookup = await db.all<{ sql: string; owner_json: string }>({
@@ -432,7 +454,7 @@ async function retire(db: DatabaseRuntime, row: ManagedCandidate, now: number) {
       sql: `UPDATE event_payload_indexes SET physical_status='absent',physical_index_name=NULL,
         definition_hash=NULL,index_dropped_at=?,cooldown_until=?,revision=revision+1
         WHERE id=? AND physical_index_name=?`,
-      bindings: [now, now + DAY_MS, row.id, owner.name],
+      bindings: [now, now + cooldownMs, row.id, owner.name],
       tag: "events.payload_index.finish_drop",
     },
     {
@@ -448,18 +470,19 @@ async function createTrial(
   db: DatabaseRuntime,
   row: ManagedCandidate,
   now: number,
+  demand: ReturnType<typeof recentDemand>,
   shouldStop?: () => unknown,
 ) {
-  const budget = await trialBudget(db, row);
+  const budget = await trialBudget(db, row, demand, now);
   if (shouldStop?.()) return false;
   if (typeof budget === "string") {
-    if (row.last_error_code !== budget)
-      await db.run({
-        sql: `UPDATE event_payload_indexes SET last_error_code=?,updated_at=unixepoch(),revision=revision+1
-          WHERE id=? AND revision=? AND physical_status='absent' AND physical_index_name IS NULL`,
-        bindings: [budget, row.id, row.revision],
-        tag: "events.payload_index.record_refusal",
-      });
+    await db.run({
+      sql: `UPDATE event_payload_indexes SET last_error_code=?,cooldown_until=?,
+        updated_at=unixepoch(),revision=revision+1
+        WHERE id=? AND revision=? AND physical_status='absent' AND physical_index_name IS NULL`,
+      bindings: [budget, now + DAY_MS, row.id, row.revision],
+      tag: "events.payload_index.record_refusal",
+    });
     return false;
   }
   if (!(await claimDailyDdlBudget(db, now))) return false;
@@ -533,6 +556,7 @@ async function createTrial(
         THEN 1 ELSE json('smart_index_build_guard') END AS admitted
         FROM extent CROSS JOIN volume`,
       bindings: [
+        now - READ_WINDOW_MS,
         row.site_pk,
         row.event_name_id,
         MAX_BUILD_EVENT_SPAN,
@@ -737,12 +761,27 @@ export async function managePayloadIndexes(
   db: DatabaseRuntime,
   now: number,
   shouldStop?: () => unknown,
+  enabled = true,
 ) {
   if (shouldStop?.()) return "stopped";
   if (await dropVerifiedOrphan(db, now)) return "dropped";
   await releaseAbsentClaims(db, now);
   const siteOff = `EXISTS(SELECT 1 FROM configs
     WHERE config_key='${SITE_AUTOMATION_OFF_PREFIX}'||event_payload_indexes.site_pk)`;
+  // Switched off, an unpinned index only costs writes.
+  if (!enabled) {
+    const unused = await db.all<ManagedCandidate>({
+      sql: `SELECT ${candidateColumns} FROM event_payload_indexes
+        WHERE physical_status='ready' AND policy<>'pinned' ORDER BY id LIMIT ?`,
+      bindings: [MAX_OWNED],
+      tag: "events.payload_index.switched_off",
+    });
+    for (const row of unused.results) {
+      if (shouldStop?.()) return "stopped";
+      if (await retire(db, row, now)) return "dropped";
+    }
+    return "idle";
+  }
   const managed = await db.all<ManagedCandidate>({
     sql: `SELECT ${candidateColumns}, ${siteOff} AS site_off FROM event_payload_indexes
       WHERE physical_status='ready' AND (status='evaluating' OR policy='disabled' OR
@@ -769,7 +808,14 @@ export async function managePayloadIndexes(
     if (
       row.policy !== "pinned" &&
       (row.index_created_at ?? row.phase_changed_at ?? now) <= now - DAY_MS &&
-      (await retire(db, row, now))
+      (await retire(
+        db,
+        row,
+        now,
+        row.status === "evaluating" && !row.site_off
+          ? FAILED_TRIAL_COOLDOWN_MS
+          : DAY_MS,
+      ))
     )
       return "dropped";
   }
@@ -779,10 +825,16 @@ export async function managePayloadIndexes(
       WHERE physical_status='absent' AND physical_index_name IS NULL
         AND status IN ('candidate','deprecated') AND policy<>'disabled' AND NOT ${siteOff} AND
         (cooldown_until IS NULL OR cooldown_until<=?) AND observed_sql_rows_read>=1000
-      ORDER BY last_observed_at DESC,id LIMIT 8`,
-    bindings: [now],
+        AND last_observed_at>=?
+      ORDER BY last_error_code IS NOT NULL,last_observed_at DESC,id LIMIT ?`,
+    bindings: [
+      now,
+      now - READ_WINDOW_MS,
+      OBSERVATION_LIMITS.maxCandidatesPerDatabase,
+    ],
     tag: "events.payload_index.trial_candidates",
   });
+  let attempts = 0;
   for (const row of candidates.results) {
     if (shouldStop?.()) return "stopped";
     if (!isScalarIndexPath(row.path)) continue;
@@ -794,7 +846,8 @@ export async function managePayloadIndexes(
       demand.rowsRead < 1000
     )
       continue;
-    if (await createTrial(db, row, now, shouldStop)) return "created";
+    if (await createTrial(db, row, now, demand, shouldStop)) return "created";
+    if (++attempts >= MAX_TRIAL_ATTEMPTS) break;
   }
   return shouldStop?.() ? "stopped" : "idle";
 }

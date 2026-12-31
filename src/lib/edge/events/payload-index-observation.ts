@@ -10,6 +10,7 @@ import {
   payloadFilterShape,
   type PayloadValueType,
 } from "./payload-index-shape";
+import { OBSERVATION_LIMITS } from "./smart-index-contract";
 
 /**
  * Smart Index observation (control plane only).
@@ -34,18 +35,7 @@ import {
  * request critical path, and every failure is swallowed.
  */
 
-export const OBSERVATION_LIMITS = {
-  maxShapesPerQuery: 16,
-  maxNamesPerQuery: 8,
-  maxWritesPerObservation: 8,
-  maxShapesPerInvocation: 32,
-  maxCandidatesPerSite: 64,
-  maxCandidatesPerDatabase: 512,
-  observationWindowMs: 10 * 60 * 1000,
-  bucketDays: 14,
-  maxTrackedShapes: 512,
-  listLimit: 200,
-} as const;
+export { OBSERVATION_LIMITS };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

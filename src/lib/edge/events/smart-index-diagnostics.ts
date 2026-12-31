@@ -5,25 +5,22 @@ import {
   OBSERVATION_LIMITS,
   type PayloadObservationBucket,
 } from "./payload-index-observation";
-import { isScalarIndexPath } from "./payload-index-shape";
+import { isScalarIndexPath, scalarJsonPath } from "./payload-index-shape";
+import {
+  type PayloadIndexPolicy,
+  SMART_INDEX_LIMITS,
+  type SmartIndexStatus,
+} from "./smart-index-contract";
+
+export * from "./smart-index-contract";
 
 const DAY_MS = 86_400_000;
-export const SMART_INDEX_LIMITS = {
-  candidatesPerDatabase: OBSERVATION_LIMITS.maxCandidatesPerDatabase,
-  candidatesPerSite: OBSERVATION_LIMITS.maxCandidatesPerSite,
-  observationsPerInvocation: OBSERVATION_LIMITS.maxWritesPerObservation,
-  observationDays: OBSERVATION_LIMITS.bucketDays,
-  evaluationCooldownMs: DAY_MS,
-  maxSampleRows: 64,
-  maxSamplePayloadBytes: 4096,
-  expireCandidatesAfterDays: 30,
-} as const;
+
+/** Present while a system admin has Smart Index switched on. */
+export const SMART_INDEX_ENABLED_KEY = "events.payload-index.enabled";
 
 /** A configs row with this prefix and a site_pk stops builds for that site. */
 export const SITE_AUTOMATION_OFF_PREFIX = "events.payload-index.site-off.";
-
-export const PAYLOAD_INDEX_POLICIES = ["auto", "pinned", "disabled"] as const;
-export type PayloadIndexPolicy = (typeof PAYLOAD_INDEX_POLICIES)[number];
 
 const buildRecommendations = {
   index_capacity: "indexCapacity",
@@ -33,6 +30,7 @@ const buildRecommendations = {
   build_size_unavailable: "buildProofUnavailable",
   build_size_stale: "buildProofUnavailable",
   build_storage_budget: "buildStorageBudget",
+  build_low_benefit: "lowBenefit",
 } as const;
 
 type Recommendation =
@@ -47,18 +45,22 @@ type Recommendation =
 interface CandidateRow {
   readonly id: number;
   readonly site_id: string;
+  readonly site_name: string | null;
   readonly site_pk: number;
   readonly event_name_id: number;
   readonly event_name: string;
   readonly path: string;
   readonly value_type: number;
-  readonly status: "candidate" | "evaluating" | "effective" | "deprecated";
+  readonly status: SmartIndexStatus;
   readonly policy: PayloadIndexPolicy;
   readonly physical_status:
     "absent" | "creating" | "ready" | "dropping" | "error";
   readonly first_observed_at: number | null;
   readonly last_observed_at: number | null;
   readonly last_evaluated_at: number | null;
+  readonly index_created_at: number | null;
+  readonly index_dropped_at: number | null;
+  readonly cooldown_until: number | null;
   readonly last_error_code: string | null;
   readonly observed_index_plan_uses: number;
   readonly estimated_saved_rows: number;
@@ -77,14 +79,16 @@ export interface SmartIndexSample {
   readonly rowsRead: number | null;
 }
 
-const READ_CANDIDATES = `SELECT i.id, s.site_id, i.site_pk, i.event_name_id,
+const READ_CANDIDATES = `SELECT i.id, s.site_id, x.name AS site_name, i.site_pk, i.event_name_id,
     n.name AS event_name, i.path, i.value_type, i.status, i.policy,
     i.physical_status, i.first_observed_at, i.last_observed_at,
-    i.last_evaluated_at, i.last_error_code, i.observation_buckets_json, i.revision,
+    i.last_evaluated_at, i.index_created_at, i.index_dropped_at, i.cooldown_until,
+    i.last_error_code, i.observation_buckets_json, i.revision,
     i.observed_index_plan_uses, i.estimated_saved_rows, i.observed_build_rows_written,
     EXISTS(SELECT 1 FROM configs WHERE config_key='${SITE_AUTOMATION_OFF_PREFIX}'||i.site_pk) AS site_off
   FROM event_payload_indexes i
   INNER JOIN site_identities s ON s.site_pk = i.site_pk
+  LEFT JOIN sites x ON x.id = s.site_id
   INNER JOIN event_names n ON n.owner_scope = i.name_owner_scope AND n.id = i.event_name_id`;
 const PAGE_SIZE = 24;
 
@@ -119,6 +123,17 @@ function recentWorkload(raw: string, now: number) {
     );
 }
 
+/** One entry per day of the observation window, oldest first. */
+function dailyActivity(raw: string, now: number) {
+  const buckets = decodePayloadObservationBuckets(raw);
+  const first = Math.floor(now / DAY_MS) - OBSERVATION_LIMITS.bucketDays + 1;
+  return Array.from({ length: OBSERVATION_LIMITS.bucketDays }, (_, offset) => ({
+    day: (first + offset) * DAY_MS,
+    statements: buckets[first + offset]?.statements ?? 0,
+    rewritten: buckets[first + offset]?.rewrittenStatements ?? 0,
+  }));
+}
+
 function recommendation(
   row: CandidateRow,
   recent: PayloadObservationBucket & { managedDays: number },
@@ -149,6 +164,7 @@ function toDiagnostic(row: CandidateRow, now: number) {
   return {
     id: row.id,
     siteId: row.site_id,
+    siteName: row.site_name ?? row.site_id,
     siteAutomatic: !row.site_off,
     eventName: row.event_name,
     systemEvent: row.event_name_id < 0,
@@ -159,12 +175,13 @@ function toDiagnostic(row: CandidateRow, now: number) {
     physicalStatus: row.physical_status,
     firstObservedAt: row.first_observed_at,
     lastObservedAt: row.last_observed_at,
-    nextSampleAt:
-      row.last_evaluated_at === null
-        ? null
-        : row.last_evaluated_at + SMART_INDEX_LIMITS.evaluationCooldownMs,
+    lastEvaluatedAt: row.last_evaluated_at,
+    indexCreatedAt: row.index_created_at,
+    indexDroppedAt: row.index_dropped_at,
+    cooldownUntil: row.cooldown_until,
     revision: row.revision,
     recent,
+    daily: dailyActivity(row.observation_buckets_json, now),
     recommendation: recommendation(row, recent),
     lastErrorCode: row.last_error_code,
     verifiedPlanUses: row.observed_index_plan_uses,
@@ -173,21 +190,101 @@ function toDiagnostic(row: CandidateRow, now: number) {
   };
 }
 
+export async function readSmartIndexEnabled(
+  db: DatabaseRuntime,
+): Promise<boolean> {
+  const { results } = await db.all({
+    sql: "SELECT 1 AS n FROM configs WHERE config_key = ?",
+    bindings: [SMART_INDEX_ENABLED_KEY],
+    tag: "events.payload_index.enabled",
+  });
+  return results.length > 0;
+}
+
+export async function changeSmartIndexEnabled(
+  db: DatabaseRuntime,
+  enabled: boolean,
+): Promise<void> {
+  await db.run(
+    enabled
+      ? {
+          sql: "INSERT INTO configs(config_key,value_json) VALUES(?,'true') ON CONFLICT(config_key) DO NOTHING",
+          bindings: [SMART_INDEX_ENABLED_KEY],
+          tag: "events.payload_index.enable",
+        }
+      : {
+          sql: "DELETE FROM configs WHERE config_key = ?",
+          bindings: [SMART_INDEX_ENABLED_KEY],
+          tag: "events.payload_index.disable",
+        },
+  );
+}
+
+async function readSmartIndexSummary(db: DatabaseRuntime) {
+  const { results } = await db.all<{
+    candidates: number;
+    effective: number;
+    evaluating: number;
+    built: number;
+    saved: number;
+    writes: number;
+  }>({
+    sql: `SELECT count(*) AS candidates,
+      coalesce(sum(status='effective' AND physical_status='ready'),0) AS effective,
+      coalesce(sum(status='evaluating'),0) AS evaluating,
+      coalesce(sum(physical_index_name IS NOT NULL),0) AS built,
+      coalesce(sum(CASE WHEN status='effective' THEN estimated_saved_rows ELSE 0 END),0) AS saved,
+      coalesce(sum(CASE WHEN physical_index_name IS NOT NULL THEN observed_build_rows_written ELSE 0 END),0) AS writes
+      FROM event_payload_indexes`,
+    tag: "events.payload_index.summary",
+  });
+  return results[0]!;
+}
+
+/** Sampled statements of every candidate per day, summed inside SQLite. */
+async function readSmartIndexActivity(db: DatabaseRuntime, now: number) {
+  const first = Math.floor(now / DAY_MS) - OBSERVATION_LIMITS.bucketDays + 1;
+  const { results } = await db.all<{
+    day: number;
+    statements: number;
+    rewritten: number;
+  }>({
+    sql: `SELECT CAST(b.key AS INTEGER) AS day,
+        coalesce(sum(json_extract(b.value, '$.statements')), 0) AS statements,
+        coalesce(sum(json_extract(b.value, '$.rewrittenStatements')), 0) AS rewritten
+      FROM event_payload_indexes i,
+        json_each(CASE WHEN json_valid(i.observation_buckets_json)
+          THEN i.observation_buckets_json ELSE '{}' END) b
+      WHERE CAST(b.key AS INTEGER) >= ? AND b.type = 'object'
+      GROUP BY 1`,
+    bindings: [first],
+    tag: "events.payload_index.activity",
+  });
+  const days = new Map(results.map((row) => [row.day, row]));
+  return Array.from({ length: OBSERVATION_LIMITS.bucketDays }, (_, offset) => ({
+    day: (first + offset) * DAY_MS,
+    statements: days.get(first + offset)?.statements ?? 0,
+    rewritten: days.get(first + offset)?.rewritten ?? 0,
+  }));
+}
+
 export async function readSmartIndexDiagnostics(
   db: DatabaseRuntime,
   afterId: number,
   now: number,
-  automatic = false,
+  status: SmartIndexStatus | null = null,
 ) {
   const { results } = await db.all<CandidateRow>({
-    sql: `${READ_CANDIDATES} WHERE i.id > ? ORDER BY i.id LIMIT ?`,
-    bindings: [afterId, PAGE_SIZE + 1],
+    sql: `${READ_CANDIDATES} WHERE i.id > ?${status ? " AND i.status = ?" : ""} ORDER BY i.id LIMIT ?`,
+    bindings: [afterId, ...(status ? [status] : []), PAGE_SIZE + 1],
     tag: "events.payload_index.diagnostics",
   });
   const page = results.slice(0, PAGE_SIZE);
   return {
-    mode: automatic ? ("managed" as const) : ("observation" as const),
+    enabled: await readSmartIndexEnabled(db),
+    summary: await readSmartIndexSummary(db),
     limits: SMART_INDEX_LIMITS,
+    activity: await readSmartIndexActivity(db, now),
     candidates: page.map((row) => toDiagnostic(row, now)),
     nextCursor: results.length > PAGE_SIZE ? page.at(-1)!.id : null,
   };
@@ -268,30 +365,7 @@ export async function sampleSmartIndexCandidate(
   const row = results[0];
   if (!row || row.policy === "disabled" || !isScalarIndexPath(row.path))
     return null;
-  const { meta } = await db.run({
-    sql: `UPDATE event_payload_indexes
-      SET last_evaluated_at = ?, revision = revision + 1, updated_at = ?
-      WHERE id = ? AND revision = ? AND first_observed_at IS ?
-        AND (last_evaluated_at IS NULL OR last_evaluated_at <= ?)`,
-    bindings: [
-      now,
-      Math.floor(now / 1000),
-      candidate.id,
-      candidate.revision,
-      candidate.firstObservedAt,
-      now - SMART_INDEX_LIMITS.evaluationCooldownMs,
-    ],
-    tag: "events.payload_index.claim_sample",
-  });
-  if (meta.changes !== 1) return null;
-
-  const path =
-    "$" +
-    row.path
-      .split("/")
-      .slice(1)
-      .map((part) => `."${part}"`)
-      .join("");
+  const path = scalarJsonPath(row.path);
   const sample = await db.all<{
     sampled_events: number;
     typed_values: number;

@@ -32,6 +32,11 @@ import {
   updateDemoScheduledTasks,
 } from "@/lib/demo/admin/scheduled-tasks";
 import {
+  generateDemoSmartIndex,
+  sampleDemoSmartIndex,
+  updateDemoSmartIndex,
+} from "@/lib/demo/admin/smart-index";
+import {
   generateDemoApiKeys,
   generateDemoTeamInvites,
   getDemoMembers,
@@ -171,6 +176,11 @@ export function handleDemoAdminRoutes(
         retentionDays: bodyRecord.retentionDays,
       });
       return { ok: true, data: generateDemoScheduledTasks(params) };
+    }
+    if (path.includes("/admin/smart-index")) {
+      if (method === "POST") return { ok: true, data: sampleDemoSmartIndex() };
+      updateDemoSmartIndex(bodyRecord);
+      return { ok: true, data: bodyRecord };
     }
     if (path.includes("/admin/ai-config")) {
       const update = parseAiConfigUpdate(bodyRecord);
@@ -663,6 +673,9 @@ export function handleDemoAdminRoutes(
   if (path.includes("/admin/analytics-engine-config")) {
     const config = defaultAnalyticsEngineConfig();
     return { ok: true, data: redactAnalyticsEngineConfig(config) };
+  }
+  if (path.includes("/admin/smart-index")) {
+    return { ok: true, data: generateDemoSmartIndex(params.status) };
   }
   if (path.includes("/admin/request-observation")) {
     return demoRequestObservationResponse(params);

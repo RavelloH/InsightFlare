@@ -176,6 +176,60 @@ describe("scheduled payload index management", () => {
     expect(indexes()).toEqual([]);
   });
 
+  it("builds only demand that can repay the writes, unless pinned", async () => {
+    const { add, sqlite, runtime, registry, indexes } = setup();
+    add();
+    const small = {
+      requests: 8,
+      statements: 8,
+      rowsRead: 1_600,
+      costedStatements: 8,
+      managedRequests: 8,
+    };
+    sqlite
+      .prepare("UPDATE event_payload_indexes SET observation_buckets_json=?")
+      .run(
+        JSON.stringify({ [FIXTURE_DAY - 2]: small, [FIXTURE_DAY - 1]: small }),
+      );
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("idle");
+    expect(indexes()).toEqual([]);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT last_error_code AS code,cooldown_until AS until FROM event_payload_indexes",
+        )
+        .get(),
+    ).toEqual({ code: "build_low_benefit", until: NOW + DAY });
+    sqlite.exec("UPDATE event_payload_indexes SET policy='pinned'");
+    expect(await managePayloadIndexes(runtime, NOW + DAY)).toBe("created");
+    expect(registry()).toMatchObject([{ physical: "ready" }]);
+  });
+
+  it("waits a whole window before rebuilding a trial that failed", async () => {
+    const { add, sqlite, runtime } = setup();
+    add();
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
+    sqlite.exec(
+      "UPDATE event_payload_indexes SET observation_buckets_json='{}'",
+    );
+    expect(await managePayloadIndexes(runtime, NOW + DAY)).toBe("dropped");
+    expect(
+      sqlite
+        .prepare("SELECT cooldown_until AS until FROM event_payload_indexes")
+        .get(),
+    ).toEqual({ until: NOW + 15 * DAY });
+  });
+
+  it("is not starved by candidates without enough demand", async () => {
+    const { add, sqlite, runtime } = setup();
+    add();
+    const idle = sqlite.prepare(`INSERT INTO event_payload_indexes(site_pk,
+      event_name_id,path,value_type,last_observed_at,observed_sql_rows_read)
+      VALUES(1,11,?,1,?,320000)`);
+    for (let n = 0; n < 9; n += 1) idle.run(`/idle${n}`, NOW - 1);
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
+  });
+
   it("stops building for a site with automation off and keeps its used index", async () => {
     const { add, runtime, registry, indexes } = setup();
     add(1);
@@ -257,7 +311,7 @@ describe("scheduled payload index management", () => {
       },
     };
     const result = await runDatabaseMaintenance({
-      env: { DB: faultyBinding, INSIGHTFLARE_SMART_INDEX_MODE: "managed" },
+      env: { DB: faultyBinding },
       logger: {
         info: async () => undefined,
         warn: async (code: string) => {
@@ -275,6 +329,27 @@ describe("scheduled payload index management", () => {
     expect(registry()).toMatchObject([
       { status: "candidate", physical: "absent" },
     ]);
+  });
+
+  it("drops unpinned indexes once switched off and builds nothing", async () => {
+    const { add, runtime, registry, indexes, sqlite } = setup();
+    add();
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
+    const later = NOW + 2 * DAY;
+    sqlite.exec("UPDATE event_payload_indexes SET policy='pinned'");
+    expect(await managePayloadIndexes(runtime, later, undefined, false)).toBe(
+      "idle",
+    );
+    expect(indexes()).toHaveLength(1);
+    sqlite.exec("UPDATE event_payload_indexes SET policy='auto'");
+    expect(await managePayloadIndexes(runtime, later, undefined, false)).toBe(
+      "dropped",
+    );
+    expect(indexes()).toEqual([]);
+    expect(
+      await managePayloadIndexes(runtime, later + 2 * DAY, undefined, false),
+    ).toBe("idle");
+    expect(registry()).toMatchObject([{ physical: "absent" }]);
   });
 
   it("requires storage evidence and refuses an oversized payload before claiming DDL", async () => {

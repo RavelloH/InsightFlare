@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
+import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { payloadObservationMiddleware } from "@/lib/edge/analytics/composition/d1/payload-observation";
 import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
@@ -95,7 +96,7 @@ async function run(
             async () => {
               if (options.sql !== false && input.filters) {
                 const { clause, bindings } = compileFilterDocument(
-                  input.filters as FilterDocument,
+                  input.filters as unknown as FilterDocument,
                   { alias: "e" },
                 );
                 const sql = [
@@ -234,6 +235,46 @@ describe("payload index observation middleware", () => {
     },
   );
 
+  it("observes DatabaseRuntime statements and every predicate of an AND", async () => {
+    const { db, env } = setup();
+    const pending: Promise<unknown>[] = [];
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+      waitUntil: (work) => pending.push(work),
+    });
+    const instrumented = instrumentEnv(env, logger);
+    const filters = {
+      version: 1,
+      root: {
+        kind: "and",
+        children: [payload("/plan", "eq", "pro"), payload("/size", "gt", 1)],
+      },
+    };
+    const { clause, bindings } = compileFilterDocument(
+      filters as unknown as FilterDocument,
+      { alias: "e" },
+    );
+    await runWithInvocationLogger(logger, () =>
+      payloadObservationMiddleware(instrumented, "one")(
+        "event-summary",
+        { context, eventName: "checkout", filters },
+        () =>
+          createDatabaseRuntime(instrumented.DB).all({
+            sql: "SELECT count(*) FROM events e " + clause,
+            bindings,
+            tag: "test.payload",
+          }),
+      ),
+    );
+    await logger.emitWhenComplete();
+    await Promise.all(pending);
+    expect(rows(db)).toMatchObject([
+      { id: 10, path: "/plan", statements: 1 },
+      { id: 10, path: "/size", statements: 1 },
+    ]);
+  });
+
   it("handles several candidate statements in one D1 batch", async () => {
     const { db, env } = setup();
     const pending: Promise<unknown>[] = [];
@@ -246,7 +287,7 @@ describe("payload index observation middleware", () => {
     const middleware = payloadObservationMiddleware(instrumented, "one");
     const filters = { version: 1, root: payload("/test", "eq", "example") };
     const { clause, bindings } = compileFilterDocument(
-      filters as FilterDocument,
+      filters as unknown as FilterDocument,
       { alias: "e" },
     );
     await runWithInvocationLogger(logger, () =>
@@ -319,7 +360,7 @@ describe("payload index observation middleware", () => {
     const middle = payloadObservationMiddleware(instrumented, "one");
     const filters = { version: 1, root: payload("/plan", "eq", "pro") };
     const { clause, bindings } = compileFilterDocument(
-      filters as FilterDocument,
+      filters as unknown as FilterDocument,
       { alias: "e" },
     );
     await runWithInvocationLogger(logger, () =>

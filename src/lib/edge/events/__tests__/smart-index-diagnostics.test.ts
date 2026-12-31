@@ -78,7 +78,8 @@ describe("Smart Index diagnostics on migrated SQLite", () => {
     const { db } = setup();
     const diagnostic = await readSmartIndexDiagnostics(db, 0, now);
     expect(diagnostic).toMatchObject({
-      mode: "observation",
+      enabled: false,
+      summary: { candidates: 1, effective: 0, built: 0 },
       nextCursor: null,
       candidates: [
         {
@@ -102,6 +103,21 @@ describe("Smart Index diagnostics on migrated SQLite", () => {
     );
   });
 
+  it("filters by status and sums daily statements over all candidates", async () => {
+    const { db } = setup();
+    const all = await readSmartIndexDiagnostics(db, 0, now);
+    const [candidate] = all.candidates;
+    expect(all.activity).toHaveLength(14);
+    expect(all.activity).toEqual(candidate!.daily);
+    expect(all.activity.reduce((total, day) => total + day.statements, 0)).toBe(
+      candidate!.recent.statements,
+    );
+    const only = async (status: (typeof candidate)["status"]) =>
+      (await readSmartIndexDiagnostics(db, 0, now, status)).candidates.length;
+    expect(await only(candidate!.status)).toBe(1);
+    expect(await only("deprecated")).toBe(0);
+  });
+
   it("samples only its own site, bounds payload work and provides aggregate distributions", async () => {
     const { db } = setup();
     expect(await sampleSmartIndexCandidate(db, version, now)).toEqual({
@@ -112,30 +128,18 @@ describe("Smart Index diagnostics on migrated SQLite", () => {
       largestValueGroup: 2,
       rowsRead: null,
     });
+    // Sampling writes nothing, so the version and re-check clock stay put.
     expect(
-      await sampleSmartIndexCandidate(
-        db,
-        { ...version, revision: 1 },
-        now + 1000,
-      ),
-    ).toBeNull();
+      await sampleSmartIndexCandidate(db, version, now + 1000),
+    ).toMatchObject({ sampledEvents: 6 });
+    expect(
+      (await readSmartIndexDiagnostics(db, 0, now)).candidates,
+    ).toMatchObject([{ revision: 0, lastEvaluatedAt: null }]);
     expect(await changeSmartIndexPolicy(db, version, "disabled", now)).toBe(
-      false,
+      true,
     );
     expect(
-      await changeSmartIndexPolicy(
-        db,
-        { ...version, revision: 1 },
-        "disabled",
-        now,
-      ),
-    ).toBe(true);
-    expect(
-      await sampleSmartIndexCandidate(
-        db,
-        { ...version, revision: 2 },
-        now + 2 * 86_400_000,
-      ),
+      await sampleSmartIndexCandidate(db, { ...version, revision: 1 }, now),
     ).toBeNull();
   });
 
@@ -185,6 +189,25 @@ describe("Smart Index admin authorization and input", () => {
     expect(await response.json()).toMatchObject({
       data: { candidates: [{ path: "/plan" }] },
     });
+  });
+
+  it("switches Smart Index on and off", async () => {
+    const { env } = setup();
+    const url = new URL("https://app.test/api/private/admin/smart-index");
+    vi.mocked(requireActor).mockResolvedValue({ isAdmin: true } as never);
+    const read = async () => {
+      const response = await handleSmartIndexAdmin(new Request(url), env, url);
+      return ((await response.json()) as { data: { enabled: boolean } }).data
+        .enabled;
+    };
+    for (const enabled of [true, false]) {
+      const request = new Request(url, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled }),
+      });
+      expect((await handleSmartIndexAdmin(request, env, url)).status).toBe(200);
+      expect(await read()).toBe(enabled);
+    }
   });
 
   it("accepts a versioned candidate and rejects an injected path and stale updates", async () => {

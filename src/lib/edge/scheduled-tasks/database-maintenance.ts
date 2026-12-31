@@ -2,7 +2,10 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { aiLedger } from "@/lib/edge/ai/workers-ai";
 import { reconcilePayloadIndexOwnership } from "@/lib/edge/events/payload-index-lifecycle";
 import { managePayloadIndexes } from "@/lib/edge/events/payload-index-maintenance";
-import { expireSmartIndexCandidates } from "@/lib/edge/events/smart-index-diagnostics";
+import {
+  expireSmartIndexCandidates,
+  readSmartIndexEnabled,
+} from "@/lib/edge/events/smart-index-diagnostics";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
 import { loadRetentionConfig } from "./retention-config";
@@ -211,20 +214,23 @@ export async function runDatabaseMaintenance(
         return null;
       });
   const smartIndexAction =
-    env.INSIGHTFLARE_SMART_INDEX_MODE === "managed" &&
-    env.DEMO_MODE !== "1" &&
-    !context.shouldStop?.()
-      ? await managePayloadIndexes(
-          createDatabaseRuntime(env.DB),
-          now,
-          context.shouldStop,
-        ).catch(async () => {
-          await logger.warn(
-            "smart_index_maintenance_failed",
-            "Smart Index maintenance failed",
-          );
-          return null;
-        })
+    env.DEMO_MODE !== "1" && !context.shouldStop?.()
+      ? await readSmartIndexEnabled(createDatabaseRuntime(env.DB))
+          .then((enabled) =>
+            managePayloadIndexes(
+              createDatabaseRuntime(env.DB),
+              now,
+              context.shouldStop,
+              enabled,
+            ),
+          )
+          .catch(async () => {
+            await logger.warn(
+              "smart_index_maintenance_failed",
+              "Smart Index maintenance failed",
+            );
+            return null;
+          })
       : null;
   const summary = {
     oauthDeleted,

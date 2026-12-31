@@ -75,6 +75,23 @@ export function payloadIndexMarker(shape: PayloadFilterShape): string {
   return `/*insightflare_payload:${hash}*/`;
 }
 
+/** Names the predicate an index actually served in a rewritten statement. */
+export function payloadServedMarker(shape: PayloadFilterShape): string {
+  return payloadIndexMarker(shape).replace("_payload:", "_payload_served:");
+}
+
+/** SQLite JSON path of a path accepted by isScalarIndexPath. */
+export function scalarJsonPath(path: string): string {
+  return (
+    "$" +
+    path
+      .slice(1)
+      .split("/")
+      .map((key) => `."${key}"`)
+      .join("")
+  );
+}
+
 /**
  * SQLite permits duplicate or escaped object members. Its JSON path lookup
  * only sees one representation, while exact traversal can match any. These
@@ -87,7 +104,7 @@ export function payloadIndexExpressions(
 ) {
   if (!isScalarIndexPath(path)) throw new TypeError("Unsupported index path.");
   const keys = path.slice(1).split("/");
-  const jsonPath = "$" + keys.map((key) => `."${key}"`).join("");
+  const jsonPath = scalarJsonPath(path);
   const uniqueTokens = [...new Set(keys)].map(
     (key) =>
       `length(properties_json)-length(replace(properties_json,'"${key}"','')) <= ${key.length + 2}`,
