@@ -29,6 +29,10 @@ export interface SearchablePickerProps {
   readonly label: string;
   readonly value: string;
   readonly display: string;
+  /** Shows it in another way than as plain text. */
+  readonly children?: ReactNode;
+  /** In front of what is chosen. */
+  readonly icon?: ReactNode;
   readonly groups: readonly SearchablePickerGroup[];
   readonly searchPlaceholder: string;
   readonly emptyLabel: string;
@@ -43,6 +47,7 @@ export interface SearchablePickerProps {
   };
   readonly disabled?: boolean;
   readonly className?: string;
+  readonly align?: "start" | "end";
   readonly onChange: (value: string) => void;
   /** Also called with "" when the picker opens. */
   readonly onSearch?: (term: string) => void;
@@ -61,6 +66,8 @@ export function SearchablePicker({
   label,
   value,
   display,
+  children,
+  icon,
   groups,
   searchPlaceholder,
   emptyLabel,
@@ -68,6 +75,7 @@ export function SearchablePicker({
   action,
   disabled,
   className,
+  align = "end",
   onChange,
   onSearch,
 }: SearchablePickerProps) {
@@ -123,7 +131,8 @@ export function SearchablePicker({
           aria-label={`${label}: ${display}`}
           className={cn("justify-between font-normal", className)}
         >
-          <span className="min-w-0 truncate">{display}</span>
+          {icon}
+          {children ?? <span className="min-w-0 truncate">{display}</span>}
           <RiArrowDownSLine
             data-icon="inline-end"
             className="shrink-0 text-muted-foreground"
@@ -131,7 +140,7 @@ export function SearchablePicker({
         </Button>
       </SearchablePopoverTrigger>
       <SearchablePopoverContent
-        align="end"
+        align={align}
         sideOffset={4}
         className="w-64"
         drawerTitle={label}

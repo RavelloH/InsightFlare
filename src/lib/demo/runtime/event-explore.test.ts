@@ -221,6 +221,23 @@ describe("demo Event Explore rejections", () => {
     expect(count({ fromMs: from, toMs: from + 86400000 })).toBeLessThan(
       count(),
     );
+    const sessions = (brush: { fromMs: number; toMs: number }) => {
+      const result = executeDemoEventExplore(
+        siteId,
+        {
+          ...base,
+          grain: "visit",
+          measures: [{ id: "n", operation: "count", entity: "session" }],
+        },
+        now,
+        { source: "event", ...brush },
+      );
+      if (!result.payload.ok) throw new Error("Event fixture did not run");
+      return result.payload.data.rows[0]?.measures.n as number;
+    };
+    const oneDay = sessions({ fromMs: from, toMs: from + 86400000 });
+    expect(oneDay).toBeGreaterThan(0);
+    expect(oneDay).toBeLessThan(sessions({ fromMs: from, toMs: now }));
   });
 
   it("names the statistic a field cannot answer", () => {

@@ -243,6 +243,7 @@ function queryParameters(
   );
 }
 function tagForOperation(operationId: string): string {
+  if (operationId.startsWith("customAnalyses.")) return "Custom Analyses";
   if (operationId === "events.ingest") return "Ingestion";
   if (operationId.includes(".performance")) return "Performance";
   if (operationId.includes(".realtime")) return "Realtime";
@@ -292,10 +293,13 @@ function operationDoc(operationId: string): ApiV1OperationDoc {
   return doc;
 }
 function successStatus(method: string, operationId: string): string {
+  if (operationId === "customAnalyses.archive") return "200";
   if (method === "DELETE") return "204";
   if (operationId === "events.ingest") return "202";
   if (
     operationId === "sites.create" ||
+    operationId === "customAnalyses.create" ||
+    operationId === "customAnalyses.copy" ||
     operationId === "projects.create" ||
     operationId === "funnels.create" ||
     operationId === "annotations.create"
@@ -412,9 +416,16 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
           );
     const analysisResource =
       /^(goals|funnels)\.(get|create|update|delete)$/.test(operationId);
+    const customAnalysisMutation =
+      /^customAnalyses\.(update|archive|copy)$/.test(operationId);
     const versionedResource =
-      analysisResource || /^projects\.(get|create|update)$/.test(operationId);
-    if (analysisResource && route.method === "POST") {
+      analysisResource ||
+      /^projects\.(get|create|update)$/.test(operationId) ||
+      /^customAnalyses\.(read|create|update|copy)$/.test(operationId);
+    if (
+      (analysisResource && route.method === "POST") ||
+      /^customAnalyses\.(create|copy)$/.test(operationId)
+    ) {
       parameters.push({
         name: "Idempotency-Key",
         in: "header",
@@ -425,15 +436,17 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
       });
     }
     if (
-      versionedResource &&
-      (route.method === "PATCH" || route.method === "DELETE")
+      customAnalysisMutation ||
+      (versionedResource &&
+        (route.method === "PATCH" || route.method === "DELETE"))
     ) {
       parameters.push({
         name: "If-Match",
         in: "header",
-        required: false,
-        description:
-          "Pass the quoted ETag from the latest resource response. A stale version returns HTTP 412; omission retains unconditional writes.",
+        required: customAnalysisMutation,
+        description: customAnalysisMutation
+          ? "Pass the quoted ETag from the latest analysis response. A stale update or archive returns HTTP 412."
+          : "Pass the quoted ETag from the latest resource response. A stale version returns HTTP 412; omission retains unconditional writes.",
         schema: { type: "string" },
       });
     }

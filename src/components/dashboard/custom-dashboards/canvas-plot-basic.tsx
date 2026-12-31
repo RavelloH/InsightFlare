@@ -30,6 +30,20 @@ import {
   readDatasetValue,
 } from "@/lib/analytics/dataset";
 import type { CanvasPresetOptions } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  boundCanvasField,
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasFieldValue,
+  canvasNumber,
+  canvasRawNumericLabel,
+  canvasScalar,
+  canvasShownValue,
+  durationValueHasUnit,
+  formatCanvasFieldCell,
+  hasCanvasCompletePartition,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -59,20 +73,6 @@ import {
 } from "./canvas-plot-fields";
 import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  boundCanvasField,
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasFieldValue,
-  canvasNumber,
-  canvasRawNumericLabel,
-  canvasScalar,
-  canvasShownValue,
-  durationValueHasUnit,
-  formatCanvasFieldCell,
-  hasCanvasCompletePartition,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import {
   canvasValueDisplay,
   canvasValueText,
@@ -371,9 +371,20 @@ function MetricPlot(props: CanvasPlotProps) {
       props.seriesLabels?.[field.ref.datasetId] ??
       field.column.label;
     const sameUnit = ref?.column.unit === field.column.unit;
+    const previousCell = ref ? canvasScalar(ref) : undefined;
+    const exactMoney = field.column.unit?.startsWith("currency-minor:");
     const change =
       curNum !== undefined && prevNum !== undefined && prevNum !== 0 && sameUnit
-        ? (curNum - prevNum) / Math.abs(prevNum)
+        ? exactMoney &&
+          value.kind === "value" &&
+          typeof value.value === "string" &&
+          previousCell?.kind === "value" &&
+          typeof previousCell.value === "string" &&
+          /^-?\d+$/.test(value.value) &&
+          /^-?\d+$/.test(previousCell.value)
+          ? Number(BigInt(value.value) - BigInt(previousCell.value)) /
+            Math.abs(prevNum)
+          : (curNum - prevNum) / Math.abs(prevNum)
         : null;
     return {
       key: `${field.ref.datasetId}/${field.ref.fieldId}`,

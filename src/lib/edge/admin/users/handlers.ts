@@ -52,6 +52,7 @@ import {
   toRole,
   una,
 } from "@/lib/edge/admin/response";
+import { conversationsOf } from "@/lib/edge/ai/agent/stub";
 import {
   createSessionToken,
   sessionCookieHeader,
@@ -303,8 +304,18 @@ export async function handleUsersAdmin(
     if (intent === "remove" || intent === "delete") {
       if (id === a.user.id)
         return bad("Cannot delete current user", undefined, req);
+      const { AI_AGENT_DO } = env;
+      const wipeConversations = async () => {
+        if (AI_AGENT_DO) await conversationsOf({ AI_AGENT_DO }, id).wipe();
+      };
+      const removed = () =>
+        jsonResponseFor(req, { ok: true, data: { userId: id, removed: true } });
       const target = await byId(env, id);
-      if (!target) return nf("User not found", undefined, req);
+      if (!target) {
+        // An earlier request may have failed after it deleted the account.
+        await wipeConversations();
+        return removed();
+      }
 
       const teams = scan(schema.teams);
       const ownedTeams = filter(
@@ -321,6 +332,10 @@ export async function handleUsersAdmin(
       if (Number(ownerTeamCount?.count ?? 0) > 0) {
         return bad("Cannot delete user that owns teams", undefined, req);
       }
+
+      // First, as nobody could ask for it again without the account. When it
+      // fails, the request fails and can be repeated.
+      await wipeConversations();
 
       // Private resources are deleted and shared ones handed to their team
       // owner in the same batch. saved_filters keeps ON DELETE RESTRICT, so a
@@ -343,10 +358,9 @@ export async function handleUsersAdmin(
           );
         throw error;
       }
-      return jsonResponseFor(req, {
-        ok: true,
-        data: { userId: id, removed: true },
-      });
+      // A question may have come in between. This can be repeated as well.
+      await wipeConversations();
+      return removed();
     }
 
     const e = await byId(env, id);

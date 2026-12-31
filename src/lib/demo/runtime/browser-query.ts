@@ -126,6 +126,14 @@ export async function executeDemoBrowserQuery(
       return resultFrom(nf("Site not found"));
     return executeDemoExplore(siteId, body);
   }
+  if (
+    url.pathname === "/api/private/custom-analyses/preview" &&
+    method === "POST"
+  ) {
+    const { readDemoProjectAnalysis } =
+      await import("@/lib/demo/runtime/project-analysis");
+    return readDemoProjectAnalysis(url, body);
+  }
   // Dashboard configuration and its referenced definitions live in the
   // same fixture-only state domain. Preserve the existing resource envelope.
   const dashboardRoute = /^\/api\/private\/dashboards(?:\/([^/]+))?$/.exec(

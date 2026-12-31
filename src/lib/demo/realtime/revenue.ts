@@ -39,6 +39,7 @@ import type { FilterExpression } from "@/lib/filter-contract";
 import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
+  buildRevenueCurrencyBreakdown,
   buildRevenueReport,
   REFUND_ISSUE_LIMIT,
   REVENUE_DIMENSIONS,
@@ -319,6 +320,18 @@ function demoDimension(
   return identity === "visit" ? demoVisitValue(visit, dimension) : null;
 }
 
+function demoRevenueValueGroup(
+  item: DemoRevenueFact,
+  dimension: RevenueDimension,
+) {
+  return {
+    fact: item.fact,
+    facts: 1,
+    amount: BigInt(item.converted ?? item.amount),
+    value: demoDimension(item, dimension),
+  };
+}
+
 export function demoVisitValue(
   visit: DemoVisitFact,
   dimension: Exclude<RevenueDimension, "kind">,
@@ -445,10 +458,7 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
   const groups = selected.facts
     .filter((item) => !selected.converted || item.converted !== null)
     .map((item) => ({
-      fact: item.fact,
-      facts: 1,
-      amount: BigInt(item.converted ?? item.amount),
-      value: demoDimension(item, dimension),
+      ...demoRevenueValueGroup(item, dimension),
       bucket: bucketOf(item.event.occurredAt),
     }));
   const limit = parseDemoLimit(params.limit, 50, 1, 200);
@@ -472,6 +482,45 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
         ),
       );
   return { ok: true, data: withRevenueVisitors(breakdown, visitors) };
+}
+
+export function generateDemoRevenueCurrencyBreakdown(
+  siteId: string,
+  params: Params,
+) {
+  const source = demoRevenueFacts(siteId, params);
+  if (!source) return demoBadRequest("Invalid time window");
+  const dimension = REVENUE_DIMENSIONS.find(
+    (item) => item === params.dimension,
+  );
+  if (!dimension) return demoBadRequest("Invalid dimension");
+  const { facts, reporting } = demoReporting(siteId, source.facts, params);
+  if (reporting.unavailable) return demoBadRequest("Revenue rates unavailable");
+  const groups = facts
+    .filter(
+      (item) =>
+        params.currency === undefined || item.currency === params.currency,
+    )
+    .map((item) => ({
+      ...demoRevenueValueGroup(item, dimension),
+      currency: item.converted === null ? item.currency : reporting.currency!,
+    }));
+  return {
+    ok: true as const,
+    data: {
+      converted:
+        reporting.currency === null
+          ? null
+          : {
+              originals: reporting.originals,
+              provisional: reporting.provisional,
+            },
+      currencies: buildRevenueCurrencyBreakdown(
+        groups,
+        parseDemoLimit(params.limit, 20, 1, 100),
+      ),
+    },
+  };
 }
 
 export function generateDemoRevenueOrders(siteId: string, params: Params) {

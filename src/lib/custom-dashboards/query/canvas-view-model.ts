@@ -810,7 +810,8 @@ export function formatCanvasFieldCell(
   const { column } = field;
   if (
     column.type === "interval" &&
-    column.unit &&
+    (column.unit ||
+      canvasFieldOverride(field, visual)?.format === "duration") &&
     typeof cell.value === "object"
   ) {
     const numeric = {

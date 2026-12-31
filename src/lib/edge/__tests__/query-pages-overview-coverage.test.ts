@@ -2837,6 +2837,87 @@ describe("edge pages handlers", () => {
     }
   });
 
+  it("keeps the chosen scope in both periods of an overview table comparison", async () => {
+    const sqlite = createScopedOverviewSqliteEnv();
+    const env = { ...sqlite.env, DAILY_SALT_SECRET: "test-secret" };
+    const length = window.endExclusiveMs - window.startMs;
+    try {
+      const insert = sqlite.database.prepare(`
+        INSERT INTO visits (visit_id, site_id, visitor_id, session_id, status,
+          started_at, last_activity_at, pathname, hostname, browser, duration_ms)
+        VALUES (?, ?, ?, ?, 'closed', ?, ?, ?, 'example.test', ?, 20)
+      `);
+      // The same visits in both periods, so both must give the same numbers.
+      for (const start of [window.startMs, window.startMs - length]) {
+        for (const [visitor, session, path, browser] of [
+          ["v1", "s1", "/a", "Chrome"],
+          ["v1", "s1", "/b", "Chrome"],
+          ["v1", "s2", "/c", "Edge"],
+          ["v2", "s3", "/b", "Edge"],
+        ] as const) {
+          insert.run(
+            `${start}-${session}${path}`,
+            siteId,
+            `${start}-${visitor}`,
+            `${start}-${session}`,
+            start + 1000,
+            start + 1000,
+            path,
+            browser,
+          );
+        }
+      }
+      const views = async (params: Record<string, string>) => {
+        const response = await handleOverviewTabContract(
+          env,
+          siteId,
+          url("/overview/client.browser", {
+            from: window.startMs,
+            to: window.endExclusiveMs,
+            "filter[page.path]": "/a",
+            ...params,
+          }),
+          "client.browser",
+        );
+        expect(response.status).toBe(200);
+        const { data } = (await response.json()) as {
+          data: {
+            items: Array<{
+              label: string;
+              views: number;
+              reference?: { views: number };
+            }>;
+          };
+        };
+        return {
+          current: Object.fromEntries(
+            data.items.map((item) => [item.label, item.views]),
+          ),
+          reference: Object.fromEntries(
+            data.items.map((item) => [item.label, item.reference?.views]),
+          ),
+        };
+      };
+      for (const [scope, expected] of [
+        ["event", { Chrome: 1 }],
+        ["session", { Chrome: 2 }],
+        ["visitor", { Chrome: 2, Edge: 1 }],
+      ] as const) {
+        expect((await views({ scope })).current).toEqual(expected);
+        for (const comparison of [
+          { compare: "previous" },
+          { compare: "same", "compareFilter[page.path]": "/a" },
+        ] as Array<Record<string, string>>)
+          expect(await views({ scope, ...comparison })).toEqual({
+            current: expected,
+            reference: expected,
+          });
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("parses dashboard comparison controls and custom reference filters", async () => {
     const { env, calls } = createD1Env([
       [

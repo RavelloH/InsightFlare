@@ -9,6 +9,7 @@
  * Entries are keyed by operationId. Every exposed operation must have one, and every request example must
  * parse with the route's request schema (see api-v1-docs.test.ts).
  */
+import { instantiateAnalysisPreset } from "@/lib/custom-dashboards/presets/analyses";
 import { ANALYTICS_DIMENSIONS } from "@/lib/edge/analytics/contract/catalog";
 
 export type ApiV1PathParameterDoc = {
@@ -36,6 +37,11 @@ export type ApiV1OperationDoc = {
 
 /** Tag order and descriptions, as published in the OpenAPI `tags` list. */
 export const apiV1TagDocs = [
+  {
+    name: "Custom Analyses",
+    description:
+      "Project-scoped editable Canvas definitions, presets, previews, and card data.",
+  },
   {
     name: "Discovery",
     description:
@@ -218,7 +224,132 @@ const goalTargetFields = {
     'A condition that is not saved, written like the filter of a goal, e.g. `event.name eq "signup"`. `goal` is null in the response.',
 };
 
+const analysisPresetExample = {
+  kind: "preset",
+  preset: "event-overview",
+  eventKeys: ["custom:signup"],
+};
+const exampleAnalysis = instantiateAnalysisPreset(
+  analysisPresetExample.preset,
+  {
+    siteId: "site_123",
+    eventKeys: analysisPresetExample.eventKeys,
+  },
+);
+if (!exampleAnalysis.ok) throw Error("Invalid custom analysis OpenAPI example");
+const { config: preparedConfig, omittedFields } = exampleAnalysis;
+const analysisConfig = {
+  ...preparedConfig,
+  cards: preparedConfig.cards.slice(0, 1),
+  layout: {
+    ...preparedConfig.layout,
+    items: preparedConfig.layout.items.slice(0, 1),
+  },
+};
+const analysisCreation = {
+  name: "Signup activity",
+  description: "Weekly signup observations for the product team.",
+  config: analysisConfig,
+};
+const analysisDetail = {
+  ...analysisCreation,
+  id: "8aa322be-5567-492e-8ff8-3315438e993d",
+  siteId: "site_123",
+  createdAt: 1_795_336_200,
+  updatedAt: 1_795_336_200,
+  configVersion: 2,
+  version: "a".repeat(64),
+  canEdit: true,
+};
+function analysisResponse(data: object) {
+  return {
+    data,
+    meta: { requestId: "req_01J7EXAMPLE", generatedAt: "2026-11-22T08:30:12Z" },
+  };
+}
+
 export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
+  "customAnalyses.list": {
+    summary: "List custom analyses",
+    description:
+      "Page through active custom analyses in this project. A cursor belongs to the project, credential and search that issued it.",
+    fields: { sort: "Order by recent updates or name. Defaults to recent." },
+  },
+  "customAnalyses.read": {
+    summary: "Get a custom analysis",
+    description:
+      "Read its editable Canvas V2 configuration and current version. The authorization boundary is the project.",
+    responseExample: analysisResponse(analysisDetail),
+  },
+  "customAnalyses.create": {
+    summary: "Create a custom analysis",
+    description:
+      "Save an editable Canvas V2 configuration. Every query source must name this project. A repeated Idempotency-Key acknowledges a matching active snapshot and preserves the original resource ID.",
+    requestExample: analysisCreation,
+    responseExample: analysisResponse(analysisDetail),
+  },
+  "customAnalyses.update": {
+    summary: "Update a custom analysis",
+    description:
+      "Update metadata or replace the editable configuration using the current quoted ETag.",
+    requestExample: { name: "Signup activity in November" },
+    responseExample: analysisResponse({
+      ...analysisDetail,
+      name: "Signup activity in November",
+      version: "b".repeat(64),
+      updatedAt: 1_795_336_212,
+    }),
+  },
+  "customAnalyses.archive": {
+    summary: "Archive a custom analysis",
+    description:
+      "Archive the analysis with its current quoted ETag. Its ID is no longer available through active analysis reads.",
+  },
+  "customAnalyses.copy": {
+    summary: "Copy a custom analysis",
+    description:
+      "Save an independent analysis from the indicated source version in the same project.",
+    requestExample: { name: "Signup activity copy" },
+    responseExample: analysisResponse({
+      ...analysisDetail,
+      id: "dd11b9a1-349d-4fbd-9272-66416875b981",
+      name: "Signup activity copy",
+      version: "c".repeat(64),
+      createdAt: 1_795_336_212,
+      updatedAt: 1_795_336_212,
+    }),
+  },
+  "customAnalyses.presets": {
+    summary: "List analysis presets",
+    description:
+      "Read the stable preset IDs, versions, event counts, and parameter requirements. No project data is queried.",
+  },
+  "customAnalyses.prepare": {
+    summary: "Prepare an analysis draft",
+    description:
+      "Compile a preset or generate an analysis from up to four stable event keys. Generation reads a bounded catalog per event for up to 31 days and reports when only the overview can be prepared. Review the editable configuration before explicitly saving.",
+    requestExample: analysisPresetExample,
+    responseExample: analysisResponse({
+      config: preparedConfig,
+      omittedFields,
+    }),
+  },
+  "customAnalyses.preview": {
+    summary: "Preview draft analysis cards",
+    description:
+      "Read up to four cards from an unsaved Canvas configuration with the same project authority and query limits as saved cards.",
+    requestExample: {
+      config: analysisConfig,
+      cardIds: ["activity-1"],
+      timeRange: last7Days,
+    },
+  },
+  "customAnalyses.data": {
+    summary: "Read custom analysis card data",
+    description:
+      "Read up to four saved cards with date, comparison, and filter selections. Card status and datasets are returned individually.",
+    requestExample: { cardIds: ["activity-1"] },
+  },
   /* Discovery, token, team */
   "core.root": {
     summary: "Get API root",

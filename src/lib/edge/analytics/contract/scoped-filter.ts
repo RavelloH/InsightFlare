@@ -603,7 +603,10 @@ function prepareScopedComparisonQuery(
   operation: QueryOperation,
   query: ComparisonQueryInput,
 ): QueryInput {
-  const requestedScope = normalizeFilterScopePreference(query.scopePreference);
+  // The dashboard keeps the chosen scope on the filters of the query itself.
+  const requestedScope = normalizeFilterScopePreference(
+    query.scopePreference ?? filterScopePreferenceFromDocument(query.filters),
+  );
   const prepareSide = (side: ComparisonSideInput) => {
     const sideCallerScope = normalizeFilterScopePreference(
       side.scopePreference ?? requestedScope,

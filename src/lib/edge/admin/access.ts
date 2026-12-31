@@ -183,6 +183,7 @@ export async function canManageSite(
 /** Static segments under /app that a team slug would shadow or collide with. */
 export const RESERVED_TEAM_SLUGS: ReadonlySet<string> = new Set([
   "account",
+  "conversations",
   "dashboards",
   "inbox",
   "integrations",

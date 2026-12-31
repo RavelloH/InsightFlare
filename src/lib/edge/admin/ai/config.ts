@@ -1,6 +1,5 @@
 import {
   AI_MODELS,
-  AI_USAGE_TREND_DAYS,
   type AiConfig,
   parseAiConfigUpdate,
   type PublicAiConfig,
@@ -14,12 +13,7 @@ import {
   na,
   parseJson,
 } from "@/lib/edge/admin/response";
-import {
-  aiLedger,
-  hasAiBindings,
-  readAiConfig,
-} from "@/lib/edge/ai/workers-ai";
-import { readRetentionConfig } from "@/lib/edge/scheduled-tasks/retention-config";
+import { hasAiBindings, readAiConfig } from "@/lib/edge/ai/workers-ai";
 import { upsertConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 
@@ -45,32 +39,12 @@ async function readCatalogue(ai: Ai): Promise<Set<string> | null> {
   }
 }
 
-async function readTrend(
-  env: Env & Required<Pick<Env, "AI_LEDGER_DO">>,
-): Promise<PublicAiConfig["trend"]> {
-  try {
-    const { aiUsageDays } = await readRetentionConfig(env);
-    const days = Math.min(aiUsageDays, AI_USAGE_TREND_DAYS);
-    return { days, ...(await aiLedger(env).history("neurons", days)) };
-  } catch {
-    return null;
-  }
-}
-
 async function publicConfig(
   env: Env,
   config: AiConfig,
 ): Promise<PublicAiConfig> {
   const bound = hasAiBindings(env);
-  const [catalogue, usage, trend] = bound
-    ? await Promise.all([
-        readCatalogue(env.AI),
-        aiLedger(env)
-          .today("neurons")
-          .catch(() => null),
-        readTrend(env),
-      ])
-    : [null, null, null];
+  const catalogue = bound ? await readCatalogue(env.AI) : null;
   return {
     ...config,
     bindingAvailable: bound,
@@ -79,8 +53,6 @@ async function publicConfig(
       label,
       available: catalogue ? catalogue.has(id) : null,
     })),
-    usage,
-    trend,
   };
 }
 

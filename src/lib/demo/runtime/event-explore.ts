@@ -18,6 +18,7 @@ import {
   buildCanonicalDemoFacts,
   canonicalFieldValue,
 } from "@/lib/demo/realtime/fact-filters";
+import { buildDemoObservationEvents } from "@/lib/demo/realtime/observation-events";
 import {
   decodeDemoCursor,
   DemoInvalidCursorError,
@@ -168,7 +169,16 @@ function siteEventFacts(
     from,
     to,
   ).filter((e) => e.occurredAt >= from && e.occurredAt < to);
-  const model = buildDemoCanvasEvents(siteId, dataset.visits, from, to);
+  const model = [
+    ...buildDemoCanvasEvents(siteId, dataset.visits, from, to),
+    ...buildDemoObservationEvents(
+      siteId,
+      dataset.visits,
+      from,
+      to,
+      input.eventTargets,
+    ),
+  ];
   const document = input.filters ?? EMPTY_FILTER_DOCUMENT;
   const allCandidates: readonly (DemoCustomEventFact | DemoCanvasEvent)[] = [
     ...siteEvents,

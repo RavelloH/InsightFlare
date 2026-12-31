@@ -8,6 +8,12 @@ import {
 } from "@insightflare/product-ui/canvas-charts";
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+import {
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasFieldValue,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 
 import { chartReferenceLabels, chartShowsAxes } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
@@ -41,12 +47,6 @@ import {
   plotValueAxis,
 } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasFieldValue,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 
 export type { CanvasPairsRow, CanvasPairsScene };
 

@@ -53,7 +53,6 @@ import {
   RiAddLine,
   RiArrowGoBackLine,
   RiArrowGoForwardLine,
-  RiBarChartBoxLine,
   RiCalendarCheckLine,
   RiCheckLine,
   RiCloseLine,
@@ -75,6 +74,10 @@ import {
   useDashboardQueryControls,
 } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
+  LeaveDialog,
+  useLeaveGuard,
+} from "@/components/dashboard/site-pages/settings/leave-guard";
+import {
   canvasDashboardDetailQueryOptions,
   createCanvasDashboard,
   dashboardKeys,
@@ -83,9 +86,19 @@ import {
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
 import {
+  archiveCustomAnalysis,
+  copyCustomAnalysis,
+  createCustomAnalysis,
+  customAnalysisKeys,
+  CustomAnalysisRequestError,
+  updateCustomAnalysis,
+} from "@/lib/custom-dashboards/client/custom-analyses";
+import {
   type DashboardCardV2,
   type DashboardConfigV2,
+  dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import type { CustomAnalysisDetail } from "@/lib/custom-dashboards/contract/custom-analysis";
 import { type CanvasDashboardDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
   BASE_LAYOUT_COLUMNS,
@@ -135,7 +148,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { navigateWithTransition } from "@/lib/page-transition";
-import { useRouter, useSearchParams } from "@/lib/router";
+import Link, { useRouter, useSearchParams } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
 import { AddCardDialog, type AddCardItem } from "./add-card-dialog";
@@ -154,8 +167,11 @@ import {
   rememberCanvasExpand,
   restoreCanvasExpand,
 } from "./canvas-expand-focus";
-import { canvasPresetHeaderGlyph } from "./canvas-preset-glyph";
-import { dashboardCanvasReadHost } from "./canvas-read-host";
+import { canvasHeaderIcon } from "./canvas-preset-glyph";
+import {
+  type CanvasReadHost,
+  dashboardCanvasReadHost,
+} from "./canvas-read-host";
 import { filterFromCanvasMark } from "./canvas-selection-client";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
 import { CardChromeProvider } from "./card-shell";
@@ -189,6 +205,26 @@ export interface DashboardPageLinks {
   readonly home: string;
   /** One of this page's own kind, unless the team, or none, is named. */
   readonly dashboard: (id: string, teamId?: string | null) => string;
+  readonly copyDestination?: (id: string, teamId: string | null) => string;
+}
+
+interface ProjectCanvasSurface {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly config: DashboardConfigV2;
+  readonly revision: string;
+  readonly teamId: null;
+  readonly visibility: "private";
+  readonly canEdit: boolean;
+  readonly canDelete: boolean;
+  readonly project: {
+    readonly siteId: string;
+    readonly host: CanvasReadHost;
+    readonly catalog: SourceCatalog;
+    readonly fixed?: { copyHref?: string; notices?: React.ReactNode };
+    readonly unsaved?: { cancel: () => void };
+  };
 }
 
 function errorToast(messages: AppMessages, error: unknown) {
@@ -199,17 +235,12 @@ function errorToast(messages: AppMessages, error: unknown) {
     if (error.code === "dashboard_incomplete_card")
       return toast.error(copy.incomplete);
   }
+  if (
+    error instanceof CustomAnalysisRequestError &&
+    error.code === "resource_limit"
+  )
+    return toast.error(copy.analysisLimit);
   return toast.error(copy.saveFailed);
-}
-
-/** The card's chart glyph, the same one the chart list shows. */
-function canvasHeaderIcon(card: Pick<DashboardCardV2, "visualization">) {
-  const id =
-    card.visualization.mode === "preset"
-      ? card.visualization.presetId
-      : card.visualization.presetHint;
-  if (id === "metric" || id === "metric-list" || id === "text") return null;
-  return (id && canvasPresetHeaderGlyph(id)) || RiBarChartBoxLine;
 }
 
 function EditableCard({
@@ -462,7 +493,7 @@ function CopyResourceSelect({
   );
 }
 
-function DashboardBody({
+export function DashboardBody({
   dashboard,
   userId,
   locale,
@@ -473,7 +504,7 @@ function DashboardBody({
   openedPeriod,
   appliedDefaults,
 }: {
-  readonly dashboard: CanvasDashboardDetail;
+  readonly dashboard: CanvasDashboardDetail | ProjectCanvasSurface;
   readonly userId: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
@@ -485,12 +516,14 @@ function DashboardBody({
   readonly appliedDefaults: { current: string | null };
 }) {
   const copy = messages.customDashboards;
+  const project = "project" in dashboard ? dashboard.project : null;
+  const nativeDashboard = "project" in dashboard ? null : dashboard;
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const [history, dispatchHistory] = useReducer(
     draftHistoryReducer<DashboardConfigV2>,
-    dashboard.canEdit && searchParams.get("edit") === "1"
+    dashboard.canEdit && (project?.unsaved || searchParams.get("edit") === "1")
       ? dashboard.config
       : null,
     emptyDraftHistory<DashboardConfigV2>,
@@ -581,15 +614,20 @@ function DashboardBody({
 
   const editing = draft !== null;
   const config = draft ?? dashboard.config;
-  const dirty = editing && draft !== dashboard.config;
+  const dirty =
+    editing && (Boolean(project?.unsaved) || draft !== dashboard.config);
   const cards = useMemo(
     () => new Map(config.cards.map((card) => [card.id, card])),
     [config.cards],
   );
   const canvasSelection = useCanvasCardSelection();
+  const projectHost = project?.host;
+  const nativeRevision = nativeDashboard?.revision;
   const canvasHost = useMemo(
-    () => dashboardCanvasReadHost(userId, dashboard.id, dashboard.revision),
-    [userId, dashboard.id, dashboard.revision],
+    () =>
+      projectHost ??
+      dashboardCanvasReadHost(userId, dashboard.id, nativeRevision!),
+    [projectHost, userId, dashboard.id, nativeRevision],
   );
   const savedCards = useMemo(
     () => new Map(dashboard.config.cards.map((card) => [card.id, card])),
@@ -625,7 +663,7 @@ function DashboardBody({
           else toast.info(canvasCopy(locale, "selectionNotApplicable"));
         }}
         draftConfig={draft ?? undefined}
-        savedCard={savedCards.get(card.id)}
+        savedCard={project?.unsaved ? undefined : savedCards.get(card.id)}
         focus={focus}
       />
     );
@@ -651,6 +689,11 @@ function DashboardBody({
     appliedDefaults,
     opening,
     openedPeriod,
+    project?.fixed || project?.unsaved
+      ? "keep"
+      : project
+        ? "project"
+        : "dashboard",
   );
 
   const liveSearch = useLiveSearchParams().toString();
@@ -727,23 +770,32 @@ function DashboardBody({
   }, [dashboard.id, links, searchParams]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || project) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, project]);
+  const leave = useLeaveGuard(Boolean(project) && dirty);
 
-  const store = useCallback(
-    (next: CanvasDashboardDetail) => {
+  const detailKey = project
+    ? customAnalysisKeys.detail(userId, project.siteId, dashboard.id)
+    : dashboardKeys.canvasDetail(userId, dashboard.id);
+  const listKey = project
+    ? customAnalysisKeys.lists(userId, project.siteId)
+    : [...dashboardKeys.all(userId), "list"];
+  const store = (next: CanvasDashboardDetail | CustomAnalysisDetail) => {
+    if ("siteId" in next) {
+      queryClient.setQueryData(
+        customAnalysisKeys.detail(userId, next.siteId, next.id),
+        next,
+      );
+    } else {
       queryClient.setQueryData(dashboardKeys.canvasDetail(userId, next.id), {
         dashboard: next,
       });
-      void queryClient.invalidateQueries({
-        queryKey: [...dashboardKeys.all(userId), "list"],
-      });
-    },
-    [queryClient, userId],
-  );
+    }
+    void queryClient.invalidateQueries({ queryKey: listKey });
+  };
   const onConflict = useCallback(() => {
     // Keep the draft: the user decides whether to reload and lose it.
     toast.error(copy.toasts.conflict, {
@@ -752,50 +804,99 @@ function DashboardBody({
         onClick: () => {
           setDraft(null);
           void queryClient.invalidateQueries({
-            queryKey: dashboardKeys.canvasDetail(userId, dashboard.id),
+            queryKey: detailKey,
           });
         },
       },
     });
-  }, [copy.toasts, dashboard.id, queryClient, setDraft, userId]);
+  }, [copy.toasts, detailKey, queryClient, setDraft]);
 
   const save = useMutation({
-    mutationFn: (input: Parameters<typeof updateCanvasDashboard>[1]) =>
-      updateCanvasDashboard(dashboard.id, input),
+    mutationFn: async (
+      input: Omit<
+        Parameters<typeof updateCanvasDashboard>[1],
+        "expectedRevision"
+      >,
+    ) => {
+      if ("project" in dashboard) {
+        const { name, description, config } = input;
+        const canvas =
+          config === undefined
+            ? undefined
+            : dashboardConfigV2Schema.parse(config);
+        const next = dashboard.project.unsaved
+          ? await createCustomAnalysis(dashboard.project.siteId, {
+              name: name ?? dashboard.name,
+              description: description ?? dashboard.description,
+              config: canvas ?? dashboard.config,
+            })
+          : await updateCustomAnalysis(
+              dashboard.project.siteId,
+              dashboard.id,
+              dashboard.revision,
+              { name, description, config: canvas },
+            );
+        return { dashboard: next };
+      }
+      return updateCanvasDashboard(dashboard.id, {
+        ...input,
+        expectedRevision: dashboard.revision,
+      });
+    },
     onSuccess: ({ dashboard: next }) => {
       store(next);
       toast.success(copy.toasts.saved);
+      if (project?.unsaved) {
+        const target = links.dashboard(next.id);
+        leave.allowLeavingTo(target.split("?")[0]!);
+        navigateWithTransition(router, target);
+      }
     },
     onError: (error) =>
-      error instanceof DashboardRequestError &&
-      error.code === "dashboard_revision_conflict"
+      (error instanceof DashboardRequestError &&
+        error.code === "dashboard_revision_conflict") ||
+      (error instanceof CustomAnalysisRequestError && error.status === 409)
         ? onConflict()
         : errorToast(messages, error),
   });
   const remove = useMutation({
-    mutationFn: () => deleteDashboard(dashboard.id),
+    mutationFn: async () => {
+      if ("project" in dashboard)
+        await archiveCustomAnalysis(
+          dashboard.project.siteId,
+          dashboard.id,
+          dashboard.revision,
+        );
+      else await deleteDashboard(dashboard.id);
+    },
     onSuccess: () => {
-      queryClient.removeQueries({
-        queryKey: dashboardKeys.canvasDetail(userId, dashboard.id),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: [...dashboardKeys.all(userId), "list"],
-      });
+      queryClient.removeQueries({ queryKey: detailKey });
+      void queryClient.invalidateQueries({ queryKey: listKey });
       toast.success(copy.toasts.deleted);
       navigateWithTransition(router, links.home);
     },
     onError: (error) => errorToast(messages, error),
   });
   const duplicate = useMutation({
-    mutationFn: () =>
-      createCanvasDashboard({
+    mutationFn: async () => {
+      if ("project" in dashboard) {
+        const next = await copyCustomAnalysis(
+          dashboard.project.siteId,
+          dashboard.id,
+          dashboard.revision,
+          copyName,
+        );
+        return { dashboard: next };
+      }
+      return createCanvasDashboard({
         teamId: dashboard.teamId,
         name: copyName.trim(),
         description: dashboard.description,
         icon: dashboard.icon,
         visibility: "private",
         config: freshCanvasCopy(copyPlan.config),
-      }),
+      });
+    },
     onSuccess: ({ dashboard: next }) => {
       setDuplicateOpen(false);
       store(next);
@@ -808,9 +909,9 @@ function DashboardBody({
   const meta = [
     dashboard.description,
     dashboard.visibility === "team" ? copy.shared : "",
-    dashboard.isOwner
-      ? ""
-      : formatI18nTemplate(copy.owner, { name: dashboard.ownerName }),
+    nativeDashboard && !nativeDashboard.isOwner
+      ? formatI18nTemplate(copy.owner, { name: nativeDashboard.ownerName })
+      : "",
   ].filter(Boolean);
   const automatic = isAutomaticLayout(config.layout, columns);
 
@@ -863,7 +964,6 @@ function DashboardBody({
               onSelect={() =>
                 save.mutate(
                   {
-                    expectedRevision: dashboard.revision,
                     config: {
                       ...dashboard.config,
                       defaults: {
@@ -902,7 +1002,6 @@ function DashboardBody({
               onSelect={() =>
                 save.mutate(
                   {
-                    expectedRevision: dashboard.revision,
                     config: {
                       ...dashboard.config,
                       defaults: {
@@ -937,15 +1036,17 @@ function DashboardBody({
               {copy.actions.settings}
             </DropdownMenuItem>
           ) : null}
-          <DropdownMenuItem
-            disabled={duplicate.isPending}
-            onSelect={() => {
-              duplicateAfterMenu.current = true;
-            }}
-          >
-            <RiFileCopyLine />
-            {copy.actions.duplicate}
-          </DropdownMenuItem>
+          {(!project || dashboard.canEdit) && (
+            <DropdownMenuItem
+              disabled={duplicate.isPending}
+              onSelect={() => {
+                duplicateAfterMenu.current = true;
+              }}
+            >
+              <RiFileCopyLine />
+              {copy.actions.duplicate}
+            </DropdownMenuItem>
+          )}
           {dashboard.canDelete ? (
             <>
               <DropdownMenuSeparator />
@@ -954,7 +1055,9 @@ function DashboardBody({
                 onSelect={() => setDeleteOpen(true)}
               >
                 <RiDeleteBinLine />
-                {copy.actions.delete}
+                {project
+                  ? messages.customAnalyses.archive
+                  : copy.actions.delete}
               </DropdownMenuItem>
             </>
           ) : null}
@@ -998,7 +1101,8 @@ function DashboardBody({
         disabled={save.isPending}
         onClick={() => {
           if (dirty && !window.confirm(copy.unsavedChanges)) return;
-          setDraft(null);
+          if (project?.unsaved) project.unsaved.cancel();
+          else setDraft(null);
         }}
       >
         <RiCloseLine data-icon="inline-start" />
@@ -1013,10 +1117,7 @@ function DashboardBody({
             setDraft(null);
             return;
           }
-          save.mutate(
-            { expectedRevision: dashboard.revision, config: draft },
-            { onSuccess: () => setDraft(null) },
-          );
+          save.mutate({ config: draft }, { onSuccess: () => setDraft(null) });
         }}
       >
         {save.isPending ? (
@@ -1049,10 +1150,21 @@ function DashboardBody({
             initial={false}
             className="flex flex-wrap items-center justify-end gap-2"
           >
-            {editing ? editActions : viewActions}
+            {project?.fixed
+              ? project.fixed.copyHref && (
+                  <Button asChild>
+                    <Link href={project.fixed.copyHref}>
+                      {messages.customAnalyses.copyOfficial}
+                    </Link>
+                  </Button>
+                )
+              : editing
+                ? editActions
+                : viewActions}
           </AutoTransition>
         }
       />
+      {project?.fixed?.notices}
       <AutoResizer initial={false} duration={0.2}>
         <AutoTransition
           transitionKey={editing ? "editing" : "viewing"}
@@ -1211,8 +1323,7 @@ function DashboardBody({
                     }
                     onCopy={() => {
                       setCopying({
-                        card,
-                        size: placement.size,
+                        cards: [{ card, size: placement.size }],
                         name: canvasDefaultTitle(card, messages),
                       });
                       setCopyingOpen(true);
@@ -1243,7 +1354,6 @@ function DashboardBody({
           </DashboardReadTransportProvider>
         )}
       </AutoTransition>
-
       <AutoResizer initial={false} duration={0.2}>
         <AutoTransition
           transitionKey={editing ? "editing" : "viewing"}
@@ -1299,8 +1409,10 @@ function DashboardBody({
         onOpenChange={setCopyingOpen}
         userId={userId}
         currentId={dashboard.id}
-        catalog={catalog}
-        dashboardHref={dirty ? undefined : links.dashboard}
+        catalog={project?.catalog ?? catalog}
+        dashboardHref={
+          dirty ? undefined : (links.copyDestination ?? links.dashboard)
+        }
         messages={messages}
       />
 
@@ -1486,7 +1598,6 @@ function DashboardBody({
               onClick={() =>
                 save.mutate(
                   {
-                    expectedRevision: dashboard.revision,
                     name: settings.name.trim(),
                     description: settings.description,
                     ...(dashboard.teamId !== null
@@ -1503,16 +1614,26 @@ function DashboardBody({
         </ResponsiveDialogContent>
       </ResponsiveDialog>
 
+      {project && (
+        <LeaveDialog
+          blocker={leave.blocker}
+          copy={messages.siteSettings.unsaved}
+        />
+      )}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle icon={RiDeleteBinLine}>
-              {copy.deleteDialog.title}
+              {project
+                ? messages.customAnalyses.archive
+                : copy.deleteDialog.title}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {dashboard.visibility === "team"
                 ? copy.deleteDialog.sharedDescription
-                : copy.deleteDialog.description}
+                : project
+                  ? messages.customAnalyses.archiveDescription
+                  : copy.deleteDialog.description}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1526,7 +1647,9 @@ function DashboardBody({
               onClick={() => remove.mutate()}
             >
               {remove.isPending ? <Spinner /> : <RiDeleteBinLine />}
-              {copy.deleteDialog.confirm}
+              {project
+                ? messages.customAnalyses.archive
+                : copy.deleteDialog.confirm}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

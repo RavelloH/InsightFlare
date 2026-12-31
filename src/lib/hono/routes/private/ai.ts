@@ -9,7 +9,6 @@ import {
   type DescribeRuleStatus,
   RuleSentenceSchema,
 } from "@/lib/ai/rule-description";
-import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
   jsonError,
   jsonSuccess,
@@ -17,6 +16,7 @@ import {
 } from "@/lib/api-v1/contract/wire-helpers";
 import { canManageTeam } from "@/lib/edge/admin/access";
 import { requireActor } from "@/lib/edge/admin/auth";
+import { isAgentUsable } from "@/lib/edge/ai/agent/connection";
 import { describeRule } from "@/lib/edge/ai/describe-rule";
 import { explainChart } from "@/lib/edge/ai/explain-chart";
 import { readSitesOfTeam } from "@/lib/edge/ai/known-names";
@@ -28,7 +28,10 @@ import {
 import { resolvePrivateSiteMiddleware } from "@/lib/hono/middleware/site";
 import type { AppEnv } from "@/lib/hono/types";
 import { requestUrl } from "@/lib/hono/utils/context";
+import { readJsonBody } from "@/lib/hono/utils/json-body";
 import { forb } from "@/lib/response";
+
+import { privateConversationRoutes } from "./conversations";
 
 export const privateAiRoutes = new Hono<AppEnv>();
 
@@ -41,20 +44,7 @@ const invalid = (request: Request) =>
     request,
   );
 
-/** Null for anything that is not a JSON body of a reasonable size. */
-async function readJsonBody(request: Request): Promise<unknown> {
-  // A JSON body cannot be sent cross-site without a CORS preflight.
-  if (
-    request.headers.get("content-type")?.split(";")[0]?.trim() !==
-    "application/json"
-  )
-    return null;
-  try {
-    return await readBoundedJson(request);
-  } catch {
-    return null;
-  }
-}
+privateAiRoutes.route("/conversations", privateConversationRoutes);
 
 /**
  * GET says whether charts can be explained; POST explains one. The card sends
@@ -68,8 +58,13 @@ privateAiRoutes.all(
     const session = c.get("session");
     if (!session) throw new Error("private ai access missing");
     if (request.method === "GET") {
+      const [config, conversations] = await Promise.all([
+        readAiConfig(c.env),
+        isAgentUsable(c.env),
+      ]);
       const status: ChartExplainStatus = {
-        available: isAiUsable(c.env, await readAiConfig(c.env)),
+        available: isAiUsable(c.env, config),
+        conversations,
       };
       return jsonSuccess(status, { request });
     }

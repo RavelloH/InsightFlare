@@ -29,7 +29,13 @@ import type {
   CanvasValueDisplay,
   VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasShownValue,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { decodeUrlDisplayValue } from "@/lib/dashboard/url-display";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   resolveContinentLabel,
   resolveCountryFlagCode,
@@ -41,11 +47,6 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { cn } from "@/lib/utils";
 
-import {
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasShownValue,
-} from "./canvas-view-model";
 import { HoverHint } from "./hover-hint";
 
 export interface CategoryPresentation {
@@ -128,7 +129,7 @@ const EXPLORE_DISPLAYS: Readonly<
     os: "os",
     deviceType: "device",
   },
-  event: { key: "mono" },
+  event: { key: "event" },
 };
 
 /**
@@ -253,6 +254,12 @@ export function presentCategory(
       };
     case "mono":
       return { label: value || unknown, icon: null, mono: true };
+    case "event":
+      return {
+        label: parseEventKey(value)?.name ?? (value || unknown),
+        icon: null,
+        mono: true,
+      };
     case "domain": {
       const host = DIRECT_VALUES.has(value) ? "" : sanitizeHostname(value);
       return {

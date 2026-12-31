@@ -7,6 +7,14 @@ import {
 } from "@insightflare/product-ui/canvas-charts";
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+import {
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasFieldValue,
+  canvasInterval,
+  completeReferenceRoles,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { durationFormat } from "@/lib/dashboard/format";
 
 import {
@@ -34,14 +42,6 @@ import {
 } from "./canvas-plot-fields";
 import { PlotEmpty, plotValueAxis } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasFieldValue,
-  canvasInterval,
-  completeReferenceRoles,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 
 export type {
   CanvasDistributionBin,
@@ -84,7 +84,7 @@ export interface CanvasDistributionData {
 
 /** A bound bin or value field, read as the numbers its bins are made of. */
 function numericField(field: CanvasBoundField): CanvasBoundField {
-  return field.column.unit
+  return field.column.unit || field.column.type === "interval"
     ? { ...field, column: { ...field.column, type: "decimal" } }
     : field;
 }

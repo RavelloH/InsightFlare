@@ -2,21 +2,23 @@ import {
   parseAccountPreferencesPatch,
   readAccountPreferences,
 } from "@/lib/account-preferences";
-import { AI_CHART_FEATURE } from "@/lib/ai/chart-explanation";
 import {
-  AI_BACKGROUND_USER_ID,
+  type ChatProviderResult,
+  parseChatProviderUpdate,
+  type PublicChatProvider,
+} from "@/lib/ai/chat-provider";
+import {
   AI_MODELS,
-  AI_REPORT_FEATURE,
   type AiConfig,
   defaultAiConfig,
   parseAiConfigUpdate,
   type PublicAiConfig,
 } from "@/lib/ai/config";
-import { AI_RULE_FEATURE } from "@/lib/ai/rule-description";
 import {
   defaultAnalyticsEngineConfig,
   redactAnalyticsEngineConfig,
 } from "@/lib/analytics-engine-config";
+import { generateDemoAiUsage } from "@/lib/demo/admin/ai-usage";
 import { generateDemoDoDiagnosticScoped } from "@/lib/demo/admin/do-diagnostic-v2";
 import { generateDemoInvocationMetrics } from "@/lib/demo/admin/invocation-metrics-v2";
 import {
@@ -89,45 +91,32 @@ let demoAiChanges: Partial<AiConfig> = {};
 
 function demoAiConfig(): PublicAiConfig {
   const config = { ...defaultAiConfig(), ...demoAiChanges };
-  const [today, neuronsPerRequest] = [25, 11.4];
-  const entries = [
-    [AI_CHART_FEATURE, today - 5, getDemoUser().id] as const,
-    [AI_REPORT_FEATURE, 3, AI_BACKGROUND_USER_ID] as const,
-    [AI_RULE_FEATURE, 2, getDemoUser().id] as const,
-  ].map(([feature, requests, userId]) => ({
-    userId,
-    feature,
-    model: AI_MODELS[0].id,
-    neurons: requests * neuronsPerRequest,
-    requests,
-  }));
   return {
     ...config,
     bindingAvailable: true,
     models: AI_MODELS.map(({ id, label }) => ({ id, label, available: true })),
-    usage: {
-      day: new Date().toISOString().slice(0, 10),
-      usedNeurons: today * neuronsPerRequest,
-      reservedNeurons: 0,
-      providerExhausted: false,
-      entries,
-    },
-    trend: {
-      days: 30,
-      today: new Date().toISOString().slice(0, 10),
-      points: Array.from({ length: 30 }, (_, index) => {
-        const requests = index === 29 ? today : 9 + ((index * 7) % 23);
-        return {
-          day: new Date(Date.now() - (29 - index) * 86_400_000)
-            .toISOString()
-            .slice(0, 10),
-          requests,
-          neurons: requests * neuronsPerRequest,
-        };
-      }),
-    },
   };
 }
+
+const DEFAULT_DEMO_CHAT_PROVIDER: PublicChatProvider = {
+  enabled: true,
+  baseUrl: "https://api.deepseek.com",
+  model: "deepseek-flash",
+  apiKeyHint: "••••demo",
+  reportsUsage: true,
+  dailyLimit: 2_000_000,
+  userDailyLimit: null,
+  shareDetails: false,
+  testedAt: Date.UTC(2026, 11, 1),
+};
+/** Kept until the page reloads. No key is kept, and nothing is sent. */
+let demoChatProvider: PublicChatProvider | null = DEFAULT_DEMO_CHAT_PROVIDER;
+
+const demoChatProviderResult = (): ChatProviderResult => ({
+  state: { bindingAvailable: true, provider: demoChatProvider },
+  failure: null,
+});
+
 export function handleDemoAdminRoutes(
   context: DemoRuntimeContext,
 ): unknown | undefined {
@@ -176,6 +165,22 @@ export function handleDemoAdminRoutes(
         retentionDays: bodyRecord.retentionDays,
       });
       return { ok: true, data: generateDemoScheduledTasks(params) };
+    }
+    if (path.includes("/admin/ai-chat-provider")) {
+      if (method === "DELETE") {
+        demoChatProvider = null;
+        return { ok: true, data: demoChatProviderResult() };
+      }
+      const update = parseChatProviderUpdate(bodyRecord);
+      if (!update.ok) return demoBadRequest(update.message);
+      const { apiKey, ...changes } = update.input;
+      demoChatProvider = {
+        ...DEFAULT_DEMO_CHAT_PROVIDER,
+        ...demoChatProvider,
+        ...changes,
+        ...(apiKey ? { testedAt: Date.now() } : {}),
+      };
+      return { ok: true, data: demoChatProviderResult() };
     }
     if (path.includes("/admin/smart-index")) {
       if (method === "POST") return { ok: true, data: sampleDemoSmartIndex() };
@@ -666,6 +671,19 @@ export function handleDemoAdminRoutes(
   if (path.includes("/admin/api-keys")) {
     const tid = teamId || getDemoTeams()[0].id;
     return { ok: true, data: generateDemoApiKeys(tid) };
+  }
+  if (path.includes("/admin/ai-chat-provider")) {
+    return { ok: true, data: demoChatProviderResult() };
+  }
+  if (path.includes("/admin/ai-usage")) {
+    return {
+      ok: true,
+      data: generateDemoAiUsage(
+        params?.unit === "tokens" ? "tokens" : "neurons",
+        Number(params?.days),
+        (demoChatProvider ?? DEFAULT_DEMO_CHAT_PROVIDER).model,
+      ),
+    };
   }
   if (path.includes("/admin/ai-config")) {
     return { ok: true, data: demoAiConfig() };

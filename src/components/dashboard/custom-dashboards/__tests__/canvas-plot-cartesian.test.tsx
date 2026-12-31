@@ -21,16 +21,16 @@ import {
 import { canvasXyScene } from "@/components/dashboard/custom-dashboards/canvas-plot-xy";
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
 import {
-  buildCanvasViewModel,
-  formatCanvasFieldCell,
-  formatDerivedHourInstant,
-} from "@/components/dashboard/custom-dashboards/canvas-view-model";
-import {
   type DatasetColumn,
   type DatasetTable,
   datasetValue as cell,
 } from "@/lib/analytics/dataset";
 import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  buildCanvasViewModel,
+  formatCanvasFieldCell,
+  formatDerivedHourInstant,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
