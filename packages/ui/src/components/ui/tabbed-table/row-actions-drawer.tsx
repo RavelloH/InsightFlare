@@ -13,6 +13,7 @@ import type { TabbedDataTableRowAction } from "../tabbed-table.types";
 import { useUiLabels } from "../ui-labels";
 
 interface RowActionsDrawerProps {
+  open: boolean;
   title: ReactNode;
   details: readonly { key: string; label: string; value: ReactNode }[];
   actions: readonly TabbedDataTableRowAction[];
@@ -21,6 +22,7 @@ interface RowActionsDrawerProps {
 }
 
 export function RowActionsDrawer({
+  open,
   title,
   details,
   actions,
@@ -32,9 +34,9 @@ export function RowActionsDrawer({
 
   return (
     <Drawer
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
       <DrawerContent aria-describedby={undefined}>

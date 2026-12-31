@@ -301,7 +301,12 @@ export function TabbedDataTableRows<
 }: TabbedDataTableRowsProps<TTab, TRow, TKey>) {
   const reduceMotion = useReducedMotion() ?? false;
   const touch = useIsCoarsePointer();
-  const [tapped, setTapped] = useState<TRow | null>(null);
+  // The row is kept after closing so that the drawer can animate out.
+  const [tapped, setTapped] = useState<{
+    row: TRow;
+    id: number;
+    open: boolean;
+  } | null>(null);
   const click = rowAdapter?.onClick ?? onRowClick;
   const actionsOf = rowAdapter?.getActions ?? getRowActions;
   // A clickable row that declares no actions keeps its direct click.
@@ -356,7 +361,7 @@ export function TabbedDataTableRows<
   const share = (value: number) =>
     progressTotal > 0 ? Math.min(100, (value / progressTotal) * 100) : 0;
 
-  const tappedContext = tapped && { row: tapped, tab, sort, source };
+  const tappedContext = tapped && { row: tapped.row, tab, sort, source };
   const list = (
     <AnimatePresence initial={false} mode="popLayout">
       {rows.map((row, index) => {
@@ -408,7 +413,9 @@ export function TabbedDataTableRows<
                     }
             }
             onClick={() =>
-              opensDrawer ? setTapped(row) : click?.(row, context)
+              opensDrawer
+                ? setTapped({ row, id: (tapped?.id ?? 0) + 1, open: true })
+                : click?.(row, context)
             }
           >
             <TableCell className="whitespace-normal p-0 align-top">
@@ -444,6 +451,8 @@ export function TabbedDataTableRows<
       {list}
       {tappedContext ? (
         <RowActionsDrawer
+          key={tapped.id}
+          open={tapped.open}
           title={labelOf(tappedContext.row, tappedContext)}
           details={columns.map((column) => ({
             key: column.key,
@@ -457,7 +466,7 @@ export function TabbedDataTableRows<
             tappedContext.row.key ??
             ""
           }
-          onClose={() => setTapped(null)}
+          onClose={() => setTapped({ ...tapped, open: false })}
         />
       ) : null}
     </>
