@@ -93,6 +93,18 @@ export const TOOL_INPUTS = {
   cards: "cards",
   propose: "proposals",
 } as const;
+/** What cannot be expected to work when it is tried again. */
+export interface Failures {
+  calls: ReadonlySet<string>;
+  /** Commands of the cli. */
+  lines: ReadonlySet<string>;
+  /** Calls without any result, one after the other. */
+  inRow: number;
+}
+export const callKey = ({
+  function: { name, arguments: given },
+}: ChatToolCall) => `${name} ${given}`;
+
 export const isAgentTool = (name: string): name is keyof typeof TOOL_INPUTS =>
   Object.hasOwn(TOOL_INPUTS, name);
 
@@ -483,6 +495,43 @@ export class ConversationStore {
         { role: "tool", tool_call_id: call.id, content: STOPPED_RESULT },
         { failed: true },
       );
+  }
+
+  /** What did not work in this answer, so that it is not tried forever. */
+  failures(turnId: number): Failures {
+    const inputs = new Map<string, string>();
+    const calls = new Map<string, number>();
+    const lines = new Map<string, number>();
+    let inRow = 0;
+    // What asks for one more try may have it.
+    const add = (to: Map<string, number>, key: string, text: string) =>
+      to.set(key, (to.get(key) ?? 0) + (/once more/i.test(text) ? 1 : 2));
+    for (const { body, failed } of this.messagesOf(turnId)) {
+      const message = JSON.parse(body) as ChatMessage;
+      if (message.role === "assistant")
+        for (const call of message.tool_calls ?? [])
+          inputs.set(call.id, callKey(call));
+      if (message.role !== "tool" || message.content === STOPPED_RESULT)
+        continue;
+      const { content } = message;
+      if (!failed) {
+        inRow = 0;
+        continue;
+      }
+      for (const [, line, text] of content.matchAll(/^\$ (.*)\n(Error: .*)/gm))
+        add(lines, line!, text!);
+      // Some commands of a call can work when others do not.
+      if (/^\[r\d+\]/m.test(content)) {
+        inRow = 0;
+        continue;
+      }
+      inRow++;
+      const key = inputs.get(message.tool_call_id);
+      if (key) add(calls, key, content);
+    }
+    const twice = (of: Map<string, number>) =>
+      new Set([...of].flatMap(([key, n]) => (n > 1 ? [key] : [])));
+    return { calls: twice(calls), lines: twice(lines), inRow };
   }
 
   progress(turnId: number, callId: string): CallProgress | null {

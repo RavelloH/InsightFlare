@@ -8,7 +8,7 @@ import type { SavedDefinition } from "./cli-read";
 import { CliUsageError } from "./ranges";
 
 const EVENT_CONDITION =
-  /\bevent\.(name|key)\s+(eq|neq|in|notIn)\s+("(?:[^"\\]|\\.)*"|\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\])/g;
+  /(\bevent\.|\$\.)(name|key)\s+(eq|neq|in|notIn)\s+("(?:[^"\\]|\\.)*"|\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\])/g;
 const stringsOf = (text: string) =>
   [...text.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(([quoted]) => {
     try {
@@ -18,18 +18,27 @@ const stringsOf = (text: string) =>
       return quoted.slice(1, -1);
     }
   });
-/** Orders are system events, which have no name in the filter language. */
-export const withSystemEvents = (condition: string) =>
+/** A selection such as VISITOR { ... } that nothing follows can only mean that. */
+const withExists = (condition: string) =>
   condition.replace(
+    /"(?:[^"\\]|\\.)*"|\}(?=\s*(?:$|\}|(?:and|or)\b))/gi,
+    (part) => (part === "}" ? "} exists" : part),
+  );
+/**
+ * As the filter language has it: orders are system events, which have no name
+ * there.
+ */
+export const withSystemEvents = (condition: string) =>
+  withExists(condition).replace(
     EVENT_CONDITION,
-    (whole, field: string, operator: string, value: string) => {
+    (whole, owner: string, field: string, operator: string, value: string) => {
       const names = stringsOf(value);
       if (field === "key" || !names.some((name) => name.startsWith("@")))
         return whole;
       const keys = names.map((name) =>
         JSON.stringify(`${name.startsWith("@") ? "system" : "custom"}:${name}`),
       );
-      return `event.key ${operator} ${value.startsWith("[") ? `[${keys.join(", ")}]` : keys[0]!}`;
+      return `${owner}key ${operator} ${value.startsWith("[") ? `[${keys.join(", ")}]` : keys[0]!}`;
     },
   );
 
@@ -99,7 +108,7 @@ export function createLookup(
     const conditions = [...condition.matchAll(EVENT_CONDITION)];
     const system = SYSTEM_EVENTS.map(({ name }) => `system:${name}`);
     const wrong = conditions
-      .flatMap(([, field, , value]) =>
+      .flatMap(([, , field, , value]) =>
         field === "key" ? stringsOf(value!) : [],
       )
       .find((key) => key.startsWith("system:") && !system.includes(key));
@@ -107,7 +116,7 @@ export function createLookup(
       throw new CliUsageError(
         `There is no event "${wrong.slice("system:".length)}". Those with an @ are: ${SYSTEM_EVENTS.map(({ name }) => name).join(", ")}.`,
       );
-    const names = conditions.flatMap(([, field, , value]) =>
+    const names = conditions.flatMap(([, , field, , value]) =>
       field === "name"
         ? stringsOf(value!)
         : stringsOf(value!)

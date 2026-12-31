@@ -590,6 +590,7 @@ export class ConversationAgent extends DurableObject<Env> {
           now: row.created_at,
           signal,
           results: this.store.results(row.conversation_id, turnId, details),
+          failures: this.store.failures(turnId),
           saveCard: (card) =>
             this.store.saveCard(row.conversation_id, turnId, card),
           card: (id) => this.store.card(row.conversation_id, turnId, id),

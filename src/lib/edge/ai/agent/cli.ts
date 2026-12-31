@@ -23,7 +23,13 @@ import {
   WIDE,
   wideOf,
 } from "./cli-read";
-import { assertShared, PLACES, sharedCondition, usesDetails } from "./details";
+import {
+  assertShared,
+  isAboutWhole,
+  PLACES,
+  sharedCondition,
+  usesDetails,
+} from "./details";
 import { createLookup, withSystemEvents } from "./lookup";
 import { readNotes } from "./notes";
 import { isPropertyName } from "./properties";
@@ -65,6 +71,7 @@ const OPTIONS = [
   "from",
   "after",
   "before",
+  "within",
 ] as const;
 type Option = (typeof OPTIONS)[number];
 /** Names that models use for the same breakdown. */
@@ -104,12 +111,35 @@ export interface CliInput {
   now: number;
   signal: AbortSignal;
   results: CliResults;
+  /** Commands that did not work before in the same answer. */
+  failed?: ReadonlySet<string>;
 }
 
 const aliasOf = (value: string | undefined) =>
   value === undefined ? undefined : (BY_ALIASES[value] ?? value);
 
 const ORDER = 'event.key eq "system:@purchase"';
+
+const HOUR_MS = 3_600_000;
+const MAX_WITHIN_HOURS = 24 * 90;
+/** How long a visitor has for all steps, or null for one session. */
+function withinOf(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const match = /^(\d{1,4})(h|d)$/.exec(value);
+  const hours = Number(match?.[1]) * (match?.[2] === "d" ? 24 : 1);
+  if (!(hours > 0 && hours <= MAX_WITHIN_HOURS))
+    throw new CliUsageError(
+      "--within takes a time such as 24h or 7d, up to 90d.",
+    );
+  return hours * HOUR_MS;
+}
+
+/** The help of other tools that share an error is not there for this one. */
+const ownWords = (text: string) =>
+  text
+    .split(/(?<=\.)\s+/)
+    .filter((part) => !/get_help|discover|process_filter|query_/.test(part))
+    .join(" ");
 
 /** Splits a line like a shell does, with quotes but without anything else. */
 export function splitWords(line: string): string[] {
@@ -414,14 +444,16 @@ export function createCli(input: CliInput) {
     return `${kind} "${name}": ${condition}`;
   };
 
-  /** A funnel that is not saved, within one session. */
+  /** A funnel that is not saved, within one session or some time. */
   const readNewFunnel = async (
     siteId: string,
     conditions: readonly string[],
     time: CliRange,
     filter: string | undefined,
-  ): Promise<CliTable> =>
-    funnelTable(
+    windowMs: number | null,
+  ): Promise<CliTable> => {
+    const progressionScope = windowMs === null ? "session" : "visitor";
+    return funnelTable(
       conditions,
       await limited(() => {
         // It may have waited for others.
@@ -433,8 +465,8 @@ export function createCli(input: CliInput) {
           input.timeZone,
           {
             filterDslVersion: 1,
-            progressionScope: "session",
-            conversionWindowMs: null,
+            progressionScope,
+            conversionWindowMs: windowMs,
             steps: conditions.map((text, i) => ({
               id: `step-${i + 1}`,
               filterDsl: conditionOf(text, details),
@@ -443,7 +475,9 @@ export function createCli(input: CliInput) {
           filter ? { text: filter, details } : undefined,
         );
       }),
+      progressionScope,
     );
+  };
 
   /** Everything the user can read, one query for each team. */
   const readAllSites = async (
@@ -565,6 +599,11 @@ export function createCli(input: CliInput) {
       throw new CliUsageError("Only paths takes --after and --before.");
     if (command === "notes" && (by || options.compare !== undefined))
       throw new CliUsageError("notes takes only --site, --range and --limit.");
+    const windowMs = withinOf(options.within);
+    if (windowMs !== null && !(command === "funnel" && args.length > 1))
+      throw new CliUsageError(
+        "Only a funnel of conditions takes --within. A saved one has its own time.",
+      );
     if (command === "funnel" && args.length > 1 && by !== undefined)
       throw new CliUsageError("funnel takes no --by. Use --filter for a part.");
     assertShared(
@@ -600,7 +639,12 @@ export function createCli(input: CliInput) {
         ? undefined
         : options.compare === "prev"
           ? ranges.previous(range)
-          : ranges.read(options.compare);
+          : options.compare === "prev_month" || options.compare === "prev_year"
+            ? ranges.datesBefore(
+                range,
+                options.compare === "prev_month" ? "month" : "year",
+              )
+            : ranges.read(options.compare);
 
     const definitions =
       site && ["goal", "funnel", "attribution"].includes(command)
@@ -611,14 +655,40 @@ export function createCli(input: CliInput) {
         ? `Saved on ${site!.name}:\n${definitions.map(describeDefinition).join("\n")}`
         : `${site!.name} has no saved goals or funnels. Use goal 'event.name eq "..."' with any condition.`;
 
-    const saved = (name: string) =>
-      definitions.some((d) => d.name === name || d.id === name);
+    const saved = (name: string, kind?: string) =>
+      definitions.some(
+        (d) => (d.name === name || d.id === name) && (!kind || d.kind === kind),
+      );
+    if (command === "goal" && isAboutWhole(filter))
+      throw new CliUsageError(
+        `goal cannot be read for a part of whole sessions or visitors. Read traffic with that condition and what they reach in one --filter instead, e.g. 'SESSION { $.views gte 3 AND EVENT { $.name eq "signup" } exists } exists'${options.filter === undefined ? ", or use --filter none: the condition is that of the page" : ""}.`,
+      );
+    /** An event may be given as a condition, which would count as its name. */
+    const conversionOf = (name: string) => {
+      if (/^@?purchase$/.test(name) || saved(name, "goal")) return name;
+      const event = /^event\.(?:name|key)\s+eq\s+("(?:[^"\\]|\\.)*")$/i.exec(
+        name.trim(),
+      )?.[1];
+      if (event)
+        return (JSON.parse(event) as string).replace(/^(?:custom|system):/, "");
+      if (/["{[(]/.test(name))
+        throw new CliUsageError(
+          "attribution takes purchase, the name of an event or of a saved goal, and no other condition. Use --filter for a part of the visits.",
+        );
+      return name;
+    };
     const names =
-      command === "funnel" && args.length > 1
-        ? args.map(withSystemEvents)
-        : command === "goal" && !saved(args[0]!)
-          ? [/^@?purchase$/.test(args[0]!) ? ORDER : withSystemEvents(args[0]!)]
-          : args;
+      command === "attribution"
+        ? args.map(conversionOf)
+        : command === "funnel" && args.length > 1
+          ? args.map(withSystemEvents)
+          : command === "goal" && !saved(args[0]!)
+            ? [
+                /^@?purchase$/.test(args[0]!)
+                  ? ORDER
+                  : withSystemEvents(args[0]!),
+              ]
+            : args;
     if (site)
       await checkEventNames(
         site.id,
@@ -626,13 +696,22 @@ export function createCli(input: CliInput) {
           filter,
           ...(command === "goal" || (command === "funnel" && args.length > 1)
             ? names
-            : []),
+            : command === "attribution" &&
+                names[0] &&
+                !/^@?purchase$/.test(names[0]) &&
+                !saved(names[0], "goal")
+              ? [`event.name eq ${JSON.stringify(names[0])}`]
+              : []),
         ].join(" "),
       );
 
     const notes = new Set<string>();
     let more = false;
     const note = (text: string) => void notes.add(text);
+    if (options.compare === "prev" && ranges.isMonth(range))
+      note(
+        "Compared with as many days just before, not with the calendar month: that is --compare prev_month.",
+      );
     const cut = () => {
       more = true;
     };
@@ -647,7 +726,7 @@ export function createCli(input: CliInput) {
       command === "notes" && site
         ? readNotes(env, site.id, time, size, ranges, cut)
         : command === "funnel" && site && args.length > 1
-          ? readNewFunnel(site.id, names, time, filter)
+          ? readNewFunnel(site.id, names, time, filter, windowMs)
           : query && site
             ? readCommand(
                 {
@@ -784,16 +863,24 @@ export function createCli(input: CliInput) {
 
   function explain(error: unknown, line: string): string {
     if (error instanceof CliUsageError) return error.message;
-    const { message, issues, recovery } = describeMcpError(error, "query", {});
+    const { issues, ...described } = describeMcpError(error, "query", {});
     const code = mcpErrorCode(error);
+    if (code === "temporarily_unavailable")
+      return "The database is overloaded at the moment, which a repetition makes worse. Go on with what you have and say what is missing. Try it once more at the most, for a shorter range.";
+    const message = ownWords(described.message) || "This does not work.";
+    const recovery = described.recovery && ownWords(described.recovery);
     const details = issues?.length
       ? ` ${JSON.stringify(
-          issues.map(({ path, reason, ...rest }) => ({
-            // Paths of the query behind the command mean nothing here.
-            ...(path[0] === "filter" ? {} : { at: path.at(-1) }),
-            reason,
-            ...rest,
-          })),
+          issues.map(({ path, reason, ...others }) => {
+            const { suggestion, ...rest } = others as { suggestion?: string };
+            return {
+              // Paths of the query behind the command mean nothing here.
+              ...(path[0] === "filter" ? {} : { at: path.at(-1) }),
+              reason,
+              ...rest,
+              ...(suggestion && ownWords(suggestion) ? { suggestion } : {}),
+            };
+          }),
         )}`
       : "";
     const advice = recovery && recovery !== message ? ` ${recovery}` : "";
@@ -819,6 +906,10 @@ export function createCli(input: CliInput) {
       const outputs = await Promise.all(
         lines.slice(from, to).map(async (line) => {
           try {
+            if (input.failed?.has(line))
+              throw new CliUsageError(
+                "this was not run, as exactly the same failed before. Change it, or go on without it.",
+              );
             const result = await run(line);
             return () =>
               typeof result === "string"
