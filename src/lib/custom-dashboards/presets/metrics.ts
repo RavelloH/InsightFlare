@@ -165,10 +165,12 @@ export type MetricProblem =
         | "mixedField"
         | "notNumber"
         | "mixedUnits"
+        | "moreUnits"
         | "tooManySamples"
         | "tooManyGroups";
       readonly path: string;
       readonly count?: number;
+      readonly limit?: number;
     }
   /** The filters are longer than a query takes. */
   | { readonly code: "tooLong" };
@@ -202,7 +204,8 @@ const NUMBER = /^-?\d+(\.\d+)?$/;
 export function fieldProblem(
   fields: readonly GuidedField[],
   path: string,
-  use: "number" | "value",
+  /** "any" takes numbers among other things, and any other one type. */
+  use: "number" | "value" | "any",
 ): Extract<MetricProblem, { path: string }>["code"] | null {
   const field = fields.find((entry) => entry.path === path);
   // A filter on a list matches nothing, and says nothing about it.
@@ -218,8 +221,9 @@ export function fieldProblem(
   )
     return "groupField";
   if (!field || !validPropertyPath(path, "string")) return "unknownField";
-  if (use === "number")
-    return field.valueType === "number" || field.numbers ? null : "notNumber";
+  if (use !== "value" && (field.valueType === "number" || field.numbers))
+    return null;
+  if (use === "number") return "notNumber";
   return field.mixed ? "mixedField" : null;
 }
 
@@ -283,6 +287,16 @@ function kindsOf(field: GuidedField, conditions: readonly MetricCondition[]) {
     .map(({ values }) => values.length);
   return Math.min(field.distinct ?? 1, ...chosen);
 }
+
+/** The units that a conversion has to know: those kept, or else all listed. */
+export const unitsConverted = (
+  field: GuidedField,
+  conditions: readonly MetricCondition[],
+): readonly string[] =>
+  conditions.find(
+    ({ path, operator, values }) =>
+      path === field.path && operator === "is" && values.length,
+  )?.values ?? choicesOf(field);
 
 /** The unit a number's name and its neighbours speak of. */
 export function suggestedUnit(
@@ -418,14 +432,22 @@ export function compileMetric({
   const convert = unit.kind === "convert" && numbers.length ? unit : undefined;
   if (convert) {
     const factors = Object.values(convert.factors);
+    const from = fieldAt(convert.path);
+    const units = from ? unitsConverted(from, conditions) : [];
     if (
       operation !== "sum" ||
       !convert.path ||
       !factors.length ||
       !factors.every((factor) => NUMBER.test(factor)) ||
-      choicesOf(fieldAt(convert.path)).some((code) => !convert.factors[code])
+      units.some((code) => !convert.factors[code])
     )
       return refuse({ code: "incomplete", part: "unit" });
+    // Records in a unit that is not listed would be missing without a word.
+    const kept = conditions.some(
+      ({ path, operator }) => path === from.path && operator === "is",
+    );
+    if (from.moreValues && !kept)
+      return refuse({ code: "moreUnits", path: from.path });
   }
   if (
     unit.kind === "currency" &&
@@ -497,8 +519,9 @@ export function compileMetric({
   );
   const rows = sizes.reduce((total, { count }) => total * count, 1);
   const widest = sizes.sort((a, b) => b.count - a.count)[0];
-  if (widest && rows > (worked ? MAX_ROWS : MAX_GROUPS))
-    return refuse({ code: "tooManyGroups", ...widest });
+  const limit = worked ? MAX_ROWS : MAX_GROUPS;
+  if (widest && rows > limit)
+    return refuse({ code: "tooManyGroups", ...widest, limit });
   if (
     SAMPLED.includes(operation) &&
     !conditions.length &&
@@ -508,6 +531,7 @@ export function compileMetric({
       code: "tooManySamples",
       path: metric.path!,
       count: fieldAt(metric.path!).events,
+      limit: MAX_SAMPLES,
     });
 
   const names = by.map((group, index) =>
@@ -545,12 +569,13 @@ export function compileMetric({
   const single = unitBy && !convert ? only(unitBy) : undefined;
   const filters = (list: readonly MetricCondition[]) =>
     list.map((condition) => conditionFilter(fields, condition));
+  // One text among the numbers would fail the whole read.
+  const numeric = (path: string) =>
+    fieldAt(path).mixed ? [`${payload(path)} gte -1e15`] : [];
   const scope = [
     ...filters(conditions),
-    // One text among the numbers would fail the whole read.
-    ...numbers.flatMap((path) =>
-      fieldAt(path).mixed ? `${payload(path)} gte -1e15` : [],
-    ),
+    // Of two figures, each leaves out its own.
+    ...(paired ? [] : numbers.flatMap(numeric)),
     // One unit is filtered to, so a later one cannot slip into the figures.
     ...(single === undefined ? [] : [matching(fieldAt(unitBy!), [single])]),
     ...(convert
@@ -664,7 +689,13 @@ export function compileMetric({
     const [top, bottom] = parts as [MetricPart, MetricPart];
     const adds = (part: MetricPart) =>
       part.operation === "count" || part.operation === "sum";
-    const narrowed = [top, bottom].map((part) => part.conditions?.length ?? 0);
+    const extra = (part: MetricPart) => [
+      ...filters(part.conditions ?? []),
+      ...(part.operation === "sum" || part.operation === "latest"
+        ? numeric(part.path!)
+        : []),
+    ];
+    const narrowed = [top, bottom].map((part) => extra(part).length);
     if (narrowed[0] || narrowed[1]) {
       // Each stands beside every group there is, so that one that only the
       // other has is not lost. A figure of all records has them all itself.
@@ -677,7 +708,7 @@ export function compileMetric({
       else read("figures", { [sides[own]![0]]: figure(sides[own]![1]) });
       for (const [index, [as, part]] of sides.entries()) {
         if (index === own) continue;
-        read(as, { [as]: figure(part) }, filters(part.conditions!));
+        read(as, { [as]: figure(part) }, extra(part));
         join(as, adds(part) ? "sum" : "max");
       }
     } else read("figures", { first: figure(top), second: figure(bottom) });

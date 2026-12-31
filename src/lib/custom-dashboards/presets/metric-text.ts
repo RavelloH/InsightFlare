@@ -11,7 +11,6 @@ import type {
   MetricProblem,
   MetricUnit,
 } from "./metrics";
-import { MAX_ROWS, MAX_SAMPLES } from "./metrics";
 
 type Copy = AppMessages["customAnalyses"]["metric"];
 
@@ -133,6 +132,6 @@ export function metricProblemText(problem: MetricProblem, copy: Copy) {
   return formatI18nTemplate(copy.problems[problem.code], {
     field: fieldName(problem.path),
     count: problem.count ?? 0,
-    limit: problem.code === "tooManySamples" ? MAX_SAMPLES : MAX_ROWS,
+    limit: ("limit" in problem && problem.limit) || 0,
   });
 }

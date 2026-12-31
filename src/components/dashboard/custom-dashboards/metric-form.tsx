@@ -38,6 +38,7 @@ import {
   readsLevel,
   suggestedUnit,
   typedPath,
+  unitsConverted,
 } from "@/lib/custom-dashboards/presets/metrics";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -123,7 +124,7 @@ function FieldChoice({
 }: Shared & {
   label: string;
   value: string;
-  use: "number" | "value";
+  use: Parameters<typeof fieldProblem>[2];
   only?: GuidedField["valueType"];
   /** Choices that stand before the fields. */
   first?: readonly { value: string; label: string }[];
@@ -274,16 +275,26 @@ function Conditions({
               {...shared}
               label={copy.field}
               value={condition.path}
-              // A mixed field can still be compared as a number.
-              use={compares ? "number" : "value"}
-              onChange={(path) => set(index, { path, values: [] })}
+              use={compares ? "number" : "any"}
+              onChange={(path) => {
+                const mixed = shared.fields.find(
+                  (item) => item.path === path,
+                )?.mixed;
+                set(index, {
+                  path,
+                  values: [],
+                  // The numbers of a mixed field can only be compared.
+                  ...(mixed && !compares ? { operator: "gte" } : {}),
+                });
+              }}
             />
             <Choice
               label={copy.condition}
               value={condition.operator}
-              options={CONDITION_OPERATORS.filter(
-                (operator) =>
-                  numeric || !["gt", "gte", "lt", "lte"].includes(operator),
+              options={CONDITION_OPERATORS.filter((operator) =>
+                ["gt", "gte", "lt", "lte"].includes(operator)
+                  ? numeric
+                  : !field?.mixed,
               ).map(
                 (operator) => [operator, copy.operators[operator]] as const,
               )}
@@ -358,6 +369,8 @@ function Conditions({
   );
 }
 
+const readsNumber = ({ operation }: MetricPart) =>
+  operation === "sum" || operation === "latest";
 const PART_OPERATIONS = ["count", "distinct", "sum", "latest"] as const;
 
 function Part({
@@ -415,11 +428,14 @@ const groupOf = (value: string): MetricGroup[] =>
 
 function Unit({
   unit,
+  conditions,
   kinds,
   onChange,
   ...shared
 }: Shared & {
   unit: MetricUnit;
+  /** Those of the whole figure, which may keep only some units. */
+  conditions: readonly MetricCondition[];
   kinds: readonly MetricUnit["kind"][];
   onChange: (unit: MetricUnit) => void;
 }) {
@@ -549,7 +565,7 @@ function Unit({
             onChange={(path) => onChange({ ...unit, path, factors: {} })}
           />
           {from &&
-            choicesOf(from).map((code) => (
+            unitsConverted(from, conditions).map((code) => (
               <Label key={code} className="flex w-full flex-wrap gap-2">
                 <span className="text-muted-foreground">
                   {formatI18nTemplate(copy.factor, {
@@ -573,6 +589,11 @@ function Unit({
                 />
               </Label>
             ))}
+          {from && (
+            <p role="note" className="w-full text-xs text-muted-foreground">
+              {copy.otherUnits}
+            </p>
+          )}
         </>
       )}
     </>
@@ -619,14 +640,27 @@ export function MetricForm({
   const field = fields.find(({ path }) => path === metric.path);
   const measured =
     needsNumber(operation) ||
-    (operation === "difference" &&
-      metric.parts?.some((part) => ["sum", "latest"].includes(part.operation)));
+    (operation === "difference" && metric.parts?.some(readsNumber));
   const general = [
     { value: "none", label: copy.groups.none },
     ...TIMES.map((value) => ({ value, label: copy.groups[value] })),
     ...(context.pages ? [{ value: "page", label: copy.groups.page }] : []),
     { value: "source", label: copy.groups.source },
   ];
+  const setPart = (index: number, next: MetricPart) => {
+    const parts = index
+      ? ([metric.parts![0], next] as const)
+      : ([next, metric.parts![1]] as const);
+    onChange({
+      ...metric,
+      parts,
+      // Numbers of records are in no unit, and nothing would show one.
+      unit:
+        operation === "ratio" || parts.some(readsNumber)
+          ? metric.unit
+          : { kind: "none" },
+    });
+  };
   const setGroup = (index: number, value: string) => {
     const next = [...groups];
     next.splice(index, 1, ...groupOf(value));
@@ -713,14 +747,7 @@ export function MetricForm({
           <Part
             {...shared}
             part={part}
-            onChange={(next) =>
-              onChange({
-                ...metric,
-                parts: index
-                  ? [metric.parts![0], next]
-                  : [next, metric.parts![1]],
-              })
-            }
+            onChange={(next) => setPart(index, next)}
           />
         </Row>
       ))}
@@ -751,6 +778,7 @@ export function MetricForm({
           <Unit
             {...shared}
             unit={metric.unit}
+            conditions={metric.conditions}
             kinds={
               operation === "ratio"
                 ? ["none", "percent"]

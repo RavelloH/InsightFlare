@@ -350,6 +350,29 @@ describe("writing out a figure", () => {
     expect(metric().unit).toEqual({ kind: "percent", recorded: "ratio" });
   });
 
+  it("compares the numbers of a mixed field, and drops a unit nothing is in", async () => {
+    await open(BUSINESS.drift, "custom:drift");
+    await press(copy.addCondition);
+    await choose(copy.field, "/status_code");
+    expect(metric().conditions[0]!.operator).toBe("gte");
+    expect(
+      Array.from(at(copy.condition).options).flatMap(
+        ({ value }) => value || [],
+      ),
+    ).toEqual(["gt", "gte", "lt", "lte"]);
+    await type(copy.value, "500");
+    expect(said().textContent).toBe("Records, only status_code ≥ 500");
+
+    await choose(copy.operation, "difference");
+    await choose(copy.field, "/status_code", 0);
+    await choose(copy.field, "/status_code", 1);
+    await choose(copy.unit, "percent");
+    await choose(copy.operation, "count", 1);
+    expect(metric().unit.kind).toBe("percent");
+    await choose(copy.operation, "count", 2);
+    expect(metric().unit).toEqual({ kind: "none" });
+  });
+
   it("asks for the factor of every unit", async () => {
     await open(BUSINESS.shipment, "custom:shipment");
     await choose(copy.operation, "sum");

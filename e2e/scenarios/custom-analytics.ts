@@ -711,7 +711,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               coupon: "spring",
             });
             // No coupon: the record still has its place among the others.
-            sdk.track(checkout, { plan: "yearly", amount: 20, paid: "0" });
+            sdk.track(checkout, { plan: "yearly", amount: 50, paid: "0" });
             sdk.track(checkout, {
               plan: "monthly",
               amount: 30,
@@ -767,9 +767,10 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             events: [checkout],
             count: 3,
             figures: {
-              "amount (USD) · Total": "60",
+              "amount (USD) · Total": "90",
               "paid · Yes share": "66.7%",
               "By coupon": "Not set",
+              // All three have a median of 30.
               [MEDIAN]: "20",
               [PAID]: "yearly",
             },

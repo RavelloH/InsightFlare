@@ -7568,6 +7568,7 @@ customAnalyses:
     unitName: "Name of the unit"
     unitFrom: "Field with the unit"
     factor: "1 {from} is how many {to}"
+    otherUnits: "Records in any other unit are left out."
     levelHint: "{field} says how much there was at that moment. A total adds the same amount again with every record; an average or the latest value usually says more."
     skipped: "Records without a number in this field: {count}. They are left out."
     titles:
@@ -7611,6 +7612,7 @@ customAnalyses:
       notNumber: "{field} holds no numbers."
       mixedUnits: "{field} says that the unit differs between records. Split by it, keep one of its values, or name it under Unit."
       tooManySamples: "{field} has {count} records. A median or percentile reads at most {limit}. Add a condition or choose a shorter time."
+      moreUnits: "{field} has more units than can be listed. Add a condition that keeps the ones to convert."
       tooManyGroups: "{field} has {count} different values. This figure takes at most {limit}. Keep some of them with a condition."
       tooLong: "Too many values are chosen, or they are too long. Choose fewer."
   guided:

@@ -7462,6 +7462,7 @@ customAnalyses:
     unitName: "単位の名前"
     unitFrom: "単位を記録したフィールド"
     factor: "1 {from} は何 {to} か"
+    otherUnits: "ほかの単位の記録は含みません。"
     levelHint: "「{field}」は記録した時点の量です。合計すると同じ量を何度も足すことになるため、平均や最新値のほうが実態に近くなります。"
     skipped: "このフィールドには数値でない記録が {count} 件あり、計算から除かれます。"
     titles:
@@ -7505,6 +7506,7 @@ customAnalyses:
       notNumber: "「{field}」に数値はありません。"
       mixedUnits: "「{field}」によると記録ごとに単位が異なります。このフィールドで分けるか、値を 1 つに絞るか、単位で指定してください。"
       tooManySamples: "「{field}」の記録は {count} 件です。中央値とパーセンタイルで読めるのは {limit} 件までです。条件を追加するか、期間を短くしてください。"
+      moreUnits: "「{field}」の単位が多く、すべては表示できません。換算する単位だけを残す条件を追加してください。"
       tooManyGroups: "「{field}」には異なる値が {count} 個あります。この指標で扱えるのは {limit} 個までです。条件で絞り込んでください。"
       tooLong: "選択した値が多すぎるか長すぎます。減らしてください。"
   guided:

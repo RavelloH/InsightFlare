@@ -69,7 +69,7 @@ function compile(
   return compileMetric({
     siteId: "site-a",
     eventKey: "custom:business",
-    fields: [...fieldsOf(rows), ...extra],
+    fields: [...extra, ...fieldsOf(rows)],
     metric: metricOf(asked),
     labels,
   });
@@ -609,6 +609,64 @@ describe("the questions a single event answers", () => {
     );
   });
 
+  it("converts only units that all have a factor", async () => {
+    const rows = [
+      { size: 1, unit: "a" },
+      { size: 2, unit: "b" },
+      { size: 4, unit: "z" },
+    ];
+    const typed = [
+      field("/size", "number"),
+      // Only two of its values could be listed.
+      field("/unit", "string", {
+        values: [
+          { value: "a", events: 1 },
+          { value: "b", events: 1 },
+        ],
+        moreValues: true,
+        distinct: 3,
+      }),
+    ];
+    const asked = (
+      factors: Record<string, string>,
+      ...kept: string[]
+    ): Asked => ({
+      operation: "sum",
+      path: "/size",
+      unit: { kind: "convert", name: "a", path: "/unit", factors },
+      conditions: kept.length ? [is("/unit", ...kept)] : [],
+    });
+    const listed = { a: "1", b: "10" };
+    expect(compile(rows, asked(listed), typed)).toEqual({
+      ok: false,
+      problem: { code: "moreUnits", path: "/unit" },
+    });
+    expect(compile(rows, asked(listed, "a", "z"), typed)).toMatchObject({
+      problem: { code: "incomplete", part: "unit" },
+    });
+    await expect(
+      figures(rows, asked({ a: "1", z: "100" }, "a", "z"), typed),
+    ).resolves.toEqual({ "": 401 });
+  });
+
+  it("leaves text out of the figure that it stands in only", async () => {
+    const rows = [
+      { amount: 10, fee: 1 },
+      { amount: "invalid", fee: 2 },
+      { amount: 20, fee: "none" },
+      { fee: 3 },
+    ];
+    const total = { operation: "sum", path: "/amount" } as const;
+    const fees = { operation: "sum", path: "/fee" } as const;
+    const all = { operation: "count" } as const;
+    const per = async (operation: "ratio" | "difference", ...parts: any) =>
+      (await figures(rows, { operation, parts }))[""];
+    await expect(per("ratio", total, all)).resolves.toBeCloseTo(30 / 4, 7);
+    await expect(per("ratio", all, total)).resolves.toBeCloseTo(4 / 30, 7);
+    await expect(per("ratio", total, fees)).resolves.toBeCloseTo(30 / 6, 7);
+    await expect(per("difference", total, fees)).resolves.toBe(24);
+  });
+
   it("reaches one element of a list, a nested field and the last of many", async () => {
     const element: GuidedField = {
       path: "/items/0/count",
@@ -804,6 +862,11 @@ describe("what keeps a figure from being made", () => {
     // The card shows the first of them and says that there are more.
     const count: Asked = { operation: "count", groups: [by("/account")] };
     expect(compile(payment, count, [account]).ok).toBe(true);
+    expect(
+      compile(payment, count, [{ ...account, distinct: 1001 }]),
+    ).toMatchObject({
+      problem: { code: "tooManyGroups", count: 1001, limit: 1000 },
+    });
     const duration = field("/took", "number", { events: 20_001 });
     const median: Asked = { operation: "median", path: "/took" };
     expect(compile(payment, median, [duration])).toMatchObject({

@@ -136,7 +136,7 @@ it("says what is missing, or what is too much", () => {
   );
   expect(
     metricProblemText(
-      { code: "tooManyGroups", path: "/account", count: 401 },
+      { code: "tooManyGroups", path: "/account", count: 401, limit: 400 },
       copy,
     ),
   ).toContain(
@@ -144,7 +144,7 @@ it("says what is missing, or what is too much", () => {
   );
   expect(
     metricProblemText(
-      { code: "tooManySamples", path: "/took", count: 30_000 },
+      { code: "tooManySamples", path: "/took", count: 30_000, limit: 20_000 },
       copy,
     ),
   ).toContain("reads at most 20000");

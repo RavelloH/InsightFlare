@@ -1079,7 +1079,7 @@ export function DashboardBody({
     </>
   );
   useEffect(() => {
-    if (!editing || editorTarget) return;
+    if (!editing || editorTarget || addingMetric) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -1096,7 +1096,7 @@ export function DashboardBody({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, editorTarget, redo, undo]);
+  }, [addingMetric, editing, editorTarget, redo, undo]);
 
   const editActions = (
     <>
