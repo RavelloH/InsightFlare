@@ -1,15 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import { createDemoCustomEventFacts } from "@/lib/demo/realtime/events-facts";
+import { resolveDemoComparison } from "@/lib/demo/realtime/comparison";
+import {
+  createDemoCustomEventFacts,
+  type DemoCustomEventFact,
+} from "@/lib/demo/realtime/events-facts";
 import { filterDemoCustomEventsByPayload } from "@/lib/demo/realtime/events-payload-filter";
-import { buildCanonicalDemoFacts } from "@/lib/demo/realtime/fact-filters";
+import {
+  applyDemoFilters,
+  buildCanonicalDemoFacts,
+} from "@/lib/demo/realtime/fact-filters";
+import { parseDemoFilters } from "@/lib/demo/realtime/filters";
 import type { DemoFactDataset, DemoVisitFact } from "@/lib/demo/realtime/types";
-import type {
-  CanonicalJsonPath,
-  FilterCondition,
-  FilterDocument,
-  FilterExpression,
-  FilterOperator,
+import {
+  analyticsFilterRegistry,
+  type CanonicalJsonPath,
+  type FilterCondition,
+  type FilterDocument,
+  type FilterExpression,
+  type FilterOperator,
+  parseFilterDsl,
+  serializeFilterParams,
 } from "@/lib/filter-contract";
 const path = (value: string) => value as CanonicalJsonPath;
 function payloadCondition(
@@ -288,6 +299,298 @@ describe("events payload filter complete operator coverage", () => {
     expect(
       idsFor(payloadCondition("/items/0/sku", "isEmpty"), "visitor"),
     ).toEqual(["v-container:cart", "v-other-session:cart", "v-peer:signup"]);
+  });
+
+  it("does not let system @purchase events inherit ordinary event.name in direct or cached evaluation", () => {
+    const purchaseVisit = makeVisit({
+      visitId: "v-purchase-sys",
+      sessionId: "s-purchase-sys",
+      visitorId: "u-purchase-sys",
+      startedAt: 1_000,
+      eventType: "purchase",
+      customEventPayload: { amountMinor: 2_500 },
+    });
+    const ordinaryPurchase = createDemoCustomEventFacts([purchaseVisit])[0]!;
+    const systemPurchase: DemoCustomEventFact = {
+      ...ordinaryPurchase,
+      eventId: `${ordinaryPurchase.eventId}:system:purchase`,
+      eventName: "@purchase",
+      system: true,
+      source: "server",
+      properties: {
+        orderId: "order-v-purchase-sys",
+        currency: "USD",
+        amountMinor: 4_900,
+      },
+    };
+
+    const nameAndAmount = document({
+      kind: "and",
+      children: [
+        fieldCondition("event.name", "eq", "purchase"),
+        payloadCondition("/amountMinor", "gt", 0),
+      ],
+    });
+    const keyAndAmount = document({
+      kind: "and",
+      children: [
+        fieldCondition("event.key", "eq", "system:@purchase"),
+        payloadCondition("/amountMinor", "gt", 0),
+      ],
+    });
+    const nameNotExistsAndAmount = document({
+      kind: "and",
+      children: [
+        fieldCondition("event.name", "notExists"),
+        payloadCondition("/amountMinor", "gt", 0),
+      ],
+    });
+
+    // Direct evaluation: system @purchase must never match ordinary event.name="purchase"
+    expect(
+      filterDemoCustomEventsByPayload([systemPurchase], nameAndAmount),
+    ).toEqual([]);
+    expect(
+      filterDemoCustomEventsByPayload(
+        [ordinaryPurchase, systemPurchase],
+        nameAndAmount,
+      ).map((e) => e.eventId),
+    ).toEqual([ordinaryPurchase.eventId]);
+    expect(
+      filterDemoCustomEventsByPayload([systemPurchase], keyAndAmount).map(
+        (e) => e.eventId,
+      ),
+    ).toEqual([systemPurchase.eventId]);
+    expect(
+      filterDemoCustomEventsByPayload(
+        [ordinaryPurchase, systemPurchase],
+        nameNotExistsAndAmount,
+      ).map((e) => e.eventId),
+    ).toEqual([systemPurchase.eventId]);
+
+    // Cached evaluation (applyDemoFilters with event.key/event.source): must apply the same namespace rules
+    const cachedVisits = Array.from({ length: 40 }, (_, index) =>
+      makeVisit({
+        visitId: `v-cached-${index}`,
+        sessionId: `s-cached-${index}`,
+        visitorId: `u-cached-${index}`,
+        startedAt: 10_000 + index * 100,
+        eventType: "purchase",
+      }),
+    );
+    const cachedDataset: DemoFactDataset = {
+      from: 0,
+      to: 100_000,
+      viewWeight: 1,
+      visits: cachedVisits,
+      sessions: new Map(),
+      visitors: new Map(),
+    };
+    const cachedSystemFilter = parseDemoFilters({
+      siteId: "demo-site-002",
+      from: 0,
+      to: 100_000,
+      __filterDsl:
+        'event.key eq "system:@purchase" AND event.payload("/amountMinor") gt 0',
+    });
+    const cachedSystem = applyDemoFilters(cachedDataset, cachedSystemFilter);
+    expect(cachedSystem.matchingEventIds?.size ?? 0).toBeGreaterThan(0);
+    for (const id of cachedSystem.matchingEventIds ?? []) {
+      expect(id).toContain(":system:purchase");
+    }
+
+    const cachedWrongNamespaceFilter = parseDemoFilters({
+      siteId: "demo-site-002",
+      from: 0,
+      to: 100_000,
+      __filterDsl:
+        'event.key exists AND event.name eq "purchase" AND event.payload("/amountMinor") gt 0',
+    });
+    const cachedWrongNamespace = applyDemoFilters(
+      cachedDataset,
+      cachedWrongNamespaceFilter,
+    );
+    for (const id of cachedWrongNamespace.matchingEventIds ?? []) {
+      expect(id).not.toContain(":system:");
+    }
+  });
+
+  it("handles legal fractional Visit.startedAt timestamps with integer-ms half-open fallback bounds", () => {
+    const cases = [
+      { startedAt: 100.5, occurredAt: 100.5 },
+      { startedAt: 100.5, occurredAt: 1100 },
+      { startedAt: 100.0, occurredAt: 100.0 },
+      { startedAt: 100.999, occurredAt: 100.999 },
+      { startedAt: 0.5, occurredAt: 0.5 },
+    ] as const;
+
+    const matchDoc = document(payloadCondition("/page/path", "eq", "/home"));
+    const missDoc = document(payloadCondition("/page/path", "eq", "/other"));
+
+    for (const { startedAt, occurredAt } of cases) {
+      const visit = makeVisit({
+        visitId: `v-frac-${startedAt}-${occurredAt}`,
+        startedAt,
+        pathname: "/home",
+        eventType: "signup",
+      });
+      const event: DemoCustomEventFact = {
+        ...createDemoCustomEventFacts([visit])[0]!,
+        occurredAt,
+      };
+      expect(filterDemoCustomEventsByPayload([event], matchDoc)).toEqual([
+        event,
+      ]);
+      expect(filterDemoCustomEventsByPayload([event], missDoc)).toEqual([]);
+    }
+  });
+
+  it("uses each comparison leg's own candidateRange for resolveDemoComparison compare=previous and compare=same", () => {
+    const currentVisit = makeVisit({
+      visitId: "v-curr",
+      sessionId: "s-curr",
+      visitorId: "u-curr",
+      startedAt: 4_000,
+      eventType: "purchase",
+      customEventPayload: { sku: "A", amountMinor: 100 },
+    });
+    const prevVisit = makeVisit({
+      visitId: "v-prev",
+      sessionId: "s-prev",
+      visitorId: "u-prev",
+      startedAt: 1_500,
+      eventType: "purchase",
+      customEventPayload: { sku: "A", amountMinor: 100 },
+    });
+    const prevDistinctVisit = makeVisit({
+      visitId: "v-prev-b",
+      sessionId: "s-prev-b",
+      visitorId: "u-prev-b",
+      startedAt: 1_600,
+      eventType: "purchase",
+      customEventPayload: { sku: "B", amountMinor: 200 },
+    });
+    const currentEvent = {
+      ...createDemoCustomEventFacts([currentVisit])[0]!,
+      occurredAt: 4_100,
+    };
+    const prevEvent = {
+      ...createDemoCustomEventFacts([prevVisit])[0]!,
+      occurredAt: 1_600,
+    };
+    const prevDistinctEvent = {
+      ...createDemoCustomEventFacts([prevDistinctVisit])[0]!,
+      occurredAt: 1_700,
+    };
+
+    // Explicit window + identical filter (compare=previous without compareFilter)
+    const params = {
+      compare: "previous",
+      from: 3_000,
+      to: 5_000,
+      __filterDsl: 'event.payload("/sku") eq "A"',
+    };
+    const currentFilters = parseDemoFilters(params);
+    const comparison = resolveDemoComparison(params, currentFilters);
+    expect(comparison).not.toBeNull();
+    expect(comparison?.filters.candidateRange).toEqual({
+      startMs: 999,
+      endExclusiveMs: 2_999,
+    });
+    expect(
+      filterDemoCustomEventsByPayload(
+        [currentEvent, prevEvent],
+        currentFilters,
+      ).map((e) => e.eventId),
+    ).toEqual([currentEvent.eventId]);
+    expect(
+      filterDemoCustomEventsByPayload(
+        [currentEvent, prevEvent],
+        comparison!.filters,
+      ).map((e) => e.eventId),
+    ).toEqual([prevEvent.eventId]);
+
+    // Distinct reference filter on compare=previous
+    const skuBCompareParams = Object.fromEntries(
+      Array.from(
+        serializeFilterParams(
+          parseFilterDsl(
+            'event.payload("/sku") eq "B"',
+            analyticsFilterRegistry,
+          ),
+          analyticsFilterRegistry,
+        ).entries(),
+      ).map(([key, value]) => [key.replace(/^filter/, "compareFilter"), value]),
+    );
+    const distinctPrevParams = {
+      compare: "previous",
+      from: 3_000,
+      to: 5_000,
+      ...skuBCompareParams,
+    };
+    const distinctPrev = resolveDemoComparison(
+      distinctPrevParams,
+      currentFilters,
+    );
+    expect(distinctPrev?.filters.candidateRange).toEqual({
+      startMs: 999,
+      endExclusiveMs: 2_999,
+    });
+    expect(
+      filterDemoCustomEventsByPayload(
+        [currentEvent, prevEvent, prevDistinctEvent],
+        distinctPrev!.filters,
+      ).map((e) => e.eventId),
+    ).toEqual([prevDistinctEvent.eventId]);
+
+    // Distinct reference filter on compare=same
+    const sameVisitB = makeVisit({
+      visitId: "v-curr-b",
+      sessionId: "s-curr-b",
+      visitorId: "u-curr-b",
+      startedAt: 4_200,
+      eventType: "purchase",
+      customEventPayload: { sku: "B", amountMinor: 300 },
+    });
+    const sameEventB = {
+      ...createDemoCustomEventFacts([sameVisitB])[0]!,
+      occurredAt: 4_300,
+    };
+    const distinctSame = resolveDemoComparison(
+      {
+        compare: "same",
+        from: 3_000,
+        to: 5_000,
+        ...skuBCompareParams,
+      },
+      currentFilters,
+    );
+    expect(distinctSame?.filters.candidateRange).toEqual({
+      startMs: 3_000,
+      endExclusiveMs: 5_000,
+    });
+    expect(
+      filterDemoCustomEventsByPayload(
+        [currentEvent, prevDistinctEvent, sameEventB],
+        distinctSame!.filters,
+      ).map((e) => e.eventId),
+    ).toEqual([sameEventB.eventId]);
+
+    // Inferred window (no candidateRange on currentFilters) still matches previous record
+    const inferredFilters = parseDemoFilters({
+      __filterDsl: 'event.payload("/sku") eq "A"',
+    });
+    const inferredComparison = resolveDemoComparison(
+      { compare: "previous", from: 3_000, to: 5_000 },
+      inferredFilters,
+    );
+    expect(inferredComparison?.filters.candidateRange).toBeUndefined();
+    expect(
+      filterDemoCustomEventsByPayload(
+        [prevEvent],
+        inferredComparison!.filters,
+      ).map((e) => e.eventId),
+    ).toEqual([prevEvent.eventId]);
   });
 });
 function makeDataset(visits: DemoVisitFact[]): DemoFactDataset {

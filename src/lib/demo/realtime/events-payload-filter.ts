@@ -143,7 +143,10 @@ export function filterDemoCustomEventsByPayload(
   }
   const fallbackRange =
     Number.isFinite(minTime) && Number.isFinite(maxTime)
-      ? { startMs: minTime, endExclusiveMs: maxTime + 1 }
+      ? {
+          startMs: Math.floor(minTime),
+          endExclusiveMs: Math.floor(maxTime) + 1,
+        }
       : { startMs: 0, endExclusiveMs: 1 };
   const candidateRange =
     "candidateRange" in filters && filters.candidateRange

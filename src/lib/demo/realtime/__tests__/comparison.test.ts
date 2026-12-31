@@ -102,7 +102,37 @@ describe("mock/comparison", () => {
 
       expect(result).toMatchObject({
         mode: "previous",
-        filters: { path: "/pricing" },
+        filters: {
+          path: "/pricing",
+          candidateRange: { startMs: 999, endExclusiveMs: 2_999 },
+        },
+      });
+    });
+
+    it("rewrites an inherited current candidateRange to the previous comparison window", () => {
+      const currentFilters = parseDemoFilters({
+        from: 3_000,
+        to: 5_000,
+        "filter[geo.country]": "US",
+      });
+      expect(currentFilters.candidateRange).toEqual({
+        startMs: 3_000,
+        endExclusiveMs: 5_000,
+      });
+
+      const result = resolveDemoComparison(
+        { compare: "previous", from: 3_000, to: 5_000 },
+        currentFilters,
+      );
+
+      expect(result).toMatchObject({
+        mode: "previous",
+        from: 999,
+        to: 2_999,
+        filters: {
+          geo: "us",
+          candidateRange: { startMs: 999, endExclusiveMs: 2_999 },
+        },
       });
     });
   });

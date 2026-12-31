@@ -13,6 +13,13 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import type { DemoCanvasEvent } from "@/lib/demo/realtime/canvas-events";
+import { resolveDemoComparison } from "@/lib/demo/realtime/comparison";
+import {
+  createDemoCustomEventFacts,
+  type DemoCustomEventFact,
+} from "@/lib/demo/realtime/events-facts";
+import { filterDemoCustomEventsByPayload } from "@/lib/demo/realtime/events-payload-filter";
+import { parseDemoFilters } from "@/lib/demo/realtime/filters";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
 import {
   createQueryTime,
@@ -1312,6 +1319,198 @@ describe("Demo vs D1 Event Explore wildcard projection parity and SQL budgets", 
         "multi-leaves",
         "obj-empty",
       ]);
+    } finally {
+      mockDemoState.visits = previousVisits;
+      mockDemoState.events = previousEvents;
+      db.close();
+    }
+  });
+
+  it("matches SQLite D1 on system @purchase event.name isolation and previous-period comparison windows", async () => {
+    const db = new DatabaseSync(":memory:");
+    const previousVisits = mockDemoState.visits;
+    const previousEvents = mockDemoState.events;
+    try {
+      db.exec(`
+        CREATE TABLE sites(id TEXT PRIMARY KEY, created_at INTEGER);
+        INSERT INTO sites VALUES ('${SITE_ID}', 0);
+        CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY, site_id TEXT UNIQUE);
+        CREATE TABLE visits(${VISIT_SOURCE_COLUMNS.split(",")
+          .map((c) => {
+            const col = c.trim();
+            return (
+              col +
+              (["site_pk", "started_at", "duration_ms"].includes(col)
+                ? " INTEGER"
+                : " TEXT")
+            );
+          })
+          .join(",")});
+        CREATE INDEX fixture_visit_window ON visits(site_pk, started_at);
+        ${M3_EVENT_FIXTURE_DDL}
+        INSERT INTO site_identities VALUES (1, '${SITE_ID}');
+        INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'purchase');
+      `);
+
+      const currentStartedAt = FROM + 10_000;
+      const currentOccurredAt = FROM + 11_000;
+      const prevFrom = FROM - 3_600_000 - 1;
+      const prevTo = FROM - 1;
+      const prevStartedAt = prevFrom + 10_000;
+      const prevOccurredAt = prevFrom + 11_000;
+
+      db.prepare(
+        `INSERT INTO visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, started_at)
+         VALUES (1, '${SITE_ID}', ?, ?, ?, '/checkout', ?)`,
+      ).run("v-curr-purchase", "s-curr", "u-curr", currentStartedAt);
+      db.prepare(
+        `INSERT INTO visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, started_at)
+         VALUES (1, '${SITE_ID}', ?, ?, ?, '/checkout', ?)`,
+      ).run("v-prev-purchase", "s-prev", "u-prev", prevStartedAt);
+
+      // System @purchase (-1) associated with a purchase visit in the current window
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "e-sys-purchase",
+        eventNameId: -1,
+        occurredAt: currentOccurredAt,
+        source: "server",
+        visitId: "v-curr-purchase",
+        properties: { amountMinor: 4900, sku: "SYS-1" },
+      });
+      // Qualifying ordinary purchase event in the previous period
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "e-prev-purchase",
+        eventNameId: 1,
+        occurredAt: prevOccurredAt,
+        source: "browser",
+        visitId: "v-prev-purchase",
+        properties: { amountMinor: 1900, sku: "PREV-1" },
+      });
+
+      const currentVisit: DemoVisitFact = {
+        ...SHARED_VISIT,
+        visitId: "v-curr-purchase",
+        sessionId: "s-curr",
+        visitorId: "u-curr",
+        startedAt: currentStartedAt,
+        pathname: "/checkout",
+        eventType: "purchase",
+      };
+      const prevVisit: DemoVisitFact = {
+        ...SHARED_VISIT,
+        visitId: "v-prev-purchase",
+        sessionId: "s-prev",
+        visitorId: "u-prev",
+        startedAt: prevStartedAt,
+        pathname: "/checkout",
+        eventType: "purchase",
+        customEventPayload: { amountMinor: 1900, sku: "PREV-1" },
+      };
+      const sysPurchaseFact: DemoCustomEventFact = {
+        eventId: "e-sys-purchase",
+        eventName: "@purchase",
+        system: true,
+        source: "server",
+        properties: { amountMinor: 4900, sku: "SYS-1" },
+        occurredAt: currentOccurredAt,
+        receivedAt: currentOccurredAt + 120,
+        sequence: 1,
+        visit: currentVisit,
+      };
+      const prevPurchaseFact: DemoCustomEventFact = {
+        ...createDemoCustomEventFacts([prevVisit])[0]!,
+        eventId: "e-prev-purchase",
+        occurredAt: prevOccurredAt,
+      };
+
+      const env = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "local-test-secret",
+      } as never;
+
+      const queryD1Count = async (
+        dsl: string,
+        startMs: number,
+        endExclusiveMs: number,
+      ) => {
+        const filters = parseFilterDsl(dsl, analyticsFilterRegistry);
+        const query: EventExploreQuery = {
+          context: siteQueryContext(SITE_ID, "private-dashboard"),
+          authorizationFingerprint: "fixture-authorized-principal",
+          time: createQueryTime(startMs, endExclusiveMs, "UTC", NOW),
+          filters,
+          scopePreference: "event",
+          grain: "event",
+          dimensions: [],
+          measures: [{ id: "events", operation: "count", entity: "event" }],
+        };
+        const res = await queryEventExploreFromD1(env, SITE_ID, query);
+        return Number(res.value.rows[0]?.measures.events ?? 0);
+      };
+
+      // 1. System @purchase must NOT match ordinary event.name="purchase" in either SQLite or Demo
+      const nameFilter =
+        'event.name eq "purchase" AND event.payload("/amountMinor") gt 0';
+      const keyFilter =
+        'event.key eq "system:@purchase" AND event.payload("/amountMinor") gt 0';
+      const notExistsFilter =
+        'event.name notExists AND event.payload("/amountMinor") gt 0';
+
+      expect(await queryD1Count(nameFilter, FROM, NOW)).toBe(0);
+      expect(
+        filterDemoCustomEventsByPayload(
+          [sysPurchaseFact],
+          parseDemoFilters({ from: FROM, to: NOW, __filterDsl: nameFilter }),
+        ),
+      ).toHaveLength(0);
+
+      expect(await queryD1Count(keyFilter, FROM, NOW)).toBe(1);
+      expect(
+        filterDemoCustomEventsByPayload(
+          [sysPurchaseFact],
+          parseDemoFilters({ from: FROM, to: NOW, __filterDsl: keyFilter }),
+        ),
+      ).toHaveLength(1);
+
+      expect(await queryD1Count(notExistsFilter, FROM, NOW)).toBe(1);
+      expect(
+        filterDemoCustomEventsByPayload(
+          [sysPurchaseFact],
+          parseDemoFilters({
+            from: FROM,
+            to: NOW,
+            __filterDsl: notExistsFilter,
+          }),
+        ),
+      ).toHaveLength(1);
+
+      // 2. Previous-period comparison window parity (Demo resolveDemoComparison vs SQLite D1 window)
+      const compareParams = {
+        compare: "previous",
+        from: FROM,
+        to: NOW,
+        __filterDsl:
+          'event.name eq "purchase" AND event.payload("/sku") eq "PREV-1"',
+      };
+      const currentFilters = parseDemoFilters(compareParams);
+      const comparison = resolveDemoComparison(compareParams, currentFilters);
+      expect(comparison).not.toBeNull();
+      expect(comparison!.from).toBe(prevFrom);
+      expect(comparison!.to).toBe(prevTo);
+
+      const d1PrevCount = await queryD1Count(
+        compareParams.__filterDsl,
+        comparison!.from,
+        comparison!.to,
+      );
+      const demoPrevMatches = filterDemoCustomEventsByPayload(
+        [prevPurchaseFact],
+        comparison!.filters,
+      );
+      expect(d1PrevCount).toBe(1);
+      expect(demoPrevMatches).toHaveLength(d1PrevCount);
     } finally {
       mockDemoState.visits = previousVisits;
       mockDemoState.events = previousEvents;

@@ -11,6 +11,7 @@ import {
 import {
   createDemoSiteEventFacts,
   type DemoCustomEventFact,
+  demoEventFilterFields,
 } from "@/lib/demo/realtime/events-facts";
 import { demoEventRecordPayload } from "@/lib/demo/realtime/events-payload";
 import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
@@ -225,16 +226,11 @@ function siteEventFacts(
           visitorId: event.visit?.visitorId,
           fields: {
             ...fields(event.visit),
-            "event.key": eventKey(
-              event.eventName,
-              "system" in event && !!event.system,
-            ),
-            "event.source":
-              event.source ??
-              ("system" in event && event.system ? "server" : "browser"),
-            ...(!("system" in event) || !event.system
-              ? { "event.name": event.eventName }
-              : {}),
+            ...demoEventFilterFields({
+              eventName: event.eventName,
+              system: "system" in event && !!event.system,
+              source: event.source,
+            }),
           },
           payload:
             "sequence" in event

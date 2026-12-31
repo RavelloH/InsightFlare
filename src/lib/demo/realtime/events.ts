@@ -126,11 +126,23 @@ export function generateDemoEventComparison(
     end: number,
     periodFilters: typeof filters,
   ) => {
+    const legCandidateRange =
+      Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start
+        ? { startMs: start, endExclusiveMs: end }
+        : undefined;
+    const { candidateRange: _inheritedCandidateRange, ...basePeriodFilters } =
+      periodFilters;
+    const scopedPeriodFilters = legCandidateRange
+      ? { ...basePeriodFilters, candidateRange: legCandidateRange }
+      : basePeriodFilters;
     const dataset = buildDemoFactDataset(siteId, start, end);
-    const filtered = applyDemoFilters(dataset, { ...periodFilters, siteId });
+    const filtered = applyDemoFilters(dataset, {
+      ...scopedPeriodFilters,
+      siteId,
+    });
     const events = filterDemoCustomEventsByPayload(
       createDemoSiteEventFacts(siteId, filtered.visits, start, end),
-      periodFilters,
+      scopedPeriodFilters,
       {
         allVisits: dataset.visits,
         matchingEventIds: filtered.matchingEventIds,
