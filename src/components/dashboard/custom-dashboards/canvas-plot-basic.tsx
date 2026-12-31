@@ -1070,7 +1070,7 @@ function CanvasTableText({
 }) {
   const cell = canvasFieldValue(field, row);
   const shown = canvasShownValue(field, row);
-  const omitted = canvasOmittedText(field, shown, locale);
+  const omitted = canvasOmittedText(field, shown, locale, row);
   if (omitted)
     return (
       <HoverHint content={omitted} whenTruncated>

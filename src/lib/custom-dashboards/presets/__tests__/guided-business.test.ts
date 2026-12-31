@@ -8,6 +8,8 @@ import {
   generateGuidedAnalysis,
   guessField,
   type GuidedField,
+  keptAnswer,
+  resolved,
   rolesFor,
   type SumScope,
   yesValues,
@@ -71,6 +73,15 @@ describe("yes and no without a boolean", () => {
     expect(rolesFor(texts("/a", ["1", "0"]))).toContain("flag");
     expect(rolesFor(texts("/a", [1, 0]))).toContain("flag");
     expect(rolesFor(texts("/a", ["on", "off"]))).not.toContain("flag");
+  });
+
+  it("asks again once other values rule the answer out", () => {
+    const yes = { role: "flag", unit: "x" } as const;
+    expect(keptAnswer(texts("/a", ["1", "0"]), yes)).toBe(yes);
+    const asked = keptAnswer(texts("/a", ["1", "0", "unknown"]), yes);
+    expect(asked).toEqual({ role: null, unit: "x" });
+    expect(resolved(asked)).toBe(false);
+    expect(keptAnswer(texts("/a", ["1"]), { role: null }).role).toBeNull();
   });
 
   it.each([

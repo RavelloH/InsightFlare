@@ -16,10 +16,11 @@ import {
   resolveTimezoneDisplayLabel,
 } from "@/components/dashboard/site-pages/overview/overview-labels";
 import { sanitizeHostname } from "@/components/dashboard/site-pages/overview/overview-url";
-import type {
-  DatasetColumn,
-  DatasetRow,
-  DatasetValue,
+import {
+  type DatasetColumn,
+  type DatasetRow,
+  type DatasetValue,
+  readDatasetValue,
 } from "@/lib/analytics/dataset";
 import {
   TRAFFIC_CHANNEL_IDS,
@@ -33,6 +34,7 @@ import {
   type CanvasBoundField,
   canvasFieldOverride,
   canvasShownValue,
+  REMAINDER_COLUMN,
 } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { decodeUrlDisplayValue } from "@/lib/dashboard/url-display";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
@@ -177,17 +179,28 @@ function groupsByProperty({ role, dimensionIdentity }: DatasetColumn) {
   return role === "dimension" && /^\["property",/.test(dimensionIdentity ?? "");
 }
 
-/** What a property reads as for the records that left it out. */
+/**
+ * What a property reads as for the records that left it out. The row of the
+ * smaller groups names none either, but its records did not leave it out.
+ */
 export function canvasOmittedText(
   field: CanvasBoundField,
   cell: DatasetValue,
   locale: Locale,
+  row?: DatasetRow,
 ): string | undefined {
   if (
     (cell.kind === "value" && cell.value !== "") ||
     !groupsByProperty(field.column)
   )
     return undefined;
+  if (
+    cell.kind === "missing" &&
+    field.dataset.columns.some(({ id }) => id === REMAINDER_COLUMN)
+  ) {
+    const marker = row && readDatasetValue(row, REMAINDER_COLUMN);
+    if (marker?.kind !== "value" || marker.value !== false) return undefined;
+  }
   const { card } = getRuntimeMessages(locale).customDashboards;
   return cell.kind === "missing"
     ? card.notSet
@@ -207,8 +220,9 @@ export function canvasCellText(
   cell: DatasetValue,
   locale: Locale,
   visual: VisualizationV2,
+  row?: DatasetRow,
 ): string | undefined {
-  const omitted = canvasOmittedText(field, cell, locale);
+  const omitted = canvasOmittedText(field, cell, locale, row);
   if (omitted) return omitted;
   if (cell.kind !== "value" || typeof cell.value !== "string") return undefined;
   const display = canvasValueDisplay(field, visual);
@@ -235,7 +249,7 @@ export function canvasValueContent(
     display === "plain" ||
     shown.kind !== "value" ||
     typeof shown.value !== "string" ||
-    canvasOmittedText(field, shown, locale)
+    canvasOmittedText(field, shown, locale, row)
   )
     return undefined;
   return (
@@ -257,7 +271,13 @@ export function canvasValueText(
   locale: Locale,
   visual: VisualizationV2,
 ): string | undefined {
-  return canvasCellText(field, canvasShownValue(field, row), locale, visual);
+  return canvasCellText(
+    field,
+    canvasShownValue(field, row),
+    locale,
+    visual,
+    row,
+  );
 }
 
 /**

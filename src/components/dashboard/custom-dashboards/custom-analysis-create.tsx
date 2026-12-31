@@ -50,6 +50,7 @@ import {
   type FieldAnswer,
   generateGuidedAnalysis,
   guessField,
+  keptAnswer,
   needsSumScope,
   redundantFields,
   resolved,
@@ -341,8 +342,10 @@ function AnalysisDraftForm({
   for (const field of guided ?? []) {
     if (!answerable(field)) continue;
     const guess = guessField(eventKeyChosen, field, guided!);
-    answers[field.path] =
-      edited[eventKeyChosen]?.[field.path] ?? answerWith(guess.role, guess);
+    const said = edited[eventKeyChosen]?.[field.path];
+    answers[field.path] = said
+      ? keptAnswer(field, said)
+      : answerWith(guess.role, guess);
   }
   const asksScope = Boolean(guided && needsSumScope(guided, answers));
   const chosenScope = sumScopes[eventKeyChosen];

@@ -99,7 +99,8 @@ describe("records that leave a property out", () => {
       {
         ref: { datasetId: "d", fieldId: "c" },
         column: column(JSON.stringify(identity)),
-      } as CanvasBoundField,
+        dataset: { columns: [] },
+      } as unknown as CanvasBoundField,
       cell,
       "zh",
       visual,

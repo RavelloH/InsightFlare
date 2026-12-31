@@ -367,6 +367,13 @@ export function guessField(
   return { role: null };
 }
 
+/** What was said about a field, or nothing once new values rule it out. */
+export function keptAnswer(field: GuidedField, answer: FieldAnswer) {
+  return answer.role && !rolesFor(field).includes(answer.role)
+    ? { ...answer, role: null }
+    : answer;
+}
+
 export function resolved(answer: FieldAnswer | undefined) {
   if (!answer?.role) return false;
   if (answer.role === "status") return Boolean(answer.success?.length);

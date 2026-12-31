@@ -21,6 +21,10 @@ import {
 import { canvasXyScene } from "@/components/dashboard/custom-dashboards/canvas-plot-xy";
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
 import {
+  canvasCellText,
+  canvasValueText,
+} from "@/components/dashboard/custom-dashboards/category-labels";
+import {
   type DatasetColumn,
   type DatasetTable,
   datasetValue as cell,
@@ -978,6 +982,73 @@ describe("Canvas plot rendered coordinates", () => {
       ["late", 3],
       ["", 1],
     ]);
+  });
+
+  it("does not call the smaller groups of a split records without a value", async () => {
+    await loadRuntimeMessages("en");
+    const draw = (values: Parameters<typeof source>[2]) => {
+      const data = source(
+        "groups",
+        [
+          {
+            ...col("cat", "string"),
+            dimensionIdentity: JSON.stringify([
+              "property",
+              "/reason",
+              "string",
+            ]),
+          },
+          col("canvas-other", "boolean"),
+          col("value", "integer", "measure"),
+        ],
+        values,
+      );
+      const ref = (fieldId: string) => ({ datasetId: "groups", fieldId });
+      const model = buildCanvasViewModel(
+        presetVisualizationSchema.parse({
+          mode: "preset",
+          presetId: "category-bar",
+          presetVersion: 1,
+          bindings: { category: [ref("cat")], value: [ref("value")] },
+        }),
+        [data],
+        [],
+        "fat",
+      );
+      const field = model.roles.category![0]!;
+      const scene = canvasBarsScene({
+        model,
+        size: "fat",
+        locale: "en",
+        messages,
+      });
+      if (scene?.kind !== "rows") throw new Error("expected category rows");
+      return {
+        bars: scene.rows.map((row) => row.label),
+        texts: field.dataset.rows.map((row) =>
+          canvasValueText(field, row, "en", model.visual),
+        ),
+        alone: canvasCellText(field, { kind: "missing" }, "en", model.visual),
+      };
+    };
+    const late = { cat: "late", "canvas-other": false, value: 3 };
+    const none = { "canvas-other": false, value: 2 };
+    const rest = { "canvas-other": true, value: 9 };
+    expect(draw([late, none])).toEqual({
+      bars: ["late", "Not set"],
+      texts: ["late", "Not set"],
+      // Without its row, what is missing cannot be told apart.
+      alone: undefined,
+    });
+    expect(draw([late, rest])).toMatchObject({
+      bars: ["late"],
+      texts: ["late", undefined],
+    });
+    // Added up into one row, they are not only what was left out.
+    expect(draw([late, none, rest])).toMatchObject({
+      bars: ["late"],
+      texts: ["late", undefined],
+    });
   });
 
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {

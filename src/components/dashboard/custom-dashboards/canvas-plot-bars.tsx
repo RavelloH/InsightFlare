@@ -282,7 +282,7 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     // Records that left an event property out have a bar of their own.
     if (
       catCell.kind !== "value" &&
-      !canvasOmittedText(fieldCat, catCell, props.locale)
+      !canvasOmittedText(fieldCat, catCell, props.locale, row)
     )
       continue;
     const groupKey = createDatasetKey([catCell]);
