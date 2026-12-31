@@ -160,7 +160,11 @@ describe("reading an event for the generator", () => {
     );
     const listed = (path: string) => fields.find((item) => item.path === path);
     expect(plain).toHaveLength(8);
-    for (const field of plain) expect(listed(field.path)).toEqual(field);
+    for (const field of plain)
+      expect(listed(field.path)).toEqual({
+        ...field,
+        distinct: field.moreValues ? 60 : field.values.length,
+      });
     // Without values, but counted by record like any other field.
     const elements = old.filter(({ path }) => path.includes("/*"));
     expect(new Set(elements.map(({ path }) => path))).toEqual(
@@ -234,6 +238,12 @@ describe("reading an event for the generator", () => {
       { planCode: "a", planName: "c" },
     ]);
     expect((await readFields("joined")).context.twins).toEqual([]);
+    recordEvents(db, "nul", [
+      { planCode: "a", planName: "\u0000bc" },
+      { planCode: "a\u0000", planName: "bc" },
+      { planCode: "a", planName: "bc" },
+    ]);
+    expect((await readFields("nul")).context.twins).toEqual([]);
   });
 
   it("checks what repeats among the fields of every further step", async () => {
@@ -265,6 +275,7 @@ describe("reading an event for the generator", () => {
           index,
         ]),
         ["z z", 1],
+        ["a/", 1],
       ]),
     ]);
     const { fields, open } = await readFields("many");
@@ -303,7 +314,7 @@ describe("reading an event for the generator", () => {
     await expect(readFields("plans")).resolves.toMatchObject({
       context: { twins: [["/code", "/plan"]] },
     });
-    refuse = (sql) => sql.includes("count(DISTINCT length(");
+    refuse = (sql) => sql.includes("count(DISTINCT hex(");
     await expect(readFields("plans")).resolves.toMatchObject({
       fields: [{ path: "/code" }, { path: "/plan" }],
       context: { twins: [] },

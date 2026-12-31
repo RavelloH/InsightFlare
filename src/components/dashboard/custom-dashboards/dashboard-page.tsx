@@ -60,6 +60,7 @@ import {
   RiEditLine,
   RiFileCopyLine,
   RiFullscreenLine,
+  RiFunctionLine,
   RiLayoutGridLine,
   RiLayoutMasonryLine,
   RiMoreLine,
@@ -200,6 +201,15 @@ const CanvasEditorDialog = lazy(() =>
     default: CanvasEditorDialog,
   })),
 );
+
+const MetricDialog = lazy(() =>
+  import("./metric-dialog").then(({ MetricDialog }) => ({
+    default: MetricDialog,
+  })),
+);
+
+const ADD_TILE =
+  "flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring";
 
 export interface DashboardPageLinks {
   /** Where to go after deleting (workspace or team home). */
@@ -561,6 +571,8 @@ export function DashboardBody({
     setLastEditorTarget(editorTarget);
     setEditorSession((session) => session + 1);
   }
+  // Null until it is first asked for.
+  const [addingMetric, setAddingMetric] = useState<boolean | null>(null);
   const [copying, setCopying] = useState<AddCardItem | null>(null);
   const [copyingOpen, setCopyingOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1067,7 +1079,7 @@ export function DashboardBody({
     </>
   );
   useEffect(() => {
-    if (!editing || editorTarget) return;
+    if (!editing || editorTarget || addingMetric) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -1084,7 +1096,7 @@ export function DashboardBody({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, editorTarget, redo, undo]);
+  }, [addingMetric, editing, editorTarget, redo, undo]);
 
   const editActions = (
     <>
@@ -1363,14 +1375,26 @@ export function DashboardBody({
           initial={false}
         >
           {editing ? (
-            <button
-              type="button"
-              onClick={() => setEditorTarget({})}
-              className="flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
-            >
-              <RiAddLine className="size-4" aria-hidden />
-              {copy.actions.addCardTile}
-            </button>
+            <div className="grid gap-2 sm:auto-cols-fr sm:grid-flow-col">
+              <button
+                type="button"
+                onClick={() => setEditorTarget({})}
+                className={ADD_TILE}
+              >
+                <RiAddLine className="size-4" aria-hidden />
+                {copy.actions.addCardTile}
+              </button>
+              {project && (
+                <button
+                  type="button"
+                  onClick={() => setAddingMetric(true)}
+                  className={ADD_TILE}
+                >
+                  <RiFunctionLine className="size-4" aria-hidden />
+                  {messages.customAnalyses.metric.add}
+                </button>
+              )}
+            </div>
           ) : (
             <span />
           )}
@@ -1403,6 +1427,25 @@ export function DashboardBody({
           />
         </Suspense>
       ) : null}
+
+      {project && addingMetric !== null && (
+        <Suspense fallback={null}>
+          <MetricDialog
+            open={addingMetric}
+            onOpenChange={setAddingMetric}
+            viewer={userId}
+            siteId={project.siteId}
+            selection={canvasSelection}
+            locale={locale}
+            messages={messages}
+            onAdd={(_, { card, size }) =>
+              setDraft((current) =>
+                putCanvasCard(current ?? dashboard.config, card, size, columns),
+              )
+            }
+          />
+        </Suspense>
+      )}
 
       <AddCardDialog
         item={copying}

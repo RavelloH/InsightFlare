@@ -15,8 +15,10 @@ import {
   SelectValue,
 } from "@insightflare/ui/select";
 import {
+  RiAddLine,
   RiArrowRightLine,
   RiBriefcaseLine,
+  RiCloseLine,
   RiFileAddLine,
   RiHashtag,
   RiMagicLine,
@@ -28,12 +30,12 @@ import {
   analysisHref,
   readCustomAnalysisCatalog,
   readCustomAnalysisDraft,
-  readGuidedFields,
 } from "@/lib/custom-dashboards/client/custom-analyses";
 import {
   type DashboardConfigV2,
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { withMetricCards } from "@/lib/custom-dashboards/editor/metric-cards";
 import {
   ANALYSIS_PRESETS,
   instantiateAnalysisPreset,
@@ -84,6 +86,11 @@ import {
 } from "./custom-analysis-pages";
 import { DashboardBody } from "./dashboard-page";
 import { GuidedEventFields, GuidedSumScope } from "./guided-event-fields";
+import {
+  type CompiledMetric,
+  guidedFieldsQuery,
+  MetricDialog,
+} from "./metric-dialog";
 import { useShownPeriod } from "./use-saved-defaults";
 
 const blank = dashboardConfigV2Schema.parse({
@@ -218,6 +225,8 @@ function AnalysisDraftForm({
   const [splitBy, setSplitBy] = useState<string>();
   const [sumScopes, setSumScopes] = useState<Record<string, SumScope>>({});
   const [fieldLimits, setFieldLimits] = useState<Record<string, number>>({});
+  const [metrics, setMetrics] = useState<Record<string, CompiledMetric[]>>({});
+  const [addingMetric, setAddingMetric] = useState(false);
   const [presetSearch, setPresetSearch] = useState("");
   const preset = ANALYSIS_PRESETS.find((entry) => entry.id === presetId)!;
   const labels: Readonly<Record<string, string>> = copy.presetNames;
@@ -274,27 +283,9 @@ function AnalysisDraftForm({
   const needsFields =
     mode === "preset" && preset.params.some(({ kind }) => kind === "property");
   const eventKeyChosen = mode === "generate" ? (eventKeys[0] ?? "") : "";
-  const guidedFields = useQuery({
-    queryKey: [
-      "analysis-guided-fields",
-      viewer,
-      site.id,
-      eventKeyChosen,
-      ...range,
-    ],
-    queryFn: ({ signal }) =>
-      readGuidedFields(
-        site.id,
-        eventKeyChosen,
-        {
-          ...window,
-          from: Math.max(window.from, window.to - 30 * 86_400_000),
-        },
-        signal,
-      ),
-    enabled: Boolean(eventKeyChosen),
-    staleTime: 60_000,
-  });
+  const guidedFields = useQuery(
+    guidedFieldsQuery(viewer, site.id, eventKeyChosen, window),
+  );
   const fields = useQuery({
     queryKey: ["analysis-field-catalog", viewer, site.id, eventKeys, ...range],
     queryFn: ({ signal }) =>
@@ -416,11 +407,11 @@ function AnalysisDraftForm({
   const sample =
     mode === "preset" ? sampleAnalysisPreset(presetId, names) : null;
   // The chosen events' own cards once they can be built, before that the outline.
-  const sampleConfig = result?.ok
-    ? result.config
-    : sample?.ok
-      ? sample.config
-      : null;
+  const added = mode === "generate" ? (metrics[eventKeyChosen] ?? []) : [];
+  const built = result?.ok
+    ? withMetricCards(site.id, result.config, added)
+    : null;
+  const sampleConfig = built ? built : sample?.ok ? sample.config : null;
   const config =
     mode === "official" && official
       ? () =>
@@ -430,8 +421,8 @@ function AnalysisDraftForm({
           )
       : mode === "blank"
         ? () => blank
-        : result?.ok
-          ? () => result.config
+        : built
+          ? () => built
           : null;
   const eventChoices = new Map(
     events.data?.items.map((item) => [
@@ -808,6 +799,50 @@ function AnalysisDraftForm({
                       </div>
                     )}
                   </div>
+                  <div className="space-y-2">
+                    {added.length > 0 && (
+                      <ul className="space-y-1" aria-label={copy.metric.added}>
+                        {added.map((card) => (
+                          <li
+                            key={card.id}
+                            className="flex items-center gap-2 border px-3 py-1 text-sm"
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {card.title}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={formatI18nTemplate(
+                                copy.metric.remove,
+                                { title: card.title },
+                              )}
+                              onClick={() =>
+                                setMetrics((current) => ({
+                                  ...current,
+                                  [eventKeyChosen]: added.filter(
+                                    ({ id }) => id !== card.id,
+                                  ),
+                                }))
+                              }
+                            >
+                              <RiCloseLine />
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAddingMetric(true)}
+                    >
+                      <RiAddLine data-icon="inline-start" />
+                      {copy.metric.add}
+                    </Button>
+                  </div>
                 </section>
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
@@ -925,6 +960,23 @@ function AnalysisDraftForm({
           </Button>
         </div>
       </form>
+      <MetricDialog
+        key={eventKeyChosen}
+        open={addingMetric}
+        onOpenChange={setAddingMetric}
+        viewer={viewer}
+        siteId={site.id}
+        event={eventKeyChosen}
+        selection={selection}
+        locale={locale}
+        messages={messages}
+        onAdd={(card) =>
+          setMetrics((current) => ({
+            ...current,
+            [eventKeyChosen]: [...added, card],
+          }))
+        }
+      />
     </div>
   );
 }
