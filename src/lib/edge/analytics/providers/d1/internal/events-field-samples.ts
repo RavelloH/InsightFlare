@@ -121,7 +121,8 @@ function readTop(row: FieldSampleRow) {
  *
  * The elements of an array are counted under one path, by distinct record, and
  * have no values. A filter on `t.type IN (…)` would cost another read per node,
- * so containers and nulls are left out by their missing atom.
+ * so containers and nulls are left out by their missing atom. JSON keeps only 15
+ * digits of a decimal in some SQLite versions, so those are written out.
  */
 export async function queryEventFieldSamplesFromD1(
   env: Env,
@@ -152,7 +153,7 @@ SELECT full_key AS fullKey, value_type AS valueType,
   sum(CASE WHEN element_of IS NULL THEN occurrences ELSE 1 END) AS events,
   sum(occurrences) AS occurrences,
   count(*) AS kinds,
-  json_group_array(json_array(position, value, occurrences))
+  json_group_array(json_array(position, CASE typeof(value) WHEN 'real' THEN printf('%!.17g', value) ELSE value END, occurrences))
     FILTER (WHERE position <= ${MAX_VALUES} AND element_of IS NULL) AS top
 FROM (
   SELECT *, row_number() OVER (
