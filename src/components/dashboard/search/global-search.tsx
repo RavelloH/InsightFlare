@@ -31,16 +31,22 @@ import {
   RiPulseLine,
   RiSearchLine,
   RiShareForwardLine,
+  RiSparkling2Line,
   RiTeamLine,
   RiUser3Line,
 } from "@remixicon/react";
 
 import { getAnalyticsSectionIcon } from "@/components/dashboard/common/analytics-tabs";
 import {
+  useConversationList,
+  useConversations,
+} from "@/components/dashboard/conversations/conversations-provider";
+import {
   formatDateSpan,
   toDateRange,
 } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import { isQuestion } from "@/lib/ai/conversation-client/text";
 import { writeDashboardQueryPreferences } from "@/lib/dashboard/query-preferences";
 import {
   normalizeCustomDateRange,
@@ -95,7 +101,14 @@ import {
 
 type Copy = AppMessages["search"];
 type GroupKey =
-  "recent" | "teams" | "sites" | "sections" | "metrics" | "data" | "actions";
+  | "recent"
+  | "teams"
+  | "sites"
+  | "sections"
+  | "metrics"
+  | "data"
+  | "actions"
+  | "ask";
 type View = "team" | "site" | null;
 type PaletteItem = {
   key: string;
@@ -110,7 +123,9 @@ type PaletteItem = {
   action:
     | { type: "result"; result: SearchResult; window?: TimeWindow }
     | { type: "view"; view: View }
-    | { type: "lookup"; lookup: Lookup };
+    | { type: "lookup"; lookup: Lookup }
+    /** Null begins a conversation without a question. */
+    | { type: "ask"; question: string | null };
 };
 type LookupResponse = Awaited<ReturnType<typeof lookupPerception>>;
 type LookupState = {
@@ -120,7 +135,7 @@ type LookupState = {
   lookup: Lookup;
 };
 
-const commandGroupKey: Record<SearchCommandGroup, GroupKey> = {
+const commandGroupKey: Record<SearchCommandGroup, Exclude<GroupKey, "ask">> = {
   workspace: "teams",
   team: "teams",
   site: "sites",
@@ -201,6 +216,9 @@ export function GlobalPerceptionSearch({
   const controller = useRef<AbortController | null>(null);
   const navigationController = useRef<AbortController | null>(null);
   const id = useId();
+  const { begin } = useConversations();
+  /** The conversation takes the focus then. */
+  const asked = useRef(false);
   const changeOpen = useCallback((next: boolean) => {
     controller.current?.abort();
     navigationController.current?.abort();
@@ -258,7 +276,8 @@ export function GlobalPerceptionSearch({
           aria-describedby={id + "-description"}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            trigger.current?.focus();
+            if (!asked.current) trigger.current?.focus();
+            asked.current = false;
           }}
         >
           <SearchPalette
@@ -271,6 +290,11 @@ export function GlobalPerceptionSearch({
             id={id}
             open={open}
             changeOpen={changeOpen}
+            onAsk={(question) => {
+              asked.current = true;
+              changeOpen(false);
+              begin(question);
+            }}
             controller={controller}
             navigationController={navigationController}
           />
@@ -291,6 +315,7 @@ function SearchPalette({
   id,
   open,
   changeOpen,
+  onAsk,
   controller,
   navigationController,
 }: {
@@ -302,6 +327,7 @@ function SearchPalette({
   id: string;
   open: boolean;
   changeOpen: (next: boolean) => void;
+  onAsk: (question: string | null) => void;
   controller: RefObject<AbortController | null>;
   navigationController: RefObject<AbortController | null>;
 }) {
@@ -317,6 +343,7 @@ function SearchPalette({
   const [dateRange, setDateRange] = useState<DateRange>();
   const input = useRef<HTMLInputElement>(null);
   useSyncExternalStore(subscribePerception, getPerceptionVersion, () => "0:0");
+  const canAsk = useConversationList(open).data?.available === true;
   const dashboardWindow = useDashboardTimeWindow();
   const range = override ?? dashboardWindow;
   const auth = getPerceptionAuthorization();
@@ -570,37 +597,69 @@ function SearchPalette({
   const order: GroupKey[] = hasQuery
     ? ["teams", "sites", "data", "sections", "metrics", "actions"]
     : ["recent", "teams", "sites", "sections", "metrics", "data", "actions"];
-  const sections = order.flatMap((group) => {
+  const found = order.flatMap((group) => {
     const items = groups.get(group);
     return items?.length ? [{ group, items }] : [];
   });
-  const rows = sections.flatMap((entry) => entry.items);
 
-  const bestResult = rows.reduce<PaletteItem | undefined>(
-    (best, item) =>
-      item.action.type === "result" &&
-      !item.key.startsWith("recent:") &&
-      (!best ||
-        (item.score ?? 0) > (best.score ?? 0) ||
-        (item.score === best.score &&
-          (item.relevance ?? 0) > (best.relevance ?? 0)))
-        ? item
-        : best,
-    undefined,
-  );
+  const bestResult = found
+    .flatMap((entry) => entry.items)
+    .reduce<PaletteItem | undefined>(
+      (best, item) =>
+        item.action.type === "result" &&
+        !item.key.startsWith("recent:") &&
+        (!best ||
+          (item.score ?? 0) > (best.score ?? 0) ||
+          (item.score === best.score &&
+            (item.relevance ?? 0) > (best.relevance ?? 0)))
+          ? item
+          : best,
+      undefined,
+    );
   const preferLookup =
     parsed.prefix ||
     parsed.focused ||
     !bestResult ||
     (bestResult.score ?? 0) < 60;
+  const question = view ? null : query.trim();
+  const askRow: PaletteItem | undefined =
+    canAsk && question !== null
+      ? {
+          key: "ask",
+          icon: RiSparkling2Line,
+          label: question
+            ? formatI18nTemplate(messages.conversations.askQuestion, {
+                question,
+              })
+            : messages.conversations.ask,
+          action: { type: "ask", question: question || null },
+        }
+      : undefined;
+  // Every question costs tokens, so Enter only asks what reads like one.
+  const askFirst =
+    askRow !== undefined &&
+    hasQuery &&
+    !parsed.prefix &&
+    !parsed.focused &&
+    (bestResult?.score ?? 0) < 60 &&
+    isQuestion(query);
+  const askSection = askRow ? [{ group: "ask" as const, items: [askRow] }] : [];
+  const sections: { group: GroupKey; items: PaletteItem[] }[] = askFirst
+    ? [...askSection, ...found]
+    : [...found, ...askSection];
+  const rows = sections.flatMap((entry) => entry.items);
   const firstLookup = rows.find((row) => row.action.type === "lookup");
   const preferred = !hasQuery
     ? rows[0]
-    : !effectiveLookup && preferLookup && firstLookup
-      ? firstLookup
-      : bestResult;
+    : askFirst
+      ? askRow
+      : !effectiveLookup && preferLookup && firstLookup
+        ? firstLookup
+        : bestResult;
   const active =
-    rows.find((item) => item.key === selected) ?? preferred ?? rows[0];
+    rows.find((item) => item.key === selected) ??
+    preferred ??
+    rows.find((item) => item.action.type !== "ask");
   const activeIndex = active ? rows.indexOf(active) : -1;
   const activeId = activeIndex >= 0 ? id + "-" + activeIndex : undefined;
   useEffect(() => {
@@ -744,6 +803,9 @@ function SearchPalette({
       case "lookup":
         void submit(action.lookup);
         break;
+      case "ask":
+        onAsk(action.question);
+        break;
       case "view":
         setView(action.view);
         setTypeFilter(undefined);
@@ -778,10 +840,14 @@ function SearchPalette({
           : showData && activeType && !parsed.lookups.length
             ? copy.lookup.enterValue
             : "";
-  const groupLabels: Record<GroupKey, string> = copy.groups;
+  const groupLabels: Record<GroupKey, string> = {
+    ...copy.groups,
+    ask: messages.conversations.title,
+  };
   if (dataStatus && !groups.has("data")) {
-    const index = hasQuery ? 2 : sections.length;
-    sections.splice(Math.min(index, sections.length), 0, {
+    const first = askFirst ? 1 : 0;
+    const last = sections.length - (askRow && !askFirst ? 1 : 0);
+    sections.splice(hasQuery ? Math.min(first + 2, last) : last, 0, {
       group: "data",
       items: [],
     });
@@ -834,6 +900,15 @@ function SearchPalette({
               setSelected(
                 rows[(activeIndex + step + rows.length) % rows.length]?.key,
               );
+            }
+            if (
+              event.key === "Enter" &&
+              (event.ctrlKey || event.metaKey) &&
+              askRow
+            ) {
+              event.preventDefault();
+              activate(askRow);
+              return;
             }
             if (event.key === "Enter" && active) {
               event.preventDefault();
@@ -930,6 +1005,14 @@ function SearchPalette({
             aria-busy={effectiveLookup?.pending || undefined}
             className="max-h-[min(26rem,45dvh)] overflow-y-auto py-1 md:max-h-[min(26rem,55vh)]"
           >
+            {!found.length && !askFirst && !dataStatus ? (
+              <p
+                role="status"
+                className="px-3 py-6 text-center text-xs text-muted-foreground"
+              >
+                {copy.empty}
+              </p>
+            ) : null}
             {sections.map(({ group, items }) => (
               <PaletteGroup
                 key={group}
@@ -964,14 +1047,6 @@ function SearchPalette({
                 ))}
               </PaletteGroup>
             ))}
-            {!rows.length && !dataStatus ? (
-              <p
-                role="status"
-                className="px-3 py-6 text-center text-xs text-muted-foreground"
-              >
-                {copy.empty}
-              </p>
-            ) : null}
           </div>
         )}
       </AutoResizer>
@@ -989,6 +1064,13 @@ function SearchPalette({
           <Kbd>Esc</Kbd>
           <span className="ml-0.5">{copy.keys.close}</span>
         </span>
+        {askRow ? (
+          <span className="hidden items-center gap-1 md:flex">
+            <Kbd>Ctrl</Kbd>
+            <Kbd>↵</Kbd>
+            <span className="ml-0.5">{messages.conversations.ask}</span>
+          </span>
+        ) : null}
         {dateRelevant ? (
           <button
             type="button"

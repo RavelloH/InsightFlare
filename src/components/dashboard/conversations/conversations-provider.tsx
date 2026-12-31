@@ -1,0 +1,386 @@
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import {
+  useDashboardQuery,
+  useDashboardTimeWindow,
+} from "@/components/dashboard/shell/dashboard-query-provider";
+import type { ConversationBackend } from "@/lib/ai/conversation-client/backend";
+import {
+  ConversationCache,
+  conversationKeys,
+} from "@/lib/ai/conversation-client/cache";
+import {
+  createDemoConversations,
+  type DemoConversationOptions,
+} from "@/lib/ai/conversation-client/demo-backend";
+import { serverConversations } from "@/lib/ai/conversation-client/server-backend";
+import {
+  type AskRefusal,
+  type ConversationAction,
+  type ConversationActionResult,
+  type ConversationList,
+  type ConversationPage,
+  MAX_QUESTION_LENGTH,
+} from "@/lib/ai/conversations";
+import { formatFilterDsl } from "@/lib/filter-contract/index";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { usePathname, useRouter } from "@/lib/router";
+
+export const isDemo = import.meta.env.VITE_DEMO_MODE === "1";
+const POLL_MS = 5_000;
+
+let demoOptions: DemoConversationOptions;
+let demoBackend: ConversationBackend | undefined;
+const backendOf = (options: DemoConversationOptions) => {
+  if (!isDemo) return serverConversations;
+  demoOptions = options;
+  return (demoBackend ??= createDemoConversations(() => demoOptions));
+};
+
+export interface ConversationPanelState {
+  /** Null is a new conversation. */
+  id: string | null;
+  collapsed: boolean;
+  /** From before the page was loaded again, so it does not take the focus. */
+  restored?: boolean;
+}
+export interface AskInput {
+  id: string | null;
+  question: string;
+  page: ConversationPage;
+  replaces?: number;
+}
+export interface AskProblem {
+  id: string | null;
+  question: string;
+  reason: AskRefusal | "failed";
+}
+
+interface Conversations {
+  locale: Locale;
+  messages: AppMessages;
+  userId: string;
+  isAdmin: boolean;
+  backend: ConversationBackend;
+  cache: ConversationCache;
+  /** Without a connection, the answers in progress are read again and again. */
+  connected: boolean;
+  /** What the user looks at now. */
+  page: ConversationPage;
+  siteName: (siteId: string) => string | undefined;
+  hrefOf: (id: string | null) => string;
+  panel: ConversationPanelState | null;
+  setPanel: (panel: ConversationPanelState | null) => void;
+  /** The conversation that the address names. Undefined on other pages. */
+  opened: string | null | undefined;
+  /** Shows the conversation in the panel after a link in it was followed. */
+  takeAlong: () => void;
+  /** A question on its way to the server. */
+  asking: AskInput | null;
+  problem: AskProblem | null;
+  clearProblem: () => void;
+  /** What is open moves on to the new conversation when it was one. */
+  ask: (input: AskInput) => Promise<void>;
+  act: (
+    id: string,
+    action: ConversationAction,
+  ) => Promise<ConversationActionResult>;
+  /** Begins a conversation in the panel, or on its page when that is open. */
+  begin: (question: string | null) => void;
+  /** Keeps the connection while a conversation is on the screen. */
+  watch: () => () => void;
+}
+
+const ConversationsContext = createContext<Conversations | null>(null);
+
+export function useConversations(): Conversations {
+  const value = useContext(ConversationsContext);
+  if (!value) throw new Error("ConversationsProvider is missing");
+  return value;
+}
+
+export function useConversationList(enabled = true) {
+  const { backend, userId, connected } = useConversations();
+  return useQuery({
+    queryKey: conversationKeys.list(userId),
+    queryFn: ({ signal }) => backend.list(signal),
+    enabled: enabled && typeof window !== "undefined",
+    staleTime: 60_000,
+    refetchInterval: ({ state }) =>
+      !connected && state.data?.conversations.some(({ running }) => running)
+        ? POLL_MS
+        : false,
+  });
+}
+
+export function useConversation(id: string | null) {
+  const { backend, cache, userId, connected } = useConversations();
+  return useQuery({
+    queryKey: conversationKeys.detail(userId, id ?? ""),
+    queryFn: ({ signal }) => cache.read(id!, () => backend.detail(id!, signal)),
+    enabled: id !== null && typeof window !== "undefined",
+    refetchInterval: ({ state }) =>
+      !connected && state.data?.conversation.running ? POLL_MS : false,
+  });
+}
+
+/** Lasts as long as the tab, since some links load the page again. */
+function usePanelState(userId: string) {
+  const key = `insightflare-conversation-panel:${userId}`;
+  const [panel, setValue] = useState<ConversationPanelState | null>(null);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(
+        sessionStorage.getItem(key) ?? "null",
+      ) as ConversationPanelState | null;
+      if (saved) setValue({ ...saved, restored: true });
+    } catch {
+      // Browser storage may be unavailable.
+    }
+  }, [key]);
+  const setPanel = useCallback(
+    (next: ConversationPanelState | null) => {
+      const value = next && { id: next.id, collapsed: next.collapsed };
+      setValue(value);
+      try {
+        sessionStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // Browser storage may be unavailable.
+      }
+    },
+    [key],
+  );
+  return [panel, setPanel] as const;
+}
+
+export function ConversationsProvider({
+  locale,
+  messages,
+  userId,
+  isAdmin,
+  siteId,
+  siteNames,
+  children,
+}: {
+  locale: Locale;
+  messages: AppMessages;
+  userId: string;
+  isAdmin: boolean;
+  siteId: string | null;
+  siteNames: ReadonlyMap<string, string>;
+  children: ReactNode;
+}) {
+  const client = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const { from, to, timeZone } = useDashboardTimeWindow();
+  const { filters } = useDashboardQuery();
+  const siteName = useCallback((id: string) => siteNames.get(id), [siteNames]);
+  const backend = backendOf({ locale, messages, siteName });
+  const cache = useMemo(
+    () => new ConversationCache(client, userId),
+    [client, userId],
+  );
+  const [panel, setPanel] = usePanelState(userId);
+  const [asking, setAsking] = useState<AskInput | null>(null);
+  const [problem, setProblem] = useState<AskProblem | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [watching, setWatching] = useState(0);
+  const page = useMemo<ConversationPage>(
+    () => ({
+      siteId,
+      from,
+      to,
+      timeZone,
+      filter: (siteId && formatFilterDsl(filters)) || null,
+    }),
+    [siteId, from, to, timeZone, filters],
+  );
+
+  // Shows what others have read, and reads nothing for itself.
+  const list = useQuery<ConversationList>({
+    queryKey: conversationKeys.list(userId),
+    queryFn: ({ signal }) => backend.list(signal),
+    enabled: false,
+  });
+  const running = list.data?.conversations.filter((item) => item.running);
+  const listening = watching > 0 || asking !== null || Boolean(running?.length);
+  useEffect(() => {
+    if (!listening) return;
+    const stop = backend.listen({
+      onEvent: (event) => cache.apply(event),
+      onOpen: () => {
+        setConnected(true);
+        cache.refresh();
+      },
+      onClose: () => setConnected(false),
+    });
+    return () => {
+      stop();
+      setConnected(false);
+    };
+  }, [backend, cache, listening]);
+  const watch = useCallback(() => {
+    setWatching((count) => count + 1);
+    return () => setWatching((count) => count - 1);
+  }, []);
+
+  const root = `/${locale}/app/conversations`;
+  const opened =
+    pathname === root || pathname === `${root}/`
+      ? null
+      : pathname.startsWith(`${root}/`)
+        ? pathname.slice(root.length + 1).replace(/\/$/, "")
+        : undefined;
+  const hrefOf = useCallback(
+    (id: string | null) =>
+      id === null ? root : `${root}/${encodeURIComponent(id)}`,
+    [root],
+  );
+
+  // Leaving the page takes the conversation to the panel when there is more to
+  // see of it.
+  const followed = useRef(false);
+  const takeAlong = useCallback(() => {
+    followed.current = true;
+  }, []);
+  const latest = useRef({ opened, panel, running });
+  useEffect(() => {
+    const { opened: before, running: answers } = latest.current;
+    latest.current = { opened, panel, running };
+    if (opened !== undefined || before === undefined) return;
+    const expanded = followed.current;
+    followed.current = false;
+    setPanel(
+      before !== null && (expanded || answers?.some(({ id }) => id === before))
+        ? { id: before, collapsed: !expanded }
+        : null,
+    );
+  }, [opened, panel, running, setPanel]);
+
+  const ask = useCallback(
+    async (input: AskInput) => {
+      const { id, replaces, page } = input;
+      const question = input.question.trim().slice(0, MAX_QUESTION_LENGTH);
+      setAsking({ ...input, question });
+      setProblem(null);
+      try {
+        const result = await (id === null
+          ? backend.create({ question, page })
+          : backend.act(id, {
+              action: "ask",
+              question,
+              page,
+              ...(replaces === undefined ? {} : { replaces }),
+            }));
+        if (result.ok) {
+          cache.accept(result, replaces);
+          if (id !== null) return;
+          const { opened, panel } = latest.current;
+          const next = result.conversation.id;
+          if (opened === null) router.replace(hrefOf(next), { scroll: false });
+          else if (opened === undefined && panel?.id === null)
+            setPanel({ ...panel, id: next });
+          return;
+        }
+        setProblem({ id, question, reason: result.reason });
+        // Someone else changed it, in another tab or on another device.
+        if (id !== null)
+          void client.invalidateQueries({
+            queryKey: conversationKeys.detail(userId, id),
+          });
+      } catch {
+        setProblem({ id, question, reason: "failed" });
+      } finally {
+        setAsking(null);
+      }
+    },
+    [backend, cache, client, hrefOf, router, setPanel, userId],
+  );
+
+  const act = useCallback(
+    async (id: string, action: ConversationAction) => {
+      const result = await backend.act(id, action);
+      cache.accept(result);
+      return result;
+    },
+    [backend, cache],
+  );
+
+  const onPage = opened !== undefined;
+  const begin = useCallback(
+    (question: string | null) => {
+      if (onPage) router.push(hrefOf(null));
+      else setPanel({ id: null, collapsed: false });
+      setProblem(null);
+      if (question) void ask({ id: null, question, page });
+    },
+    [ask, hrefOf, onPage, page, router, setPanel],
+  );
+  const clearProblem = useCallback(() => setProblem(null), []);
+
+  const value = useMemo<Conversations>(
+    () => ({
+      locale,
+      messages,
+      userId,
+      isAdmin,
+      backend,
+      cache,
+      connected,
+      page,
+      siteName,
+      hrefOf,
+      panel,
+      setPanel,
+      opened,
+      takeAlong,
+      asking,
+      problem,
+      clearProblem,
+      ask,
+      act,
+      begin,
+      watch,
+    }),
+    [
+      locale,
+      messages,
+      userId,
+      isAdmin,
+      backend,
+      cache,
+      connected,
+      page,
+      siteName,
+      hrefOf,
+      panel,
+      setPanel,
+      opened,
+      takeAlong,
+      asking,
+      problem,
+      clearProblem,
+      ask,
+      act,
+      begin,
+      watch,
+    ],
+  );
+  return (
+    <ConversationsContext.Provider value={value}>
+      {children}
+    </ConversationsContext.Provider>
+  );
+}

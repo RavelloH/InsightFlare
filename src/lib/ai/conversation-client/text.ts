@@ -1,0 +1,53 @@
+import type {
+  AnswerFailure,
+  ConversationPage,
+  ConversationTurn,
+} from "@/lib/ai/conversations";
+import type { AppMessages } from "@/lib/i18n/messages";
+
+type FailureText = keyof AppMessages["conversations"]["failures"];
+
+const FAILURES: Partial<Record<AnswerFailure, FailureText>> = {
+  daily_limit: "daily_limit",
+  user_limit: "user_limit",
+  provider_exhausted: "credit",
+  no_credit: "credit",
+  rate_limited: "busy",
+  unreachable: "connection",
+  server_error: "connection",
+  timeout: "timeout",
+  unavailable: "unavailable",
+  empty: "empty",
+  interrupted: "interrupted",
+  too_long: "interrupted",
+};
+
+/** What a user can do about it. The rest is for whoever set the service up. */
+export const failureText = (failure: AnswerFailure | null): FailureText =>
+  failure === null ? "interrupted" : (FAILURES[failure] ?? "setup");
+
+/** What the agent does now, of the steps that say so. */
+export const runningStep = (
+  turn: Pick<ConversationTurn, "steps"> | undefined,
+) => turn?.steps.filter(({ state }) => state === "running").at(-1);
+
+/**
+ * What is sent with the next question. Where no site is open, it goes on with
+ * the site of the question before.
+ */
+export function nextPage(
+  now: ConversationPage,
+  turns: readonly Pick<ConversationTurn, "page">[],
+): ConversationPage {
+  const before = turns.at(-1)?.page;
+  return now.siteId === null && before?.siteId
+    ? { ...now, siteId: before.siteId, filter: before.filter }
+    : now;
+}
+
+const QUESTION =
+  /[?？]\s*$|^(?:how|why|what|which|who|when|where|is|are|was|were|did|does|do|can|compare|show|list)\b.+\s|为什么|為什麼|为何|為何|怎么|怎麼|怎样|怎樣|如何|多少|哪[个些里天种]|哪[個裡種]|什么|什麼|是否|有没有|有沒有|[吗嗎呢]\s*$|なぜ|どの|どこ|どう|いつ|いくつ|何[がをの人件回]|ですか|ますか/iu;
+
+/** Whether a search reads like a question to the agent. */
+export const isQuestion = (text: string): boolean =>
+  text.trim().length > 3 && QUESTION.test(text.trim());

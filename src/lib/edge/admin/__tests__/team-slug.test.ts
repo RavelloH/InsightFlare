@@ -27,6 +27,7 @@ describe("uniqueTeamSlug", () => {
     const db = env();
     expect(await uniqueTeamSlug(db, "Integrations")).toBe("integrations-2");
     expect(await uniqueTeamSlug(db, "Inbox")).toBe("inbox-2");
+    expect(await uniqueTeamSlug(db, "Conversations")).toBe("conversations-2");
     expect(await uniqueTeamSlug(db, "Dashboards")).toBe("dashboards-3");
     expect(await uniqueTeamSlug(db, "Marketing")).toBe("marketing");
   });

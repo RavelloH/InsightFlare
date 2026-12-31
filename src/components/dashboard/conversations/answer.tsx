@@ -1,0 +1,384 @@
+import { memo, useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Button } from "@insightflare/ui/button";
+import { Clickable } from "@insightflare/ui/clickable";
+import { Disclosure } from "@insightflare/ui/disclosure";
+import { Spinner } from "@insightflare/ui/spinner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import {
+  RiCheckLine,
+  RiErrorWarningLine,
+  RiFileCopyLine,
+  RiPencilLine,
+} from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import {
+  AnswerMarkdown,
+  CodeBlock,
+} from "@/components/dashboard/conversations/answer-markdown";
+import { useConversations } from "@/components/dashboard/conversations/conversations-provider";
+import { formatDateSpan } from "@/components/dashboard/shell/dashboard-header-controls/range";
+import { conversationKeys } from "@/lib/ai/conversation-client/cache";
+import { failureText, runningStep } from "@/lib/ai/conversation-client/text";
+import {
+  type AnswerStep,
+  type ConversationPage,
+  type ConversationTurn,
+  MAX_QUESTION_LENGTH,
+  ROUNDS_PER_ANSWER,
+} from "@/lib/ai/conversations";
+import { numberFormat } from "@/lib/dashboard/format";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+
+function StepResult({
+  conversationId,
+  turnId,
+  step,
+}: {
+  conversationId: string;
+  turnId: number;
+  step: AnswerStep;
+}) {
+  const { messages, backend, userId } = useConversations();
+  const copy = messages.conversations;
+  const output = useQuery({
+    queryKey: conversationKeys.output(userId, conversationId, turnId, step.id),
+    queryFn: ({ signal }) =>
+      backend.output(conversationId, turnId, step.id, signal),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  return output.data !== undefined ? (
+    <CodeBlock text={output.data} />
+  ) : output.isError ? (
+    <p role="alert">{copy.steps.resultFailed}</p>
+  ) : (
+    <Spinner />
+  );
+}
+
+/** What the agent looked up, and why. */
+function Steps({
+  conversationId,
+  turn,
+}: {
+  conversationId: string;
+  turn: ConversationTurn;
+}) {
+  const { steps: copy } = useConversations().messages.conversations;
+  const { steps, status } = turn;
+  const running = status === "running";
+  const current = runningStep(turn);
+  const title = running
+    ? current?.why.trim() || (turn.text ? copy.writing : copy.thinking)
+    : formatI18nTemplate(copy.count, { count: steps.length });
+  const line = (
+    <span
+      role={running ? "status" : undefined}
+      className="flex min-w-0 items-center gap-2 text-muted-foreground"
+    >
+      {running ? <Spinner className="size-3.5 shrink-0" /> : null}
+      <AutoTransition
+        initial={false}
+        transitionKey={title}
+        duration={0.15}
+        className="min-w-0 break-words"
+      >
+        {title}
+      </AutoTransition>
+    </span>
+  );
+  if (steps.length === 0)
+    return running ? <div className="py-1.5 text-xs">{line}</div> : null;
+  return (
+    <Disclosure
+      border={false}
+      title={line}
+      triggerClassName="min-h-8 py-1.5"
+      contentClassName="space-y-0 border-s border-border ps-3 pb-1"
+    >
+      {steps.map((step) => (
+        <Disclosure
+          key={step.id}
+          border={false}
+          triggerClassName="min-h-8 py-1.5"
+          title={
+            <span className="flex items-start gap-2 font-normal">
+              {step.state === "running" ? (
+                <Spinner className="mt-0.5 size-3.5 shrink-0" />
+              ) : step.state === "failed" ? (
+                <RiErrorWarningLine
+                  aria-hidden
+                  className="mt-0.5 size-3.5 shrink-0"
+                />
+              ) : (
+                <RiCheckLine aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              )}
+              <span className="min-w-0 break-words">
+                {step.why.trim() ||
+                  (step.tool === "run_js" ? copy.code : copy.query)}
+              </span>
+            </span>
+          }
+        >
+          <div className="space-y-1.5">
+            <p>{step.tool === "run_js" ? copy.code : copy.query}</p>
+            <CodeBlock text={step.input} />
+          </div>
+          {step.state === "running" ? null : (
+            <div className="space-y-1.5">
+              <p>{copy.result}</p>
+              <StepResult
+                conversationId={conversationId}
+                turnId={turn.id}
+                step={step}
+              />
+            </div>
+          )}
+        </Disclosure>
+      ))}
+    </Disclosure>
+  );
+}
+
+export function usePageLabel() {
+  const { locale, messages, siteName } = useConversations();
+  const copy = messages.conversations.context;
+  return (page: ConversationPage) => ({
+    site: page.siteId && (siteName(page.siteId) ?? null),
+    time: formatDateSpan(locale, page.timeZone, page.from, page.to - 1),
+    filter: page.filter && `${copy.filter}: ${page.filter}`,
+  });
+}
+
+function Question({
+  turn,
+  onAsk,
+}: {
+  turn: Pick<ConversationTurn, "question" | "page">;
+  /** Present when the question can be changed. */
+  onAsk?: (question: string) => void;
+}) {
+  const copy = useConversations().messages.conversations;
+  const label = usePageLabel()(turn.page);
+  const [editing, setEditing] = useState<string | null>(null);
+  const submit = () => {
+    if (!editing?.trim()) return;
+    setEditing(null);
+    onAsk?.(editing);
+  };
+  if (editing !== null && onAsk)
+    return (
+      <div className="space-y-2">
+        <textarea
+          autoFocus
+          aria-label={copy.question}
+          className="field-sizing-content max-h-60 min-h-16 w-full resize-none border border-input bg-background px-3 py-2 text-base outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 md:text-sm"
+          value={editing}
+          maxLength={MAX_QUESTION_LENGTH}
+          onChange={(event) => setEditing(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              // Only leaves the field, not the panel around it.
+              event.preventDefault();
+              event.stopPropagation();
+              setEditing(null);
+            }
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              submit();
+            }
+          }}
+        />
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setEditing(null)}
+          >
+            {copy.cancel}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!editing.trim()}
+            onClick={submit}
+          >
+            {copy.askAgain}
+          </Button>
+        </div>
+      </div>
+    );
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <p className="max-w-[90%] bg-muted px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap">
+        {turn.question}
+      </p>
+      <div className="flex max-w-full items-center gap-2 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate" title={label.filter ?? undefined}>
+          {[label.site, label.time, label.filter].filter(Boolean).join(" · ")}
+        </span>
+        {onAsk ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Clickable
+                className="size-6 shrink-0 hover:text-foreground"
+                aria-label={copy.edit}
+                onClick={() => setEditing(turn.question)}
+              >
+                <RiPencilLine className="size-3.5" />
+              </Clickable>
+            </TooltipTrigger>
+            <TooltipContent>{copy.edit}</TooltipContent>
+          </Tooltip>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function AnswerFooter({ turn }: { turn: ConversationTurn }) {
+  const { locale, messages } = useConversations();
+  const copy = messages.conversations;
+  const [copied, setCopied] = useState(false);
+  const total = turn.inputTokens + turn.outputTokens;
+  const count = (value: number) => numberFormat(locale, value);
+  if (!turn.text && total === 0) return null;
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      {turn.text ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Clickable
+              className="size-6 hover:text-foreground"
+              aria-label={copied ? copy.copied : copy.copy}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(turn.text);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2_000);
+                } catch {
+                  toast.error(copy.failed);
+                }
+              }}
+            >
+              <AutoTransition
+                initial={false}
+                transitionKey={copied ? "copied" : "copy"}
+                duration={0.1}
+              >
+                {copied ? (
+                  <RiCheckLine className="size-3.5" />
+                ) : (
+                  <RiFileCopyLine className="size-3.5" />
+                )}
+              </AutoTransition>
+            </Clickable>
+          </TooltipTrigger>
+          <TooltipContent>{copied ? copy.copied : copy.copy}</TooltipContent>
+        </Tooltip>
+      ) : null}
+      {total > 0 ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={0} className="tabular-nums">
+              {formatI18nTemplate(copy.tokenCount, { count: count(total) })}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {formatI18nTemplate(copy.tokens, {
+              input: count(turn.inputTokens),
+              cached: count(turn.cachedTokens),
+              output: count(turn.outputTokens),
+            })}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
+
+/** A question on its way, before there is an answer to show. */
+export function PendingTurn(turn: Pick<ConversationTurn, "question" | "page">) {
+  const { steps } = useConversations().messages.conversations;
+  return (
+    <article className="space-y-2">
+      <Question turn={turn} />
+      <div
+        role="status"
+        className="flex items-center gap-2 py-1.5 text-xs text-muted-foreground"
+      >
+        <Spinner className="size-3.5" />
+        {steps.thinking}
+      </div>
+    </article>
+  );
+}
+
+export const Turn = memo(function Turn({
+  conversationId,
+  turn,
+  onAsk,
+  onContinue,
+}: {
+  conversationId: string;
+  turn: ConversationTurn;
+  /** Both only for the last question, which can be asked again. */
+  onAsk?: (question: string, turn: ConversationTurn) => void;
+  onContinue?: (turn: ConversationTurn) => void;
+}) {
+  const copy = useConversations().messages.conversations;
+  const { status } = turn;
+  const running = status === "running";
+  const note =
+    status === "failed"
+      ? copy.failures[failureText(turn.failure)]
+      : status === "paused"
+        ? formatI18nTemplate(copy.states.paused, { count: ROUNDS_PER_ANSWER })
+        : status === "stopped"
+          ? copy.states.stopped
+          : turn.cut
+            ? copy.states.cut
+            : null;
+  return (
+    <article className="space-y-2">
+      <Question
+        turn={turn}
+        onAsk={
+          onAsk && !running ? (question) => onAsk(question, turn) : undefined
+        }
+      />
+      <Steps conversationId={conversationId} turn={turn} />
+      {turn.text ? <AnswerMarkdown text={turn.text} /> : null}
+      <AutoResizer initial={false} duration={0.2}>
+        {note ? (
+          <div
+            role={status === "failed" ? "alert" : "status"}
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 border-s-2 border-foreground/20 py-1 ps-3 text-xs text-muted-foreground"
+          >
+            <span className="min-w-0 flex-1 basis-40">{note}</span>
+            {onContinue && status !== "done" ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onContinue(turn)}
+              >
+                {status === "failed" ? copy.retry : copy.continue}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </AutoResizer>
+      {running ? null : <AnswerFooter turn={turn} />}
+    </article>
+  );
+});

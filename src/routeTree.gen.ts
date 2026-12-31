@@ -34,6 +34,7 @@ import { Route as LocaleAppTeamSlugNotificationsRouteImport } from './routes/$lo
 import { Route as LocaleAppTeamSlugPublicLinksRouteImport } from './routes/$locale.app.$teamSlug.public-links'
 import { Route as LocaleAppTeamSlugSettingsRouteImport } from './routes/$locale.app.$teamSlug.settings'
 import { Route as LocaleAppTeamSlugWidgetsRouteImport } from './routes/$locale.app.$teamSlug.widgets'
+import { Route as LocaleAppConversationsChar123ConversationIdChar125RouteImport } from './routes/$locale.app.conversations.{-$conversationId}'
 import { Route as LocaleAppDashboardsDashboardIdRouteImport } from './routes/$locale.app.dashboards.$dashboardId'
 import { Route as LocaleAppDashboardsNewRouteImport } from './routes/$locale.app.dashboards.new'
 import { Route as LocaleAppManageRequestObservationRouteImport } from './routes/$locale.app.manage.request-observation'
@@ -215,6 +216,12 @@ const LocaleAppTeamSlugWidgetsRoute =
     id: '/widgets',
     path: '/widgets',
     getParentRoute: () => LocaleAppTeamSlugRoute,
+  } as any)
+const LocaleAppConversationsChar123ConversationIdChar125Route =
+  LocaleAppConversationsChar123ConversationIdChar125RouteImport.update({
+    id: '/conversations/{-$conversationId}',
+    path: '/conversations/{-$conversationId}',
+    getParentRoute: () => LocaleAppRoute,
   } as any)
 const LocaleAppDashboardsDashboardIdRoute =
   LocaleAppDashboardsDashboardIdRouteImport.update({
@@ -522,6 +529,7 @@ export interface FileRoutesByFullPath {
   '/$locale/app/$teamSlug/public-links': typeof LocaleAppTeamSlugPublicLinksRoute
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
+  '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
@@ -592,6 +600,7 @@ export interface FileRoutesByTo {
   '/$locale/app/$teamSlug/public-links': typeof LocaleAppTeamSlugPublicLinksRoute
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
+  '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
@@ -668,6 +677,7 @@ export interface FileRoutesById {
   '/$locale/app/$teamSlug/public-links': typeof LocaleAppTeamSlugPublicLinksRoute
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
+  '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
@@ -745,6 +755,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/public-links'
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
+    | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
@@ -815,6 +826,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/public-links'
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
+    | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
@@ -890,6 +902,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/public-links'
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
+    | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
@@ -1122,6 +1135,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/$locale/app/$teamSlug/widgets'
       preLoaderRoute: typeof LocaleAppTeamSlugWidgetsRouteImport
       parentRoute: typeof LocaleAppTeamSlugRoute
+    }
+    '/$locale/app/conversations/{-$conversationId}': {
+      id: '/$locale/app/conversations/{-$conversationId}'
+      path: '/conversations/{-$conversationId}'
+      fullPath: '/$locale/app/conversations/{-$conversationId}'
+      preLoaderRoute: typeof LocaleAppConversationsChar123ConversationIdChar125RouteImport
+      parentRoute: typeof LocaleAppRoute
     }
     '/$locale/app/dashboards/$dashboardId': {
       id: '/$locale/app/dashboards/$dashboardId'
@@ -1586,6 +1606,7 @@ interface LocaleAppRouteChildren {
   LocaleAppInboxRoute: typeof LocaleAppInboxRoute
   LocaleAppIntegrationsRoute: typeof LocaleAppIntegrationsRoute
   LocaleAppIndexRoute: typeof LocaleAppIndexRoute
+  LocaleAppConversationsChar123ConversationIdChar125Route: typeof LocaleAppConversationsChar123ConversationIdChar125Route
   LocaleAppDashboardsDashboardIdRoute: typeof LocaleAppDashboardsDashboardIdRoute
   LocaleAppDashboardsNewRoute: typeof LocaleAppDashboardsNewRoute
   LocaleAppManageRequestObservationRoute: typeof LocaleAppManageRequestObservationRoute
@@ -1603,6 +1624,8 @@ const LocaleAppRouteChildren: LocaleAppRouteChildren = {
   LocaleAppInboxRoute: LocaleAppInboxRoute,
   LocaleAppIntegrationsRoute: LocaleAppIntegrationsRoute,
   LocaleAppIndexRoute: LocaleAppIndexRoute,
+  LocaleAppConversationsChar123ConversationIdChar125Route:
+    LocaleAppConversationsChar123ConversationIdChar125Route,
   LocaleAppDashboardsDashboardIdRoute: LocaleAppDashboardsDashboardIdRoute,
   LocaleAppDashboardsNewRoute: LocaleAppDashboardsNewRoute,
   LocaleAppManageRequestObservationRoute:

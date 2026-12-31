@@ -255,7 +255,9 @@ export function parseActiveTeamSlugFromPath(
   const candidate = appIndex >= 0 ? segments[appIndex + 1] || "" : "";
   if (
     !candidate ||
-    ["account", "inbox", "integrations", "manage"].includes(candidate)
+    ["account", "conversations", "inbox", "integrations", "manage"].includes(
+      candidate,
+    )
   ) {
     return "";
   }
@@ -296,6 +298,8 @@ export function parseSidebarRouteState(
     }
     if (appLocalPath[0] === "integrations")
       return { mode: "root", activeRootSectionKey: "integrations" };
+    if (appLocalPath[0] === "conversations")
+      return { mode: "root", activeRootSectionKey: "conversations" };
     if (appLocalPath[0] === "inbox") {
       return {
         mode: "root",

@@ -1,0 +1,421 @@
+import type {
+  AnswerStep,
+  ConversationActionResult,
+  ConversationDetail,
+  ConversationEvent,
+  ConversationPage,
+  ConversationTurn,
+} from "@/lib/ai/conversations";
+import { MAX_CONVERSATION_TITLE } from "@/lib/ai/conversations";
+import {
+  fetchOverview,
+  fetchPages,
+} from "@/lib/dashboard/client/data/overview";
+import { fetchReferrers } from "@/lib/dashboard/client/data/referrers";
+import {
+  intlLocale,
+  numberFormat,
+  percentFormatWithOneDecimal,
+} from "@/lib/dashboard/format";
+import type { TimeWindow } from "@/lib/dashboard/query-state";
+import {
+  analyticsFilterRegistry,
+  type FilterDocument,
+  parseFilterDsl,
+} from "@/lib/filter-contract/index";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+
+import type { ConversationBackend, ConversationListener } from "./backend";
+
+const DEMO_SITE = "demo-site-001";
+const ROWS = 5;
+const THINK_MS = 700;
+const WRITE_MS = 60;
+const LETTERS = 6;
+const STORAGE_KEY = "insightflare-demo-conversations";
+
+const QUESTIONS = ["compare", "sources", "pages"] as const;
+type Question = (typeof QUESTIONS)[number];
+const COMMANDS: Record<Question, string> = {
+  compare: "traffic --compare prev",
+  sources: `traffic --by source --limit ${ROWS}`,
+  pages: `traffic --by page --limit ${ROWS}`,
+};
+
+export interface DemoConversationOptions {
+  readonly messages: AppMessages;
+  readonly locale: Locale;
+  /** The name of a site, when the dashboard knows it. */
+  readonly siteName: (siteId: string) => string | undefined;
+}
+
+const row = (cells: readonly string[]) => `| ${cells.join(" | ")} |`;
+const table = (head: readonly string[], rows: readonly string[][]) =>
+  [
+    row(head),
+    row(head.map((_, index) => (index === 0 ? "---" : "---:"))),
+    ...rows.map((cells) =>
+      row(cells.map((cell) => cell.replace(/\|/g, "\\|"))),
+    ),
+  ].join("\n");
+
+/** Reads the same data as the pages of the demo, for the preset questions. */
+async function answer(
+  question: Question,
+  page: ConversationPage,
+  { messages, locale, siteName }: DemoConversationOptions,
+): Promise<{ output: string; text: string }> {
+  const copy = messages.conversations.demo;
+  const siteId = page.siteId ?? DEMO_SITE;
+  const site = siteName(siteId) ?? "Corporate Website";
+  const window: TimeWindow = {
+    preset: "custom",
+    from: page.from,
+    to: page.to,
+    interval: "day",
+    timeZone: page.timeZone,
+  };
+  const filters: FilterDocument | undefined = page.filter
+    ? parseFilterDsl(page.filter, analyticsFilterRegistry)
+    : undefined;
+  const count = (value: number) => numberFormat(locale, value);
+  const nothing = {
+    output: "",
+    text: formatI18nTemplate(copy.noData, { site }),
+  };
+
+  if (question === "compare") {
+    const { data, previousData } = await fetchOverview(
+      siteId,
+      window,
+      filters,
+      { includeChange: true },
+    );
+    if (data.views === 0) return nothing;
+    const change = (now: number, before: number | undefined) =>
+      before
+        ? new Intl.NumberFormat(intlLocale(locale), {
+            style: "percent",
+            signDisplay: "exceptZero",
+            maximumFractionDigits: 1,
+          }).format(now / before - 1)
+        : "—";
+    const metrics = [
+      ["views", messages.common.views],
+      ["visitors", messages.common.visitors],
+      ["sessions", messages.common.sessions],
+    ] as const;
+    const rows = metrics.map(([key, label]) => [
+      label,
+      count(data[key]),
+      previousData ? count(previousData[key]) : "—",
+    ]);
+    const bounceRate = (value: number) =>
+      percentFormatWithOneDecimal(locale, value);
+    const details = table(
+      [copy.metric, copy.current, copy.previous],
+      [
+        ...rows,
+        [
+          messages.common.bounceRate,
+          bounceRate(data.bounceRate),
+          previousData ? bounceRate(previousData.bounceRate) : "—",
+        ],
+      ],
+    );
+    const summary = formatI18nTemplate(
+      previousData?.views ? copy.compare : copy.compareUnknown,
+      {
+        site,
+        views: count(data.views),
+        change: change(data.views, previousData?.views),
+      },
+    );
+    return { output: details, text: `${summary}\n\n${details}` };
+  }
+
+  const bySource = question === "sources";
+  const items = bySource
+    ? (
+        await fetchReferrers(siteId, window, filters, { limit: ROWS })
+      ).data.items.map((item) => ({
+        name: item.referrer || messages.common.unknown,
+        value: item.sessions,
+      }))
+    : (
+        await fetchPages(siteId, window, filters, { limit: ROWS })
+      ).data.items.map((item) => ({ name: item.pathname, value: item.views }));
+  const rows = items.slice(0, ROWS);
+  const [first] = rows;
+  if (!first) return nothing;
+  const details = table(
+    bySource
+      ? [messages.common.referrer, messages.common.sessions]
+      : [messages.common.path, messages.common.views],
+    rows.map(({ name, value }) => [name, count(value)]),
+  );
+  const summary = formatI18nTemplate(bySource ? copy.sources : copy.pages, {
+    site,
+    name: first.name,
+    value: count(first.value),
+  });
+  return { output: details, text: `${summary}\n\n${details}` };
+}
+
+/** Lives in this tab and never calls a model. */
+export function createDemoConversations(
+  options: () => DemoConversationOptions,
+): ConversationBackend {
+  const conversations = new Map<string, ConversationDetail>();
+  const outputs = new Map<string, string>();
+  const listeners = new Set<ConversationListener>();
+  /** The latest run of an answer, which is the only one that may change it. */
+  const runs = new Map<number, symbol>();
+  let turnIds = 0;
+
+  /** Some links of the dashboard load the page again. */
+  const save = () => {
+    try {
+      sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify([[...conversations], [...outputs], turnIds]),
+      );
+    } catch {
+      // Browser storage may be unavailable.
+    }
+  };
+  const send = (event: ConversationEvent) => {
+    if (event.type !== "text") save();
+    for (const { onEvent } of listeners) onEvent(structuredClone(event));
+  };
+  const sendConversation = ({ conversation }: ConversationDetail) =>
+    send({ type: "conversation", conversation });
+  const turnOf = (id: string, turnId: number) =>
+    conversations.get(id)?.turns.find((turn) => turn.id === turnId);
+
+  /** Changes the answer while it runs. False when it does not any more. */
+  const update = (
+    id: string,
+    turnId: number,
+    change: (turn: ConversationTurn) => void,
+  ) => {
+    const detail = conversations.get(id);
+    const turn = turnOf(id, turnId);
+    if (!detail || turn?.status !== "running") return false;
+    change(turn);
+    // Which can change the status.
+    const finished = (turn.status as string) !== "running";
+    if (finished) turn.finishedAt = Date.now();
+    send({ type: "turn", conversationId: id, turn });
+    if (finished) {
+      detail.conversation.running = false;
+      detail.conversation.unread = (turn.status as string) !== "stopped";
+      sendConversation(detail);
+    }
+    return true;
+  };
+
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  async function run(id: string, turnId: number): Promise<void> {
+    const token = Symbol();
+    runs.set(turnId, token);
+    const write = (change: (turn: ConversationTurn) => void) =>
+      runs.get(turnId) === token && update(id, turnId, change);
+    const { messages, ...rest } = options();
+    const copy = messages.conversations;
+    const turn = turnOf(id, turnId)!;
+    const asked = turn.question.trim();
+    const question = QUESTIONS.find((key) => copy.examples[key] === asked);
+    await pause(THINK_MS);
+    let text: string;
+    if (question) {
+      const step: AnswerStep = {
+        id: `demo-${turnId}`,
+        tool: "cli",
+        why: copy.demo.why[question],
+        input: COMMANDS[question],
+        state: "running",
+      };
+      if (!write((now) => void (now.steps = [step]))) return;
+      const [result] = await Promise.all([
+        answer(question, turn.page, { messages, ...rest }),
+        pause(THINK_MS),
+      ]);
+      outputs.set(step.id, result.output || result.text);
+      text = result.text;
+      if (!write((now) => void (now.steps = [{ ...step, state: "done" }])))
+        return;
+      await pause(THINK_MS);
+    } else
+      text = `${copy.demo.unknown}\n\n${QUESTIONS.map(
+        (key) => `- ${copy.examples[key]}`,
+      ).join("\n")}`;
+
+    const letters = [...text];
+    for (let i = 0; i < letters.length; i += LETTERS) {
+      const now = turnOf(id, turnId);
+      if (now?.status !== "running" || runs.get(turnId) !== token) return;
+      const piece = letters.slice(i, i + LETTERS).join("");
+      const at = now.text.length;
+      now.text += piece;
+      send({ type: "text", conversationId: id, turnId, at, text: piece });
+      await pause(WRITE_MS);
+    }
+    write((now) => void (now.status = "done"));
+  }
+
+  const start = (id: string, turnId: number) => {
+    Object.assign(turnOf(id, turnId)!, {
+      status: "running",
+      failure: null,
+      finishedAt: null,
+      steps: [],
+      text: "",
+    });
+    void run(id, turnId).catch(() =>
+      update(id, turnId, (turn) => {
+        turn.status = "failed";
+        turn.failure = "interrupted";
+      }),
+    );
+  };
+
+  try {
+    const [details, results, last] = JSON.parse(
+      sessionStorage.getItem(STORAGE_KEY) ?? "[[],[],0]",
+    ) as [[string, ConversationDetail][], [string, string][], number];
+    for (const [id, detail] of details) conversations.set(id, detail);
+    for (const [id, text] of results) outputs.set(id, text);
+    turnIds = last;
+    for (const [id, { turns }] of details)
+      for (const turn of turns)
+        if (turn.status === "running") start(id, turn.id);
+  } catch {
+    // Browser storage may be unavailable.
+  }
+
+  const result = (id: string, turnId?: number): ConversationActionResult => {
+    const detail = conversations.get(id);
+    if (!detail) return { ok: false, reason: "not_found" };
+    const turn = turnId === undefined ? undefined : turnOf(id, turnId);
+    return structuredClone({
+      ok: true,
+      conversation: detail.conversation,
+      ...(turn && { turn }),
+    });
+  };
+
+  const ask = (
+    detail: ConversationDetail,
+    question: string,
+    page: ConversationPage,
+  ): ConversationActionResult => {
+    const now = Date.now();
+    const turn: ConversationTurn = {
+      id: ++turnIds,
+      question,
+      page,
+      status: "running",
+      failure: null,
+      cut: false,
+      steps: [],
+      text: "",
+      createdAt: now,
+      finishedAt: null,
+      inputTokens: 0,
+      cachedTokens: 0,
+      outputTokens: 0,
+    };
+    detail.turns.push(turn);
+    Object.assign(detail.conversation, {
+      askedAt: now,
+      running: true,
+      unread: false,
+    });
+    const { id } = detail.conversation;
+    start(id, turn.id);
+    sendConversation(detail);
+    return result(id, turn.id);
+  };
+
+  return {
+    list: async () => ({
+      available: true,
+      conversations: structuredClone(
+        [...conversations.values()]
+          .map(({ conversation }) => conversation)
+          .sort((a, b) => b.askedAt - a.askedAt),
+      ),
+    }),
+    detail: async (id) => structuredClone(conversations.get(id) ?? null),
+    create: async ({ question, page }) => {
+      const id = crypto.randomUUID();
+      const detail: ConversationDetail = {
+        conversation: {
+          id,
+          title: question.slice(0, MAX_CONVERSATION_TITLE),
+          createdAt: Date.now(),
+          askedAt: 0,
+          running: false,
+          unread: false,
+        },
+        turns: [],
+      };
+      conversations.set(id, detail);
+      return ask(detail, question, page);
+    },
+    act: async (id, action) => {
+      const detail = conversations.get(id);
+      if (!detail) return { ok: false, reason: "not_found" };
+      const { conversation, turns } = detail;
+      switch (action.action) {
+        case "ask":
+          if (conversation.running) return { ok: false, reason: "busy" };
+          if (action.replaces !== undefined) {
+            if (turns.at(-1)?.id !== action.replaces)
+              return { ok: false, reason: "not_last" };
+            turns.pop();
+          }
+          return ask(detail, action.question, action.page);
+        case "continue": {
+          const last = turns.at(-1);
+          if (conversation.running) return { ok: false, reason: "busy" };
+          if (last?.id !== action.turnId || last.status === "done")
+            return { ok: false, reason: "not_last" };
+          Object.assign(conversation, { running: true, unread: false });
+          start(id, last.id);
+          send({ type: "turn", conversationId: id, turn: last });
+          sendConversation(detail);
+          return result(id, last.id);
+        }
+        case "stop":
+          update(id, action.turnId, (turn) => {
+            turn.status = "stopped";
+          });
+          return result(id, action.turnId);
+        case "rename":
+          conversation.title = action.title;
+          break;
+        case "read":
+          conversation.unread = false;
+      }
+      sendConversation(detail);
+      return result(id);
+    },
+    remove: async (id) => {
+      if (id === null) conversations.clear();
+      else conversations.delete(id);
+      send({ type: "deleted", conversationId: id });
+    },
+    output: async (_id, _turnId, stepId) => outputs.get(stepId) ?? "",
+    listen: (listener) => {
+      listeners.add(listener);
+      listener.onOpen();
+      return () => listeners.delete(listener);
+    },
+  };
+}

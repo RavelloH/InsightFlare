@@ -1,0 +1,544 @@
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { GlobalPerceptionSearch } from "@/components/dashboard/search/global-search";
+import type { ConversationListener } from "@/lib/ai/conversation-client/backend";
+import type {
+  ConversationDetail,
+  ConversationTurn,
+} from "@/lib/ai/conversations";
+import { getMessages } from "@/lib/i18n/messages";
+
+import { AnswerMarkdown } from "./answer-markdown";
+import ConversationPanel from "./conversation-panel";
+import { ConversationsPage } from "./conversations-page";
+import {
+  ConversationsProvider,
+  useConversations,
+} from "./conversations-provider";
+
+const { backend, route, router } = vi.hoisted(() => ({
+  backend: {
+    list: vi.fn(),
+    detail: vi.fn(),
+    create: vi.fn(),
+    act: vi.fn(),
+    remove: vi.fn(),
+    output: vi.fn(),
+    listen: vi.fn(),
+  },
+  route: { pathname: "" },
+  router: { push: vi.fn(), replace: vi.fn() },
+}));
+vi.mock("@/lib/ai/conversation-client/server-backend", () => ({
+  serverConversations: backend,
+}));
+vi.mock("@/lib/router", () => ({
+  default: ({
+    href,
+    children,
+    onClick,
+    className,
+  }: {
+    href: string;
+    children: ReactNode;
+    onClick?: () => void;
+    className?: string;
+  }) => (
+    <a
+      href={href}
+      className={className}
+      onClick={(event) => {
+        event.preventDefault();
+        onClick?.();
+      }}
+    >
+      {children}
+    </a>
+  ),
+  usePathname: () => route.pathname,
+  useRouter: () => router,
+}));
+vi.mock("@/components/dashboard/shell/dashboard-query-provider", () => {
+  const window = {
+    preset: "7d",
+    from: Date.UTC(2026, 11, 21),
+    to: Date.UTC(2026, 11, 28),
+    interval: "day",
+    timeZone: "UTC",
+  };
+  const filters = { version: 1, root: null };
+  return {
+    useDashboardTimeWindow: () => window,
+    useDashboardQuery: () => ({ filters }),
+    useDashboardTimeQuery: () => ({ range: "7d", window }),
+  };
+});
+// Exit animations never finish without a real layout.
+vi.mock("@insightflare/ui/auto-transition", () => ({
+  AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+const messages = getMessages("en");
+const copy = messages.conversations;
+const SITE = "site-1";
+
+const conversation = {
+  id: "c1",
+  title: "How is traffic?",
+  createdAt: 1,
+  askedAt: 1,
+  running: true,
+  unread: false,
+};
+const turn: ConversationTurn = {
+  id: 1,
+  question: "How is traffic?",
+  page: {
+    siteId: SITE,
+    from: 0,
+    to: 86_400_000,
+    filter: null,
+    timeZone: "UTC",
+  },
+  status: "running",
+  failure: null,
+  cut: false,
+  steps: [],
+  text: "",
+  createdAt: 1,
+  finishedAt: null,
+  inputTokens: 0,
+  cachedTokens: 0,
+  outputTokens: 0,
+};
+const done: ConversationTurn = {
+  ...turn,
+  status: "done",
+  text: "**Fine.**",
+  steps: [
+    {
+      id: "s1",
+      tool: "cli",
+      why: "Look at the traffic",
+      input: "traffic",
+      state: "done",
+    },
+  ],
+  inputTokens: 1_000,
+  cachedTokens: 800,
+  outputTokens: 50,
+};
+
+let root: Root, host: HTMLDivElement, client: QueryClient;
+let listener: ConversationListener;
+let stored: ConversationDetail | null;
+
+function Panel() {
+  const { panel, opened, begin } = useConversations();
+  return (
+    <>
+      <button type="button" onClick={() => begin("How is traffic?")}>
+        begin
+      </button>
+      {panel && opened === undefined ? (
+        <ConversationPanel panel={panel} />
+      ) : null}
+    </>
+  );
+}
+const render = async (children: ReactNode = <Panel />) =>
+  act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <LayerManagerProvider>
+          <TooltipProvider>
+            <ConversationsProvider
+              locale="en"
+              messages={messages}
+              userId="u"
+              isAdmin
+              siteId={SITE}
+              siteNames={new Map([[SITE, "Shop"]])}
+            >
+              {children}
+            </ConversationsProvider>
+          </TooltipProvider>
+        </LayerManagerProvider>
+      </QueryClientProvider>,
+    ),
+  );
+const settle = () =>
+  act(async () => {
+    for (let i = 0; i < 5; i++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+const labelled = (label: string) =>
+  document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+const button = (label: string) =>
+  Array.from(document.querySelectorAll<HTMLElement>("button, a")).find(
+    ({ textContent }) => textContent === label,
+  )!;
+const click = async (element: HTMLElement) => {
+  await act(async () => element.click());
+  await settle();
+};
+const field = () =>
+  document.querySelector<HTMLTextAreaElement>(
+    `textarea[placeholder="${copy.placeholder}"]`,
+  )!;
+const type = async (
+  element: HTMLTextAreaElement | HTMLInputElement,
+  value: string,
+) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(element),
+      "value",
+    )!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+const press = async (element: HTMLElement, key: string, more = {}) => {
+  await act(async () => {
+    element.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...more,
+      }),
+    );
+  });
+  await settle();
+};
+
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+  route.pathname = "/en/app/acme/shop";
+  stored = null;
+  for (const mock of [...Object.values(backend), ...Object.values(router)])
+    mock.mockReset();
+  backend.list.mockImplementation(async () => ({
+    available: true,
+    conversations: stored ? [stored.conversation] : [],
+  }));
+  backend.detail.mockImplementation(async () => stored);
+  backend.act.mockImplementation(async () => ({ ok: true, conversation }));
+  backend.listen.mockImplementation((next: ConversationListener) => {
+    listener = next;
+    return () => {};
+  });
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: !query.includes("reduce"),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  })) as never;
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  client.clear();
+  host.remove();
+});
+
+describe("a conversation in the panel", () => {
+  it("shows the answer while it is written", async () => {
+    backend.create.mockImplementation(async () => {
+      stored = { conversation, turns: [turn] };
+      return { ok: true, conversation, turn };
+    });
+    await render();
+    await click(button("begin"));
+    expect(backend.create).toHaveBeenCalledWith({
+      question: "How is traffic?",
+      page: expect.objectContaining({ siteId: SITE, filter: null }),
+    });
+    expect(host.textContent).toContain(copy.steps.thinking);
+    expect(labelled(copy.stop)).toBeTruthy();
+
+    await act(async () =>
+      listener.onEvent({
+        type: "text",
+        conversationId: "c1",
+        turnId: 1,
+        at: 0,
+        text: "It is **up**",
+      }),
+    );
+    await settle();
+    expect(host.querySelector("strong")!.textContent).toBe("up");
+    await act(async () => {
+      listener.onEvent({ type: "turn", conversationId: "c1", turn: done });
+      listener.onEvent({
+        type: "conversation",
+        conversation: { ...conversation, running: false, unread: true },
+      });
+    });
+    await settle();
+    expect(host.textContent).toContain("Fine.");
+    expect(host.textContent).toContain("1,050 tokens");
+    // Somebody looks at it, so it is read.
+    expect(backend.act).toHaveBeenCalledWith("c1", { action: "read" });
+
+    backend.output.mockResolvedValue("| views |");
+    await click(button("Steps: 1"));
+    await click(button("Look at the traffic"));
+    expect(host.textContent).toContain("| views |");
+    expect(backend.output).toHaveBeenCalledWith(
+      "c1",
+      1,
+      "s1",
+      expect.anything(),
+    );
+  });
+
+  it("gives a refused question back", async () => {
+    backend.create.mockResolvedValue({ ok: false, reason: "too_many" });
+    await render();
+    await click(button("begin"));
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain(
+      "2 answers are in progress",
+    );
+    expect(field().value).toBe("How is traffic?");
+    // It is still there after the panel was closed.
+    await click(labelled(copy.close));
+    expect(field()).toBeNull();
+    await click(button("begin"));
+    expect(field().value).toBe("How is traffic?");
+  });
+
+  it("asks without the parts that were taken away", async () => {
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [done],
+    };
+    sessionStorage.setItem(
+      "insightflare-conversation-panel:u",
+      JSON.stringify({ id: "c1", collapsed: false }),
+    );
+    await render();
+    await settle();
+    // Nothing takes the focus after the page was loaded again.
+    expect(document.activeElement).not.toBe(field());
+    await click(labelled("Remove Shop"));
+    await type(field(), "And yesterday?");
+    await press(field(), "Enter", { shiftKey: true });
+    expect(backend.act).not.toHaveBeenCalled();
+    await press(field(), "Enter");
+    expect(backend.act).toHaveBeenCalledWith("c1", {
+      action: "ask",
+      question: "And yesterday?",
+      page: expect.objectContaining({ siteId: null }),
+    });
+    expect(field().value).toBe("");
+  });
+
+  it("changes the last question with what it was asked about", async () => {
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [{ ...done, status: "failed", failure: "no_credit" }],
+    };
+    sessionStorage.setItem(
+      "insightflare-conversation-panel:u",
+      JSON.stringify({ id: "c1", collapsed: false }),
+    );
+    await render();
+    await settle();
+    expect(host.textContent).toContain(copy.failures.credit);
+    await click(button(copy.retry));
+    expect(backend.act).toHaveBeenLastCalledWith("c1", {
+      action: "continue",
+      turnId: 1,
+    });
+    await click(labelled(copy.edit));
+    const editor = host.querySelector<HTMLTextAreaElement>("article textarea")!;
+    await type(editor, "How is speed?");
+    await click(button(copy.askAgain));
+    expect(backend.act).toHaveBeenLastCalledWith("c1", {
+      action: "ask",
+      question: "How is speed?",
+      page: turn.page,
+      replaces: 1,
+    });
+  });
+
+  it("folds, and closes with Escape", async () => {
+    stored = {
+      conversation,
+      turns: [{ ...turn, steps: [{ ...done.steps[0]!, state: "running" }] }],
+    };
+    sessionStorage.setItem(
+      "insightflare-conversation-panel:u",
+      JSON.stringify({ id: "c1", collapsed: false }),
+    );
+    await render();
+    await settle();
+    await click(labelled(copy.collapse));
+    expect(field()).toBeNull();
+    expect(labelled(copy.title).textContent).toContain("Look at the traffic");
+    await click(labelled(copy.expand));
+    await press(field(), "Escape");
+    expect(labelled(copy.title)).toBeNull();
+    expect(sessionStorage.getItem("insightflare-conversation-panel:u")).toBe(
+      "null",
+    );
+  });
+
+  it("says when no model service is connected", async () => {
+    backend.list.mockResolvedValue({ available: false, conversations: [] });
+    sessionStorage.setItem(
+      "insightflare-conversation-panel:u",
+      JSON.stringify({ id: null, collapsed: false }),
+    );
+    await render();
+    await settle();
+    expect(host.textContent).toContain(copy.notAvailable);
+    expect(field()).toBeNull();
+  });
+});
+
+describe("the page of conversations", () => {
+  const at = (path: string) => {
+    route.pathname = path;
+    const id = path.split("/conversations/")[1] ?? null;
+    return render(
+      path.includes("/conversations") ? (
+        <ConversationsPage id={id} />
+      ) : (
+        <Panel />
+      ),
+    );
+  };
+
+  it("moves to the address of the new conversation", async () => {
+    backend.create.mockResolvedValue({ ok: true, conversation, turn });
+    await at("/en/app/conversations");
+    await settle();
+    await click(button(copy.examples.pages));
+    expect(router.replace).toHaveBeenCalledWith("/en/app/conversations/c1", {
+      scroll: false,
+    });
+  });
+
+  it("leaves an answer in progress folded on the next page", async () => {
+    stored = { conversation, turns: [turn] };
+    await at("/en/app/conversations/c1");
+    await settle();
+    expect(host.textContent).toContain("How is traffic?");
+    await at("/en/app");
+    await settle();
+    expect(labelled(copy.title)).toBeTruthy();
+    expect(field()).toBeNull();
+  });
+
+  it("leaves nothing behind when there is nothing to wait for", async () => {
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [done],
+    };
+    await at("/en/app/conversations/c1");
+    await settle();
+    await at("/en/app");
+    await settle();
+    expect(labelled(copy.title)).toBeNull();
+  });
+
+  it("deletes all conversations after a confirmation", async () => {
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [done],
+    };
+    backend.remove.mockResolvedValue(undefined);
+    await at("/en/app/conversations/c1");
+    await settle();
+    await click(button(copy.deleteAll));
+    expect(backend.remove).not.toHaveBeenCalled();
+    await click(button(copy.delete));
+    expect(backend.remove).toHaveBeenCalledWith(null);
+    expect(router.replace).toHaveBeenCalledWith("/en/app/conversations", {
+      scroll: false,
+    });
+    expect(host.textContent).toContain(copy.gone);
+  });
+});
+
+describe("an answer", () => {
+  it("only links to pages of the dashboard", async () => {
+    await render(
+      <AnswerMarkdown
+        text={
+          "[a](https://evil.example/?q=1) [b](//evil.example) [c](javascript:x) [d](/en/app) <img src=x>"
+        }
+      />,
+    );
+    expect(
+      Array.from(host.querySelectorAll("a"), (a) => a.getAttribute("href")),
+    ).toEqual(["/en/app"]);
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.textContent).toContain("<img src=x>");
+  });
+});
+
+describe("asking from the search", () => {
+  const search = async () => {
+    await render(
+      <>
+        <GlobalPerceptionSearch
+          locale="en"
+          messages={messages}
+          section="overview"
+        />
+        <Panel />
+      </>,
+    );
+    await click(labelled(messages.search.trigger));
+    await settle();
+    return document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+  };
+  const selected = () =>
+    document.querySelector('[role="option"][aria-selected="true"]')
+      ?.textContent;
+
+  it("asks on Enter only when it reads like a question", async () => {
+    backend.create.mockResolvedValue({ ok: true, conversation, turn });
+    const input = await search();
+    await type(input, "nothing");
+    expect(selected()).toBeUndefined();
+    await press(input, "Enter");
+    expect(backend.create).not.toHaveBeenCalled();
+    await type(input, "How is traffic this week?");
+    expect(selected()).toContain("How is traffic this week?");
+    await press(input, "Enter");
+    expect(backend.create).toHaveBeenCalledTimes(1);
+    expect(labelled(copy.title)).toBeTruthy();
+  });
+
+  it("asks anything on Ctrl Enter", async () => {
+    backend.create.mockResolvedValue({ ok: true, conversation, turn });
+    const input = await search();
+    await type(input, "nothing");
+    await press(input, "Enter", { ctrlKey: true });
+    expect(backend.create).toHaveBeenCalledWith(
+      expect.objectContaining({ question: "nothing" }),
+    );
+  });
+
+  it("stays as it was without a model service", async () => {
+    backend.list.mockResolvedValue({ available: false, conversations: [] });
+    const input = await search();
+    await type(input, "How is traffic this week?");
+    await press(input, "Enter", { ctrlKey: true });
+    expect(document.body.textContent).not.toContain(copy.ask);
+    expect(document.body.textContent).toContain(messages.search.empty);
+    expect(backend.create).not.toHaveBeenCalled();
+  });
+});
