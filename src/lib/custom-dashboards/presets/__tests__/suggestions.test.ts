@@ -410,6 +410,28 @@ describe("what only the owner knows", () => {
     expect(isAnswered(question!, { "unit:/price": [ONE_UNIT] })).toBe(true);
   });
 
+  it("asks which field says the unit of a duration when it is not plain", async () => {
+    const rows = [
+      { duration: 100, quantity: 3, unit: "ms" },
+      { duration: 300, quantity: 4, unit: "ms" },
+      { duration: 2, quantity: 4, unit: "s" },
+    ];
+    const ids = (answers: Answers) =>
+      suggestFor(rows, answers)
+        .find(({ id }) => id === "p95:/duration")!
+        .questions.map(({ id }) => id);
+    expect(ids({})).toEqual(["unit:/duration"]);
+    const one = { "unit:/duration": [ONE_UNIT] };
+    expect(ids(one)).toEqual(["unit:/duration", "duration:/duration"]);
+    const split = { "unit:/duration": ["/unit"] };
+    expect(ids(split)).toEqual(["unit:/duration"]);
+    const { by } = build(rows, split);
+    expect(Object.keys(await by("duration p95 by unit")).sort()).toEqual([
+      "ms",
+      "s",
+    ]);
+  });
+
   it("leaves room for other figures beside many ways of money", () => {
     const rows = times(48, (index) => ({
       amount: index + 0.5,

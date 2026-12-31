@@ -551,11 +551,12 @@ export function suggestMetrics({
 
   const duration = numbers.find(({ path }) => isDuration(path));
   if (duration) {
-    const unit = suggestedUnit(duration.path, fields);
-    // A field that says the unit of each record keeps them apart.
-    const { unitField } = unitHints(duration.path, fields);
+    const { unit, groups, questions } = unitOf(duration);
+    // What each record's own field says needs no answer for all of them.
     const asked: Question | undefined =
-      unit.kind === "none" && !unitField
+      unit.kind === "none" &&
+      !groups.length &&
+      questions.every((question) => answer(question).length)
         ? {
             id: `duration:${duration.path}`,
             kind: "duration",
@@ -567,15 +568,18 @@ export function suggestMetrics({
     const p95 = make({
       operation: "p95",
       path: duration.path,
-      groups: unitField ? [{ kind: "field", path: unitField }] : [],
+      groups,
       unit: recorded
         ? { kind: "duration", recorded: recorded as "ms" | "s" | "min" }
         : unit,
     });
     suggest(
       `p95:${duration.path}`,
-      [p95, main ? { ...p95, groups: [...p95.groups, ...byMain] } : daily(p95)],
-      asked ? [asked] : [],
+      [
+        p95,
+        main ? { ...p95, groups: unitOf(duration, byMain).groups } : daily(p95),
+      ],
+      [...questions, ...(asked ? [asked] : [])],
     );
   }
 
