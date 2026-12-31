@@ -572,7 +572,8 @@ export function createCli(input: CliInput) {
       [by, and].some((x) => x !== undefined && PLACES.includes(x)),
       isPropertyName(by) || isPropertyName(options.metric),
       usesDetails(options.filter),
-      ["goal", "funnel"].includes(command) && args.some(usesDetails),
+      // One argument of a funnel is the name of a saved one.
+      (command === "goal" || args.length > 1) && args.some(usesDetails),
     );
     const limit = wholeNumber(options.limit, "limit", 20, 100);
     const everywhere = command === "sites";
