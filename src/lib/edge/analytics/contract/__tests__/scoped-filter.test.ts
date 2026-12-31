@@ -16,6 +16,7 @@ import {
   type QueryTime,
   reconcileFilterScopePreferences,
   resolveFilterScope,
+  scopedFilterMetadata,
   serializeFilterScopePreference,
 } from "@/lib/edge/analytics/contract";
 import {
@@ -520,6 +521,79 @@ describe("scoped filter contract", () => {
         metrics: ["views"],
       } as unknown as QueryInput),
     ).toThrow("scope_conflict");
+  });
+
+  it.each([
+    [undefined, "visitor"],
+    ["session", "session"],
+  ] as const)(
+    "falls back to the scope on the filters of a comparison (%s -> %s)",
+    (scopePreference, resolvedScope) => {
+      const filters = attachFilterScopePreference(
+        filter("page.path", "/docs"),
+        "visitor",
+      );
+      const prepared = prepareScopedQuery("dimension", {
+        context,
+        time,
+        filters,
+        scopePreference,
+        current: { time, filters },
+        reference: { time, filters: filter("page.path", "/other") },
+      } as unknown as QueryInput) as unknown as Record<
+        "current" | "reference",
+        { filters: FilterDocument }
+      >;
+      for (const side of [prepared.current, prepared.reference])
+        expect(scopedFilterMetadata(side.filters)?.resolvedScope).toBe(
+          resolvedScope,
+        );
+    },
+  );
+
+  it("prepares both sides of a page list comparison with the scope of the list", () => {
+    const filters = filter("page.path", "/docs");
+    const query = {
+      context,
+      time,
+      filters,
+      scopePreference: "visitor",
+      interval: "day",
+      comparison: {
+        current: { time, filters },
+        reference: { time, filters },
+        metric: "views",
+        sortBy: "current",
+        direction: "desc",
+      },
+    } as unknown as QueryInput;
+    const prepared = prepareScopedQuery(
+      "pages-dashboard",
+      query,
+    ) as unknown as {
+      filters: FilterDocument;
+      comparison: Record<
+        "current" | "reference",
+        { filters: FilterDocument }
+      > & {
+        metric: string;
+      };
+    };
+
+    for (const side of [
+      prepared,
+      prepared.comparison.current,
+      prepared.comparison.reference,
+    ])
+      expect(scopedFilterMetadata(side.filters)?.resolvedScope).toBe("visitor");
+    expect(prepared.comparison.metric).toBe("views");
+
+    const { comparison: _, ...plain } = query as QueryInput & {
+      comparison?: unknown;
+    };
+    expect(prepareScopedQuery("pages-dashboard", plain)).not.toHaveProperty(
+      "comparison",
+    );
   });
 
   it("fills missing comparison side filters and preserves team site scope", () => {

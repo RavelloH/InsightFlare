@@ -18,6 +18,7 @@ export type ManagementSectionKey =
   | "scheduled-tasks"
   | "request-observation"
   | "system-performance"
+  | "smart-index"
   | "system-settings";
 
 export interface DashboardSectionItem {
@@ -59,6 +60,7 @@ function managementLabel(
   if (key === "request-observation")
     return messages.managementNav.requestObservation;
   if (key === "system-settings") return messages.managementNav.systemSettings;
+  if (key === "smart-index") return messages.managementNav.smartIndex;
   return messages.managementNav.systemPerformance;
 }
 
@@ -86,6 +88,7 @@ function buildManagementPath(
   if (key === "request-observation")
     return `/${locale}/app/manage/request-observation`;
   if (key === "system-settings") return `/${locale}/app/manage/system-settings`;
+  if (key === "smart-index") return `/${locale}/app/manage/smart-index`;
   return `/${locale}/app/manage/system-performance`;
 }
 
@@ -116,6 +119,7 @@ export function buildManagementSections(
     "scheduled-tasks",
     "request-observation",
     "system-performance",
+    "smart-index",
     "system-settings",
   ] as const;
   return keys.map((key) => ({

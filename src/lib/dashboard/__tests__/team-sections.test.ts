@@ -24,6 +24,7 @@ const messages = {
     scheduledTasks: "Scheduled tasks",
     requestObservation: "Request observation",
     systemPerformance: "System performance",
+    smartIndex: "Smart Index",
     systemSettings: "System settings",
   },
 } as AppMessages;
@@ -104,6 +105,11 @@ describe("dashboard team section builders", () => {
         key: "system-performance",
         label: "System performance",
         href: "/en/app/manage/system-performance",
+      },
+      {
+        key: "smart-index",
+        label: "Smart Index",
+        href: "/en/app/manage/smart-index",
       },
       {
         key: "system-settings",

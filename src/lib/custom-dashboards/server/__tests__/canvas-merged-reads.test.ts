@@ -412,9 +412,9 @@ describe("cards of a dashboard that share their reads", () => {
 
     expect(privateRead.sql).toHaveLength(1);
     expect(apiV1Read.sql).toHaveLength(1);
-    expect(apiV1Read.sql[0]).toContain(
-      "SELECT slot, value, views, sessions, visitors, total_views FROM (",
-    );
+    // Both audiences group the visits once for all of their cards.
+    expect(privateRead.sql[0]).toContain("card_page_1");
+    expect(apiV1Read.sql[0]).toContain("card_page_1");
 
     const extractViewsDataset = (
       read: Awaited<ReturnType<typeof runBatch>>,

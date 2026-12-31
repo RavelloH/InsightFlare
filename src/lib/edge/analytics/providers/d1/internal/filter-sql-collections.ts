@@ -270,37 +270,42 @@ class SqlCollectionCompiler {
     return `${alias}.visit_id`;
   }
 
-  private relationship(
+  /**
+   * What joins an item to its anchor, as conditions of which at most one holds
+   * for a pair. They stay apart so that each remains a plain equality: joined
+   * by OR, none can use an index, and every occurrence is compared with every
+   * other one of the site.
+   */
+  private relationships(
     frame: SqlFrame,
     itemAlias: string,
     itemKind: EntityKind,
-  ): string {
+  ): readonly string[] {
     const outer = frame.anchorAlias;
     const inner = itemAlias;
-    const clauses = [`${inner}.site_pk = ${outer}.site_pk`];
+    const site = `${inner}.site_pk = ${outer}.site_pk`;
     if (frame.anchorKind === "visitor" || itemKind === "visitor") {
-      clauses.push(`${inner}.visitor_id = ${outer}.visitor_id`);
-    } else if (frame.anchorKind === "session") {
-      clauses.push(`${inner}.session_id = ${outer}.session_id`);
-    } else if (itemKind === "session") {
-      clauses.push(`${inner}.session_id = ${outer}.session_id`);
-    } else {
-      // Visit/Event roots in observation scope normally use the local
-      // Session, falling back to the same Visit. With neither identity, a
-      // standalone Event can only witness its own Event collection.
-      const sessionlessRelationship =
-        frame.anchorKind === "event" && itemKind === "event"
-          ? `(${inner}.visit_id = ${outer}.visit_id OR
-            (${outer}.visit_id IS NULL AND ${inner}.event_id = ${outer}.event_id))`
-          : `${inner}.visit_id = ${outer}.visit_id`;
-      clauses.push(`(
-        (TRIM(COALESCE(${outer}.session_id, '')) != ''
-          AND ${inner}.session_id = ${outer}.session_id)
-        OR (TRIM(COALESCE(${outer}.session_id, '')) = ''
-          AND ${sessionlessRelationship})
-      )`);
+      return [`${site} AND ${inner}.visitor_id = ${outer}.visitor_id`];
     }
-    return clauses.join(" AND ");
+    if (frame.anchorKind === "session" || itemKind === "session") {
+      return [`${site} AND ${inner}.session_id = ${outer}.session_id`];
+    }
+    // Visit/Event roots in observation scope normally use the local
+    // Session, falling back to the same Visit. With neither identity, a
+    // standalone Event can only witness its own Event collection.
+    const sessionless = `TRIM(COALESCE(${outer}.session_id, '')) = ''`;
+    return [
+      `${site} AND ${inner}.session_id = ${outer}.session_id
+        AND NOT ${sessionless}`,
+      `${site} AND ${inner}.visit_id = ${outer}.visit_id
+        AND ${sessionless}`,
+      ...(frame.anchorKind === "event" && itemKind === "event"
+        ? [
+            `${site} AND ${inner}.event_id = ${outer}.event_id
+        AND ${outer}.visit_id IS NULL AND ${sessionless}`,
+          ]
+        : []),
+    ];
   }
 
   private source(kind: EntityKind, readMode = false): string {
@@ -338,8 +343,12 @@ class SqlCollectionCompiler {
       const name = this.alias();
       const source = this.source(target.entity, readMode);
       return {
-        sql: `SELECT ${name}.* FROM ${source} ${name}
-          WHERE ${this.relationship(frame, name, target.entity)}`,
+        sql: this.relationships(frame, name, target.entity)
+          .map(
+            (relationship) => `SELECT ${name}.* FROM ${source} ${name}
+          WHERE ${relationship}`,
+          )
+          .join(" UNION ALL "),
         bindings: [],
         entityKind: target.entity,
       };
@@ -2562,7 +2571,7 @@ export function compileCollectionSqlQualification(
       ),
       boundCte(
         "scope_filter_matched_events",
-        `scope_filter_matched_events AS (
+        `scope_filter_matched_events AS MATERIALIZED (
         SELECT e.site_pk, e.event_id FROM ${candidateEvents} e WHERE ${event.sql}
       )`,
         event.bindings,

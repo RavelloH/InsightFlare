@@ -279,6 +279,7 @@ export function createExploreReadBudget(
       ] as const)
         if (actual > limits[resource])
           refuseExplore({ resource, limit: limits[resource], actual });
+      return eventSize.n;
     },
   };
 }
