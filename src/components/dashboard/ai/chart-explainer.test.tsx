@@ -131,7 +131,7 @@ describe("chart explanations", () => {
     expect(document.body.textContent).toContain(copy.notice);
     const [url, init] = fetcher.mock.calls[1]!;
     expect(url).toBe("/api/private/ai/explain-chart?siteId=site-a");
-    expect(JSON.parse(init.body)).toEqual(input);
+    expect(JSON.parse(init.body)).toEqual({ ...input, detailed: false });
 
     await click(button(copy.sourceData));
     expect(document.body.textContent).toContain("1,702");

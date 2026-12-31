@@ -360,6 +360,14 @@ describe("chat provider settings", () => {
   const sentBodies = () =>
     fetcher.mock.calls.map(([, init]) => JSON.parse(init.body));
 
+  it("does not take a model that finds no rule in the test", async () => {
+    await connected();
+    answers(toolCall, says("4827"), chartAnswer, says('{"rule":"none"}'));
+    const { data } = await call("PATCH", { assist: true });
+    expect(data.failure).toMatchObject({ reason: "assist_failed" });
+    expect(data.state.provider).toMatchObject({ assist: false });
+  });
+
   it("tries the other tasks with made-up data before taking them over", async () => {
     await connected();
     ledger.reserve.mockClear();

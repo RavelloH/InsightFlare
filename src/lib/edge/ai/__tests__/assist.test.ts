@@ -249,8 +249,17 @@ describe("what is not shared with the service", () => {
       status: "error",
       reason: "not_shared",
     });
+    // Also when it is not said, as by a page from before an upgrade.
+    const { detailed: _, ...unsaid } = chart;
+    expect(await explainChart(env, "alice", unsaid)).toMatchObject({
+      reason: "not_shared",
+    });
     expect(ledger.reserve).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
+    fetcher.mockImplementation(async () => answer("- Springfield has 7."));
+    expect(
+      await explainChart(env, "alice", { ...chart, detailed: false }),
+    ).toMatchObject({ status: "ok" });
     provider = { ...provider, shareDetails: true };
     fetcher.mockImplementation(async () => answer("- Springfield has 7."));
     expect(await explainChart(env, "alice", chart)).toMatchObject({

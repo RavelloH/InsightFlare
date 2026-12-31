@@ -57,7 +57,8 @@ export const ChartExplainInputSchema = z
       .max(EXPLAIN_MAX_ROWS),
     /** The card has more rows than the ones sent here. */
     truncated: z.boolean(),
-    /** The rows name places, or addresses with personal data in them. */
+    /** The rows name places, or addresses with personal data in them.
+     * Taken for true when it is missing. */
     detailed: z.boolean().optional(),
     trend: z
       .strictObject({

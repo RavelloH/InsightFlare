@@ -463,7 +463,7 @@ export function ExplainChartButton({
               const click = (latestClick.current += 1);
               const next = await getInput();
               if (!next || click !== latestClick.current) return;
-              setInput(detailed ? { ...next, detailed } : next);
+              setInput({ ...next, detailed });
               setOpen(true);
             }}
           >

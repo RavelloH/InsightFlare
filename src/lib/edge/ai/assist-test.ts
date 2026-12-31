@@ -46,13 +46,14 @@ const SENTENCE =
 export const testChartExplanation = async (ask: AssistAsk): Promise<boolean> =>
   (await writeFindings(CHART, ask)).status === "ok";
 
-export const testRuleFilling = async (ask: AssistAsk): Promise<boolean> =>
-  (
-    await draftRule(
-      { locale: "en", sentence: SENTENCE },
-      SITES,
-      new Map([["test", NAMES]]),
-      false,
-      ask,
-    )
-  ).status === "ok";
+export async function testRuleFilling(ask: AssistAsk): Promise<boolean> {
+  const result = await draftRule(
+    { locale: "en", sentence: SENTENCE },
+    SITES,
+    new Map([["test", NAMES]]),
+    false,
+    ask,
+  );
+  // An answer of the right form can still say that there is no such rule.
+  return result.status === "ok" && result.rule.settings !== null;
+}

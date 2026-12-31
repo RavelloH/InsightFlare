@@ -84,7 +84,8 @@ export function explainChart(
       ...prompt,
       userId,
       feature: AI_CHART_FEATURE,
-      detailed: input.detailed,
+      // A page from before an upgrade does not say it.
+      detailed: input.detailed !== false,
     }),
   );
 }
