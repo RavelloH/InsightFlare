@@ -17,7 +17,9 @@ import {
   pairCandidates,
   redundantFields,
   resolved,
+  rolesFor,
   suggestedSplit,
+  sumScopeResolved,
 } from "@/lib/custom-dashboards/presets/guided";
 import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 
@@ -580,6 +582,69 @@ describe("guided event analysis", () => {
     );
   });
 
+  it("divides a figure by the scale its owner names", async () => {
+    const { db, env } = openPresetDatabase();
+    const insert = db.prepare(`INSERT INTO events(
+      site_pk, event_name_id, event_id, occurred_at, received_at, source,
+      properties_json, node_count, payload_bytes
+    ) VALUES (1, 12, ?, ?, ?, 'server', ?, 8, ?)`);
+    const scales = { cents: 100, millis: 1000, micros: 1e6, bytes: 1048576 };
+    for (const share of [2, 3]) {
+      const payload = JSON.stringify(
+        Object.fromEntries(
+          Object.entries(scales).map(([name, scale]) => [name, share * scale]),
+        ),
+      );
+      const at = REPORT.to - 1_000 - share;
+      insert.run(`scale-${share}`, at, at, payload, payload.length);
+    }
+    const result = generateGuidedAnalysis({
+      siteId: "site-a",
+      eventKey,
+      fields: Object.keys(scales).map((name) => field("/" + name, "number")),
+      answers: Object.fromEntries(
+        Object.entries(scales).map(([name, scale]) => [
+          "/" + name,
+          one("additive", scale),
+        ]),
+      ),
+      unit: "event",
+      titles,
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    for (const name of Object.keys(scales)) {
+      const card = result.config.cards.find(
+        ({ title }) => title === `${name} total`,
+      )!;
+      const read = (await readProjectPresetCard(
+        env,
+        result.config,
+        card,
+      )) as unknown as { queries: { current: TypedDataset }[] };
+      const { current } = executeCanvasCardTransforms(
+        [read.queries[0]!.current],
+        [],
+        card.transforms ?? [],
+      );
+      expect(current.issues, name).toEqual([]);
+      const shown = current.datasets.at(-1)!.rows[0]!.values.valueMajor;
+      expect(shown?.kind === "value" && Number(shown.value), name).toBe(5);
+    }
+  });
+
+  it("offers each type its uses and waits for the records that count", () => {
+    expect(rolesFor("boolean")).toEqual(["flag", "status", "ignore"]);
+    expect(rolesFor("string")).not.toContain("additive");
+    expect(rolesFor("number")).toEqual(
+      expect.arrayContaining(["additive", "reading", "cumulative"]),
+    );
+    expect(rolesFor("number")).not.toContain("status");
+    expect(sumScopeResolved(undefined)).toBe(false);
+    expect(sumScopeResolved({ path: "/plan", values: [] })).toBe(false);
+    expect(sumScopeResolved({ path: "/plan", values: ["pro"] })).toBe(true);
+    expect(sumScopeResolved("all")).toBe(true);
+  });
+
   const asAdditive = (entry: GuidedField, all: readonly GuidedField[]) => {
     const guess = guessField(eventKey, entry, all);
     return answerWith("additive", guess, answerWith(guess.role, guess));
@@ -591,6 +656,16 @@ describe("guided event analysis", () => {
     expect(asAdditive(fee, [fee, ccy]).unitField).toBe("/ccy");
     const unclear = [fee, field("/settled_in", "string", ["CNY", "JPY"])];
     expect(asAdditive(fee, unclear).unitField).toBeUndefined();
+    // The currency closest above the amount speaks for it.
+    const nested = [
+      field("/order/item/total", "number", [100, 1000]),
+      field("/currency", "string", ["USD", "EUR"]),
+      field("/order/item/currency", "string", ["CNY", "JPY"]),
+      field("/order/currency", "string", ["CNY", "USD"]),
+    ];
+    expect(asAdditive(nested[0]!, nested).unitField).toBe(
+      "/order/item/currency",
+    );
     const price = guessField(eventKey, field("/price", "number", [1]), unclear);
     expect(answerWith("reading", price).unitField).toBeUndefined();
   });

@@ -12,6 +12,7 @@ import {
   readCustomAnalysisCardBatch,
   readCustomAnalysisCatalog,
   readCustomAnalysisDraft,
+  readGuidedFields,
   updateCustomAnalysis,
 } from "@/lib/custom-dashboards/client/custom-analyses";
 import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
@@ -281,4 +282,149 @@ it("saves and reloads tab-local Demo resources without contacting the server", a
   } finally {
     query.clear();
   }
+});
+
+const window = {
+  preset: "custom" as const,
+  from: 0,
+  to: 86_400_000,
+  interval: "day" as const,
+  timeZone: "UTC",
+};
+
+/** The rows of one probe as the preview returns them. */
+const probeRead = (rows: Record<string, unknown>[]) => ({
+  ...result,
+  status: "ok",
+  queries: [
+    {
+      status: "ok",
+      current: {
+        rows: rows.map((row) => ({
+          values: Object.fromEntries(
+            Object.entries(row).map(([id, value]) => [
+              id,
+              value === null ? { kind: "missing" } : { kind: "value", value },
+            ]),
+          ),
+        })),
+      },
+    },
+  ],
+});
+
+/** A project whose event carries the given fields, values and probe rows. */
+function guidedServer(
+  fields: { path: string; valueType: string; events: number }[],
+  values: Record<string, { items: object[]; hasMore?: boolean }>,
+  probes: Record<string, object>,
+) {
+  const page = (items: object[], hasMore = false) =>
+    Response.json({
+      ok: true,
+      data: {
+        items,
+        pagination: {
+          limit: 40,
+          returned: items.length,
+          hasMore,
+          nextCursor: hasMore ? "next" : null,
+        },
+      },
+    });
+  const asked: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), "https://example.test");
+      const cardId = url.searchParams.get("cardId");
+      // An assembled card's id ends with its place.
+      if (cardId)
+        return Response.json({ data: probes[cardId.replace(/-\d+$/, "")] });
+      const path = url.searchParams.get("fieldPath");
+      if (!path) return page(fields);
+      asked.push(path);
+      return page(values[path]!.items, values[path]!.hasMore);
+    }),
+  );
+  return asked;
+}
+
+const codes = [
+  { value: "m", events: 3 },
+  { value: "y", events: 1 },
+];
+const planFields = [
+  { path: "/planCode", valueType: "string", events: 4 },
+  { path: "/planName", valueType: "string", events: 4 },
+  { path: "/amount", valueType: "number", events: 3 },
+  { path: "/amount", valueType: "string", events: 1 },
+  { path: "/email", valueType: "string", events: 4 },
+  { path: "/note", valueType: "null", events: 4 },
+];
+const planValues = {
+  "/planCode": { items: codes },
+  "/planName": {
+    items: [
+      { value: "Monthly", events: 3 },
+      { value: "Yearly", events: 1 },
+    ],
+  },
+};
+
+it("reads an event's fields with their values, and what its records carry", async () => {
+  const asked = guidedServer(planFields, planValues, {
+    sources: probeRead([
+      { source: "browser", events: 3, visitors: 2, sessions: 0 },
+      { source: "server", events: 1, visitors: 0, sessions: 0 },
+    ]),
+    pages: probeRead([{ page: "", events: 4 }]),
+    "pair-0": probeRead([
+      { first: "m", second: "Monthly", events: 3 },
+      { first: "y", second: "Yearly", events: 1 },
+    ]),
+  });
+  const { fields, context } = await readGuidedFields(
+    "site",
+    "custom:signup",
+    window,
+    new AbortController().signal,
+  );
+  // Personal text is never read, and a field with two types has no values.
+  expect(asked.sort()).toEqual(["/planCode", "/planName"]);
+  expect(fields).toMatchObject([
+    { path: "/planCode", values: codes, moreValues: false },
+    { path: "/planName", valueType: "string", events: 4 },
+    { path: "/amount", mixed: true, events: 3, values: [] },
+    { path: "/email", values: [] },
+  ]);
+  expect(context).toEqual({
+    visitors: "some",
+    sessions: "none",
+    pages: false,
+    twins: [["/planCode", "/planName"]],
+  });
+});
+
+it("never takes a failed read of an event for an empty one", async () => {
+  const probes = {
+    sources: probeRead([]),
+    pages: probeRead([]),
+    "pair-0": probeRead([]),
+  };
+  const signal = new AbortController().signal;
+  guidedServer(planFields, planValues, {
+    ...probes,
+    pages: { ...result, status: "ok", queries: [{ status: "error" }] },
+  });
+  await expect(
+    readGuidedFields("site", "custom:signup", window, signal),
+  ).rejects.toMatchObject({ status: 502, code: "request_failed" });
+  // Without any row, nothing says that identities or pages are missing.
+  guidedServer(planFields, planValues, probes);
+  await expect(
+    readGuidedFields("site", "custom:signup", window, signal),
+  ).resolves.toMatchObject({
+    context: { visitors: "all", sessions: "all", pages: true, twins: [] },
+  });
 });

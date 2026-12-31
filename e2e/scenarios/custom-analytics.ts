@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 import {
   expect,
+  type Locator,
   type Page,
   type Request,
   request as playwrightRequest,
@@ -14,6 +15,7 @@ import type { CustomAnalysisDetail } from "../../src/lib/custom-dashboards/contr
 import type { CanvasCardRead } from "../../src/lib/custom-dashboards/server/card-data";
 import { apiRequest, apiV1Request } from "../support/api";
 import { signIn } from "../support/browser";
+import { expectCardText } from "../support/dashboard-card";
 import type { E2eContext } from "../support/flow-context";
 import {
   createSites,
@@ -286,7 +288,7 @@ async function verifyAnalysisHandoff(
   });
   expect(draft.executed).toBe(false);
   expect(draft.catalog).toEqual([
-    { eventKey, status: "available", fields: 1, truncated: false },
+    { eventKey, status: "available", fields: 2, truncated: false },
   ]);
   const expected = [{ values: { events: { value: 3 } } }];
   expect(draft.data.cards[0]?.data?.datasets[0]?.rows).toMatchObject(expected);
@@ -453,6 +455,40 @@ async function verifyAnalysisHandoff(
   ).toBeVisible();
 }
 
+/** Answers what the page cannot know: that amounts add up, in one unit, and
+ * over every record. */
+async function confirmCheckoutFields(page: Page, planned: Locator) {
+  const choose = async (field: string, option: string) => {
+    await page.getByRole("combobox", { name: field, exact: true }).click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+  };
+  const openDraft = page.getByRole("button", {
+    name: "Open draft",
+    exact: true,
+  });
+  await expect(
+    page.getByRole("heading", { name: "Confirm what the data means" }),
+  ).toBeVisible();
+  // Two plans are plainly a category; what an amount means is asked.
+  await expect(
+    page.getByRole("combobox", { name: "plan", exact: true }),
+  ).toHaveText("Category code");
+  await expect(page.getByText("1 left to confirm")).toBeVisible();
+  await expect(openDraft).toBeDisabled();
+  await expect(planned).toBeHidden();
+
+  await choose("amount", "Adds up");
+  await expect(page.getByText("2 left to confirm")).toBeVisible();
+  await choose("Is the unit the same?", "Always one unit");
+  await page.getByRole("textbox", { name: "Unit name (optional)" }).fill("USD");
+  await expect(openDraft).toBeDisabled();
+  await choose("Which records count toward totals?", "All records");
+  await expect(page.getByText(/left to confirm/)).toBeHidden();
+  await expect(
+    planned.getByText("amount (USD) · Total", { exact: true }),
+  ).toBeVisible();
+}
+
 export function registerCustomAnalysisScenario(context: E2eContext) {
   test("Project analysis opens from Events and persists shared Canvas cards", async ({
     page,
@@ -474,13 +510,20 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
     });
     await expect(tab).toBeEnabled();
     await tab.press("Enter");
-    await page.getByRole("menuitem", { name: "New analysis" }).click();
+    await page.getByRole("link", { name: "New analysis", exact: true }).click();
 
     const heading = "Launch analysis";
     await page
       .getByRole("textbox", { name: "Name", exact: true })
       .fill(heading);
-    await page.getByRole("button", { name: "Open draft", exact: true }).click();
+    // Without an event chosen, only a blank canvas has something to open.
+    const openBlank = page.getByRole("button", {
+      name: "Open draft",
+      exact: true,
+    });
+    await expect(openBlank).toBeDisabled();
+    await page.getByRole("radio", { name: /^Blank canvas\b/ }).click();
+    await openBlank.click();
     const query = "?siteId=" + encodeURIComponent(siteId);
     const beforeSave = await page.request.get(
       "/api/private/custom-analyses" + query,
@@ -602,9 +645,9 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               window,
               "insightflare",
             ) as InsightFlareClient;
-            sdk.track(checkout, { plan: "monthly" });
-            sdk.track(checkout, { plan: "yearly" });
-            sdk.track(checkout, { plan: "monthly" });
+            sdk.track(checkout, { plan: "monthly", amount: 10 });
+            sdk.track(checkout, { plan: "yearly", amount: 20 });
+            sdk.track(checkout, { plan: "monthly", amount: 30 });
             sdk.track(signup, { plan: "free" });
             sdk.track(signup, { plan: "pro" });
             sdk.track(unrelated, { plan: "team" });
@@ -650,18 +693,27 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
         for (const sample of [
           {
             mode: "Generate from events",
-            name: "Generated activities",
-            events: [checkout, signup],
-            count: 5,
+            name: "Generated checkout",
+            events: [checkout],
+            count: 3,
+            figures: { "amount (USD) · Total": "60" },
           },
           {
             mode: "Business preset",
+            preset: "Event overview",
             name: "Preset checkout",
             events: [checkout],
             count: 3,
           },
+          {
+            mode: "Business preset",
+            preset: "Compare events",
+            name: "Preset comparison",
+            events: [checkout, signup],
+            count: 5,
+          },
         ]) {
-          await test.step(sample.mode, async () => {
+          await test.step(sample.preset ?? sample.mode, async () => {
             await page.goto(site + "/events/analysis/new", {
               waitUntil: "domcontentloaded",
             });
@@ -669,15 +721,17 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               .getByRole("textbox", { name: "Name", exact: true })
               .fill(sample.name);
             await page
-              .getByRole("radio", { name: sample.mode, exact: true })
+              .getByRole("radio", { name: new RegExp(`^${sample.mode}\\b`) })
               .click();
-            if (sample.mode === "Business preset")
-              await expect(
-                page.getByRole("radio", { name: /^Event overview\b/ }),
-              ).toBeChecked();
+            if (sample.preset) {
+              const preset = page.getByRole("radio", {
+                name: new RegExp(`^${sample.preset}\\b`),
+              });
+              await preset.click();
+              await expect(preset).toBeChecked();
+            }
             const catalog = page.getByRole("group", {
-              name: "Choose events",
-              exact: true,
+              name: /^Choose events\b/,
             });
             for (const eventName of sample.events) {
               const event = catalog.getByRole("checkbox", {
@@ -687,12 +741,15 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               await event.click();
               await expect(event).toBeChecked();
             }
-
-            const preview = page.getByRole("region", {
-              name: "Sample data",
+            const planned = page.getByRole("region", {
+              name: "Cards to be created",
               exact: true,
             });
-            await expect(preview.locator("[inert]").first()).toBeVisible();
+            if (sample.mode === "Generate from events")
+              await confirmCheckoutFields(page, planned);
+            await expect(
+              planned.getByText("Event activity", { exact: true }),
+            ).toBeVisible();
             const openDraft = page.getByRole("button", {
               name: "Open draft",
               exact: true,
@@ -724,6 +781,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             const { data } = (await response.json()) as {
               data: CustomAnalysisDetail;
             };
+            const shown: Array<readonly [string, string]> = [];
             saved.push(sample.name);
             expect(data.config.cards.length).toBeGreaterThan(3);
             const activity = data.config.cards.find(
@@ -731,6 +789,13 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             );
             if (!activity)
               throw new Error("Missing the saved Event activity card");
+            for (const [title, text] of Object.entries(sample.figures ?? {})) {
+              const card = data.config.cards.find(
+                (item) => item.title === title,
+              );
+              if (!card) throw new Error("Missing the saved card: " + title);
+              shown.push([card.id, text]);
+            }
             expect(activity).toMatchObject({
               visualization: { mode: "preset", presetId: "metric-list" },
               queries: [
@@ -755,13 +820,11 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             await page.reload({ waitUntil: "domcontentloaded" });
             await expect(title).toBeVisible();
             await expect(cards).toHaveCount(data.config.cards.length);
-            const metric = page.locator('[data-card-id="' + activity.id + '"]');
-            await metric.scrollIntoViewIfNeeded();
-            await expect(
-              metric.getByText(String(sample.count), { exact: true }).first(),
-            ).toBeVisible({
-              timeout: 25_000,
-            });
+            for (const [cardId, text] of [
+              [activity.id, String(sample.count)] as const,
+              ...shown,
+            ])
+              await expectCardText(page, cardId, text);
 
             const detail = await page.request.get(
               endpoint + "/" + encodeURIComponent(data.id) + search,

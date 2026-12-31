@@ -21,6 +21,7 @@ import { expect, type Page, type Request, test } from "@playwright/test";
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
 import { apiRequest } from "../support/api";
 import { verifySystemEventDetail } from "../support/browser";
+import { expectCardText } from "../support/dashboard-card";
 import type { E2eContext } from "../support/flow-context";
 import {
   createSites,
@@ -350,22 +351,29 @@ const EXPECTED: Record<string, Record<string, unknown>[]> = {
   bookmark: [{ topic: "News", placement: "article" }],
 };
 
-const OFFICIAL_CASES = [
+/** Report, title, card, its event, and the row when the card is a list. */
+const OFFICIAL_CASES: readonly (readonly [
+  string,
+  string,
+  string,
+  string,
+  string?,
+])[] = [
   ["links", "Links", "outboundClicks", "#outbound_click"],
   ["site-search", "Site search", "searches", "#site_search"],
   ["elements", "Elements", "elementClicks", "#element_click"],
-  ["forms", "Forms and files", "formStarts", "#form_start"],
+  ["forms", "Forms and files", "formSummary", "#form_start", "Form starts"],
   ["media", "Media playback", "playbackCompletions", "#media_end"],
   ["content-interactions", "Content interactions", "copies", "#copy"],
   ["page-diagnostics", "Page diagnostics", "notFoundObservations", "#404"],
   ["webmcp", "WebMCP calls", "webmcpCalls", "#webmcp_call"],
   ["commerce", "Shop activity", "purchaseObservations", "purchase"],
-] as const;
+];
 
 async function expectOfficialCount(
   page: Page,
   eventsUrl: string,
-  [id, title, cardId, event]: (typeof OFFICIAL_CASES)[number],
+  [id, title, cardId, event, row]: (typeof OFFICIAL_CASES)[number],
 ) {
   await page.goto(eventsUrl + "/official/" + id, {
     waitUntil: "domcontentloaded",
@@ -373,11 +381,12 @@ async function expectOfficialCount(
   await expect(
     page.getByRole("heading", { name: title, exact: true, level: 1 }),
   ).toBeVisible();
-  const card = page.locator(`[data-card-id="${id}-${cardId}"]`);
-  await card.scrollIntoViewIfNeeded();
-  await expect(
-    card.getByText(String(EXPECTED[event]!.length), { exact: true }).first(),
-  ).toBeVisible({ timeout: 25_000 });
+  await expectCardText(
+    page,
+    `${id}-${cardId}`,
+    String(EXPECTED[event]!.length),
+    row,
+  );
   await expect(page.locator("body")).not.toContainText(CANARY);
 }
 
@@ -617,7 +626,7 @@ export function registerTrackerPlugins(x: E2eContext) {
           shareTracking: false,
           anchorNavigation: false,
         });
-        await expectOfficialCount(admin, eventsUrl, OFFICIAL_CASES[0]);
+        await expectOfficialCount(admin, eventsUrl, OFFICIAL_CASES[0]!);
         await expect(
           admin.getByText(
             "Some collection is disabled. Previously recorded data is still available.",

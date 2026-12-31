@@ -206,6 +206,25 @@ describe("deterministic event analysis", () => {
     expect(JSON.stringify(analysis)).not.toContain('"path":"/empty"');
   });
 
+  it("suggests a field once when the catalog repeats it", () => {
+    const generate = (
+      ...inputs: (ReturnType<typeof field> & { distinctValues?: number })[]
+    ) =>
+      generateAnalysisFromEvents({
+        siteId,
+        eventKeys: [signup],
+        fieldsByEvent: { [signup]: inputs },
+      });
+    const plan = { ...field("/plan", "string", 40), distinctValues: 3 };
+    expect(
+      generate(
+        field("/plan", "string", 10),
+        { ...field("/plan", "string", 40), distinctValues: 2 },
+        { ...field("/plan", "string", 20), distinctValues: 3 },
+      ),
+    ).toEqual(generate(plan));
+  });
+
   it("totals amounts by currency ahead of device context", () => {
     const result = generateAnalysisFromEvents({
       siteId,

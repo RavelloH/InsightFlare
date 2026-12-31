@@ -8,6 +8,12 @@ import {
   OFFICIAL_ANALYSES,
   officialAnalysisText,
 } from "@/lib/custom-dashboards/presets/official-analyses";
+import {
+  eventMetric,
+  eventShare,
+  eventSummary,
+  payload,
+} from "@/lib/custom-dashboards/presets/official-analysis-recipes";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -117,5 +123,35 @@ describe("official analysis registry", () => {
     expect(JSON.stringify(views)).not.toMatch(
       /@purchase|@refund|\/amountMinor|\/items|\/filename|\/parameters/,
     );
+  });
+
+  it("keeps a share a percentage when it joins a list of figures", () => {
+    const source = { type: "site" as const, siteId };
+    const targets = ["system:#site_search"];
+    const matching = payload("resultCount") + " eq 0";
+    const known = payload("resultCount") + " gte 0";
+    const card = eventSummary("searches", [
+      eventMetric("all", targets),
+      eventShare("empty", targets, matching, known),
+    ]).build(source, label, (id) => "Label of " + id);
+    // Its history has no room; both sides of the share stay apart.
+    expect(card.queries.map(({ id }) => id)).toEqual([
+      "all-metric",
+      "empty-matching",
+      "empty-eligible",
+    ]);
+    expect(card.transforms).toMatchObject([
+      { id: "empty-rate", inputs: ["empty-matching", "empty-eligible"] },
+    ]);
+    expect(card.bind).toEqual({
+      values: [
+        ["all-metric", "value"],
+        ["empty-rate", "value"],
+      ],
+    });
+    expect(card.styles?.map(({ style }) => style)).toEqual([
+      { label: "Label of all" },
+      { format: "percent", decimals: 1, label: "Label of empty" },
+    ]);
   });
 });

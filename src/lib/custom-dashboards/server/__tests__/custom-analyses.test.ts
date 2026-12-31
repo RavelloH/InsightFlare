@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
-import { runCustomAnalysisResource } from "@/lib/custom-dashboards/server/custom-analyses";
+import {
+  runCustomAnalysisResource,
+  validateCustomAnalysisSaveConfig,
+} from "@/lib/custom-dashboards/server/custom-analyses";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 
 const owner = (id = "site-a") => ({
@@ -47,6 +50,72 @@ beforeEach(() => {
   };
 });
 afterEach(() => database.close());
+
+/** One event count of a project, narrowed by both of its filters. */
+const counted = (siteId: string, operandFilterDsl = 'event.name eq "signup"') =>
+  dashboardConfigV2Schema.parse({
+    version: 2,
+    defaults: {},
+    layout: { baseColumns: 6, items: [{ cardId: "count", size: "cube" }] },
+    cards: [
+      {
+        id: "count",
+        queries: [
+          {
+            kind: "explore",
+            id: "events",
+            source: { type: "site", siteId },
+            context: {
+              filterMode: "independent",
+              filterDsl: 'page.path eq "/pricing"',
+              operandFilterDsl,
+            },
+            definition: {
+              source: "event",
+              grain: "event",
+              eventTargets: ["custom:signup"],
+              measures: [{ id: "count", operation: "count", entity: "event" }],
+            },
+          },
+        ],
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "events", fieldId: "count" }] },
+        },
+      },
+    ],
+  });
+
+it("checks what an analysis reads before it is saved", async () => {
+  const access = owner();
+  await expect(
+    validateCustomAnalysisSaveConfig(counted("site-a"), access),
+  ).resolves.toMatchObject({ ok: true });
+  await expect(
+    validateCustomAnalysisSaveConfig(counted("site-b"), access),
+  ).resolves.toMatchObject({
+    ok: false,
+    issues: [{ path: ["cards", 0, "queries", 0], code: "host_denied" }],
+  });
+  await expect(
+    validateCustomAnalysisSaveConfig(counted("site-a"), {
+      ...access,
+      authorizeQuery: async () => null,
+    }),
+  ).resolves.toMatchObject({ ok: false });
+  await expect(
+    validateCustomAnalysisSaveConfig(counted("site-a"), {
+      ...access,
+      authorizeConfig: () => false,
+    }),
+  ).resolves.toEqual({
+    ok: false,
+    issues: [{ path: ["cards"], code: "host_denied" }],
+  });
+});
 
 describe("project analysis resources over the migrated database", () => {
   it("keeps other kinds, projects, and archived snapshots outside the active resource", async () => {

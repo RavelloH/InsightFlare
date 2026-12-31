@@ -4,7 +4,10 @@ import type { CustomAnalysisDetail } from "@/lib/custom-dashboards/contract/cust
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
 import { readDemoProjectAnalysis } from "@/lib/demo/runtime/project-analysis";
 
-import { handleDemoAnalysisResource } from "./custom-analyses";
+import {
+  demoAnalysisConfig,
+  handleDemoAnalysisResource,
+} from "./custom-analyses";
 
 const [first, second] = DEMO_SITE_PROFILES;
 const siteId = first!.id;
@@ -84,6 +87,59 @@ describe("Demo project analysis", () => {
       (await handleDemoAnalysisResource(endpoint(id), "GET", null, null))
         .status,
     ).toBe(404);
+  });
+
+  it("lists by name or by the latest change, and finds a saved config", async () => {
+    const create = async (name: string) => {
+      const { body } = await handleDemoAnalysisResource(
+        endpoint(),
+        "POST",
+        { name, config },
+        null,
+      );
+      if (!body.ok) throw new Error("create failed");
+      return body.data as CustomAnalysisDetail;
+    };
+    const list = async (query: string) => {
+      const { body } = await handleDemoAnalysisResource(
+        new URL(endpoint() + query),
+        "GET",
+        null,
+        null,
+      );
+      if (!body.ok) throw new Error("list failed");
+      return (body.data as { items: CustomAnalysisDetail[] }).items.map(
+        ({ name }) => name,
+      );
+    };
+    const orders = await create("orders");
+    await create("Activity");
+    const { body } = await handleDemoAnalysisResource(
+      endpoint(orders.id),
+      "PATCH",
+      { description: "Changed last" },
+      '"' + orders.version + '"',
+    );
+    expect(body.ok).toBe(true);
+    // Letter case does not matter, and the examples of the Demo stay listed.
+    const named = await list("&sort=name");
+    expect(named.indexOf("Activity")).toBeLessThan(named.indexOf("orders"));
+    expect(named).toEqual(
+      [...named].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
+    );
+    expect((await list(""))[0]).toBe("orders");
+    expect(await list("&search=changed%20LAST")).toEqual(["orders"]);
+    expect(demoAnalysisConfig(siteId, orders.id)?.cards).toHaveLength(1);
+    expect(demoAnalysisConfig(second!.id, orders.id)).toBeUndefined();
+    // The version from before the change no longer saves.
+    await expect(
+      handleDemoAnalysisResource(
+        endpoint(orders.id),
+        "PATCH",
+        { name: "Stale" },
+        '"' + orders.version + '"',
+      ),
+    ).resolves.toMatchObject({ status: 409 });
   });
 
   it("queries ordinary Canvas data in the fixture Worker under the same single-site constraint", async () => {
