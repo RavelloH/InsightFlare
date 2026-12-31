@@ -388,6 +388,101 @@ describe("names kept through a card's steps", () => {
     ]);
   });
 
+  it("keeps the names of figures that are not the field itself", () => {
+    const measure = (as: string, operator: string, more = {}) => ({
+      fieldId: "sessions",
+      as,
+      operator,
+      ...more,
+    });
+    const grouped = (...measures: object[]) =>
+      relabelCanvasDatasets(
+        dashboardCardV2Schema.parse({
+          ...card,
+          queries: [visits("q1")],
+          transforms: [
+            {
+              id: "g",
+              kind: "group",
+              inputs: ["q1"],
+              params: { keys: ["source"], measures },
+            },
+          ],
+        }),
+        [dataset("g", "source", "total")],
+        "en",
+      )[0]!.columns.map(({ label }) => label);
+    expect(grouped(measure("total", "sum"))).toEqual([
+      "Referrer host",
+      "Sessions",
+    ]);
+    for (const own of [
+      measure("total", "sum", {
+        where: {
+          mode: "all",
+          predicates: [{ fieldId: "sessions", operator: "gt", value: 1 }],
+        },
+      }),
+      measure("total", "ratioOfSums", { denominatorFieldId: "sessions" }),
+    ])
+      expect(grouped(own)).toEqual(["Referrer host", "total"]);
+  });
+
+  it("forgets the fields that a step leaves out", () => {
+    const align = {
+      id: "j",
+      kind: "align",
+      inputs: ["r", "p"],
+      params: {
+        mode: "inner",
+        keys: [{ left: "source", right: "source" }],
+        matchAbsent: "never",
+        broadcast: "none",
+      },
+    };
+    const joined = dashboardCardV2Schema.parse({
+      ...card,
+      queries: [
+        visits("q1"),
+        {
+          ...visits("r"),
+          definition: {
+            ...visits("r").definition,
+            measures: [
+              { id: "sessions", operation: "metric", metric: "visitors" },
+            ],
+          },
+        },
+      ],
+      transforms: [
+        {
+          id: "p",
+          kind: "project",
+          inputs: ["q1"],
+          params: {
+            fields: [
+              { fieldId: "source" },
+              { fieldId: "sessions", as: "other" },
+            ],
+          },
+        },
+        align,
+      ],
+    });
+    expect(
+      relabelCanvasDatasets(
+        joined,
+        [
+          {
+            ...dataset("j"),
+            columns: [column("sessions"), column("other", "sessions")],
+          },
+        ],
+        "en",
+      )[0]!.columns.map(({ label }) => label),
+    ).toEqual(["Visitors", "Sessions"]);
+  });
+
   it("leaves a name written for a field as it is", () => {
     const named = dashboardCardV2Schema.parse({
       ...steps,

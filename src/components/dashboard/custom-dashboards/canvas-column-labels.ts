@@ -1,3 +1,4 @@
+import { groupCompanionFields } from "@/lib/analytics/canvas-transforms-schema";
 import {
   type DatasetColumn,
   datasetValue,
@@ -180,20 +181,24 @@ function columnNames(
           break;
         }
         case "project":
+          names.clear();
           for (const { fieldId, as = fieldId, label } of step.params.fields)
-            if (label) names.delete(as);
-            else take(input, fieldId, as);
+            if (!label) take(input, fieldId, as);
           break;
         case "group":
-          for (const { as, fieldId } of step.params.measures)
-            // Two figures of one field go by their own names.
+          names.clear();
+          for (const key of step.params.keys) take(input, key, key);
+          for (const { as, fieldId, operator, where } of step.params.measures)
+            // Two figures of one field, a part of it and one made of several
+            // go by their own names, as in the executor.
             if (
               fieldId &&
+              !where &&
+              groupCompanionFields(operator).length === 0 &&
               step.params.measures.filter((item) => item.fieldId === fieldId)
                 .length === 1
             )
               take(input, fieldId, as);
-            else names.delete(as);
           break;
         // A calculated field is not the field it was made from.
         case "formula":
