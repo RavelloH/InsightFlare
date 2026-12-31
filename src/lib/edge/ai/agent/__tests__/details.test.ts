@@ -349,6 +349,32 @@ describe("what is open in the dashboard", () => {
     expect(pageUsesDetails({ ...page, place: { page: "geo" } })).toBe(false);
   });
 
+  it("says which chart the question is about, and what was said of it", async () => {
+    const place: ConversationPlace = {
+      page: "overview",
+      chart: {
+        title: "Cities",
+        dimension: "City",
+        metrics: ["Views", "Visitors"],
+        comparison: {
+          from: LAST_7_DAYS.from - 7 * DAY,
+          to: LAST_7_DAYS.from,
+        },
+        findings: ["Portland leads.", "Hangzhou fell."],
+        detailed: true,
+      },
+    };
+    const text = await context(place, true);
+    expect(text).toMatch(
+      /this chart: "Cities", by City, values: Views, Visitors, compared with 2026-12-14\.\.2026-12-20.*Portland leads\. \| Hangzhou fell\./,
+    );
+    expect(await context(place)).not.toMatch(/Portland|Hangzhou/);
+    expect(pageUsesDetails({ ...page, place })).toBe(true);
+    const usual = { ...place, chart: { ...place.chart!, detailed: false } };
+    expect(await context(usual)).toContain("Portland leads.");
+    expect(pageUsesDetails({ ...page, place: usual })).toBe(false);
+  });
+
   it("says nothing when nothing is open", async () => {
     expect(await context(null)).not.toContain("open in the dashboard");
   });

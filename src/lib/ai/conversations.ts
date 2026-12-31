@@ -19,6 +19,7 @@ export const ROUNDS_PER_ANSWER = 20;
 
 /** The reports and dashboards that a question can be about. */
 export const PLACE_PAGES = [
+  "overview",
   "insights",
   "realtime",
   "pages",
@@ -41,6 +42,7 @@ export const PLACE_PAGES = [
   "dashboard",
 ] as const;
 export type PlacePage = (typeof PLACE_PAGES)[number];
+const timestamp = z.number().int().nonnegative();
 const placeName = z.string().min(1).max(500);
 /**
  * What is open in the dashboard, so that "this" can be understood. It never
@@ -84,10 +86,27 @@ export const ConversationPlaceSchema = z.strictObject({
     )
     .max(7)
     .optional(),
+  /** The chart that was explained when the question was asked. */
+  chart: z
+    .strictObject({
+      title: placeName,
+      dimension: placeName.optional(),
+      metrics: z.array(placeName).max(14),
+      comparison: z
+        .strictObject({ from: timestamp, to: timestamp })
+        .refine(({ from, to }) => from < to)
+        .optional(),
+      /** What the explanation said, which the question may refer to. */
+      findings: z.array(z.string().min(1).max(600)).max(6).optional(),
+      /** It names what an administrator has to share. */
+      detailed: z.boolean(),
+    })
+    .optional(),
   /** The titles on a dashboard. */
   cards: z.array(placeName).max(40).optional(),
 });
 export type ConversationPlace = z.infer<typeof ConversationPlaceSchema>;
+export type PlaceChart = NonNullable<ConversationPlace["chart"]>;
 
 /** Where the user was when the question was asked. */
 export const ConversationPageSchema = z.strictObject({

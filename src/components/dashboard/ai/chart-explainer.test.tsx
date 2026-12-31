@@ -12,6 +12,7 @@ import {
   defaultAiConfig,
   type PublicAiConfig,
 } from "@/lib/ai/config";
+import type { PlaceChart } from "@/lib/ai/conversations";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -92,8 +93,14 @@ const button = (label: string) =>
 const explained = (
   getInput: () =>
     ChartExplainInput | null | Promise<ChartExplainInput | null> = () => input,
+  ask?: (question: string, chart: PlaceChart) => void,
 ) => (
-  <ChartExplainerProvider siteId="site-a" locale="en" messages={messages}>
+  <ChartExplainerProvider
+    siteId="site-a"
+    locale="en"
+    messages={messages}
+    ask={ask}
+  >
     <ExplainChartButton getInput={getInput} />
   </ChartExplainerProvider>
 );
@@ -131,6 +138,74 @@ describe("chart explanations", () => {
     await click(document.querySelector('[data-slot="dialog-close"]'));
     await click(icon());
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on in a conversation that knows the chart and the findings", async () => {
+    const ask = vi.fn();
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Google leads."] })
+        : json({ available: true, conversations: true }),
+    );
+    await render(explained(undefined, ask));
+    await click(icon());
+    await click(button("Why did the Views of Google change this much?"));
+    const chart = {
+      title: "Sources",
+      dimension: "Source",
+      metrics: ["Views"],
+      findings: ["Google leads."],
+      detailed: false,
+    };
+    expect(ask).toHaveBeenCalledWith(
+      "Why did the Views of Google change this much?",
+      chart,
+    );
+
+    await click(icon());
+    const field = document.querySelector<HTMLInputElement>(
+      `input[aria-label="${copy.ask}"]`,
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field, "And Bing?");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(
+      document.querySelector(`[aria-label="${messages.conversations.send}"]`),
+    );
+    expect(ask).toHaveBeenLastCalledWith("And Bing?", chart);
+    // Reopening asks for no second explanation.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("only takes questions when charts cannot be explained", async () => {
+    const ask = vi.fn();
+    fetcher.mockResolvedValue(json({ available: false, conversations: true }));
+    await render(explained(undefined, ask));
+    expect(icon()).toBeNull();
+    await click(document.querySelector(`[aria-label="${copy.ask}"]`));
+    expect(document.body.textContent).not.toContain(copy.loading);
+    expect(document.body.textContent).not.toContain(copy.notice);
+    await click(button("Why did the Views of Google"));
+    expect(ask.mock.lastCall![1]).not.toHaveProperty("findings");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no questions without a model service for conversations", async () => {
+    fetcher.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ status: "ok", findings: ["Fine."] })
+        : json({ available: true, conversations: false }),
+    );
+    await render(explained(undefined, vi.fn()));
+    await click(icon());
+    expect(document.body.textContent).toContain("Fine.");
+    expect(
+      document.querySelector(`input[aria-label="${copy.ask}"]`),
+    ).toBeNull();
   });
 
   it("shows the trend points beside the rows", async () => {

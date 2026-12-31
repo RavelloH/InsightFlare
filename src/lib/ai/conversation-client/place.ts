@@ -85,7 +85,7 @@ export function placeOf(
   }
   const report = /^\/[^/]+\/app\/[^/]+\/[^/]+\/([^/]+)\/?$/.exec(pathname)?.[1];
   const page = PLACE_PAGES.find((item) => item === report);
-  if (!page || page === "dashboard") return null;
+  if (!page || page === "dashboard" || page === "overview") return null;
   const item = itemOf(page, search);
   const settings = Object.entries(SETTINGS[page] ?? {}).flatMap(
     ([param, name]) => {

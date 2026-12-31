@@ -178,6 +178,14 @@ function Panel() {
       <button type="button" onClick={() => begin("How is traffic?")}>
         begin
       </button>
+      <button
+        type="button"
+        onClick={() =>
+          begin("Why?", { title: "Sources", metrics: [], detailed: false })
+        }
+      >
+        chart
+      </button>
       {panel && opened === undefined ? (
         <ConversationPanel panel={panel} />
       ) : null}
@@ -529,6 +537,29 @@ describe("a conversation in the panel", () => {
     await type(field(), "How is it?");
     await press(field(), "Enter");
     expect(pageOf()).toMatchObject({ siteId: SITE, place: null });
+  });
+
+  it("asks about a chart, and shows which one", async () => {
+    const page = {
+      ...done.page,
+      place: {
+        page: "overview" as const,
+        chart: { title: "Sources", metrics: [], detailed: false },
+      },
+    };
+    backend.create.mockImplementation(async () => {
+      stored = { conversation, turns: [{ ...done, page }] };
+      return { ok: true, conversation, turn: stored.turns[0] };
+    });
+    await render();
+    await click(button("chart"));
+    expect(backend.create.mock.lastCall![0]).toMatchObject({
+      question: "Why?",
+      page: { siteId: SITE, place: page.place },
+    });
+    expect(host.querySelector("article p[title]")!.textContent).toContain(
+      "Sources",
+    );
   });
 
   it("goes to the page when something covers the panel", async () => {

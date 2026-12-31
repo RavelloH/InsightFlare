@@ -16,6 +16,7 @@ import {
 } from "@/lib/api-v1/contract/wire-helpers";
 import { canManageTeam } from "@/lib/edge/admin/access";
 import { requireActor } from "@/lib/edge/admin/auth";
+import { isAgentUsable } from "@/lib/edge/ai/agent/connection";
 import { describeRule } from "@/lib/edge/ai/describe-rule";
 import { explainChart } from "@/lib/edge/ai/explain-chart";
 import { readSitesOfTeam } from "@/lib/edge/ai/known-names";
@@ -57,8 +58,13 @@ privateAiRoutes.all(
     const session = c.get("session");
     if (!session) throw new Error("private ai access missing");
     if (request.method === "GET") {
+      const [config, conversations] = await Promise.all([
+        readAiConfig(c.env),
+        isAgentUsable(c.env),
+      ]);
       const status: ChartExplainStatus = {
-        available: isAiUsable(c.env, await readAiConfig(c.env)),
+        available: isAiUsable(c.env, config),
+        conversations,
       };
       return jsonSuccess(status, { request });
     }

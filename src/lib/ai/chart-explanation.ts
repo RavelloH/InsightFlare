@@ -111,4 +111,6 @@ export type ChartExplainResult =
 
 export interface ChartExplainStatus {
   available: boolean;
+  /** Whether questions can be asked in a conversation. */
+  conversations: boolean;
 }

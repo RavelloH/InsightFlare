@@ -4712,6 +4712,10 @@ requestObservation:
     continent: Continent
 aiCharts:
   action: "Explain this chart"
+  ask: "Ask about this chart"
+  questions:
+    change: "Why did the {metric} of {name} change this much?"
+    peak: "Why was “{metric}” highest on {time}?"
   loading: "Reading the chart…"
   retry: "Try again"
   sourceData: "Data used"

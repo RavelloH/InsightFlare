@@ -206,10 +206,11 @@ function Steps({
 }
 
 function placeLabel(
-  { page, item }: ConversationPlace,
+  { page, item, chart }: ConversationPlace,
   locale: Locale,
   messages: AppMessages,
 ): string {
+  if (chart) return chart.title;
   if (item?.kind === "country")
     return resolveCountryLabel(item.name, locale, messages.common.unknown)
       .label;

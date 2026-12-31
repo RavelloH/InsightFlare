@@ -6,6 +6,7 @@ import { canManageTeam } from "@/lib/edge/admin/access";
 import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
 import { handleAiUsageAdmin } from "@/lib/edge/admin/ai/usage";
 import { requireActor } from "@/lib/edge/admin/auth";
+import { isAgentUsable } from "@/lib/edge/ai/agent/connection";
 import { describeRule } from "@/lib/edge/ai/describe-rule";
 import { explainChart } from "@/lib/edge/ai/explain-chart";
 import { readSitesOfTeam } from "@/lib/edge/ai/known-names";
@@ -18,6 +19,10 @@ import type { AppEnv } from "@/lib/hono/types";
 vi.mock("@/lib/edge/admin/auth", () => ({ requireActor: vi.fn() }));
 vi.mock("@/lib/edge/admin/access", () => ({ canManageTeam: vi.fn() }));
 vi.mock("@/lib/edge/ai/describe-rule", () => ({ describeRule: vi.fn() }));
+vi.mock("@/lib/edge/ai/agent/connection", async (load) => ({
+  ...(await load<object>()),
+  isAgentUsable: vi.fn(),
+}));
 vi.mock("@/lib/edge/ai/known-names", () => ({ readSitesOfTeam: vi.fn() }));
 vi.mock("@/lib/edge/ai/explain-chart", () => ({ explainChart: vi.fn() }));
 vi.mock("@/lib/edge/auth/site-access", () => ({
@@ -42,6 +47,7 @@ const env = {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(readConfig).mockResolvedValue(null);
+  vi.mocked(isAgentUsable).mockResolvedValue(false);
   models.mockResolvedValue([{ name: AI_MODELS[0].id }]);
 });
 
@@ -247,7 +253,11 @@ describe("chart explanation route", () => {
     });
     vi.mocked(readConfig).mockResolvedValue({ enabled: false });
     expect(await (await call()).json()).toMatchObject({
-      data: { available: false },
+      data: { available: false, conversations: false },
+    });
+    vi.mocked(isAgentUsable).mockResolvedValue(true);
+    expect(await (await call()).json()).toMatchObject({
+      data: { available: false, conversations: true },
     });
   });
 

@@ -30,6 +30,7 @@ import {
   placeOf,
 } from "@/lib/ai/conversation-client/place";
 import { serverConversations } from "@/lib/ai/conversation-client/server-backend";
+import type { PlaceChart } from "@/lib/ai/conversations";
 import {
   type AskRefusal,
   type ConversationAction,
@@ -135,7 +136,7 @@ interface Conversations {
   /** Null deletes all of them. What shows a deleted one moves on. */
   remove: (id: string | null) => Promise<void>;
   /** Begins a conversation in the panel, or on its page when that is open. */
-  begin: (question: string | null) => void;
+  begin: (question: string | null, chart?: PlaceChart) => void;
   /** Keeps the connection while a conversation is on the screen. */
   watch: () => () => void;
 }
@@ -441,13 +442,20 @@ export function ConversationsProvider({
 
   const onPage = opened !== undefined;
   const begin = useCallback(
-    (question: string | null) => {
+    (question: string | null, chart?: PlaceChart) => {
       // The panel would be below what is open, out of reach.
       toPage.current = !onPage && isCovered(search);
       if (onPage || toPage.current) router.push(hrefOf(null));
       else setPanel({ id: null, collapsed: false });
       setProblem(null);
-      if (question) void ask({ id: null, question, page });
+      if (question)
+        void ask({
+          id: null,
+          question,
+          page: chart
+            ? { ...page, place: { page: "overview", ...page.place, chart } }
+            : page,
+        });
     },
     [ask, hrefOf, onPage, page, router, search, setPanel],
   );

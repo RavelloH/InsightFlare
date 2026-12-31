@@ -4622,6 +4622,10 @@ requestObservation:
     continent: 大陸
 aiCharts:
   action: "グラフを解説"
+  ask: "このグラフについて質問する"
+  questions:
+    change: "{name} の{metric}が大きく変化したのはなぜですか？"
+    peak: "{time} の{metric}が最も多いのはなぜですか？"
   loading: "グラフを読み取っています…"
   retry: "再試行"
   sourceData: "使用したデータ"

@@ -1,6 +1,7 @@
 import type {
   ConversationPage,
   ConversationPlace,
+  PlaceChart,
 } from "@/lib/ai/conversations";
 import { zonedParts } from "@/lib/analytics/time-zone";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -99,11 +100,11 @@ const WEEKDAYS = [
 ];
 
 /** Names are free text and must not open or close anything in the context. */
-const plain = (text: string) =>
+const plain = (text: string, max = 100) =>
   text
     .replace(/[\p{Cc}\p{Zl}\p{Zp}<>]+/gu, " ")
     .trim()
-    .slice(0, 100);
+    .slice(0, max);
 
 const listed = (names: readonly string[], max: number) =>
   names.slice(0, max).join(", ") +
@@ -113,6 +114,7 @@ const listed = (names: readonly string[], max: number) =>
 export const pageUsesDetails = ({ filter, place }: ConversationPage) =>
   (filter !== null && readablePageFilter(filter, false) === null) ||
   PLACES.includes(place?.item?.kind ?? "") ||
+  Boolean(place?.chart?.detailed && place.chart.findings) ||
   Boolean(place?.settings?.some(({ value }) => usesDetails(value)));
 
 function describePlace(
@@ -139,7 +141,38 @@ function describePlace(
     );
   }
   if (cards.length > 0)
-    parts.push(`cards: ${listed(cards.map(plain), MAX_LISTED_CARDS)}`);
+    parts.push(
+      `cards: ${listed(
+        cards.map((card) => plain(card)),
+        MAX_LISTED_CARDS,
+      )}`,
+    );
+  return parts.join(", ");
+}
+
+function describeChart(
+  { title, dimension, metrics, comparison, findings, detailed }: PlaceChart,
+  ranges: Ranges,
+  details: boolean,
+): string {
+  const parts = [`"${plain(title)}"`];
+  if (dimension) parts.push(`by ${plain(dimension)}`);
+  if (metrics.length > 0)
+    parts.push(`values: ${metrics.map((name) => plain(name)).join(", ")}`);
+  if (comparison)
+    try {
+      parts.push(
+        `compared with ${ranges.make(comparison.from, comparison.to).label}`,
+      );
+    } catch {
+      // Too long to be read again here.
+    }
+  if (findings?.length)
+    parts.push(
+      detailed && !details
+        ? "with an explanation that you cannot read"
+        : `with this explanation, whose numbers you have to read again: ${findings.map((text) => plain(text, 600)).join(" | ")}`,
+    );
   return parts.join(", ");
 }
 
@@ -221,6 +254,10 @@ export async function questionWithContext(
   if (page.place)
     lines.push(
       `open in the dashboard: ${describePlace(page.place, definitions, details)}`,
+    );
+  if (page.place?.chart)
+    lines.push(
+      `the question is about this chart: ${describeChart(page.place.chart, ranges, details)}`,
     );
   return `<context>\n${lines.join("\n")}\n</context>\n${input.question}`;
 }

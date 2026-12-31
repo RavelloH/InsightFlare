@@ -4608,6 +4608,10 @@ requestObservation:
     continent: 大洲
 aiCharts:
   action: "解读图表"
+  ask: "针对这张图表提问"
+  questions:
+    change: "为什么 {name} 的{metric}变化这么大？"
+    peak: "为什么 {time} 的{metric}最高？"
   loading: "正在解读图表…"
   retry: "重试"
   sourceData: "依据的数据"
