@@ -29,6 +29,7 @@ import {
   useConversationList,
   useConversations,
 } from "@/components/dashboard/conversations/conversations-provider";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { CONVERSATION_RETENTION_DAYS } from "@/lib/ai/conversations";
 import { shortDateTime } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -178,6 +179,7 @@ export function ConversationsPage({ id }: { id: string | null }) {
   const [deleting, setDeleting] = useState(false);
   /** On narrow screens the list takes the place of the conversation. */
   const [listed, setListed] = useState(false);
+  const isMobile = useIsMobile();
   const conversation =
     id === null
       ? undefined
@@ -265,7 +267,7 @@ export function ConversationsPage({ id }: { id: string | null }) {
             contentClassName="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pt-6 md:px-6"
             options={VERTICAL_SCROLLBAR_OPTIONS}
           >
-            <ConversationView id={id} autoFocus />
+            <ConversationView id={id} autoFocus covered={listed && isMobile} />
           </OverlayScrollbar>
         </section>
       </div>

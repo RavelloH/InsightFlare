@@ -1,11 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
-import type {
-  AiUnit,
-  AiUsageDay,
-  AiUsageEntry,
-  AiUsagePoint,
-} from "@/lib/ai/config";
+import type { AiUnit, AiUsageEntry, AiUsageReport } from "@/lib/ai/config";
 import type { Env } from "@/lib/edge/types";
 
 const DAY_MS = 86_400_000;
@@ -167,44 +162,26 @@ export class AiUsageLedger extends DurableObject<Env> {
     });
   }
 
-  async today(unit: AiUnit): Promise<AiUsageDay> {
+  /** Today and the days before it, all read at the same moment. */
+  async history(unit: AiUnit, days: number): Promise<AiUsageReport> {
     const now = Date.now();
-    const day = utcDay(now);
+    const lastDay = utcDay(now);
+    const first = utcDay(now - (days - 1) * DAY_MS);
     return this.storage.transactionSync(() => {
       this.expire(now);
       return {
-        day,
-        used: this.sum("usage", day, unit),
-        reserved: this.sum("reservations", day, unit),
-        providerExhausted: this.isExhausted(day, unit),
-        entries: this.entriesSince(day, unit),
-      };
-    });
-  }
-
-  /** Settled totals of today and the days before it, oldest first. */
-  async history(
-    unit: AiUnit,
-    days: number,
-  ): Promise<{
-    today: string;
-    points: AiUsagePoint[];
-    entries: AiUsageEntry[];
-  }> {
-    const now = Date.now();
-    return this.storage.transactionSync(() => {
-      this.expire(now);
-      const first = utcDay(now - (days - 1) * DAY_MS);
-      const points = this.storage.sql
-        .exec<{ day: string; amount: number; requests: number }>(
-          "SELECT day, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day >= ? AND unit = ? GROUP BY day ORDER BY day",
-          first,
-          unit,
-        )
-        .toArray();
-      return {
-        today: utcDay(now),
-        points,
+        days,
+        lastDay,
+        used: this.sum("usage", lastDay, unit),
+        reserved: this.sum("reservations", lastDay, unit),
+        providerExhausted: this.isExhausted(lastDay, unit),
+        points: this.storage.sql
+          .exec<{ day: string; amount: number; requests: number }>(
+            "SELECT day, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day >= ? AND unit = ? GROUP BY day ORDER BY day",
+            first,
+            unit,
+          )
+          .toArray(),
         entries: this.entriesSince(first, unit),
       };
     });

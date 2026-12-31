@@ -118,10 +118,10 @@ function useFollow(key: string, enabled: boolean) {
 }
 
 /** Reads an answer that finished while nobody looked, once somebody does. */
-function useMarkRead(id: string | null, unread: boolean) {
+function useMarkRead(id: string | null, unread: boolean, covered: boolean) {
   const { act } = useConversations();
   useEffect(() => {
-    if (id === null || !unread) return;
+    if (id === null || !unread || covered) return;
     const read = () => {
       if (document.visibilityState !== "visible") return;
       document.removeEventListener("visibilitychange", read);
@@ -132,16 +132,19 @@ function useMarkRead(id: string | null, unread: boolean) {
     document.addEventListener("visibilitychange", read);
     read();
     return () => document.removeEventListener("visibilitychange", read);
-  }, [act, id, unread]);
+  }, [act, covered, id, unread]);
 }
 
 /** One conversation, the same on its page and in the panel. */
 export function ConversationView({
   id,
   autoFocus = false,
+  covered = false,
 }: {
   id: string | null;
   autoFocus?: boolean;
+  /** Something else is shown in its place, so new answers stay unread. */
+  covered?: boolean;
 }) {
   const { messages, watch, act, ask, asking, page } = useConversations();
   const copy = messages.conversations;
@@ -170,7 +173,7 @@ export function ConversationView({
       context === all[index - 1] ? null : context,
     );
   useEffect(() => watch(), [watch]);
-  useMarkRead(id, detail?.conversation.unread ?? false);
+  useMarkRead(id, detail?.conversation.unread ?? false, covered);
 
   const run = useCallback(
     async (action: ConversationAction) => {

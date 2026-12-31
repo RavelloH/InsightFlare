@@ -29,21 +29,13 @@ vi.mock("@/lib/edge/system-config", () => ({
   upsertConfig: vi.fn(),
 }));
 
-const usage = {
-  day: "2026-12-24",
-  used: 11,
-  reserved: 0,
-  providerExhausted: false,
-  entries: [],
-};
 const models = vi.fn();
-const today = vi.fn();
 const history = vi.fn();
 const env = {
   AI: { models },
   AI_LEDGER_DO: {
     idFromName: (name: string) => name,
-    get: () => ({ today, history }),
+    get: () => ({ history }),
   },
 } as unknown as Env;
 
@@ -51,8 +43,6 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(readConfig).mockResolvedValue(null);
   models.mockResolvedValue([{ name: AI_MODELS[0].id }]);
-  today.mockResolvedValue(usage);
-  history.mockResolvedValue({ today: "2026-12-24", points: [] });
 });
 
 describe("AI usage", () => {
@@ -87,23 +77,12 @@ describe("AI usage", () => {
 
   it("returns the days that are kept, up to those asked for", async () => {
     asAdmin(true);
-    const shown = {
-      points: [{ day: "2026-12-24", amount: 11, requests: 1 }],
-      entries: [{ userId: "u1", amount: 11 }],
-    };
-    history.mockResolvedValue({ today: "2026-12-24", ...shown });
+    const shown = { days: 7, used: 11, entries: [] };
+    history.mockResolvedValue(shown);
     vi.mocked(readConfig).mockResolvedValue({ aiUsageDays: 40 });
-    expect((await call("?unit=tokens&days=7")).data).toEqual({
-      days: 7,
-      lastDay: "2026-12-24",
-      used: 11,
-      reserved: 0,
-      providerExhausted: false,
-      ...shown,
-    });
-    expect(today).toHaveBeenCalledWith("tokens");
+    expect((await call("?unit=tokens&days=7")).data).toEqual(shown);
     expect(history).toHaveBeenLastCalledWith("tokens", 7);
-    expect((await call("?unit=neurons")).data).toMatchObject({ days: 40 });
+    await call("?unit=neurons");
     expect(history).toHaveBeenLastCalledWith("neurons", 40);
   });
 

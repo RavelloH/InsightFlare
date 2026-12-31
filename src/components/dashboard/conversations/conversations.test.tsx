@@ -477,6 +477,59 @@ describe("the page of conversations", () => {
     expect(lines[3]).not.toContain(copy.context.allSites);
   });
 
+  it("tells ranges within a day apart, but not as the clock moves", async () => {
+    const minute = 60_000;
+    const range = (id: number, end: number, minutes: number) => ({
+      ...done,
+      id,
+      page: {
+        ...done.page,
+        from: (end - minutes) * minute,
+        to: end * minute,
+      },
+    });
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [range(1, 600, 30), range(2, 610, 30), range(3, 611, 60)],
+    };
+    await at("/en/app/conversations/c1");
+    await settle();
+    const lines = Array.from(
+      host.querySelectorAll("article"),
+      (article) => article.querySelector("p[title]")?.textContent,
+    );
+    expect(lines[0]).toContain("30");
+    expect(lines[1]).toBeUndefined();
+    expect(lines[2]).toBeTruthy();
+    expect(lines[2]).not.toBe(lines[0]);
+  });
+
+  it("leaves an answer unread while the list covers it", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      stored = { conversation, turns: [turn] };
+      await at("/en/app/conversations/c1");
+      await settle();
+      await click(
+        host.querySelector<HTMLElement>(
+          `[role="button"][aria-label="${copy.all}"]`,
+        )!,
+      );
+      stored = {
+        conversation: { ...conversation, running: false, unread: true },
+        turns: [done],
+      };
+      await act(async () => client.invalidateQueries());
+      await settle();
+      expect(backend.act).not.toHaveBeenCalled();
+      await click(labelled(copy.close));
+      expect(backend.act).toHaveBeenCalledWith("c1", { action: "read" });
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it("shows no examples without a model service", async () => {
     backend.list.mockResolvedValue({ available: false, conversations: [] });
     await at("/en/app/conversations");

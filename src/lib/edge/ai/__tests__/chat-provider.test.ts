@@ -28,8 +28,6 @@ vi.mock("@/lib/edge/system-config", () => ({
 
 const KEY = "sk-very-secret-1234";
 const ledger = {
-  today: vi.fn(),
-  history: vi.fn(),
   reserve: vi.fn(),
   settle: vi.fn(),
 };
@@ -131,8 +129,6 @@ beforeEach(() => {
     user: { id: "admin" },
     isAdmin: true,
   } as never);
-  ledger.today.mockResolvedValue({ used: 0 });
-  ledger.history.mockResolvedValue({ today: "2026-12-30", points: [] });
   ledger.reserve.mockResolvedValue({ ok: true });
   vi.stubGlobal("fetch", fetcher);
   vi.stubGlobal("Cloudflare", {

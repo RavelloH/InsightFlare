@@ -26,7 +26,11 @@ import {
 import { useConversations } from "@/components/dashboard/conversations/conversations-provider";
 import { formatDateSpan } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { conversationKeys } from "@/lib/ai/conversation-client/cache";
-import { failureText, runningStep } from "@/lib/ai/conversation-client/text";
+import {
+  failureText,
+  isPartOfDay,
+  runningStep,
+} from "@/lib/ai/conversation-client/text";
 import {
   type AnswerStep,
   type ConversationPage,
@@ -34,7 +38,7 @@ import {
   MAX_QUESTION_LENGTH,
   ROUNDS_PER_ANSWER,
 } from "@/lib/ai/conversations";
-import { numberFormat } from "@/lib/dashboard/format";
+import { durationFormat, numberFormat } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 function StepResult({
@@ -152,7 +156,13 @@ export function usePageLabel() {
   const copy = messages.conversations.context;
   return (page: ConversationPage) => ({
     site: page.siteId && (siteName(page.siteId) ?? null),
-    time: formatDateSpan(locale, page.timeZone, page.from, page.to - 1),
+    time: [
+      formatDateSpan(locale, page.timeZone, page.from, page.to - 1),
+      // The dates alone would be the same for each of these.
+      isPartOfDay(page) && durationFormat(locale, page.to - page.from),
+    ]
+      .filter(Boolean)
+      .join(", "),
     filter: page.filter && `${copy.filter}: ${page.filter}`,
   });
 }

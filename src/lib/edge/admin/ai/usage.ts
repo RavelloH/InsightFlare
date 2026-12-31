@@ -35,21 +35,10 @@ export async function handleAiUsageAdmin(
   let data: AiUsageReport | null = null;
   if (AI_LEDGER_DO) {
     const { aiUsageDays } = await readRetentionConfig(env);
-    const days = Math.min(wanted, aiUsageDays);
-    const ledger = aiLedger({ ...env, AI_LEDGER_DO });
-    const [today, history] = await Promise.all([
-      ledger.today(unit),
-      ledger.history(unit, days),
-    ]);
-    data = {
-      days,
-      lastDay: history.today,
-      used: today.used,
-      reserved: today.reserved,
-      providerExhausted: today.providerExhausted,
-      points: history.points,
-      entries: history.entries,
-    };
+    data = await aiLedger({ ...env, AI_LEDGER_DO }).history(
+      unit,
+      Math.min(wanted, aiUsageDays),
+    );
   }
   return jsonResponseFor(request, { ok: true, data });
 }

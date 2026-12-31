@@ -51,3 +51,18 @@ const QUESTION =
 /** Whether a search reads like a question to the agent. */
 export const isQuestion = (text: string): boolean =>
   text.trim().length > 3 && QUESTION.test(text.trim());
+
+const DAY_MS = 86_400_000;
+
+/** Whether a range covers hours, and not a day from its start. */
+export const isPartOfDay = ({
+  from,
+  to,
+  timeZone,
+}: Pick<ConversationPage, "from" | "to" | "timeZone">): boolean =>
+  to - from <= DAY_MS &&
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(from) !== "00:00";

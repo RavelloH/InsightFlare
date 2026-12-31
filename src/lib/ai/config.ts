@@ -62,17 +62,6 @@ export interface AiUsageEntry {
   requests: number;
 }
 
-export interface AiUsageDay {
-  /** UTC date, YYYY-MM-DD. Cloudflare resets its allowance at the same time. */
-  day: string;
-  used: number;
-  /** Held by requests that are still running. */
-  reserved: number;
-  /** The provider refused further requests today. */
-  providerExhausted: boolean;
-  entries: AiUsageEntry[];
-}
-
 /** Longest range that is shown, however long usage is kept. */
 export const AI_USAGE_MAX_DAYS = 90;
 
@@ -87,11 +76,12 @@ export interface AiUsagePoint {
 export interface AiUsageReport {
   /** Can be fewer than asked for, as older usage is deleted. */
   days: number;
-  /** The last UTC day, by the clock of the server. */
+  /** The last UTC day, YYYY-MM-DD, by the clock of the server. */
   lastDay: string;
   /** Of the last day, with what running requests hold. */
   used: number;
   reserved: number;
+  /** The provider refused further requests on that day. */
   providerExhausted: boolean;
   points: AiUsagePoint[];
   /** Of all days together, largest first. */
