@@ -34,8 +34,10 @@ import { Route as LocaleAppTeamSlugNotificationsRouteImport } from './routes/$lo
 import { Route as LocaleAppTeamSlugPublicLinksRouteImport } from './routes/$locale.app.$teamSlug.public-links'
 import { Route as LocaleAppTeamSlugSettingsRouteImport } from './routes/$locale.app.$teamSlug.settings'
 import { Route as LocaleAppTeamSlugWidgetsRouteImport } from './routes/$locale.app.$teamSlug.widgets'
+import { Route as LocaleAppConversationsChar123ConversationIdChar125RouteImport } from './routes/$locale.app.conversations.{-$conversationId}'
 import { Route as LocaleAppDashboardsDashboardIdRouteImport } from './routes/$locale.app.dashboards.$dashboardId'
 import { Route as LocaleAppDashboardsNewRouteImport } from './routes/$locale.app.dashboards.new'
+import { Route as LocaleAppManageAiRouteImport } from './routes/$locale.app.manage.ai'
 import { Route as LocaleAppManageRequestObservationRouteImport } from './routes/$locale.app.manage.request-observation'
 import { Route as LocaleAppManageScheduledTasksRouteImport } from './routes/$locale.app.manage.scheduled-tasks'
 import { Route as LocaleAppManageSmartIndexRouteImport } from './routes/$locale.app.manage.smart-index'
@@ -221,6 +223,12 @@ const LocaleAppTeamSlugWidgetsRoute =
     path: '/widgets',
     getParentRoute: () => LocaleAppTeamSlugRoute,
   } as any)
+const LocaleAppConversationsChar123ConversationIdChar125Route =
+  LocaleAppConversationsChar123ConversationIdChar125RouteImport.update({
+    id: '/conversations/{-$conversationId}',
+    path: '/conversations/{-$conversationId}',
+    getParentRoute: () => LocaleAppRoute,
+  } as any)
 const LocaleAppDashboardsDashboardIdRoute =
   LocaleAppDashboardsDashboardIdRouteImport.update({
     id: '/dashboards/$dashboardId',
@@ -230,6 +238,11 @@ const LocaleAppDashboardsDashboardIdRoute =
 const LocaleAppDashboardsNewRoute = LocaleAppDashboardsNewRouteImport.update({
   id: '/dashboards/new',
   path: '/dashboards/new',
+  getParentRoute: () => LocaleAppRoute,
+} as any)
+const LocaleAppManageAiRoute = LocaleAppManageAiRouteImport.update({
+  id: '/manage/ai',
+  path: '/manage/ai',
   getParentRoute: () => LocaleAppRoute,
 } as any)
 const LocaleAppManageRequestObservationRoute =
@@ -557,8 +570,10 @@ export interface FileRoutesByFullPath {
   '/$locale/app/$teamSlug/public-links': typeof LocaleAppTeamSlugPublicLinksRoute
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
+  '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
+  '/$locale/app/manage/ai': typeof LocaleAppManageAiRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/smart-index': typeof LocaleAppManageSmartIndexRoute
@@ -632,8 +647,10 @@ export interface FileRoutesByTo {
   '/$locale/app/$teamSlug/public-links': typeof LocaleAppTeamSlugPublicLinksRoute
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
+  '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
+  '/$locale/app/manage/ai': typeof LocaleAppManageAiRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/smart-index': typeof LocaleAppManageSmartIndexRoute
@@ -713,8 +730,10 @@ export interface FileRoutesById {
   '/$locale/app/$teamSlug/public-links': typeof LocaleAppTeamSlugPublicLinksRoute
   '/$locale/app/$teamSlug/settings': typeof LocaleAppTeamSlugSettingsRoute
   '/$locale/app/$teamSlug/widgets': typeof LocaleAppTeamSlugWidgetsRoute
+  '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
+  '/$locale/app/manage/ai': typeof LocaleAppManageAiRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/smart-index': typeof LocaleAppManageSmartIndexRoute
@@ -795,8 +814,10 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/public-links'
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
+    | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
+    | '/$locale/app/manage/ai'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/smart-index'
@@ -870,8 +891,10 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/public-links'
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
+    | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
+    | '/$locale/app/manage/ai'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/smart-index'
@@ -950,8 +973,10 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/public-links'
     | '/$locale/app/$teamSlug/settings'
     | '/$locale/app/$teamSlug/widgets'
+    | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
+    | '/$locale/app/manage/ai'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/smart-index'
@@ -1188,6 +1213,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LocaleAppTeamSlugWidgetsRouteImport
       parentRoute: typeof LocaleAppTeamSlugRoute
     }
+    '/$locale/app/conversations/{-$conversationId}': {
+      id: '/$locale/app/conversations/{-$conversationId}'
+      path: '/conversations/{-$conversationId}'
+      fullPath: '/$locale/app/conversations/{-$conversationId}'
+      preLoaderRoute: typeof LocaleAppConversationsChar123ConversationIdChar125RouteImport
+      parentRoute: typeof LocaleAppRoute
+    }
     '/$locale/app/dashboards/$dashboardId': {
       id: '/$locale/app/dashboards/$dashboardId'
       path: '/dashboards/$dashboardId'
@@ -1200,6 +1232,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboards/new'
       fullPath: '/$locale/app/dashboards/new'
       preLoaderRoute: typeof LocaleAppDashboardsNewRouteImport
+      parentRoute: typeof LocaleAppRoute
+    }
+    '/$locale/app/manage/ai': {
+      id: '/$locale/app/manage/ai'
+      path: '/manage/ai'
+      fullPath: '/$locale/app/manage/ai'
+      preLoaderRoute: typeof LocaleAppManageAiRouteImport
       parentRoute: typeof LocaleAppRoute
     }
     '/$locale/app/manage/request-observation': {
@@ -1698,8 +1737,10 @@ interface LocaleAppRouteChildren {
   LocaleAppInboxRoute: typeof LocaleAppInboxRoute
   LocaleAppIntegrationsRoute: typeof LocaleAppIntegrationsRoute
   LocaleAppIndexRoute: typeof LocaleAppIndexRoute
+  LocaleAppConversationsChar123ConversationIdChar125Route: typeof LocaleAppConversationsChar123ConversationIdChar125Route
   LocaleAppDashboardsDashboardIdRoute: typeof LocaleAppDashboardsDashboardIdRoute
   LocaleAppDashboardsNewRoute: typeof LocaleAppDashboardsNewRoute
+  LocaleAppManageAiRoute: typeof LocaleAppManageAiRoute
   LocaleAppManageRequestObservationRoute: typeof LocaleAppManageRequestObservationRoute
   LocaleAppManageScheduledTasksRoute: typeof LocaleAppManageScheduledTasksRoute
   LocaleAppManageSmartIndexRoute: typeof LocaleAppManageSmartIndexRoute
@@ -1716,8 +1757,11 @@ const LocaleAppRouteChildren: LocaleAppRouteChildren = {
   LocaleAppInboxRoute: LocaleAppInboxRoute,
   LocaleAppIntegrationsRoute: LocaleAppIntegrationsRoute,
   LocaleAppIndexRoute: LocaleAppIndexRoute,
+  LocaleAppConversationsChar123ConversationIdChar125Route:
+    LocaleAppConversationsChar123ConversationIdChar125Route,
   LocaleAppDashboardsDashboardIdRoute: LocaleAppDashboardsDashboardIdRoute,
   LocaleAppDashboardsNewRoute: LocaleAppDashboardsNewRoute,
+  LocaleAppManageAiRoute: LocaleAppManageAiRoute,
   LocaleAppManageRequestObservationRoute:
     LocaleAppManageRequestObservationRoute,
   LocaleAppManageScheduledTasksRoute: LocaleAppManageScheduledTasksRoute,

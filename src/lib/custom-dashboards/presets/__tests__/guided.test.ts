@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { focusTotal } from "@/components/dashboard/custom-dashboards/canvas-render";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { executeCanvasCardTransforms } from "@/lib/analytics/canvas-transforms";
 import type { TypedDataset } from "@/lib/analytics/dataset";
 import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
@@ -20,6 +19,7 @@ import {
   resolved,
   suggestedSplit,
 } from "@/lib/custom-dashboards/presets/guided";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 
 import { openPresetDatabase, readProjectPresetCard, REPORT } from "./real-data";
 

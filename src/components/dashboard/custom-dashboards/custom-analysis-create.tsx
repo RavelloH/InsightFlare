@@ -72,13 +72,14 @@ import { swapPageWithTransition } from "@/lib/page-transition";
 import Link, { useSearchParams } from "@/lib/router";
 
 import { useCanvasCardSelection } from "./canvas-card";
+import { canvasHeaderIcon } from "./canvas-preset-glyph";
 import type { CanvasReadHost } from "./canvas-read-host";
 import { CardPresetForm, presetResourceWindow } from "./card-preset-form";
 import {
   type CustomAnalysisPageProps,
   useProjectCanvasCatalog,
 } from "./custom-analysis-pages";
-import { canvasHeaderIcon, DashboardBody } from "./dashboard-page";
+import { DashboardBody } from "./dashboard-page";
 import { GuidedEventFields, GuidedSumScope } from "./guided-event-fields";
 import { useShownPeriod } from "./use-saved-defaults";
 

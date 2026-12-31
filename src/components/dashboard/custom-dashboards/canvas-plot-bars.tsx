@@ -16,6 +16,17 @@ import {
   datasetValue,
 } from "@/lib/analytics/dataset";
 import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
+import {
+  boundCanvasField,
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasFieldValue,
+  canvasPreviousShareWhole,
+  canvasShareWhole,
+  formatCanvasFieldCell,
+  hasCanvasCompletePartition,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 
 import {
   type ChartLegendItem,
@@ -59,17 +70,6 @@ import {
   plotValueAxis,
 } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  boundCanvasField,
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasFieldValue,
-  canvasPreviousShareWhole,
-  canvasShareWhole,
-  formatCanvasFieldCell,
-  hasCanvasCompletePartition,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import { canvasValueContent } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 

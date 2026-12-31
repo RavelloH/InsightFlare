@@ -47,6 +47,15 @@ function useDashboardTableQuery<TRow extends TabbedDataTableRowBase>(
   });
 }
 
+/** Their rows name places, or addresses with personal data in them. */
+const DETAILED_TABS: ReadonlySet<string> = new Set([
+  "region",
+  "city",
+  "organization",
+  "query",
+  "link",
+]);
+
 function ExplainTableButton<
   TTab extends string,
   TRow extends TabbedDataTableRowBase,
@@ -68,14 +77,13 @@ function ExplainTableButton<
   if (!explainer) return null;
   return (
     <ExplainChartButton
+      detailed={DETAILED_TABS.has(view.tab.value)}
       disabled={view.loading || view.rows.length === 0}
       getInput={async () => {
         const rows = view.rows.slice(0, EXPLAIN_MAX_ROWS);
         // Names of regions and cities may still be on their way.
         const labels = await Promise.all(
-          rows.map((row) =>
-            Promise.resolve(view.getRowLabel(row, view.tab.value)),
-          ),
+          rows.map(async (row) => view.getRowLabel(row, view.tab.value)),
         );
         // Another tab, period or filter was chosen in the meantime.
         if (shownKey.current !== viewKey) return null;

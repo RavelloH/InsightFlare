@@ -11,6 +11,11 @@ import {
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { localizeCanvasStatisticLabels } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
+import {
+  buildCanvasViewModel,
+  type CanvasViewModel,
+  formatCanvasFieldCell,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import dynamic from "@/lib/dynamic";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -21,11 +26,6 @@ import {
   canvasMetricPolarity,
   CanvasReferenceChange,
 } from "./canvas-metric-presentation";
-import {
-  buildCanvasViewModel,
-  type CanvasViewModel,
-  formatCanvasFieldCell,
-} from "./canvas-view-model";
 import { CardShell, type CardStatus } from "./card-shell";
 
 export type CanvasSelection = {

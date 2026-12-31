@@ -8,16 +8,16 @@ import {
   isFlatChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import { durationFormat, intlLocale } from "@/lib/dashboard/format";
-import type { Locale } from "@/lib/i18n/config";
-import { cn } from "@/lib/utils";
-
 import {
   type CanvasBoundField,
   canvasFieldOverride,
   canvasNumber,
   formatCanvasFieldCell,
-} from "./canvas-view-model";
+} from "@/lib/custom-dashboards/query/canvas-view-model";
+import { durationFormat, intlLocale } from "@/lib/dashboard/format";
+import type { Locale } from "@/lib/i18n/config";
+import { cn } from "@/lib/utils";
+
 import { formatDefinitionValue } from "./format";
 import { HoverHint } from "./hover-hint";
 

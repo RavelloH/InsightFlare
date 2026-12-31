@@ -1,9 +1,7 @@
 import {
   CANVAS_CONFIG_LIMITS,
-  type DashboardCardV2,
   type DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
 import type { DashboardErrorCode } from "@/lib/custom-dashboards/contract/resource";
 import {
   compileCanvasVisualization,
@@ -14,45 +12,13 @@ import {
   canvasSchemaResolvers,
   inferCanvasCardSchema,
 } from "./canvas-card-schema";
-import { dimensionsFor } from "./category";
+import { canvasQueryIssue } from "./canvas-query-issue";
 import { parseBindingFilter } from "./effective-filters";
 
-function canvasQueryConfigProblem(
-  query: DashboardCardV2["queries"][number],
-): DashboardErrorCode | null {
-  if (
-    !parseBindingFilter(query.context.filterDsl) ||
-    (query.context.operandFilterDsl &&
-      !parseBindingFilter(query.context.operandFilterDsl))
-  )
-    return "invalid_dashboard";
-  if (query.kind === "explore") return null;
-  const definition = definitionsForShape(query.shape, query.source.type).find(
-    (entry) => entry.id === query.definitionId,
-  );
-  if (!definition) return "invalid_dashboard";
-  if (
-    query.shape === "category-series" &&
-    (query.kind !== "fixed" || query.domain === undefined) &&
-    !dimensionsFor(query.definitionId, query.source.type).some(
-      (dimension) => dimension === query.semanticParams.dimension,
-    )
-  )
-    return "invalid_dashboard";
-  if (
-    definition.params?.includes("goal") &&
-    (typeof query.sourceParams.goalId !== "string" ||
-      !query.sourceParams.goalId.trim())
-  )
-    return "invalid_dashboard";
-  if (
-    definition.params?.includes("funnel") &&
-    (typeof query.sourceParams.funnelId !== "string" ||
-      !query.sourceParams.funnelId.trim())
-  )
-    return "invalid_dashboard";
-  return null;
-}
+/** Where a config is wrong, with what would be right. */
+export type CanvasConfigIssue = Omit<VisualIssue, "code"> & {
+  readonly code: VisualIssue["code"] | "QUERY_INVALID";
+};
 
 /** Match the old checks for unchanged migrated cards. The native Canvas
  * path validates every editable query and available visualization role. */
@@ -61,7 +27,7 @@ export function canvasConfigProblem(
   previous?: DashboardConfigV2,
   options: {
     readonly preview?: boolean;
-    readonly visualIssues?: VisualIssue[];
+    readonly visualIssues?: CanvasConfigIssue[];
   } = {},
 ): DashboardErrorCode | null {
   if (!parseBindingFilter(config.defaults.filterDsl))
@@ -104,10 +70,18 @@ export function canvasConfigProblem(
       )
         continue;
     }
-    for (const query of card.queries) {
-      const problem = canvasQueryConfigProblem(query);
-      if (problem) return problem;
+    let readable = true;
+    for (const [queryIndex, query] of card.queries.entries()) {
+      const issue = canvasQueryIssue(query);
+      if (!issue) continue;
+      options.visualIssues?.push({
+        code: "QUERY_INVALID",
+        path: ["cards", cardIndex, "queries", queryIndex, ...issue.path],
+        suggestion: issue.suggestion,
+      });
+      readable = false;
     }
+    if (!readable) return "invalid_dashboard";
     if (options.preview) continue;
     // Fields resolve from the card's static schema (the same column
     // builders reads use), so preset and spec cards alike cannot save a

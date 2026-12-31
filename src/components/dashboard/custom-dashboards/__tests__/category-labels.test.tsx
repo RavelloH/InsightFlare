@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import type { CanvasBoundField } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   canvasAutoValueDisplay,
   canvasValueDisplay,
@@ -11,6 +10,7 @@ import {
   type CanvasValueDisplay,
   presetVisualizationSchema,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import type { CanvasBoundField } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { getMessages } from "@/lib/i18n/messages";
 
 const present = (display: CanvasValueDisplay, raw: string) =>

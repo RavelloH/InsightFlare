@@ -30,6 +30,20 @@ import {
   readDatasetValue,
 } from "@/lib/analytics/dataset";
 import type { CanvasPresetOptions } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  boundCanvasField,
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasFieldValue,
+  canvasNumber,
+  canvasRawNumericLabel,
+  canvasScalar,
+  canvasShownValue,
+  durationValueHasUnit,
+  formatCanvasFieldCell,
+  hasCanvasCompletePartition,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -59,20 +73,6 @@ import {
 } from "./canvas-plot-fields";
 import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  boundCanvasField,
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasFieldValue,
-  canvasNumber,
-  canvasRawNumericLabel,
-  canvasScalar,
-  canvasShownValue,
-  durationValueHasUnit,
-  formatCanvasFieldCell,
-  hasCanvasCompletePartition,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import {
   canvasValueDisplay,
   canvasValueText,

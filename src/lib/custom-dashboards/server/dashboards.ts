@@ -38,12 +38,14 @@ import {
   previewCanvasCardSchema,
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
-import type { VisualIssue } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   incompleteCardIds,
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
-import { canvasConfigProblem } from "@/lib/custom-dashboards/query/canvas-config-validation";
+import {
+  type CanvasConfigIssue,
+  canvasConfigProblem,
+} from "@/lib/custom-dashboards/query/canvas-config-validation";
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
@@ -87,7 +89,7 @@ import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import { jsonResponseFor, na } from "@/lib/response";
 
-export { canvasConfigProblem };
+export { type CanvasConfigIssue, canvasConfigProblem };
 
 /** JSON envelope overhead on top of the config byte budget. */
 const MAX_BODY_BYTES = DASHBOARD_LIMITS.configBytes + 16 * 1024;
@@ -564,7 +566,7 @@ async function create(
   }
   const inputConfig = input.config;
   const inputIsV2 = isDashboardConfigV2(inputConfig);
-  const visualIssues: VisualIssue[] = [];
+  const visualIssues: CanvasConfigIssue[] = [];
   const problem = inputIsV2
     ? canvasConfigProblem(inputConfig, undefined, { visualIssues })
     : configProblem(inputConfig);
@@ -669,7 +671,7 @@ async function patch(
     const next = inputIsV2
       ? inputConfig
       : migrateDashboardConfigV1(inputConfig);
-    const visualIssues: VisualIssue[] = [];
+    const visualIssues: CanvasConfigIssue[] = [];
     const problem = inputIsV2
       ? canvasConfigProblem(next, previous.config, { visualIssues })
       : configProblem(inputConfig);

@@ -13,6 +13,13 @@ import {
   type DatasetRow,
   datasetValue,
 } from "@/lib/analytics/dataset";
+import {
+  type CanvasBoundField,
+  canvasFieldValue,
+  durationValueHasUnit,
+  formatCanvasFieldCell,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
@@ -41,13 +48,6 @@ import {
 import { PlotEmpty } from "./canvas-plot-recharts-kit";
 import { svgNiceTicks } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldValue,
-  durationValueHasUnit,
-  formatCanvasFieldCell,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 
 export type { CanvasXyGroup, CanvasXyPoint, CanvasXyScene };
 
