@@ -5,6 +5,7 @@
 import { z } from "zod";
 
 import { apiV1CoreRouteRegistry } from "@/lib/api-v1/application/core-registry";
+import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
 import {
   SiteBreakdownQueryDtoSchema,
   SiteChannelsQueryDtoSchema,
@@ -2255,6 +2256,7 @@ export const apiV1RouteRegistry = [
   teamExploreRoute,
   ...apiV1AnalyticsRouteRegistry,
   ...apiV1CoreRouteRegistry,
+  ...apiV1CustomAnalysisRoutes,
   ...apiV1AnalyticsComparisonRouteRegistry,
   ...apiV1AnalyticsSchemaRouteRegistry,
   ...apiV1AnalyticsTimeseriesRouteRegistry,

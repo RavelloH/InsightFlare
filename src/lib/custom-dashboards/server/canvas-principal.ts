@@ -27,6 +27,7 @@ import {
 } from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
 
+import { isCanvasDomainOperation } from "./canvas-domain";
 import { executeCanvasFixed } from "./canvas-fixed";
 import {
   canvasExploreExecutor,
@@ -52,6 +53,10 @@ const FIXED_OPERATIONS: ReadonlySet<QueryOperation> = new Set([
   "performance",
   "retention",
   "realtime",
+  "revenue-report",
+  "revenue-currency-breakdown",
+  "attribution-report",
+  "session-paths",
 ]);
 
 /** Fixed cards read as on the dashboard page, under the caller's narrower
@@ -74,6 +79,7 @@ export function principalCanvasFixedExecutor(
     if (
       !principal?.scopes.includes("analytics:read") ||
       !principal.scopes.includes("analysis:read") ||
+      ("kind" in principal && isCanvasDomainOperation(query.type)) ||
       (subject.type === "team"
         ? subject.id !== principal.teamId
         : !includesSite(siteAccess(principal), subject.id) ||

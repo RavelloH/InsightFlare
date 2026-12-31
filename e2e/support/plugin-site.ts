@@ -35,7 +35,7 @@ const QUIET: Selection = {
 export async function withRealTime(
   x: E2eContext,
   page: Page,
-  run: () => Promise<void>,
+  run: (syncClock: () => Promise<void>) => Promise<void>,
 ) {
   const clock = await x.e2eControlRequest<{ nowMs: number }>(
     page,
@@ -48,15 +48,16 @@ export async function withRealTime(
     expect(
       (await x.e2eControlRequest(page, "POST", "clock/set", { nowMs })).status,
     ).toBe(200);
-  await set(Date.now());
+  const syncClock = () => set(Date.now());
+  await syncClock();
   try {
-    await run();
+    await run(syncClock);
   } finally {
     await set(before);
   }
 }
 
-/** A new owner with its sites, signed in. Returns the IDs of the sites. */
+/** A new owner with its sites, signed in. */
 export async function createSites(
   x: E2eContext,
   page: Page,
@@ -80,6 +81,7 @@ export async function createSites(
     },
   );
   expect(user.status).toBe(200);
+  const teamId = user.payload.data!.team.id;
   const ids: string[] = [];
   for (const name of names) {
     const site = await apiRequest<{ id: string }>(
@@ -87,7 +89,7 @@ export async function createSites(
       "POST",
       "/api/private/admin/sites",
       {
-        teamId: user.payload.data!.team.id,
+        teamId,
         name,
         domain: name + ".example.test",
         publicEnabled: false,
@@ -98,7 +100,7 @@ export async function createSites(
     ids.push(site.payload.data!.id);
   }
   await signIn(page, owner, password);
-  return ids;
+  return { teamId, siteIds: ids };
 }
 
 export async function savePlugins(

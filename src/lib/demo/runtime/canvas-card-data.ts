@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { formatAttributionMatch } from "@/lib/attribution/report";
+import { attributionQuery } from "@/lib/attribution/results";
 import type {
   DashboardCardV2,
   DashboardConfigV2,
@@ -9,6 +11,15 @@ import {
   isCategoryDimension,
 } from "@/lib/custom-dashboards/query/category";
 import {
+  type CanvasDomainRead,
+  isCanvasDomainOperation,
+  parseDomainRequest,
+  projectCanvasAttribution,
+  projectCanvasRevenue,
+  projectCanvasRevenueBreakdown,
+  projectCanvasSessionPaths,
+} from "@/lib/custom-dashboards/server/canvas-domain";
+import {
   type CanvasCardReadOptions,
   type DashboardQueryInput,
   readCanvasCardData,
@@ -17,6 +28,7 @@ import { generateDemoOverview } from "@/lib/demo/analytics/overview";
 import { generateDemoPerformance } from "@/lib/demo/analytics/performance";
 import { generateDemoRetention } from "@/lib/demo/analytics/retention";
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
+import { generateDemoAttributionReport } from "@/lib/demo/realtime/attribution";
 import {
   generateDemoEventsSummary,
   generateDemoEventsTrend,
@@ -26,10 +38,19 @@ import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
 import { parseDemoInterval } from "@/lib/demo/realtime/filters";
 import { generateDemoFunnels } from "@/lib/demo/realtime/funnels";
 import { generateDemoGoals } from "@/lib/demo/realtime/goals";
+import {
+  generateDemoRevenueCurrencyBreakdown,
+  generateDemoRevenueReport,
+} from "@/lib/demo/realtime/revenue";
+import { generateDemoSessionPaths } from "@/lib/demo/realtime/session-paths";
 import { buildDemoTimeBuckets } from "@/lib/demo/realtime/shared";
 import { computeMetrics } from "@/lib/demo/realtime/site-curves";
 import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
 import { demoRequest } from "@/lib/demo/runtime";
+import {
+  createQueryTime,
+  type QueryResultMeta,
+} from "@/lib/edge/analytics/contract";
 import {
   analyticsFilterRegistry,
   parseFilterDsl,
@@ -40,6 +61,8 @@ import {
   REALTIME_ONLINE_TREND_LOOKBACK_MS,
   REALTIME_ONLINE_TREND_MINUTES,
 } from "@/lib/realtime/presence";
+import { sessionPathParams } from "@/lib/session-paths/report";
+import { sessionPathOptions } from "@/lib/session-paths/results";
 
 import { executeDemoExplore, isTeamViewSeries } from "./explore";
 
@@ -178,6 +201,107 @@ function legacyFilterParams(expression: string): Record<string, string> {
   );
 }
 
+function demoAttributionConversion(
+  conversion: ReturnType<typeof attributionQuery>["conversion"],
+) {
+  switch (conversion.kind) {
+    case "purchase":
+      return "purchase";
+    case "page":
+      return "page:" + conversion.path;
+    case "event":
+      return "event:" + conversion.eventKey;
+    case "goal":
+      return "goal:" + conversion.goalId;
+    case "filter":
+      return "filter:" + conversion.filterDsl;
+  }
+}
+
+function demoDomainResult<T>(
+  result: { readonly data: T } | { readonly error: { readonly code: string } },
+): T {
+  if ("error" in result) throw new Error(result.error.code);
+  return result.data;
+}
+
+function demoDomainCardRead(
+  query: DashboardQueryInput,
+  params: Record<string, string | number>,
+  meta: QueryResultMeta,
+): CanvasDomainRead {
+  const read = parseDomainRequest(query);
+  if (!read || query.subject.type !== "site") throw new Error("invalid_config");
+  const { domain, interval, shape } = read;
+  const siteId = query.subject.id;
+  const common = { ...params, limit: domain.limit };
+  switch (domain.kind) {
+    case "revenue": {
+      const options = {
+        ...common,
+        ...(domain.currency === undefined ? {} : { currency: domain.currency }),
+        ...(domain.convertTo === undefined
+          ? {}
+          : { convert: domain.convertTo }),
+      };
+      if (shape === "category-series") {
+        const result = generateDemoRevenueCurrencyBreakdown(siteId, {
+          ...options,
+          operation: "revenue-currency-breakdown",
+          dimension: domain.dimension,
+        });
+        return projectCanvasRevenueBreakdown(
+          demoDomainResult(result),
+          read,
+          meta,
+        );
+      }
+      const result = generateDemoRevenueReport(siteId, {
+        ...options,
+        operation: "revenue-report",
+        ...(shape === "time-series" ? { interval } : {}),
+      });
+      return projectCanvasRevenue(demoDomainResult(result), read, meta);
+    }
+    case "attribution": {
+      const attribution = attributionQuery(domain);
+      const result = generateDemoAttributionReport(siteId, {
+        ...common,
+        operation: "attribution-report",
+        conversion: demoAttributionConversion(attribution.conversion),
+        renewals: Number(attribution.renewals),
+        dimension: attribution.dimension,
+        counting: attribution.counting,
+        lookback: attribution.lookbackDays,
+        ...(attribution.currency === undefined
+          ? {}
+          : { currency: attribution.currency }),
+        ...(attribution.convert === null
+          ? {}
+          : { convert: attribution.convert }),
+        ...(shape === "time-series" ? { interval } : {}),
+        ...(shape === "time-series" && domain.creditedValue !== undefined
+          ? {
+              credited: formatAttributionMatch({
+                dimension: domain.dimension,
+                value: domain.creditedValue,
+              }),
+            }
+          : {}),
+      });
+      return projectCanvasAttribution(demoDomainResult(result), read, meta);
+    }
+    case "path": {
+      const result = generateDemoSessionPaths(siteId, {
+        ...common,
+        operation: "session-paths",
+        ...sessionPathParams(sessionPathOptions(domain)),
+      });
+      return projectCanvasSessionPaths(demoDomainResult(result), read, meta);
+    }
+  }
+}
+
 function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
   const from = Date.parse(query.timeRange.from);
   const to = Date.parse(query.timeRange.to);
@@ -205,6 +329,15 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
     approximateVisitors: true,
     interval: params.interval,
   };
+  if (isCanvasDomainOperation(query.type))
+    return {
+      ...demoDomainCardRead(query, params, {
+        time: createQueryTime(from, to, query.timeRange.timeZone, nowMs),
+        source: "mock",
+        approximateVisitors: true,
+      }),
+      demoSampled: true as const,
+    };
   const overview = (siteId: string) =>
     generateDemoOverview(siteId, { ...params, siteId, includeDetail: 1 });
   if (query.subject.type === "team") {

@@ -1,4 +1,10 @@
-import { type ReactNode, useEffect, useLayoutEffect, useMemo } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+} from "react";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -54,6 +60,7 @@ import {
 import { ConversationPanelHost } from "@/components/dashboard/conversations/conversation-panel-host";
 import { ConversationsStatus } from "@/components/dashboard/conversations/conversation-status";
 import { ConversationsProvider } from "@/components/dashboard/conversations/conversations-provider";
+import { CustomAnalysisMenu } from "@/components/dashboard/custom-dashboards/custom-analysis-navigation";
 import {
   CustomDashboardsSidebarGroup,
   useDashboardBreadcrumbName,
@@ -72,6 +79,10 @@ import {
 import { HeaderReveal } from "@/components/header-reveal";
 import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
+import {
+  OFFICIAL_ANALYSES,
+  officialAnalysisText,
+} from "@/lib/custom-dashboards/presets/official-analyses";
 import {
   fetchInsights,
   insightKeys,
@@ -388,20 +399,18 @@ export function DashboardShell({
   const activeTeamName = liveActiveTeamSlug
     ? activeTeam?.name || liveActiveTeamSlug
     : "";
-  const activeSiteName = hasActiveSite
-    ? resolvedSites.find((site) => site.slug === resolvedActiveSiteSlug)
-        ?.name ||
-      (authorizedActiveSite?.slug === resolvedActiveSiteSlug
-        ? authorizedActiveSite.name
-        : "") ||
-      resolvedActiveSiteSlug
-    : "";
-  const activeSiteId = hasActiveSite
-    ? resolvedSites.find((site) => site.slug === resolvedActiveSiteSlug)?.id ||
-      (authorizedActiveSite?.slug === resolvedActiveSiteSlug
-        ? authorizedActiveSite.id
-        : "")
-    : "";
+  const activeSiteRecord = hasActiveSite
+    ? (resolvedSites.find(({ id }) => id === resolvedActiveSiteSlug) ??
+      resolvedSites.find(({ slug }) => slug === resolvedActiveSiteSlug) ??
+      (authorizedActiveSite &&
+      [authorizedActiveSite.id, authorizedActiveSite.slug].includes(
+        resolvedActiveSiteSlug,
+      )
+        ? authorizedActiveSite
+        : undefined))
+    : undefined;
+  const activeSiteName = activeSiteRecord?.name ?? resolvedActiveSiteSlug;
+  const activeSiteId = activeSiteRecord?.id ?? "";
   const isRealtimeRoute = Boolean(
     hasActiveSite && activeSiteBase && mainSiteSection === "realtime",
   );
@@ -588,29 +597,68 @@ export function DashboardShell({
   // The second row, for sections that are split further.
   const settingsTitles = settingsSectionTitles(messages.siteSettings);
   const topbarSubsections =
-    hasActiveSite && activeSiteBase && mainSiteSection === "settings"
-      ? SETTINGS_SECTIONS.map((section) => ({
-          key: `settings-${section}` as const,
-          href: `${activeSiteBase}/settings`,
-          label: settingsTitles[section],
-          queryKey: "section",
-          queryValue: section,
-          queryDefault: section === "basic",
-          notice: unsavedSections.includes(section)
-            ? {
-                label: messages.siteSettings.unsaved.message,
-                tone: "pending" as const,
-              }
-            : undefined,
-        }))
-      : siteNavigation.pages.map((page) => ({
-          ...page,
-          // The group already carries the name of this page.
-          label:
-            messages.navigation[
-              page.key === "visitors" ? "visitorList" : page.key
-            ],
-        }));
+    hasActiveSite &&
+    activeSiteBase &&
+    activeSiteId &&
+    mainSiteSection === "events"
+      ? [
+          {
+            key: "events" as const,
+            href: activeSiteBase + "/events",
+            label: messages.navigation.events,
+            active:
+              mainSiteSubSection !== "analysis" &&
+              mainSiteSubSection !== "official",
+          },
+          {
+            key: "custom-analysis" as const,
+            href: activeSiteBase + "/events/analysis",
+            label: messages.customAnalyses.title,
+            active: mainSiteSubSection === "analysis",
+            separatorAfter: true,
+            menu: (trigger: ReactElement) => (
+              <CustomAnalysisMenu
+                trigger={trigger}
+                base={activeSiteBase + "/events/analysis"}
+                viewer={user.id}
+                siteId={activeSiteId}
+                canCreate={canManageActiveTeam}
+                messages={messages}
+              />
+            ),
+          },
+          ...OFFICIAL_ANALYSES.map(({ id, route }) => ({
+            key: `official-${id}` as const,
+            href: activeSiteBase + "/" + route,
+            label: officialAnalysisText(messages, id).title,
+            active:
+              mainSiteSubSection === "official" &&
+              activeTeamLocalPath[3] === id,
+          })),
+        ]
+      : hasActiveSite && activeSiteBase && mainSiteSection === "settings"
+        ? SETTINGS_SECTIONS.map((section) => ({
+            key: `settings-${section}` as const,
+            href: `${activeSiteBase}/settings`,
+            label: settingsTitles[section],
+            queryKey: "section",
+            queryValue: section,
+            queryDefault: section === "basic",
+            notice: unsavedSections.includes(section)
+              ? {
+                  label: messages.siteSettings.unsaved.message,
+                  tone: "pending" as const,
+                }
+              : undefined,
+          }))
+        : siteNavigation.pages.map((page) => ({
+            ...page,
+            // The group already carries the name of this page.
+            label:
+              messages.navigation[
+                page.key === "visitors" ? "visitorList" : page.key
+              ],
+          }));
   const isAdminObservabilityRoute =
     isRequestObservationRoute || isSystemPerformanceRoute;
   const isGeoRoute = Boolean(
@@ -705,9 +753,7 @@ export function DashboardShell({
   useLayoutEffect(() => {
     const allowedTeamIds = new Set(teams.map((team) => team.id));
     const allowedSiteIds = new Set(sidebarSites.map((site) => site.id));
-    if (authorizedActiveSite?.slug === resolvedActiveSiteSlug) {
-      allowedSiteIds.add(authorizedActiveSite.id);
-    }
+    if (activeSiteId) allowedSiteIds.add(activeSiteId);
     const teamRoutes = new Map(
       teams.map(
         (team) => [team.id, "/" + locale + "/app/" + team.slug] as const,

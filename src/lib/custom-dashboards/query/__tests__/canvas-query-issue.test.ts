@@ -39,7 +39,7 @@ describe("canvasQueryIssue", () => {
     ],
     [
       fixed("q", site, "traffic.nope", "scalar"),
-      'definitionId: There is no definition "traffic.nope". For scalar: traffic.',
+      'definitionId: There is no definition "traffic.nope". For scalar: ',
     ],
     [
       fixed("q", site, "traffic.views", "steps" as "scalar"),

@@ -66,6 +66,87 @@ export const loadCustomDashboardPage = createServerFn({ method: "GET" })
     );
   });
 
+/** Initial project details and first-screen cards are read under the same
+ * authorized site and use the same budgets as the browser batch. */
+export const loadCustomAnalysisPage = createServerFn({ method: "GET" })
+  .validator((data: { siteId: string; analysisId: string; search: string }) => {
+    if (
+      typeof data.siteId !== "string" ||
+      !data.siteId ||
+      data.siteId.length > 120 ||
+      typeof data.analysisId !== "string" ||
+      !data.analysisId ||
+      data.analysisId.length > 120 ||
+      typeof data.search !== "string" ||
+      data.search.length > 8192
+    )
+      throw new Error("invalid_analysis_page");
+    return data;
+  })
+  .handler(async ({ data }): Promise<CustomDashboardPageData> => {
+    const empty: CustomDashboardPageData = {
+      detail: null,
+      window: null,
+      reads: {},
+    };
+    if (isDemoBuild) return empty;
+    const runtime = await getDashboardRuntime();
+    const [
+      { resolveDashboardSession },
+      { resolvePrivateSiteForSession },
+      { runCustomAnalysisResource },
+      { startCanvasDashboardReads },
+    ] = await Promise.all([
+      import("@/lib/edge/analytics/providers/d1/operations/team-dashboard"),
+      import("@/lib/edge/auth/site-access"),
+      import("@/lib/custom-dashboards/server/custom-analyses"),
+      import("@/lib/custom-dashboards/server/canvas-initial-reads"),
+    ]);
+    const session = await resolveDashboardSession(runtime.request, runtime.env);
+    if (!session) return empty;
+    const url = new URL(runtime.url);
+    url.searchParams.set("siteId", data.siteId);
+    const site = await resolvePrivateSiteForSession(
+      runtime.request,
+      runtime.env,
+      url,
+      session,
+    );
+    if (site instanceof Response || site.id !== data.siteId) return empty;
+    const result = await runCustomAnalysisResource(
+      runtime.env,
+      {
+        site,
+        identity: [
+          "private-custom-analysis",
+          session.userId,
+          session.credentialVersion ?? null,
+          session.systemRole,
+        ],
+      },
+      { action: "read", id: data.analysisId },
+    );
+    if (!result.ok || !("config" in result.data)) return empty;
+    const analysis = result.data;
+    const detail = JSON.stringify(analysis);
+    const search = new URLSearchParams(data.search);
+    if ([...search.keys()].length) return { ...empty, detail };
+    const profile = await getDashboardProfile().catch(() => null);
+    return {
+      ...empty,
+      detail,
+      ...startCanvasDashboardReads(analysis.config, runtime, {
+        dashboardId: analysis.id,
+        dashboardTeamId: null,
+        project: { kind: "site", siteId: site.id, revision: analysis.version },
+        session,
+        timeZone: profile?.user.timeZone,
+        columns: documentColumns(runtime.request),
+        logger: currentInvocationLogger(),
+      }),
+    };
+  });
+
 /** A phone shows two columns. Other sizes are not known before hydration. */
 function documentColumns(request: Request): LayoutColumnCount | undefined {
   const mobile = request.headers.get("sec-ch-ua-mobile");

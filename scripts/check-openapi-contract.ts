@@ -228,13 +228,35 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
     ]
       .map(dereferenceParameter)
       .filter(Boolean);
+    const customAnalysis =
+      /^\/api\/v1\/projects\/\{projectId\}\/custom-analyses/;
+    const customConditionalWrite =
+      customAnalysis.test(path) &&
+      ((["patch", "delete"].includes(method) &&
+        path.endsWith("/custom-analyses/{analysisId}")) ||
+        (method === "post" &&
+          path.endsWith("/custom-analyses/{analysisId}/copy")));
+    if (
+      customConditionalWrite &&
+      !parameters.some(
+        (parameter) =>
+          parameter.name === "If-Match" &&
+          parameter.in === "header" &&
+          parameter.required === true,
+      )
+    ) {
+      issues.push(`${key} must require the latest analysis ETag in If-Match`);
+    }
     for (const parameter of parameters) {
       if (parameter.name === "queryName") {
         issues.push(`${key} has forbidden queryName parameter`);
       }
       const idempotentCreate =
         method === "post" &&
-        /^\/api\/v1\/sites\/\{siteId\}\/(goals|funnels)$/.test(path);
+        (/^\/api\/v1\/sites\/\{siteId\}\/(goals|funnels)$/.test(path) ||
+          (customAnalysis.test(path) &&
+            (path.endsWith("/custom-analyses") ||
+              path.endsWith("/custom-analyses/{analysisId}/copy"))));
       const conditionalWrite =
         (method === "patch" && path === "/api/v1/projects/{projectId}") ||
         (["patch", "delete"].includes(method) &&
@@ -248,17 +270,17 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
           parameter.required === true)
       ) {
         issues.push(
-          `${key} must not expose Idempotency-Key outside an optional Goal/Funnel create header`,
+          `${key} may expose Idempotency-Key only for Goal, Funnel, or Custom Analysis creation`,
         );
       }
       if (
         parameter.name === "If-Match" &&
-        (!conditionalWrite ||
+        ((!conditionalWrite && !customConditionalWrite) ||
           parameter.in !== "header" ||
-          parameter.required === true)
+          (parameter.required === true) !== customConditionalWrite)
       ) {
         issues.push(
-          `${key} must not expose If-Match outside an optional Project/Goal/Funnel conditional write header`,
+          `${key} has an unsupported or incorrectly required If-Match header`,
         );
       }
     }

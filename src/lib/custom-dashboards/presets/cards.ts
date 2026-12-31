@@ -1,3 +1,5 @@
+import { revenueCurrencies } from "@insightflare/sdk-core/currencies";
+
 import {
   align,
   along,
@@ -1256,6 +1258,80 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
         binY: ["pair_bin_y"],
         frequency: ["pair_frequency"],
       },
+    }),
+  },
+  {
+    id: "revenue-net",
+    version: 1,
+    category: "overview",
+    featured: true,
+    chart: "metric",
+    size: "cube",
+    params: [
+      site,
+      choice("currency", "definition", revenueCurrencies(), { initial: "USD" }),
+    ],
+    build: (ctx) => {
+      const domain = {
+        kind: "revenue" as const,
+        currency: ctx.text("currency"),
+      };
+      return {
+        chart: "metric",
+        queries: [
+          fixed("amount", ctx.source(), "revenue.net", "scalar", { domain }),
+          fixed("trend", ctx.source(), "revenue.net", "time-series", {
+            domain,
+          }),
+        ],
+        bind: { value: [["amount", "value"]], trend: [["trend", "value"]] },
+        options: { trend: "sparkline" },
+      };
+    },
+  },
+  {
+    id: "attributed-channels",
+    version: 1,
+    category: "acquisition",
+    featured: true,
+    chart: "table",
+    size: "fat",
+    params: [site, { id: "goal", kind: "goal", source: "source" }],
+    build: (ctx) => ({
+      chart: "table",
+      queries: [
+        fixed(
+          "credits",
+          ctx.source(),
+          "attribution.conversions",
+          "category-series",
+          {
+            domain: {
+              kind: "attribution",
+              conversion: { kind: "goal", goalId: ctx.text("goal") },
+            },
+          },
+        ),
+      ],
+      bind: { dimensions: ["label"], measures: ["value"] },
+    }),
+  },
+  {
+    id: "session-paths",
+    version: 1,
+    category: "audience",
+    featured: true,
+    chart: "table",
+    size: "fat",
+    params: [site],
+    build: (ctx) => ({
+      chart: "table",
+      queries: [
+        fixed("paths", ctx.source(), "path.sessions", "category-series", {
+          domain: { kind: "path" },
+        }),
+      ],
+      bind: { dimensions: ["label"], measures: ["value"] },
     }),
   },
   {

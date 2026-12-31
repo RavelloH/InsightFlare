@@ -220,7 +220,11 @@ export function describeMcpDiscovery(
     if (type === "dashboard_definition")
       return discoveryPage(
         Object.values(DATA_DEFINITIONS).map((entry) => ({
-          ...describeCardDefinition(entry, cardFields),
+          ...describeCardDefinition(
+            entry,
+            cardFields,
+            principal.scopes.includes("analytics:read"),
+          ),
           help: { topic: "dashboard", item: "definitions" },
           availability:
             "static fixed definition; canvasDataRead and canvasDataReadDimensions list what this connection can read as card data; every query is still authorized",

@@ -42,6 +42,7 @@ export function canvasMetricText(
   field: CanvasBoundField,
   visual: VisualizationV2,
 ): string | null {
+  if (field.column.unit?.startsWith("currency-minor:")) return null;
   const number = canvasNumber(cell, field.column);
   if (!number || number.approximated) return null;
   const { value } = number;

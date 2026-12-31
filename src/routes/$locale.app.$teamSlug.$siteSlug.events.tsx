@@ -7,6 +7,7 @@ import {
   eventsAnalyticsQueryOptions,
 } from "@/lib/dashboard/client/data/events";
 import { buildSitePath } from "@/lib/dashboard/paths";
+import { canManageTeam } from "@/lib/dashboard/permissions";
 import { analyticsNavigationInput } from "@/lib/dashboard/query-preferences";
 import { loadSiteAnalyticsStream } from "@/lib/dashboard/route-data";
 import { dashboardPageTitle } from "@/lib/page-title";
@@ -73,6 +74,10 @@ function Page() {
       messages={messages}
       siteId={c.activeSite.id}
       siteDomain={c.activeSite.domain}
+      canCreateAnalysis={canManageTeam(
+        c.activeTeam.membershipRole,
+        c.user.systemRole,
+      )}
       pathname={buildSitePath(
         locale,
         c.activeTeam.slug,

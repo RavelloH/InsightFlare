@@ -49,7 +49,10 @@ export function canvasQueryIssue(
           suggestion: `There is no definition ${quoted(definitionId)}. For ${shape}: ${offered.map(({ id }) => id).join(", ")}.`,
         };
   }
-  if (shape === "category-series") {
+  if (
+    shape === "category-series" &&
+    (query.kind !== "fixed" || query.domain === undefined)
+  ) {
     const dimensions = dimensionsFor(definitionId, kind);
     const { dimension } = query.semanticParams;
     if (!dimensions.some((id) => id === dimension))

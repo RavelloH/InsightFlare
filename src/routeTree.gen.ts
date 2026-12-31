@@ -82,9 +82,13 @@ import { Route as LocaleAppTeamSlugDashboardsNewRouteImport } from './routes/$lo
 import { Route as LocaleAppTeamSlugManageInsightsRouteImport } from './routes/$locale.app.$teamSlug.manage.insights'
 import { Route as LocaleAppTeamSlugManageSitesRouteImport } from './routes/$locale.app.$teamSlug.manage.sites'
 import { Route as LocaleAppTeamSlugNotificationsEmailPreviewRouteImport } from './routes/$locale.app.$teamSlug.notifications_.email-preview'
+import { Route as LocaleAppTeamSlugSiteSlugEventsAnalysisRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.events_.analysis'
 import { Route as LocaleAppTeamSlugSiteSlugEventsDetailRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.events_.detail'
 import { Route as LocaleAppTeamSlugSiteSlugSessionsDetailRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.sessions_.detail'
 import { Route as LocaleAppTeamSlugSiteSlugVisitorsDetailRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.visitors_.detail'
+import { Route as LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.events_.analysis_.$analysisId'
+import { Route as LocaleAppTeamSlugSiteSlugEventsAnalysisNewRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.events_.analysis_.new'
+import { Route as LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.events_.official.$officialId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -498,6 +502,12 @@ const LocaleAppTeamSlugNotificationsEmailPreviewRoute =
     path: '/notifications/email-preview',
     getParentRoute: () => LocaleAppTeamSlugRoute,
   } as any)
+const LocaleAppTeamSlugSiteSlugEventsAnalysisRoute =
+  LocaleAppTeamSlugSiteSlugEventsAnalysisRouteImport.update({
+    id: '/events_/analysis',
+    path: '/events/analysis',
+    getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
+  } as any)
 const LocaleAppTeamSlugSiteSlugEventsDetailRoute =
   LocaleAppTeamSlugSiteSlugEventsDetailRouteImport.update({
     id: '/events_/detail',
@@ -514,6 +524,24 @@ const LocaleAppTeamSlugSiteSlugVisitorsDetailRoute =
   LocaleAppTeamSlugSiteSlugVisitorsDetailRouteImport.update({
     id: '/visitors_/detail',
     path: '/visitors/detail',
+    getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
+  } as any)
+const LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute =
+  LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRouteImport.update({
+    id: '/events_/analysis_/$analysisId',
+    path: '/events/analysis/$analysisId',
+    getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
+  } as any)
+const LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute =
+  LocaleAppTeamSlugSiteSlugEventsAnalysisNewRouteImport.update({
+    id: '/events_/analysis_/new',
+    path: '/events/analysis/new',
+    getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
+  } as any)
+const LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute =
+  LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRouteImport.update({
+    id: '/events_/official/$officialId',
+    path: '/events/official/$officialId',
     getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
   } as any)
 
@@ -591,9 +619,13 @@ export interface FileRoutesByFullPath {
   '/$locale/app/$teamSlug/manage/sites': typeof LocaleAppTeamSlugManageSitesRoute
   '/$locale/app/$teamSlug/notifications/email-preview': typeof LocaleAppTeamSlugNotificationsEmailPreviewRoute
   '/$locale/app/$teamSlug/$siteSlug/': typeof LocaleAppTeamSlugSiteSlugIndexRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/analysis': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisRoute
   '/$locale/app/$teamSlug/$siteSlug/events/detail': typeof LocaleAppTeamSlugSiteSlugEventsDetailRoute
   '/$locale/app/$teamSlug/$siteSlug/sessions/detail': typeof LocaleAppTeamSlugSiteSlugSessionsDetailRoute
   '/$locale/app/$teamSlug/$siteSlug/visitors/detail': typeof LocaleAppTeamSlugSiteSlugVisitorsDetailRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/analysis/$analysisId': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/analysis/new': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/official/$officialId': typeof LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -664,9 +696,13 @@ export interface FileRoutesByTo {
   '/$locale/app/$teamSlug/manage/sites': typeof LocaleAppTeamSlugManageSitesRoute
   '/$locale/app/$teamSlug/notifications/email-preview': typeof LocaleAppTeamSlugNotificationsEmailPreviewRoute
   '/$locale/app/$teamSlug/$siteSlug': typeof LocaleAppTeamSlugSiteSlugIndexRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/analysis': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisRoute
   '/$locale/app/$teamSlug/$siteSlug/events/detail': typeof LocaleAppTeamSlugSiteSlugEventsDetailRoute
   '/$locale/app/$teamSlug/$siteSlug/sessions/detail': typeof LocaleAppTeamSlugSiteSlugSessionsDetailRoute
   '/$locale/app/$teamSlug/$siteSlug/visitors/detail': typeof LocaleAppTeamSlugSiteSlugVisitorsDetailRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/analysis/$analysisId': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/analysis/new': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute
+  '/$locale/app/$teamSlug/$siteSlug/events/official/$officialId': typeof LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -743,9 +779,13 @@ export interface FileRoutesById {
   '/$locale/app/$teamSlug/manage/sites': typeof LocaleAppTeamSlugManageSitesRoute
   '/$locale/app/$teamSlug/notifications_/email-preview': typeof LocaleAppTeamSlugNotificationsEmailPreviewRoute
   '/$locale/app/$teamSlug/$siteSlug/': typeof LocaleAppTeamSlugSiteSlugIndexRoute
+  '/$locale/app/$teamSlug/$siteSlug/events_/analysis': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisRoute
   '/$locale/app/$teamSlug/$siteSlug/events_/detail': typeof LocaleAppTeamSlugSiteSlugEventsDetailRoute
   '/$locale/app/$teamSlug/$siteSlug/sessions_/detail': typeof LocaleAppTeamSlugSiteSlugSessionsDetailRoute
   '/$locale/app/$teamSlug/$siteSlug/visitors_/detail': typeof LocaleAppTeamSlugSiteSlugVisitorsDetailRoute
+  '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/$analysisId': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute
+  '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/new': typeof LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute
+  '/$locale/app/$teamSlug/$siteSlug/events_/official/$officialId': typeof LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -823,9 +863,13 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/manage/sites'
     | '/$locale/app/$teamSlug/notifications/email-preview'
     | '/$locale/app/$teamSlug/$siteSlug/'
+    | '/$locale/app/$teamSlug/$siteSlug/events/analysis'
     | '/$locale/app/$teamSlug/$siteSlug/events/detail'
     | '/$locale/app/$teamSlug/$siteSlug/sessions/detail'
     | '/$locale/app/$teamSlug/$siteSlug/visitors/detail'
+    | '/$locale/app/$teamSlug/$siteSlug/events/analysis/$analysisId'
+    | '/$locale/app/$teamSlug/$siteSlug/events/analysis/new'
+    | '/$locale/app/$teamSlug/$siteSlug/events/official/$officialId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -896,9 +940,13 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/manage/sites'
     | '/$locale/app/$teamSlug/notifications/email-preview'
     | '/$locale/app/$teamSlug/$siteSlug'
+    | '/$locale/app/$teamSlug/$siteSlug/events/analysis'
     | '/$locale/app/$teamSlug/$siteSlug/events/detail'
     | '/$locale/app/$teamSlug/$siteSlug/sessions/detail'
     | '/$locale/app/$teamSlug/$siteSlug/visitors/detail'
+    | '/$locale/app/$teamSlug/$siteSlug/events/analysis/$analysisId'
+    | '/$locale/app/$teamSlug/$siteSlug/events/analysis/new'
+    | '/$locale/app/$teamSlug/$siteSlug/events/official/$officialId'
   id:
     | '__root__'
     | '/'
@@ -974,9 +1022,13 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/manage/sites'
     | '/$locale/app/$teamSlug/notifications_/email-preview'
     | '/$locale/app/$teamSlug/$siteSlug/'
+    | '/$locale/app/$teamSlug/$siteSlug/events_/analysis'
     | '/$locale/app/$teamSlug/$siteSlug/events_/detail'
     | '/$locale/app/$teamSlug/$siteSlug/sessions_/detail'
     | '/$locale/app/$teamSlug/$siteSlug/visitors_/detail'
+    | '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/$analysisId'
+    | '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/new'
+    | '/$locale/app/$teamSlug/$siteSlug/events_/official/$officialId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1497,6 +1549,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LocaleAppTeamSlugNotificationsEmailPreviewRouteImport
       parentRoute: typeof LocaleAppTeamSlugRoute
     }
+    '/$locale/app/$teamSlug/$siteSlug/events_/analysis': {
+      id: '/$locale/app/$teamSlug/$siteSlug/events_/analysis'
+      path: '/events/analysis'
+      fullPath: '/$locale/app/$teamSlug/$siteSlug/events/analysis'
+      preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugEventsAnalysisRouteImport
+      parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
+    }
     '/$locale/app/$teamSlug/$siteSlug/events_/detail': {
       id: '/$locale/app/$teamSlug/$siteSlug/events_/detail'
       path: '/events/detail'
@@ -1516,6 +1575,27 @@ declare module '@tanstack/react-router' {
       path: '/visitors/detail'
       fullPath: '/$locale/app/$teamSlug/$siteSlug/visitors/detail'
       preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugVisitorsDetailRouteImport
+      parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
+    }
+    '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/$analysisId': {
+      id: '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/$analysisId'
+      path: '/events/analysis/$analysisId'
+      fullPath: '/$locale/app/$teamSlug/$siteSlug/events/analysis/$analysisId'
+      preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRouteImport
+      parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
+    }
+    '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/new': {
+      id: '/$locale/app/$teamSlug/$siteSlug/events_/analysis_/new'
+      path: '/events/analysis/new'
+      fullPath: '/$locale/app/$teamSlug/$siteSlug/events/analysis/new'
+      preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugEventsAnalysisNewRouteImport
+      parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
+    }
+    '/$locale/app/$teamSlug/$siteSlug/events_/official/$officialId': {
+      id: '/$locale/app/$teamSlug/$siteSlug/events_/official/$officialId'
+      path: '/events/official/$officialId'
+      fullPath: '/$locale/app/$teamSlug/$siteSlug/events/official/$officialId'
+      preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRouteImport
       parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
     }
   }
@@ -1543,9 +1623,13 @@ interface LocaleAppTeamSlugSiteSlugRouteChildren {
   LocaleAppTeamSlugSiteSlugSettingsRoute: typeof LocaleAppTeamSlugSiteSlugSettingsRoute
   LocaleAppTeamSlugSiteSlugVisitorsRoute: typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
   LocaleAppTeamSlugSiteSlugIndexRoute: typeof LocaleAppTeamSlugSiteSlugIndexRoute
+  LocaleAppTeamSlugSiteSlugEventsAnalysisRoute: typeof LocaleAppTeamSlugSiteSlugEventsAnalysisRoute
   LocaleAppTeamSlugSiteSlugEventsDetailRoute: typeof LocaleAppTeamSlugSiteSlugEventsDetailRoute
   LocaleAppTeamSlugSiteSlugSessionsDetailRoute: typeof LocaleAppTeamSlugSiteSlugSessionsDetailRoute
   LocaleAppTeamSlugSiteSlugVisitorsDetailRoute: typeof LocaleAppTeamSlugSiteSlugVisitorsDetailRoute
+  LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute: typeof LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute
+  LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute: typeof LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute
+  LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute: typeof LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute
 }
 
 const LocaleAppTeamSlugSiteSlugRouteChildren: LocaleAppTeamSlugSiteSlugRouteChildren =
@@ -1586,12 +1670,20 @@ const LocaleAppTeamSlugSiteSlugRouteChildren: LocaleAppTeamSlugSiteSlugRouteChil
     LocaleAppTeamSlugSiteSlugVisitorsRoute:
       LocaleAppTeamSlugSiteSlugVisitorsRoute,
     LocaleAppTeamSlugSiteSlugIndexRoute: LocaleAppTeamSlugSiteSlugIndexRoute,
+    LocaleAppTeamSlugSiteSlugEventsAnalysisRoute:
+      LocaleAppTeamSlugSiteSlugEventsAnalysisRoute,
     LocaleAppTeamSlugSiteSlugEventsDetailRoute:
       LocaleAppTeamSlugSiteSlugEventsDetailRoute,
     LocaleAppTeamSlugSiteSlugSessionsDetailRoute:
       LocaleAppTeamSlugSiteSlugSessionsDetailRoute,
     LocaleAppTeamSlugSiteSlugVisitorsDetailRoute:
       LocaleAppTeamSlugSiteSlugVisitorsDetailRoute,
+    LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute:
+      LocaleAppTeamSlugSiteSlugEventsAnalysisAnalysisIdRoute,
+    LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute:
+      LocaleAppTeamSlugSiteSlugEventsAnalysisNewRoute,
+    LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute:
+      LocaleAppTeamSlugSiteSlugEventsOfficialOfficialIdRoute,
   }
 
 const LocaleAppTeamSlugSiteSlugRouteWithChildren =

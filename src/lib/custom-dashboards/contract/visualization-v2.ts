@@ -1012,6 +1012,7 @@ const rangeSchema = z
 export const CANVAS_VALUE_DISPLAYS = [
   "plain",
   "mono",
+  "event",
   "path",
   "domain",
   "link",

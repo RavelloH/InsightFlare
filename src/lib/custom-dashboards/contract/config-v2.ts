@@ -33,6 +33,7 @@ import {
   parseDashboardConfig,
 } from "./config";
 import { dataDefinition, definitionsForShape } from "./definitions";
+import { canvasDomainKind, canvasDomainReportSchema } from "./domain-reports";
 import {
   mapLegacyPreset,
   type PresetId,
@@ -82,13 +83,36 @@ const fixedParams = {
   sourceParams: knownSourceParams.default({}),
   semanticParams: knownSemanticParams.default({}),
 };
-const fixedQuery = z.strictObject({
-  ...commonQuery,
-  kind: z.literal("fixed"),
-  definitionId,
-  shape: z.enum(DATA_SHAPES),
-  ...fixedParams,
-});
+const fixedQuery = z
+  .strictObject({
+    ...commonQuery,
+    kind: z.literal("fixed"),
+    definitionId,
+    shape: z.enum(DATA_SHAPES),
+    ...fixedParams,
+    domain: canvasDomainReportSchema.optional(),
+  })
+  .superRefine((query, context) => {
+    const kind = canvasDomainKind(query.definitionId);
+    if (kind !== query.domain?.kind || (kind && query.source.type !== "site")) {
+      context.addIssue({
+        code: "custom",
+        path: ["domain"],
+        message: "Choose parameters for a site-scoped report",
+      });
+    }
+    if (
+      query.definitionId === "attribution.revenue" &&
+      query.domain?.kind === "attribution" &&
+      query.domain.conversion.kind !== "purchase"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["domain", "conversion"],
+        message: "Attributed revenue requires purchase conversions",
+      });
+    }
+  });
 const realtimeQuery = z.strictObject({
   ...commonQuery,
   kind: z.literal("realtime"),

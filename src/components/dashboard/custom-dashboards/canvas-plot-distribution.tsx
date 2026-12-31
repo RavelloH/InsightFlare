@@ -84,7 +84,7 @@ export interface CanvasDistributionData {
 
 /** A bound bin or value field, read as the numbers its bins are made of. */
 function numericField(field: CanvasBoundField): CanvasBoundField {
-  return field.column.unit
+  return field.column.unit || field.column.type === "interval"
     ? { ...field, column: { ...field.column, type: "decimal" } }
     : field;
 }

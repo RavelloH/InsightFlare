@@ -2,10 +2,11 @@ import { useLayoutEffect, useMemo, useState } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Tabs, TabsList, TabsTrigger } from "@insightflare/ui/tabs";
 
-import type {
-  ColumnRef,
-  DatasetValue,
-  TypedDataset,
+import {
+  type ColumnRef,
+  type DatasetValue,
+  type TypedDataset,
+  UNIT_DIMENSION,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
@@ -114,8 +115,16 @@ export function canvasReadyStatus(
     : "ready";
 }
 
+const mixesUnits = (dataset: TypedDataset | undefined) =>
+  new Set(
+    dataset?.rows.flatMap(({ values }) => {
+      const unit = values[UNIT_DIMENSION];
+      return unit ? [JSON.stringify(unit)] : [];
+    }),
+  ).size > 1;
+
 /** The chart's one measure over everything read, with its previous total. */
-function focusTotal(model: CanvasViewModel, locale: Locale) {
+export function focusTotal(model: CanvasViewModel, locale: Locale) {
   if (["metric", "table", "content"].includes(model.family)) return null;
   const role = (["value", "values", "weight"] as const).find(
     (name) => model.roles[name]?.length,
@@ -125,8 +134,9 @@ function focusTotal(model: CanvasViewModel, locale: Locale) {
   if (!field || more || field.column.role !== "measure") return null;
   const total = field.dataset.totals?.[field.column.id];
   if (total?.kind !== "value") return null;
-  const before =
-    model.referenceRoles[role]?.[0]?.dataset.totals?.[field.column.id];
+  const reference = model.referenceRoles[role]?.[0]?.dataset;
+  if (mixesUnits(field.dataset) || mixesUnits(reference)) return null;
+  const before = reference?.totals?.[field.column.id];
   return {
     field,
     text: formatCanvasFieldCell(total, locale, field, model.visual),
@@ -295,8 +305,21 @@ export function CanvasRender({
     .flat()
     .find((field) => field.dataset.metadata.rankLimit)?.dataset
     .metadata.rankLimit;
+  const domainFacts = [...model.datasets, ...model.reference].map(
+    ({ metadata }) => metadata.provider,
+  );
+  const domainFlag = (flag: "provisionalRates" | "unconvertedCurrencies") =>
+    domainFacts.some((facts) => {
+      if (!facts || typeof facts !== "object" || !(flag in facts)) return false;
+      const value = (facts as Record<string, unknown>)[flag];
+      return value === true || (Array.isArray(value) && value.length > 0);
+    });
   const caveats = [
     note,
+    domainFlag("provisionalRates")
+      ? runtimeMessages.revenue.provisionalNotice
+      : null,
+    domainFlag("unconvertedCurrencies") ? copy.domainMissingRates : null,
     returnedShare ? messages.customDashboards.returnedCategoryShare : null,
     rankLimit
       ? formatI18nTemplate(copy.rankLimit, {
