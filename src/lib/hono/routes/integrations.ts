@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { createDatabaseRuntime } from "@/lib/db";
 import { extractApiKeyToken } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
-import { errorLogData } from "@/lib/edge/observability/logger";
+import { safeErrorLogData } from "@/lib/edge/observability/logger";
 import type { AppEnv } from "@/lib/hono/types";
 import { instanceSettings, readInstance } from "@/lib/oauth/instance";
 import { UserGrantService } from "@/lib/oauth/user-grants";
@@ -126,7 +126,7 @@ for (const path of [
       return new Response(response.body, { status: response.status, headers });
     } catch (error) {
       c.get("observabilityLogger")?.error("integrations.unhandled_error", {
-        ...errorLogData(error),
+        ...safeErrorLogData(error),
         route: path,
       });
       return Response.json(

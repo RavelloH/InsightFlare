@@ -267,11 +267,107 @@ describe("MCP server failure instrumentation", () => {
     expect(record.logs.some((event) => event.level === "error")).toBe(false);
   });
 
-  it("redacts bearer tokens, client secrets, and raw exception text from Analytics Engine errorDiagnostics for mcp.tool.failed", async () => {
+  it("classifies object-level permission denial (Error('denied')) as warn/mcp.client_rejected while preserving the indistinguishable unavailable response", async () => {
+    executeToolMock.mockRejectedValueOnce(new Error("denied"));
+    const { env, logger, emit } = makeLoggerFixture();
+    const store = makeStore(["analytics:read", "tracking:read"]);
+
+    const response = await mcp(
+      makeRpcRequest("tools/call", {
+        name: "verify_tracking",
+        arguments: { subject: { type: "site", id: "inaccessible-site" } },
+      }),
+      env,
+      store,
+      ISSUER,
+      createMcpFailureLogger(logger),
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(body.result?.isError).toBe(true);
+    const payload = JSON.parse(body.result?.content?.[0]?.text ?? "{}") as {
+      code?: string;
+    };
+    // Public response stays indistinguishable from other unavailable resources.
+    expect(payload.code).toBe("unavailable");
+
+    const snapshot = logger.snapshot({ includeErrorDiagnostics: true });
+    expect(snapshot.safeErrors).toEqual([]);
+    expect(snapshot.errorDiagnostics).toBeUndefined();
+
+    const { record, point } = await emit();
+    const warnEvents = record.logs.filter(
+      (event) =>
+        event.level === "warn" && event.message === "mcp.client_rejected",
+    );
+    expect(warnEvents).toHaveLength(1);
+    expect(warnEvents[0]?.data).toMatchObject({
+      tool: "verify_tracking",
+      errorCode: "permission_denied",
+      stage: "authorization",
+    });
+    expect(record.logs.some((event) => event.level === "error")).toBe(false);
+    expect(point.blobs[11]).toBe("");
+  });
+
+  it("classifies tool-thrown invalid_input as warn/mcp.client_rejected with zero safeErrors or errorDiagnostics", async () => {
+    executeToolMock.mockRejectedValueOnce(new Error("invalid_input"));
+    const { env, logger, emit } = makeLoggerFixture();
+    const store = makeStore(["analytics:read"]);
+
+    const response = await mcp(
+      makeRpcRequest("tools/call", {
+        name: "get_context",
+        arguments: {},
+      }),
+      env,
+      store,
+      ISSUER,
+      createMcpFailureLogger(logger),
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(body.result?.isError).toBe(true);
+    const payload = JSON.parse(body.result?.content?.[0]?.text ?? "{}") as {
+      code?: string;
+    };
+    expect(payload.code).toBe("invalid_input");
+
+    const snapshot = logger.snapshot({ includeErrorDiagnostics: true });
+    expect(snapshot.safeErrors).toEqual([]);
+    expect(snapshot.errorDiagnostics).toBeUndefined();
+
+    const { record } = await emit();
+    const warnEvents = record.logs.filter(
+      (event) =>
+        event.level === "warn" && event.message === "mcp.client_rejected",
+    );
+    expect(warnEvents).toHaveLength(1);
+    expect(warnEvents[0]?.data).toMatchObject({
+      tool: "get_context",
+      errorCode: "invalid_input",
+      stage: "tool_execution",
+    });
+    expect(record.logs.some((event) => event.level === "error")).toBe(false);
+  });
+
+  it("redacts bearer tokens, client secrets, and arbitrary exception message/stack/cause from both record.logs and Analytics Engine for mcp.tool.failed", async () => {
     const bearer = `Bearer ${ACCESS_TOKEN}`;
     const clientSecret = "cs_secret_MCP_TOOL_TEST_TOKEN_42";
-    const rawText = `D1 DB is overloaded for ${bearer} secret=${clientSecret} raw_marker=LEAKED_TEXT`;
-    executeToolMock.mockRejectedValueOnce(new Error(rawText));
+    const syntheticMarker = "SYNTHETIC_MCP_MARKER_LEAKED_TEXT";
+    const causeMarker = "MCP_CAUSE_PRIVATE_USER_DATA";
+    const rawText = `D1 DB is overloaded for ${bearer} secret=${clientSecret} raw_marker=${syntheticMarker}`;
+    const thrown = new Error(rawText, {
+      cause: new Error(`inner detail ${causeMarker}`),
+    });
+    thrown.stack = `Error: ${rawText}\n    at leakFrame (https://private.example/mcp?secret=${clientSecret}:12:3)\n    at mcp (file:///app/src/lib/mcp/server.ts:311:28)`;
+    executeToolMock.mockRejectedValueOnce(thrown);
 
     const { env, logger, emit } = makeLoggerFixture();
     const store = makeStore(["analytics:read"]);
@@ -289,15 +385,47 @@ describe("MCP server failure instrumentation", () => {
     expect(response.status).toBe(200);
 
     const snapshot = logger.snapshot({ includeErrorDiagnostics: true });
+    expect(snapshot.safeErrors).toEqual([
+      {
+        category: "application",
+        code: "mcp_tool_failed",
+        operation: "mcp.tool",
+        severity: "error",
+      },
+    ]);
     const serializedDiagnostics = JSON.stringify(snapshot.errorDiagnostics);
-    expect(serializedDiagnostics).not.toContain(ACCESS_TOKEN);
-    expect(serializedDiagnostics).not.toContain(clientSecret);
-    expect(serializedDiagnostics).not.toContain("LEAKED_TEXT");
+    for (const secret of [
+      ACCESS_TOKEN,
+      clientSecret,
+      syntheticMarker,
+      causeMarker,
+      "private.example",
+    ]) {
+      expect(serializedDiagnostics).not.toContain(secret);
+    }
 
-    const { point } = await emit();
+    const { record, point } = await emit();
+    const serializedLogs = JSON.stringify(record.logs);
     const serializedPoint = JSON.stringify(point);
-    expect(serializedPoint).not.toContain(ACCESS_TOKEN);
-    expect(serializedPoint).not.toContain(clientSecret);
-    expect(serializedPoint).not.toContain("LEAKED_TEXT");
+    for (const secret of [
+      ACCESS_TOKEN,
+      clientSecret,
+      syntheticMarker,
+      causeMarker,
+      "private.example",
+    ]) {
+      expect(serializedLogs).not.toContain(secret);
+      expect(serializedPoint).not.toContain(secret);
+    }
+    const errorEvent = record.logs.find(
+      (event) => event.level === "error" && event.message === "mcp.tool.failed",
+    );
+    expect(errorEvent?.data).toMatchObject({
+      tool: "get_context",
+      errorCode: "temporarily_unavailable",
+      stage: "tool_execution",
+      errorName: "Error",
+      errorMessage: "Database overloaded",
+    });
   });
 });

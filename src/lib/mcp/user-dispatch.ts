@@ -7,7 +7,7 @@ import {
 import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
 import {
   currentInvocationLogger,
-  errorLogData,
+  safeErrorLogData,
 } from "@/lib/edge/observability/logger";
 import { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
@@ -38,6 +38,7 @@ import {
   runDashboardResource,
 } from "./dashboard-resource";
 import { validateDiscoveryContext } from "./discovery";
+import { mcpErrorCode } from "./errors";
 import {
   discoverMcpNotificationRules,
   discoveryScopes,
@@ -502,7 +503,8 @@ export function toolsForUser(
           currentInvocationLogger()?.warn(
             "mcp.verify_tracking.analytics_unavailable",
             {
-              ...errorLogData(error),
+              ...safeErrorLogData(error),
+              errorCode: mcpErrorCode(error),
               tool: "verify_tracking",
             },
           );

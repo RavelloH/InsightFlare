@@ -138,21 +138,28 @@ describe("integrations route error instrumentation", () => {
     expect(errorLog?.data).toMatchObject({
       route: "/oauth/token",
       errorName: "Error",
-      errorMessage: "D1 DB is overloaded: retry later",
+      errorMessage: "Database overloaded",
     });
+    expect(JSON.stringify(record.logs)).not.toContain("retry later");
     expect(point.blobs[11]).toBe("integrations_unhandled_error");
     expect(point.blobs[12]).toBe("integrations.route");
   });
 
-  it("redacts bearer tokens, client secrets, and raw exception text from Analytics Engine errorDiagnostics", async () => {
+  it("redacts bearer tokens, client secrets, and arbitrary exception message/stack/cause from both record.logs and Analytics Engine", async () => {
     const bearer = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.SECRET_TOKEN";
     const clientSecret = "cs_live_SUPER_SECRET_CLIENT_VALUE_987654";
-    const rawText = `D1 DB is overloaded while verifying ${bearer} and client_secret=${clientSecret}`;
+    const syntheticMarker = "SYNTHETIC_OAUTH_MARKER_7391";
+    const causeMarker = "CAUSE_LEAK_USER_EMAIL_alice@example.com";
+    const rawText = `D1 DB is overloaded while verifying ${bearer} and client_secret=${clientSecret} ${syntheticMarker}`;
+    const cause = new Error(`upstream failed for ${causeMarker}`);
+    const error = new Error(rawText, { cause });
+    error.stack = `Error: ${rawText}\n    at leakHelper (https://internal.example/oauth?token=${clientSecret}:42:9)\n    at oauthEndpoint (file:///app/src/lib/hono/routes/integrations.ts:115:18)`;
+
     readInstanceMock.mockResolvedValue({
       publicOrigin: ORIGIN,
       epoch: "epoch-1",
     });
-    oauthEndpointMock.mockRejectedValue(new Error(rawText));
+    oauthEndpointMock.mockRejectedValue(error);
 
     const { app, env, logger, emit } = createTestHarness();
     logger.setRouteKey("api:/oauth/token");
@@ -172,17 +179,80 @@ describe("integrations route error instrumentation", () => {
     expect(response.status).toBe(503);
 
     const snapshot = logger.snapshot({ includeErrorDiagnostics: true });
+    expect(snapshot.safeErrors).toEqual([
+      {
+        category: "application",
+        code: "integrations_unhandled_error",
+        operation: "integrations.route",
+        severity: "error",
+      },
+    ]);
     const serializedDiagnostics = JSON.stringify(snapshot.errorDiagnostics);
-    expect(serializedDiagnostics).not.toContain(bearer);
-    expect(serializedDiagnostics).not.toContain("SECRET_TOKEN");
-    expect(serializedDiagnostics).not.toContain(clientSecret);
-    expect(serializedDiagnostics).not.toContain(rawText);
+    for (const secret of [
+      bearer,
+      "SECRET_TOKEN",
+      clientSecret,
+      syntheticMarker,
+      causeMarker,
+      "internal.example",
+      rawText,
+    ]) {
+      expect(serializedDiagnostics).not.toContain(secret);
+    }
 
-    const { point } = await emit();
+    const { record, point } = await emit();
+    const serializedLogs = JSON.stringify(record.logs);
     const serializedPoint = JSON.stringify(point);
-    expect(serializedPoint).not.toContain(bearer);
-    expect(serializedPoint).not.toContain("SECRET_TOKEN");
-    expect(serializedPoint).not.toContain(clientSecret);
-    expect(serializedPoint).not.toContain(rawText);
+    for (const secret of [
+      bearer,
+      "SECRET_TOKEN",
+      clientSecret,
+      syntheticMarker,
+      causeMarker,
+      "internal.example",
+      rawText,
+    ]) {
+      expect(serializedLogs).not.toContain(secret);
+      expect(serializedPoint).not.toContain(secret);
+    }
+  });
+
+  it("omits unrecognized exception messages and causes from record.logs while preserving the trusted signal", async () => {
+    const marker = "UNRECOGNIZED_EXCEPTION_MARKER_8842";
+    const error = new Error(`custom failure ${marker}`, {
+      cause: new Error(`inner cause ${marker}`),
+    });
+    error.name = `CustomSecretError_${marker}`;
+    error.stack = `CustomSecretError_${marker}: custom failure ${marker}\n    at unknownFile (https://evil.example/${marker}:1:1)`;
+
+    readInstanceMock.mockResolvedValue({
+      publicOrigin: ORIGIN,
+      epoch: "epoch-1",
+    });
+    oauthEndpointMock.mockRejectedValue(error);
+
+    const { app, env, logger, emit } = createTestHarness();
+    logger.setRouteKey("api:/oauth/token");
+
+    const response = await app.fetch(
+      new Request(`${ORIGIN}/oauth/token`, { method: "POST" }),
+      env,
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "temporarily_unavailable" });
+
+    const { record, point } = await emit();
+    const errorLog = record.logs.find(
+      (event) =>
+        event.level === "error" &&
+        event.message === "integrations.unhandled_error",
+    );
+    expect(errorLog?.data).toEqual({
+      route: "/oauth/token",
+      errorName: "Unknown",
+    });
+    expect(JSON.stringify(record.logs)).not.toContain(marker);
+    expect(JSON.stringify(point)).not.toContain(marker);
+    expect(point.blobs[11]).toBe("integrations_unhandled_error");
   });
 });

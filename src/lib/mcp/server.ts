@@ -11,9 +11,9 @@ import {
 } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
 import {
-  errorLogData,
   type InvocationLogData,
   type InvocationLogger,
+  safeErrorLogData,
 } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
@@ -72,6 +72,42 @@ export function isMcpServerErrorCode(errorCode: string): boolean {
   return MCP_SERVER_ERROR_CODES.has(errorCode);
 }
 
+/**
+ * Classify internal failure severity from the raw error before public
+ * normalization hides authorization denials (such as `Error("denied")`)
+ * behind the indistinguishable public `"unavailable"` code.
+ */
+export function classifyMcpFailure(
+  error: unknown,
+  publicErrorCode: string,
+): {
+  readonly errorCode: string;
+  readonly stage: McpFailureStage;
+  readonly severity: "error" | "warn";
+} {
+  if (error instanceof Error) {
+    if (error.message === "denied") {
+      return {
+        errorCode: "permission_denied",
+        stage: "authorization",
+        severity: "warn",
+      };
+    }
+    if (error.message === "cancelled" || error.name === "AbortError") {
+      return {
+        errorCode: "request_cancelled",
+        stage: "tool_execution",
+        severity: "warn",
+      };
+    }
+  }
+  return {
+    errorCode: publicErrorCode,
+    stage: "tool_execution",
+    severity: isMcpServerErrorCode(publicErrorCode) ? "error" : "warn",
+  };
+}
+
 export function createMcpFailureLogger(
   logger: InvocationLogger | undefined,
 ): McpFailureReporter {
@@ -84,7 +120,7 @@ export function createMcpFailureLogger(
     };
     if (event.severity === "error") {
       logger.error("mcp.tool.failed", {
-        ...(event.error !== undefined ? errorLogData(event.error) : {}),
+        ...(event.error !== undefined ? safeErrorLogData(event.error) : {}),
         ...fields,
       });
     } else {
@@ -111,11 +147,17 @@ export async function mcp(
   failed: McpFailureReporter,
 ) {
   let reportedFailure = false;
-  const reportFailure = (event: Omit<McpFailureEvent, "severity">) => {
+  const reportFailure = (
+    event: Omit<McpFailureEvent, "severity"> & {
+      readonly severity?: "error" | "warn";
+    },
+  ) => {
     reportedFailure = true;
     failed({
       ...event,
-      severity: isMcpServerErrorCode(event.errorCode) ? "error" : "warn",
+      severity:
+        event.severity ??
+        (isMcpServerErrorCode(event.errorCode) ? "error" : "warn"),
     });
   };
   if (request.method !== "POST")
@@ -351,10 +393,12 @@ export async function mcp(
                 args,
                 argumentSchema,
               );
+              const classification = classifyMcpFailure(error, diagnostic.code);
               reportFailure({
                 tool: name,
-                errorCode: diagnostic.code,
-                stage: "tool_execution",
+                errorCode: classification.errorCode,
+                stage: classification.stage,
+                severity: classification.severity,
                 error,
               });
               if (

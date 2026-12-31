@@ -6,6 +6,7 @@ import {
   appendErrorDiagnostic,
   captureErrorDiagnostic,
   type ErrorDiagnostics,
+  safeErrorLogData,
 } from "./error-diagnostics";
 import {
   appendSqlSemanticObservation,
@@ -19,6 +20,8 @@ import {
   toInvocationSnapshot,
   withSqlSemanticObservations,
 } from "./snapshot";
+
+export { safeErrorLogData };
 
 export const OBSERVABILITY_LOG_VERSION = 1 as const;
 // One record is emitted for each invocation. Keep this comfortably below the
