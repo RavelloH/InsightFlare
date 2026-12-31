@@ -69,7 +69,7 @@ type Mode =
 
 export { parseAnnotationDateTime } from "@/lib/site-annotations/annotation-time";
 
-function AnnotationEditor({
+export function AnnotationEditor({
   row,
   timeZone,
   copy,
@@ -77,7 +77,8 @@ function AnnotationEditor({
   onBack,
   onSave,
 }: {
-  row?: Annotation;
+  /** What it begins with. */
+  row?: Pick<Annotation, "title" | "description" | "occurredAt">;
   timeZone: string;
   copy: AppMessages["siteAnnotations"];
   busy: boolean;

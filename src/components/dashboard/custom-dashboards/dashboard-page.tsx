@@ -151,7 +151,7 @@ import { navigateWithTransition } from "@/lib/page-transition";
 import Link, { useRouter, useSearchParams } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
-import { AddCardDialog, type AddCardItem } from "./add-card-dialog";
+import { AddCardDialog } from "./add-card-dialog";
 import { DashboardAutoRefreshControl } from "./auto-refresh-control";
 import {
   activeDashboardRefreshQueries,
@@ -177,6 +177,7 @@ import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
 import { CardChromeProvider } from "./card-shell";
 import { DashboardGrid } from "./dashboard-grid";
 import { HoverHint } from "./hover-hint";
+import type { AddCardItem } from "./new-card-dashboard";
 import { DashboardReadTransportProvider } from "./read-transport";
 import {
   DashboardSettingsFields,

@@ -12,6 +12,7 @@ import type {
   ConversationDetail,
   ConversationPage,
   ConversationTurn,
+  ProposedChange,
 } from "@/lib/ai/conversations";
 import { getCardPreset } from "@/lib/custom-dashboards/presets/cards";
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
@@ -46,9 +47,31 @@ vi.mock("@/lib/ai/conversation-client/server-backend", () => ({
 vi.mock("@/lib/dashboard-api/client/edge", async (original) => ({
   ...(await original<object>()),
   fetchAdminSites: vi.fn(async () => [
-    { id: "site-1", name: "Shop", domain: "shop.test" },
+    { id: "site-1", name: "Shop", domain: "shop.test", projectSlug: "shop" },
     { id: "site-2", name: "Docs", domain: "docs.test" },
   ]),
+}));
+const saving = vi.hoisted(() => ({
+  createGoal: vi.fn(),
+  createFunnel: vi.fn(),
+  createAnnotation: vi.fn(),
+  createCanvasDashboard: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/data/goals", async (original) => ({
+  ...(await original<object>()),
+  createGoal: saving.createGoal,
+}));
+vi.mock("@/lib/dashboard/client/data/funnels", async (original) => ({
+  ...(await original<object>()),
+  createFunnel: saving.createFunnel,
+}));
+vi.mock("@/lib/site-annotations/client/api", async (original) => ({
+  ...(await original<object>()),
+  createAnnotation: saving.createAnnotation,
+}));
+vi.mock("@/lib/custom-dashboards/client/api", async (original) => ({
+  ...(await original<object>()),
+  createCanvasDashboard: saving.createCanvasDashboard,
 }));
 vi.mock("@/lib/router", () => ({
   default: ({
@@ -143,6 +166,7 @@ const turn: ConversationTurn = {
   steps: [],
   text: "",
   cards: [],
+  proposals: [],
   createdAt: 1,
   finishedAt: null,
   inputTokens: 0,
@@ -265,7 +289,7 @@ beforeEach(() => {
   route.pathname = "/en/app/acme/shop";
   route.search = "";
   stored = null;
-  for (const mock of [...Object.values(backend), ...Object.values(router)])
+  for (const mock of [backend, router, saving].flatMap(Object.values))
     mock.mockReset();
   backend.list.mockImplementation(async () => ({
     available: true,
@@ -639,6 +663,183 @@ describe("a conversation in the panel", () => {
     await settle();
     expect(host.textContent).toContain(copy.notAvailable);
     expect(field()).toBeNull();
+  });
+});
+
+describe("what an answer proposes", () => {
+  const result = { from: 0, to: 86_400_000, counts: [200, 50] };
+  const goal: ProposedChange = {
+    kind: "goal",
+    name: "Cart",
+    filterDsl: 'page.path eq "/cart"',
+    result,
+  };
+  const funnel: ProposedChange = {
+    kind: "funnel",
+    name: "Order",
+    progressionScope: "visitor",
+    conversionWindowMs: 24 * 3_600_000,
+    steps: [
+      { id: "step-1", name: "Cart", filterDsl: 'page.path eq "/cart"' },
+      { id: "step-2", filterDsl: 'event.name eq "pay"' },
+    ],
+    result,
+  };
+  const annotation: ProposedChange = {
+    kind: "annotation",
+    name: "Release",
+    description: "New shop",
+    occurredAt: Date.UTC(2026, 11, 20, 14),
+    timeZone: "UTC",
+  };
+  const show = async (change: ProposedChange) => {
+    const site =
+      change.kind === "dashboard" ? null : { id: SITE, name: "Shop" };
+    const turnWith: ConversationTurn = {
+      ...done,
+      proposals: [{ id: "p", site, change, created: null }],
+    };
+    backend.create.mockResolvedValue({
+      ok: true,
+      conversation,
+      turn: turnWith,
+    });
+    stored = { conversation, turns: [turnWith] };
+    await render();
+    await click(button("begin"));
+  };
+  const text = copy.proposals;
+  const appears = (check: () => unknown) =>
+    vi.waitFor(
+      async () => {
+        await settle();
+        expect(check()).toBeTruthy();
+      },
+      { timeout: 20_000 },
+    );
+  const marked = (id: string, name: string) =>
+    expect(backend.act).toHaveBeenCalledWith("c1", {
+      action: "created",
+      turnId: 1,
+      proposalId: "p",
+      created: { id, name },
+    });
+
+  it("saves a goal only when the user does", async () => {
+    saving.createGoal.mockRejectedValueOnce(new Error("offline"));
+    saving.createGoal.mockResolvedValue({ data: { goal: { id: "g1" } } });
+    await show(goal);
+    expect(host.textContent).toContain("50 of 200 sessions reach it (25%)");
+    expect(saving.createGoal).not.toHaveBeenCalled();
+    await click(button(text.create));
+    expect(backend.act).not.toHaveBeenCalledWith(
+      "c1",
+      expect.objectContaining({ action: "created" }),
+    );
+    await click(button(text.create));
+    expect(saving.createGoal).toHaveBeenLastCalledWith(
+      SITE,
+      expect.objectContaining({
+        name: "Cart",
+        filterDsl: 'page.path eq "/cart"',
+      }),
+    );
+    marked("g1", "Cart");
+    expect(host.textContent).toContain(text.created);
+    expect(button(text.create)).toBeUndefined();
+    expect(button(text.open).getAttribute("href")).toBe(
+      "/en/app/acme/shop/goals?detail=g1",
+    );
+  });
+
+  it("notes later what it could not note, without saving again", async () => {
+    saving.createGoal.mockClear();
+    saving.createGoal.mockResolvedValue({ data: { goal: { id: "g1" } } });
+    await show(goal);
+    backend.act.mockRejectedValue(new Error("offline"));
+    await click(button(text.create));
+    await appears(() => host.textContent?.includes(text.notNoted));
+    backend.act.mockReset();
+    backend.act.mockResolvedValue({ ok: true, conversation, turn: null });
+    await click(button(copy.retry));
+    marked("g1", "Cart");
+    await settle();
+    expect(host.textContent).not.toContain(text.notNoted);
+    expect(saving.createGoal).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it("begins the editor of a funnel with it", async () => {
+    saving.createFunnel.mockResolvedValue({ data: { funnel: { id: "f1" } } });
+    await show(funnel);
+    expect(host.textContent).toContain("within 24 hours");
+    await click(button(text.edit));
+    const name = () =>
+      Array.from(document.querySelectorAll("input")).find(
+        ({ value }) => value === "Order",
+      )!;
+    await appears(name);
+    const { form } = name();
+    await type(name(), "Orders");
+    await click(form!.querySelector<HTMLElement>("[type=submit]")!);
+    expect(saving.createFunnel).toHaveBeenCalledWith(SITE, {
+      name: "Orders",
+      progressionScope: "visitor",
+      conversionWindowMs: 24 * 3_600_000,
+      steps: funnel.steps,
+    });
+    marked("f1", "Orders");
+    expect(host.textContent).toContain("Orders");
+  }, 60_000);
+
+  it("saves an annotation after a change", async () => {
+    saving.createAnnotation.mockResolvedValue({ id: "a1" });
+    await show(annotation);
+    await click(button(text.edit));
+    const field = () =>
+      Array.from(document.querySelectorAll("input")).find(
+        ({ value }) => value === "Release",
+      )!;
+    await appears(field);
+    await type(field(), "Release 2");
+    await click(button(messages.siteAnnotations.save));
+    expect(saving.createAnnotation).toHaveBeenCalledWith(SITE, {
+      title: "Release 2",
+      description: "New shop",
+      occurredAt: annotation.occurredAt,
+    });
+    marked("a1", "Release 2");
+    // It is on the charts, and has no page of its own.
+    expect(button(text.open)).toBeUndefined();
+  }, 60_000);
+
+  it("saves cards as a dashboard of the user", async () => {
+    const metric = instantiateCardPreset(
+      getCardPreset("traffic-trend")!,
+      { source: { type: "site", siteId: SITE } },
+      { title: "" },
+    );
+    if (!metric.ok) throw new Error(JSON.stringify(metric.issues));
+    saving.createCanvasDashboard.mockResolvedValue({
+      dashboard: { id: "d1", name: "Board", teamId: null },
+    });
+    await show({
+      kind: "dashboard",
+      name: "Board",
+      cards: [{ card: { ...metric.card, title: "Views" }, size: "fat" }],
+    });
+    expect(host.textContent).toContain("Views");
+    await click(button(text.create));
+    expect(saving.createCanvasDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({
+        teamId: null,
+        name: "Board",
+        visibility: "private",
+      }),
+    );
+    marked("d1", "Board");
+    expect(button(text.open).getAttribute("href")).toBe(
+      "/en/app/dashboards/d1",
+    );
   });
 });
 

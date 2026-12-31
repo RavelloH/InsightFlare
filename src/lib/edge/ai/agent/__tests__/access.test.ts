@@ -25,6 +25,17 @@ describe("readAgentSites", () => {
     expect(await namesOf("member")).toEqual(["Blog", "Shop"]);
   });
 
+  it("tells who may add to a site", async () => {
+    const manage = async (userId: string) =>
+      new Set(
+        (await readAgentSites(env, userId))!.map(({ canManage }) => canManage),
+      );
+    expect(await manage("owner")).toEqual(new Set([true]));
+    expect(await manage("member")).toEqual(new Set([true]));
+    db.exec("UPDATE team_members SET role = 'member'");
+    expect(await manage("member")).toEqual(new Set([false]));
+  });
+
   it("gives nothing to others and everything to administrators", async () => {
     expect(await namesOf("stranger")).toEqual([]);
     expect(await namesOf("nobody")).toBeUndefined();
