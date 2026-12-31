@@ -376,6 +376,45 @@ describe("what only the owner knows", () => {
     ).toEqual([]);
   });
 
+  it("asks for the scale of the currency that was chosen", async () => {
+    const rows = [1999, 2999, 5000].map((price, index) => ({
+      price,
+      currency: ["USD", "USD", "EUR"][index],
+      billingCurrency: ["EUR", "USD", "EUR"][index],
+    }));
+    // Either of the two may be meant.
+    const answers = { "unit:/price": ["/currency"] };
+    expect(questionsOf(suggestFor(rows)).map(({ id }) => id)).toEqual([
+      "unit:/price",
+    ]);
+    expect(questionsOf(suggestFor(rows, answers)).map(({ id }) => id)).toEqual([
+      "unit:/price",
+      "minor:/price",
+    ]);
+    const { by } = build(rows, { ...answers, "minor:/price": ["minor"] });
+    await expect(by("Average price")).resolves.toEqual({
+      USD: near(24.99),
+      EUR: 50,
+    });
+  });
+
+  it("leaves room for other figures beside many ways of money", () => {
+    const rows = times(48, (index) => ({
+      amount: index + 0.5,
+      price: index + 0.5,
+      currency: ["USD", "EUR"][index % 2],
+      direction: ["in", "out", "credit", "debit", "income", "expense"][
+        index % 6
+      ],
+    }));
+    expect(suggestFor(rows).map(({ id }) => id)).toEqual([
+      "activity",
+      "sum:/amount",
+      "avg:/price",
+      "by:/direction",
+    ]);
+  });
+
   it("keeps a name whose twin is only a number", () => {
     const rows = times(12, (index) => ({
       product: { id: (index % 2) + 1, name: ["Alpha", "Beta"][index % 2] },

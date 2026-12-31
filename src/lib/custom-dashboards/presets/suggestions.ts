@@ -6,6 +6,7 @@ import {
   environmentField,
   type GuidedContext,
   type GuidedField,
+  namesCurrency,
   privateField,
   redundantFields,
   unitHints,
@@ -25,6 +26,8 @@ const MIN_SUGGESTIONS = 3;
 export const MAX_SUGGESTIONS = 6;
 /** The cards made of one event's suggestions at the most. */
 export const MAX_SUGGESTED_CARDS = 12;
+/** More ways than these would leave no room for other figures. */
+const MAX_WAYS = 3;
 /** More bars than these say less than the figure as a whole. */
 const MAX_BARS = 30;
 
@@ -307,7 +310,6 @@ export function suggestMetrics({
   /** How a number is written and split, so that no two units are added up. */
   const unitOf = (field: GuidedField, groups: readonly MetricGroup[] = []) => {
     const hints = unitHints(field.path, fields);
-    const unit = suggestedUnit(field.path, fields);
     const candidates = texts.filter(
       (text) => isUnit(text) && !units.has(text.path),
     );
@@ -329,12 +331,18 @@ export function suggestMetrics({
         }
       : undefined;
     const said = question && answer(question)[0];
+    const chosen = said === ONE_UNIT ? undefined : said;
+    const unit: MetricUnit =
+      chosen && namesCurrency(fieldAt(chosen))
+        ? {
+            kind: "currency",
+            path: chosen,
+            ...(hints.cents ? { minor: true } : {}),
+          }
+        : suggestedUnit(field.path, fields);
+    // A currency splits the figure by itself.
     const by =
-      said && said !== ONE_UNIT
-        ? said
-        : unit.kind === "currency"
-          ? undefined
-          : hints.unitField;
+      unit.kind === "currency" ? undefined : (chosen ?? hints.unitField);
     const minor =
       unit.kind === "currency" && unit.minor === undefined
         ? minorOf(field)
@@ -467,7 +475,7 @@ export function suggestMetrics({
     ? [{ kind: "field", path: ways.path }]
     : [];
   /** A total a day at a time. Beside the days there is room for one split, so
-   * one of units and of ways makes a card for each way. */
+   * one of units and of ways makes a card for each way, unless they are many. */
   const overTime = (total: Metric): Metric[] => {
     const units = total.groups.filter(
       (group) => group.kind === "field" && group.path !== ways?.path,
@@ -481,7 +489,9 @@ export function suggestMetrics({
       (!units.length && !(currency && choicesOf(currency).length > 1))
     )
       return [daily(total)];
-    return choicesOf(ways!).map((value) =>
+    const each = choicesOf(ways!);
+    if (each.length > MAX_WAYS) return [];
+    return each.map((value) =>
       daily({
         ...total,
         groups: units,
