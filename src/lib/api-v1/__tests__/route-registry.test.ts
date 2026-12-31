@@ -634,7 +634,7 @@ describe("target API v1 route registry", () => {
     ).toBe(false);
   });
 
-  it("declares too_many_buckets on all five non-comparison time-series routes", () => {
+  it("declares too_many_buckets without range_too_wide on all five non-comparison time-series routes", () => {
     for (const routeId of [
       "site.analytics.timeseries",
       "team.analytics.timeseries",
@@ -642,9 +642,14 @@ describe("target API v1 route registry", () => {
       "site.analytics.performanceTimeseries",
       "site.analytics.eventsTimeseries",
     ] as const) {
-      expect(apiV1RouteById(routeId)?.declaredErrors).toContain(
-        "too_many_buckets",
-      );
+      const declaredErrors = apiV1RouteById(routeId)?.declaredErrors;
+      expect(declaredErrors).toContain("too_many_buckets");
+      expect(declaredErrors).not.toContain("range_too_wide");
     }
+    const eventTypeDetailErrors = apiV1RouteById(
+      "site.analytics.eventTypeDetail",
+    )?.declaredErrors;
+    expect(eventTypeDetailErrors).not.toContain("too_many_buckets");
+    expect(eventTypeDetailErrors).not.toContain("range_too_wide");
   });
 });

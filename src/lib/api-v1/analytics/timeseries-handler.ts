@@ -69,16 +69,18 @@ function mapAdapterError(error: {
     return "internal_error";
   }
   if (error.kind === "query-cost-exceeded") return "unsupported_query";
-  if (error.kind === "range-not-supported") {
-    return error.reason === "too-wide" ? "range_too_wide" : "too_many_buckets";
+  if (
+    error.kind === "range-not-supported" &&
+    error.reason === "too-many-buckets"
+  ) {
+    return "too_many_buckets";
   }
   if (
     error.kind === "domain-error" &&
-    error.error?.kind === "range-not-supported"
+    error.error?.kind === "range-not-supported" &&
+    error.error.reason === "too-many-buckets"
   ) {
-    return error.error.reason === "too-wide"
-      ? "range_too_wide"
-      : "too_many_buckets";
+    return "too_many_buckets";
   }
   if (
     error.kind === "deadline_exceeded" ||

@@ -128,7 +128,6 @@ function requestError(
     | "data_unavailable"
     | "unsupported_query"
     | "too_many_buckets"
-    | "range_too_wide"
     | "deadline_exceeded"
     | "not_acceptable"
     | "unsupported_media_type",
@@ -320,7 +319,10 @@ async function executeGoalQuery(
     goalFilterComplexity: filterConditionCount(condition),
     ...(kind === "timeseries" ? { interval: value.interval } : {}),
   });
-  if ((cost.bucketCount ?? 1) > GOAL_TIMESERIES_MAX_BUCKETS)
+  if (
+    kind === "timeseries" &&
+    (cost.bucketCount ?? 1) > GOAL_TIMESERIES_MAX_BUCKETS
+  )
     return requestError(
       request,
       "too_many_buckets",
@@ -434,17 +436,15 @@ async function executeGoalQuery(
           499,
         );
       if (
+        operation === "site.analytics.goalTimeseries" &&
         result.error.kind === "domain-error" &&
-        result.error.error.kind === "range-not-supported"
+        result.error.error.kind === "range-not-supported" &&
+        result.error.error.reason === "too-many-buckets"
       ) {
-        const code =
-          result.error.error.reason === "too-wide"
-            ? "range_too_wide"
-            : "too_many_buckets";
         return requestError(
           request,
-          code,
-          apiV1ErrorRegistry[code].message,
+          "too_many_buckets",
+          apiV1ErrorRegistry.too_many_buckets.message,
           422,
         );
       }

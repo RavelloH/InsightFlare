@@ -252,13 +252,10 @@ export async function handlePlannedTeamTimeseries(
         return errorResponse("deadline_exceeded");
       if (
         serviceResult.error.kind === "domain-error" &&
-        serviceResult.error.error.kind === "range-not-supported"
+        serviceResult.error.error.kind === "range-not-supported" &&
+        serviceResult.error.error.reason === "too-many-buckets"
       ) {
-        return errorResponse(
-          serviceResult.error.error.reason === "too-wide"
-            ? "range_too_wide"
-            : "too_many_buckets",
-        );
+        return errorResponse("too_many_buckets");
       }
       return errorResponse("unsupported_query");
     }

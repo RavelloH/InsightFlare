@@ -177,6 +177,14 @@ async function apiV1RequestPaginationBinding(
     rawRequestWithoutPaging(query),
   ]);
 }
+const TIMESERIES_BUCKET_ERROR_OPERATIONS: ReadonlySet<AnalyticsOperationId> =
+  new Set([
+    "site.analytics.timeseries",
+    "team.analytics.timeseries",
+    "site.analytics.goalTimeseries",
+    "site.analytics.performanceTimeseries",
+    "site.analytics.eventsTimeseries",
+  ]);
 function serviceError<Result>(
   operation: AnalyticsOperationId,
   result: AnalyticsResult<Result>,
@@ -206,7 +214,11 @@ function serviceError<Result>(
       error: { kind: "invalid-cursor", cursorKind: result.error.cursorKind },
     };
   }
-  if (result.error.kind === "range-not-supported") {
+  if (
+    result.error.kind === "range-not-supported" &&
+    result.error.reason === "too-many-buckets" &&
+    TIMESERIES_BUCKET_ERROR_OPERATIONS.has(operation)
+  ) {
     return { ok: false, error: { kind: "domain-error", error: result.error } };
   }
   if (result.error.kind === "internal") {

@@ -1211,4 +1211,30 @@ describe("planned site list analytics adapters", () => {
     });
     expect(eventsTimeseries).not.toHaveBeenCalled();
   });
+
+  it("preserves HTTP 422 unsupported_query for event-types/detail over 2000 buckets", async () => {
+    const eventTypeDetail = vi.fn<SiteEventTypeDetailReader>();
+    const response = await handlePlannedSiteEventTypeDetail(
+      request("event-types/detail", {
+        eventName: "signup",
+        interval: "minute",
+        timeRange: {
+          kind: "absolute",
+          from: "2026-08-01T00:00:00.000Z",
+          to: "2026-08-03T00:00:00.000Z",
+          timeZone: "UTC",
+        },
+      }),
+      principal,
+      "site-1",
+      createTestProviderRegistry(eventTypeDetail),
+    );
+    expect(response.status).toBe(422);
+    const body = await response.json();
+    expect(ApiV1ErrorEnvelopeSchema.safeParse(body).success).toBe(true);
+    expect(body).toMatchObject({
+      error: { code: "unsupported_query", retryable: false },
+    });
+    expect(eventTypeDetail).not.toHaveBeenCalled();
+  });
 });
