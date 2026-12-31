@@ -18,6 +18,7 @@ import {
   useConversationList,
   useConversations,
 } from "@/components/dashboard/conversations/conversations-provider";
+import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { useDashboardTimeQuery } from "@/components/dashboard/shell/dashboard-query-provider";
 import { nextPage } from "@/lib/ai/conversation-client/text";
 import {
@@ -57,17 +58,19 @@ function useDraft(key: string) {
 function ContextPart({
   icon: Icon,
   label,
+  title = label,
   onRemove,
 }: {
   icon: RemixiconComponentType;
   label: string;
+  title?: string;
   onRemove?: () => void;
 }) {
   const copy = useConversations().messages.conversations.context;
   return (
     <span className="inline-flex h-6 max-w-full min-w-0 items-center gap-1 border border-border px-1.5 text-xs text-muted-foreground">
       <Icon aria-hidden className="size-3 shrink-0" />
-      <span className="truncate" title={label}>
+      <span className="truncate" title={title}>
         {label}
       </span>
       {onRemove ? (
@@ -145,6 +148,7 @@ export function Composer({
     page.to = usual.to;
   }
   const label = pageLabel(page);
+  const preset = without.includes("time") ? DEFAULT_RANGE_PRESET : range;
 
   const busy = running || asking !== null;
   const submit = () => {
@@ -172,7 +176,7 @@ export function Composer({
         {copy.notAvailable}{" "}
         {isAdmin ? (
           <Link
-            href={`/${locale}/app/manage/system-settings`}
+            href={`/${locale}/app/manage/ai`}
             className="text-foreground underline underline-offset-2"
           >
             {copy.openSettings}
@@ -231,10 +235,15 @@ export function Composer({
                 label={label.site ?? copy.context.previousSite}
                 onRemove={() => leaveOut("site")}
               />
-            ) : null}
+            ) : (
+              <ContextPart icon={RiGlobalLine} label={copy.context.allSites} />
+            )}
             <ContextPart
               icon={RiCalendarLine}
-              label={label.time}
+              label={
+                preset === "custom" ? label.time : rangeLabel(messages, preset)
+              }
+              title={label.time}
               onRemove={
                 range === DEFAULT_RANGE_PRESET || without.includes("time")
                   ? undefined
@@ -274,7 +283,7 @@ export function Composer({
           )}
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-center text-xs text-balance text-muted-foreground">
         {isDemo ? copy.demo.notice : copy.notice}
       </p>
     </div>

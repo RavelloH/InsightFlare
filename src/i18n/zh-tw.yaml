@@ -4558,9 +4558,11 @@ conversations:
   failed: "操作失敗，請重試。"
   notice: "回答由 AI 產生，可能有錯誤，重要的數字請在報表中核實。"
   notAvailable: "還沒有接入模型服務，暫時無法提問。"
-  askAdmin: "可由管理員在系統設定中接入。"
-  openSettings: "前往系統設定"
+  askAdmin: "可由管理員在「AI 服務」中接入。"
+  openSettings: "前往 AI 服務"
+  welcome: "想了解什麼？"
   context:
+    allSites: "全部專案"
     label: "隨問題附帶"
     previousSite: "上一問的專案"
     filter: "篩選"
@@ -4616,6 +4618,41 @@ conversations:
     metric: "指標"
     current: "本時段"
     previous: "上一時段"
+aiUsage:
+  title: "AI 服務"
+  subtitle: "查看 AI 功能的用量，並設定所用的模型服務。"
+  service: "服務"
+  range: "時間範圍"
+  loadFailed: "讀取 AI 用量失敗。"
+  today: "今日用量"
+  ofLimit: "已用 {share}，上限 {limit} {unit}"
+  total: "期間用量"
+  perDay: "日均 {amount} {unit}"
+  requests: "請求數"
+  perRequest: "平均每次 {amount} {unit}"
+  cached: "輸入快取命中率"
+  ofInput: "輸入共 {input} token"
+  activeUsers: "使用人數"
+  withoutTasks: "不含排程任務"
+  units:
+    neurons: "神經元"
+    tokens: "token"
+  trend: "每日用量（UTC）"
+  users: "按使用者"
+  featuresTitle: "按功能"
+  models: "按模型"
+  name: "名稱"
+  usage: "用量"
+  share: "占比"
+  empty: "這段時間沒有使用 AI。"
+  providerExhausted: "服務提示帳戶額度已用完，UTC 0 點前不再傳送請求。"
+  background: "排程任務"
+  features:
+    chart_explanation: "圖表解讀"
+    rule_description: "用一句話填寫通知規則"
+    report_summary: "報告總結"
+    conversation: "對話"
+    connection_test: "連線測試"
 aiReports:
   label: "在開頭加上 AI 總結"
   hint: "用兩三句話說明主要變化和主要來源。報告裡沒有的數字不會出現在總結中；無法產生總結時，報告照常傳送。"
@@ -4666,25 +4703,6 @@ systemSettings:
     saved: "AI 設定已儲存。"
     saveFailed: "儲存 AI 設定失敗。"
     loadFailed: "讀取 AI 設定失敗。"
-    trendTitle: "用量趨勢"
-    trendTotal: "最近 {days} 天共 {used} 神經元"
-    usageTitle: "今日用量"
-    usageTotal: "{used} / {limit} 神經元"
-    usageEmpty: "今天還沒有使用 AI。"
-    usageFailed: "讀取今日用量失敗。"
-    providerExhausted: "Cloudflare 提示帳戶的 AI 額度已用完，UTC 0 點前不再傳送請求。"
-    user: "使用者"
-    feature: "功能"
-    requests: "請求數"
-    neurons: "神經元"
-    cached: "快取的輸入"
-    features:
-      chart_explanation: "圖表解讀"
-      rule_description: "用一句話填寫通知規則"
-      report_summary: "報告總結"
-      conversation: "對話"
-      connection_test: "連線測試"
-    background: "排程任務"
   aiChat:
     title: "AI 對話"
     description: "接入你選擇的模型服務，用於針對統計資料的對話。需要相容 OpenAI 的介面。"
@@ -4706,9 +4724,6 @@ systemSettings:
     deleteConfirm: "將刪除 API 網址、模型和 API 金鑰。重新接入模型服務前，無法使用 AI 對話。"
     deleted: "模型服務已刪除。"
     deleteFailed: "刪除模型服務失敗。"
-    tokens: "Token"
-    usageTotal: "{used} / {limit} token"
-    trendTotal: "最近 {days} 天共 {used} token"
     failureDetail: "服務回傳：{detail}"
     failures:
       invalid_address: "請填寫不含連接埠的公開 https 網址，例如 https://api.example.com/v1。"
@@ -6609,7 +6624,9 @@ search:
   title: 搜尋
   description: 搜尋分析頁面、指標、網站和資料。
   trigger: 搜尋
+  triggerAsk: 搜尋或提問
   placeholders:
+    ask: "搜尋，或直接提問…"
     root: 搜尋團隊…
     team: 搜尋網站…
     site: 搜尋頁面、指標或資料…

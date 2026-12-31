@@ -1,5 +1,3 @@
-import type { AiUsageDay, PublicAiConfig } from "@/lib/ai/config";
-
 export const SYSTEM_CHAT_PROVIDER_KEY = "system.ai-chat-provider.v1";
 /** Requests that try a connection before it is saved. */
 export const AI_CONNECTION_TEST_FEATURE = "connection_test";
@@ -65,8 +63,6 @@ export interface ChatProviderState {
   /** False when the deployment has no ledger, without which nothing runs. */
   bindingAvailable: boolean;
   provider: PublicChatProvider | null;
-  usage: AiUsageDay | null;
-  trend: PublicAiConfig["trend"];
 }
 
 export interface ChatProviderResult {

@@ -13,6 +13,7 @@ import {
   RiRobot2Line,
   RiSettings3Line,
   RiShieldUserLine,
+  RiSparkling2Line,
   RiSpeedUpLine,
   RiTeamLine,
   RiUser3Line,
@@ -201,6 +202,7 @@ export function getManagementSectionIcon(key: string) {
   if (key === "version-updates") return RiFileInfoLine;
   if (key === "scheduled-tasks") return RiCalendarScheduleLine;
   if (key === "request-observation") return RiRobot2Line;
+  if (key === "ai-services") return RiSparkling2Line;
   if (key === "system-settings") return RiSettings3Line;
   if (key === "system-performance") return RiSpeedUpLine;
   return RiTeamLine;
@@ -320,6 +322,7 @@ export function parseSidebarRouteState(
         "scheduled-tasks": "scheduled-tasks",
         "request-observation": "request-observation",
         "system-performance": "system-performance",
+        ai: "ai-services",
         "system-settings": "system-settings",
       };
       return {

@@ -4659,9 +4659,11 @@ conversations:
   failed: "That did not work. Try again."
   notice: "Answers come from AI and may contain mistakes. Check important numbers in the reports."
   notAvailable: "No model service is connected, so new questions cannot be asked."
-  askAdmin: "An administrator can connect one in the system settings."
-  openSettings: "Open the system settings"
+  askAdmin: "An administrator can connect one under “AI services”."
+  openSettings: "Open AI services"
+  welcome: "What would you like to know?"
   context:
+    allSites: "All projects"
     label: "Sent with the question"
     previousSite: "Project of the last question"
     filter: "Filter"
@@ -4717,6 +4719,41 @@ conversations:
     metric: "Metric"
     current: "This period"
     previous: "Period before"
+aiUsage:
+  title: "AI services"
+  subtitle: "See what AI features use, and set up the model services behind them."
+  service: "Service"
+  range: "Period"
+  loadFailed: "Could not load the AI usage."
+  today: "Usage today"
+  ofLimit: "{share} of {limit} {unit}"
+  total: "Usage in this period"
+  perDay: "{amount} {unit} per day"
+  requests: "Requests"
+  perRequest: "{amount} {unit} each"
+  cached: "Input from cache"
+  ofInput: "{input} input tokens"
+  activeUsers: "Users"
+  withoutTasks: "Without scheduled tasks"
+  units:
+    neurons: "neurons"
+    tokens: "tokens"
+  trend: "Usage per day (UTC)"
+  users: "By user"
+  featuresTitle: "By feature"
+  models: "By model"
+  name: "Name"
+  usage: "Usage"
+  share: "Share"
+  empty: "No AI usage in this period."
+  providerExhausted: "The service reported that the account's allowance is used up. Requests stop until 00:00 UTC."
+  background: "Scheduled tasks"
+  features:
+    chart_explanation: "Chart explanations"
+    rule_description: "Notification rules from a sentence"
+    report_summary: "Report summaries"
+    conversation: "Conversations"
+    connection_test: "Connection tests"
 aiReports:
   label: "AI summary at the top"
   hint: "Two or three sentences about the main change and the main source. Numbers that are not in the report are never sent. When no summary can be written, the report is sent without it."
@@ -4767,25 +4804,6 @@ systemSettings:
     saved: "AI settings saved."
     saveFailed: "Could not save the AI settings."
     loadFailed: "Could not load the AI settings."
-    trendTitle: "Usage trend"
-    trendTotal: "{used} neurons in the last {days} days"
-    usageTitle: "Usage today"
-    usageTotal: "{used} / {limit} neurons"
-    usageEmpty: "No AI usage today."
-    usageFailed: "Could not load today's usage."
-    providerExhausted: "Cloudflare reported that the account's AI allowance is used up. Requests stop until 00:00 UTC."
-    user: "User"
-    feature: "Feature"
-    requests: "Requests"
-    neurons: "Neurons"
-    cached: "Cached input"
-    features:
-      chart_explanation: "Chart explanations"
-      rule_description: "Notification rules from a sentence"
-      report_summary: "Report summaries"
-      conversation: "Conversations"
-      connection_test: "Connection tests"
-    background: "Scheduled tasks"
   aiChat:
     title: "AI conversations"
     description: "Connects a model service of your choice for conversations about your analytics data. It needs an OpenAI-compatible API."
@@ -4807,9 +4825,6 @@ systemSettings:
     deleteConfirm: "This deletes the address, the model and the API key. AI conversations stop until a service is connected again."
     deleted: "Model service deleted."
     deleteFailed: "Could not delete the model service."
-    tokens: "Tokens"
-    usageTotal: "{used} / {limit} tokens"
-    trendTotal: "{used} tokens in the last {days} days"
     failureDetail: "Response of the service: {detail}"
     failures:
       invalid_address: "Enter a public https address without a port, such as https://api.example.com/v1."
@@ -6729,7 +6744,9 @@ search:
   title: Search
   description: Search analytics pages, metrics, sites and data.
   trigger: Search
+  triggerAsk: Search or ask
   placeholders:
+    ask: "Search, or ask about your data…"
     root: Search teams…
     team: Search sites…
     site: Search pages, metrics or data…

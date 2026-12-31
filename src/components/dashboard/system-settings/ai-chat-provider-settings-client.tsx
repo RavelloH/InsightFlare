@@ -33,6 +33,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { chatProviderQueryOptions } from "@/lib/ai/admin-queries";
 import {
   type ChatProviderResult,
   type ChatProviderUpdate,
@@ -41,11 +42,8 @@ import {
   type PublicChatProvider,
 } from "@/lib/ai/chat-provider";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
-import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-
-import { AiUsage } from "./ai-usage";
 
 interface Draft {
   enabled: boolean;
@@ -75,23 +73,17 @@ function limitOf(value: string): number | null {
 }
 
 export function AiChatProviderSettingsClient({
-  locale,
   messages,
   userId,
 }: {
-  locale: Locale;
   messages: AppMessages;
   userId: string;
 }) {
   const t = messages.systemSettings.aiChat;
   const queryClient = useQueryClient();
-  const queryKey = ["dashboard", "ai-chat-provider", userId];
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) =>
-      requestAdminService<ChatProviderResult>("ai-chat-provider", { signal }),
-    enabled: typeof window !== "undefined",
-  });
+  const options = chatProviderQueryOptions(userId);
+  const { queryKey } = options;
+  const query = useQuery(options);
   const state = query.data?.state;
   const provider = state?.provider ?? null;
   // Only edited fields are kept, so the others follow the saved settings.
@@ -141,6 +133,10 @@ export function AiChatProviderSettingsClient({
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, result);
       setFailure(result.failure);
+      // The test used some.
+      void queryClient.invalidateQueries({
+        queryKey: ["dashboard", "ai-usage", userId],
+      });
       if (result.failure) {
         // A failed test returns what was saved before it began. Fields that were
         // set back follow the settings again.
@@ -402,22 +398,6 @@ export function AiChatProviderSettingsClient({
                     </AlertDialog>
                   ) : null}
                 </div>
-                {provider && state.bindingAvailable ? (
-                  <AiUsage
-                    usage={state.usage}
-                    trend={state.trend}
-                    limit={provider.dailyLimit}
-                    showCached
-                    copy={{
-                      amount: t.tokens,
-                      total: t.usageTotal,
-                      trendTotal: t.trendTotal,
-                    }}
-                    locale={locale}
-                    messages={messages}
-                    userId={userId}
-                  />
-                ) : null}
               </div>
             ) : view === "error" ? (
               <div

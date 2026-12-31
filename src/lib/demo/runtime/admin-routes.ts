@@ -2,27 +2,23 @@ import {
   parseAccountPreferencesPatch,
   readAccountPreferences,
 } from "@/lib/account-preferences";
-import { AI_CHART_FEATURE } from "@/lib/ai/chart-explanation";
 import {
-  AI_CONNECTION_TEST_FEATURE,
   type ChatProviderResult,
   parseChatProviderUpdate,
   type PublicChatProvider,
 } from "@/lib/ai/chat-provider";
 import {
-  AI_BACKGROUND_USER_ID,
   AI_MODELS,
-  AI_REPORT_FEATURE,
   type AiConfig,
   defaultAiConfig,
   parseAiConfigUpdate,
   type PublicAiConfig,
 } from "@/lib/ai/config";
-import { AI_RULE_FEATURE } from "@/lib/ai/rule-description";
 import {
   defaultAnalyticsEngineConfig,
   redactAnalyticsEngineConfig,
 } from "@/lib/analytics-engine-config";
+import { generateDemoAiUsage } from "@/lib/demo/admin/ai-usage";
 import { generateDemoDoDiagnosticScoped } from "@/lib/demo/admin/do-diagnostic-v2";
 import { generateDemoInvocationMetrics } from "@/lib/demo/admin/invocation-metrics-v2";
 import {
@@ -90,46 +86,10 @@ let demoAiChanges: Partial<AiConfig> = {};
 
 function demoAiConfig(): PublicAiConfig {
   const config = { ...defaultAiConfig(), ...demoAiChanges };
-  const [today, neuronsPerRequest] = [25, 11.4];
-  const entries = [
-    [AI_CHART_FEATURE, today - 5, getDemoUser().id] as const,
-    [AI_REPORT_FEATURE, 3, AI_BACKGROUND_USER_ID] as const,
-    [AI_RULE_FEATURE, 2, getDemoUser().id] as const,
-  ].map(([feature, requests, userId]) => ({
-    userId,
-    feature,
-    model: AI_MODELS[0].id,
-    amount: requests * neuronsPerRequest,
-    inputTokens: requests * 700,
-    cachedTokens: 0,
-    outputTokens: requests * 200,
-    requests,
-  }));
   return {
     ...config,
     bindingAvailable: true,
     models: AI_MODELS.map(({ id, label }) => ({ id, label, available: true })),
-    usage: {
-      day: new Date().toISOString().slice(0, 10),
-      used: today * neuronsPerRequest,
-      reserved: 0,
-      providerExhausted: false,
-      entries,
-    },
-    trend: {
-      days: 30,
-      today: new Date().toISOString().slice(0, 10),
-      points: Array.from({ length: 30 }, (_, index) => {
-        const requests = index === 29 ? today : 9 + ((index * 7) % 23);
-        return {
-          day: new Date(Date.now() - (29 - index) * 86_400_000)
-            .toISOString()
-            .slice(0, 10),
-          requests,
-          amount: requests * neuronsPerRequest,
-        };
-      }),
-    },
   };
 }
 
@@ -146,42 +106,11 @@ const DEFAULT_DEMO_CHAT_PROVIDER: PublicChatProvider = {
 /** Kept until the page reloads. No key is kept, and nothing is sent. */
 let demoChatProvider: PublicChatProvider | null = DEFAULT_DEMO_CHAT_PROVIDER;
 
-function demoChatProviderResult(): ChatProviderResult {
-  const day = new Date().toISOString().slice(0, 10);
-  const used = demoChatProvider ? 1_060 : 0;
-  return {
-    state: {
-      bindingAvailable: true,
-      provider: demoChatProvider,
-      usage: {
-        day,
-        used,
-        reserved: 0,
-        providerExhausted: false,
-        entries: demoChatProvider
-          ? [
-              {
-                userId: getDemoUser().id,
-                feature: AI_CONNECTION_TEST_FEATURE,
-                model: demoChatProvider.model,
-                amount: used,
-                inputTokens: 880,
-                cachedTokens: 256,
-                outputTokens: 180,
-                requests: 2,
-              },
-            ]
-          : [],
-      },
-      trend: {
-        days: 30,
-        today: day,
-        points: used ? [{ day, amount: used, requests: 2 }] : [],
-      },
-    },
-    failure: null,
-  };
-}
+const demoChatProviderResult = (): ChatProviderResult => ({
+  state: { bindingAvailable: true, provider: demoChatProvider },
+  failure: null,
+});
+
 export function handleDemoAdminRoutes(
   context: DemoRuntimeContext,
 ): unknown | undefined {
@@ -734,6 +663,16 @@ export function handleDemoAdminRoutes(
   }
   if (path.includes("/admin/ai-chat-provider")) {
     return { ok: true, data: demoChatProviderResult() };
+  }
+  if (path.includes("/admin/ai-usage")) {
+    return {
+      ok: true,
+      data: generateDemoAiUsage(
+        params?.unit === "tokens" ? "tokens" : "neurons",
+        Number(params?.days),
+        (demoChatProvider ?? DEFAULT_DEMO_CHAT_PROVIDER).model,
+      ),
+    };
   }
   if (path.includes("/admin/ai-config")) {
     return { ok: true, data: demoAiConfig() };

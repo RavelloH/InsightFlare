@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useRef } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Spinner } from "@insightflare/ui/spinner";
-import { RiSparkling2Line } from "@remixicon/react";
+import {
+  RiFileTextLine,
+  RiLineChartLine,
+  RiShareForwardLine,
+  RiSparkling2Line,
+} from "@remixicon/react";
 import { toast } from "sonner";
 
-import { PendingTurn, Turn } from "@/components/dashboard/conversations/answer";
+import {
+  PendingTurn,
+  Turn,
+  usePageLabel,
+} from "@/components/dashboard/conversations/answer";
 import { Composer } from "@/components/dashboard/conversations/composer";
 import {
   useConversation,
+  useConversationList,
   useConversations,
 } from "@/components/dashboard/conversations/conversations-provider";
 import {
@@ -17,9 +27,63 @@ import {
   MAX_RUNNING_ANSWERS,
 } from "@/lib/ai/conversations";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import { cn } from "@/lib/utils";
 
 const NEAR_END = 80;
-const EXAMPLES = ["compare", "sources", "pages"] as const;
+const EXAMPLES = [
+  { key: "compare", icon: RiLineChartLine },
+  { key: "sources", icon: RiShareForwardLine },
+  { key: "pages", icon: RiFileTextLine },
+] as const;
+
+/** Before the first question. */
+function Welcome({
+  disabled,
+  onAsk,
+}: {
+  disabled: boolean;
+  onAsk: (question: string) => void;
+}) {
+  const copy = useConversations().messages.conversations;
+  const available = useConversationList().data?.available !== false;
+  return (
+    <div className="@container flex flex-1 flex-col items-center justify-center gap-6 py-8">
+      <div className="space-y-2 text-center">
+        <RiSparkling2Line
+          aria-hidden
+          className="mx-auto size-6 text-muted-foreground"
+        />
+        <p className="text-lg font-medium text-balance">{copy.welcome}</p>
+        <p className="text-sm text-balance text-muted-foreground">
+          {copy.description}
+        </p>
+      </div>
+      {available ? (
+        <div
+          role="group"
+          aria-label={copy.examples.title}
+          className="grid w-full gap-2 @lg:grid-cols-3"
+        >
+          {EXAMPLES.map(({ key, icon: Icon }) => (
+            <button
+              key={key}
+              type="button"
+              className="flex cursor-pointer items-center gap-3 border border-border p-3 text-start text-xs leading-relaxed transition-colors outline-none hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 @lg:flex-col @lg:items-start"
+              disabled={disabled}
+              onClick={() => onAsk(copy.examples[key])}
+            >
+              <Icon
+                aria-hidden
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              {copy.examples[key]}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** Follows an answer while it grows, unless the user has scrolled away. */
 function useFollow(key: string, enabled: boolean) {
@@ -92,6 +156,19 @@ export function ConversationView({
     id ?? "",
     turns.length > 0 || pending !== null,
   );
+  const pageLabel = usePageLabel();
+  const contextOf = (page: ConversationPage) => {
+    const { site, time, filter } = pageLabel(page);
+    return [page.siteId ? site : copy.context.allSites, time, filter]
+      .filter(Boolean)
+      .join(" · ");
+  };
+  /** Not repeated while it stays the same. */
+  const contexts = [...turns, ...(pending ? [pending] : [])]
+    .map((turn) => contextOf(turn.page))
+    .map((context, index, all) =>
+      context === all[index - 1] ? null : context,
+    );
   useEffect(() => watch(), [watch]);
   useMarkRead(id, detail?.conversation.unread ?? false);
 
@@ -164,47 +241,32 @@ export function ConversationView({
     );
   return (
     <div ref={root} className="flex min-w-0 flex-1 flex-col">
-      <div className="flex-1 space-y-6 pb-4">
-        {turns.map((turn) => (
+      {contexts.length === 0 ? (
+        <Welcome
+          disabled={asking !== null}
+          onAsk={(question) => send(question, page)}
+        />
+      ) : null}
+      <div className={cn("space-y-8 pb-6", contexts.length > 0 && "flex-1")}>
+        {turns.map((turn, index) => (
           <Turn
             key={turn.id}
             conversationId={id!}
             turn={turn}
+            context={contexts[index] ?? null}
             onAsk={turn === last && !pending ? askAgain : undefined}
             onContinue={turn === last && !pending ? goOn : undefined}
           />
         ))}
         {pending ? (
-          <PendingTurn question={pending.question} page={pending.page} />
-        ) : null}
-        {turns.length === 0 && !pending ? (
-          <div className="flex flex-col items-start gap-4 py-6">
-            <RiSparkling2Line
-              aria-hidden
-              className="size-6 text-muted-foreground"
-            />
-            <p className="text-sm">{copy.description}</p>
-            <div className="w-full space-y-1.5">
-              <p className="text-xs text-muted-foreground">
-                {copy.examples.title}
-              </p>
-              {EXAMPLES.map((key) => (
-                <Button
-                  key={key}
-                  type="button"
-                  variant="outline"
-                  className="h-auto min-h-8 w-full justify-start py-1.5 text-start whitespace-normal"
-                  disabled={asking !== null}
-                  onClick={() => send(copy.examples[key], page)}
-                >
-                  {copy.examples[key]}
-                </Button>
-              ))}
-            </div>
-          </div>
+          <PendingTurn
+            question={pending.question}
+            page={pending.page}
+            context={contexts.at(-1) ?? null}
+          />
         ) : null}
       </div>
-      <div className="sticky bottom-0 bg-background pt-2">
+      <div className="sticky bottom-0 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-background before:to-transparent">
         <Composer
           key={id ?? ""}
           id={id}

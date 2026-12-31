@@ -209,41 +209,8 @@ describe("AI settings card", () => {
     ...defaultAiConfig(),
     bindingAvailable: true,
     models: AI_MODELS.map(({ id, label }) => ({ id, label, available: false })),
-    usage: {
-      day: "2026-12-24",
-      used: 1200.44,
-      reserved: 10,
-      providerExhausted: true,
-      entries: [
-        {
-          userId: "u1",
-          feature: "chart_explanation",
-          model: AI_MODELS[0].id,
-          amount: 1200.44,
-          inputTokens: 0,
-          cachedTokens: 0,
-          outputTokens: 0,
-          requests: 9,
-        },
-      ],
-    },
-    trend: {
-      days: 30,
-      // Not the day of the browser: the server decides which days are shown.
-      today: "2026-12-24",
-      points: [
-        { day: "2026-12-01", amount: 0, requests: 1 },
-        {
-          day: "2026-12-24",
-          amount: 1200.44,
-          requests: 9,
-        },
-      ],
-    },
   };
-  const settings = (
-    <AiSettingsClient locale="en" messages={messages} userId="admin" />
-  );
+  const settings = <AiSettingsClient messages={messages} userId="admin" />;
   const type = async (selector: string, value: string) => {
     const element = document.querySelector<HTMLInputElement>(selector)!;
     await act(async () => {
@@ -255,23 +222,14 @@ describe("AI settings card", () => {
     });
   };
 
-  it("shows usage by user and saves a valid limit", async () => {
+  it("names an unavailable model and saves a valid limit", async () => {
     vi.mocked(requestAdminService).mockImplementation((async (
-      route: string,
+      _route: string,
       options?: { body?: object },
-    ) =>
-      route === "users"
-        ? [{ id: "u1", name: "Alice", username: "alice", email: "" }]
-        : { ...config, ...options?.body }) as never);
+    ) => ({ ...config, ...options?.body })) as never);
     await render(settings);
     await settle();
-    const text = document.body.textContent!;
-    expect(text).toContain("1,210.4 / 8,000");
-    expect(text).toContain("Alice");
-    expect(text).toContain(t.features.chart_explanation);
-    expect(text).toContain(t.providerExhausted);
-    expect(text).toContain(t.modelUnavailable);
-    expect(text).toContain("1,200 neurons in the last 30 days");
+    expect(document.body.textContent).toContain(t.modelUnavailable);
 
     const save = () => button(messages.systemSettings.save)!;
     expect(save().disabled).toBe(true);
@@ -284,16 +242,18 @@ describe("AI settings card", () => {
       method: "PATCH",
       body: { dailyLimit: 12_000 },
     });
-    expect(document.body.textContent).toContain("/ 12,000");
+    expect(
+      document.querySelector<HTMLInputElement>("#ai-daily-limit")!.value,
+    ).toBe("12000");
+    expect(save().disabled).toBe(true);
   });
 
   it("keeps an edit but follows changes made elsewhere", async () => {
     let stored = config;
     vi.mocked(requestAdminService).mockImplementation((async (
-      route: string,
+      _route: string,
       options?: { body?: object },
     ) => {
-      if (route === "users") return [];
       stored = { ...stored, ...options?.body };
       return stored;
     }) as never);
@@ -318,13 +278,9 @@ describe("AI settings card", () => {
     vi.mocked(requestAdminService).mockResolvedValue({
       ...config,
       bindingAvailable: false,
-      usage: null,
-      trend: null,
     });
     await render(settings);
     expect(document.body.textContent).toContain(t.bindingMissing);
-    expect(document.body.textContent).not.toContain(t.usageTitle);
-    expect(document.body.textContent).not.toContain(t.trendTitle);
 
     client.clear();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

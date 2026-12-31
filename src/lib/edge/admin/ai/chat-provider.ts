@@ -26,7 +26,6 @@ import {
   type ChatTool,
   normalizeChatBaseUrl,
 } from "@/lib/edge/ai/chat-api";
-import { aiLedger } from "@/lib/edge/ai/workers-ai";
 import {
   decryptSecret,
   encryptSecret,
@@ -39,8 +38,6 @@ import {
 } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 import { SECRET_PURPOSES } from "@/lib/secrets";
-
-import { readAiUsageTrend } from "./config";
 
 type LedgerEnv = Env & Required<Pick<Env, "AI_LEDGER_DO">>;
 
@@ -136,24 +133,13 @@ async function readProvider(env: Env): Promise<ChatProviderConfig | null> {
   return normalizeChatProvider(await readConfig(env, SYSTEM_CHAT_PROVIDER_KEY));
 }
 
-async function stateOf(
+function stateOf(
   env: Env,
   config: ChatProviderConfig | null,
-): Promise<ChatProviderState> {
-  const bound = Boolean(env.AI_LEDGER_DO);
-  const [usage, trend] = bound
-    ? await Promise.all([
-        aiLedger(env as LedgerEnv)
-          .today("tokens")
-          .catch(() => null),
-        readAiUsageTrend(env as LedgerEnv, "tokens"),
-      ])
-    : [null, null];
+): ChatProviderState {
   return {
-    bindingAvailable: bound,
+    bindingAvailable: Boolean(env.AI_LEDGER_DO),
     provider: publicChatProvider(config),
-    usage,
-    trend,
   };
 }
 
@@ -165,14 +151,14 @@ export async function handleChatProviderAdmin(
   if (actor instanceof Response) return actor;
   if (!actor.isAdmin)
     return forb("Only system admin can manage AI settings", undefined, request);
-  const respond = async (
+  const respond = (
     config: ChatProviderConfig | null,
     failure: ChatProviderResult["failure"] = null,
   ) =>
     jsonResponseFor(request, {
       ok: true,
       data: {
-        state: await stateOf(env, config),
+        state: stateOf(env, config),
         failure,
       } satisfies ChatProviderResult,
     });

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleChatProviderAdmin } from "@/lib/edge/admin/ai/chat-provider";
 import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
+import { handleAiUsageAdmin } from "@/lib/edge/admin/ai/usage";
 import { handleAnalyticsEngineConfigAdmin } from "@/lib/edge/admin/analytics-engine/config";
 import { handleApiKeysAdmin } from "@/lib/edge/admin/api-keys/handler";
 import {
@@ -48,6 +49,9 @@ vi.mock("@/lib/edge/admin/ai/chat-provider", () => ({
 }));
 vi.mock("@/lib/edge/admin/ai/config", () => ({
   handleAiConfigAdmin: vi.fn(),
+}));
+vi.mock("@/lib/edge/admin/ai/usage", () => ({
+  handleAiUsageAdmin: vi.fn(),
 }));
 vi.mock("@/lib/edge/admin/analytics-engine/config", () => ({
   handleAnalyticsEngineConfigAdmin: vi.fn(),
@@ -115,6 +119,7 @@ const routeCases = [
   ["/login-turnstile/test", handleLoginTurnstileTestAdmin, false],
   ["/ai-config", handleAiConfigAdmin, false],
   ["/ai-chat-provider", handleChatProviderAdmin, false],
+  ["/ai-usage", handleAiUsageAdmin, true],
   ["/analytics-engine-config", handleAnalyticsEngineConfigAdmin, false],
   ["/request-observation", handleRequestObservationAdmin, true],
   ["/notification-email-preview", handleNotificationEmailPreviewAdmin, true],

@@ -41,25 +41,6 @@ const resultOf = (
   state: {
     bindingAvailable: true,
     provider: saved,
-    usage: {
-      day: "2026-12-30",
-      used: 120,
-      reserved: 0,
-      providerExhausted: false,
-      entries: [
-        {
-          userId: "u1",
-          feature: "connection_test",
-          model: "model-a",
-          amount: 120,
-          inputTokens: 100,
-          cachedTokens: 80,
-          outputTokens: 20,
-          requests: 2,
-        },
-      ],
-    },
-    trend: null,
   },
   failure,
 });
@@ -77,11 +58,7 @@ const render = async () => {
       <QueryClientProvider client={client}>
         <LayerManagerProvider>
           <TooltipProvider>
-            <AiChatProviderSettingsClient
-              locale="en"
-              messages={messages}
-              userId="admin"
-            />
+            <AiChatProviderSettingsClient messages={messages} userId="admin" />
           </TooltipProvider>
         </LayerManagerProvider>
       </QueryClientProvider>,
@@ -121,12 +98,9 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(requestAdminService).mockReset();
   vi.mocked(requestAdminService).mockImplementation((async (
-    route: string,
+    _route: string,
     options?: { method?: string; body?: object },
-  ) =>
-    route === "users"
-      ? [{ id: "u1", name: "Alice", username: "alice", email: "" }]
-      : reply(options?.method ?? "GET", options?.body)) as never);
+  ) => reply(options?.method ?? "GET", options?.body)) as never);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -178,18 +152,10 @@ describe("chat provider settings card", () => {
     ]);
   });
 
-  it("shows usage with cached input and saves only what was edited", async () => {
+  it("explains estimated usage and saves only what was edited", async () => {
     reply = (_method, body) => resultOf({ ...provider, ...body });
     await render();
-    // The names of the users are read after the usage.
-    await vi.waitFor(async () => {
-      await flush();
-      expect(document.body.textContent).toContain("Alice");
-    });
-    const text = document.body.textContent!;
-    expect(text).toContain("120 / 1,000 tokens");
-    expect(text).toContain("80%");
-    expect(text).toContain(t.usageNotReported);
+    expect(document.body.textContent).toContain(t.usageNotReported);
     await type("user-limit", "0");
     expect(button(messages.systemSettings.save).disabled).toBe(true);
     await type("user-limit", "300");
@@ -228,8 +194,6 @@ describe("chat provider settings card", () => {
       state: {
         bindingAvailable: false,
         provider: null,
-        usage: null,
-        trend: null,
       },
       failure: null,
     });

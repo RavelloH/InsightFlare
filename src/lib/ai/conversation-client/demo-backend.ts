@@ -144,9 +144,10 @@ async function answer(
         name: item.referrer || messages.common.unknown,
         value: item.sessions,
       }))
-    : (
+    : ((
         await fetchPages(siteId, window, filters, { limit: ROWS })
-      ).data.items.map((item) => ({ name: item.pathname, value: item.views }));
+      ).tabs?.path.map(({ label, views }) => ({ name: label, value: views })) ??
+      []);
   const rows = items.slice(0, ROWS);
   const [first] = rows;
   if (!first) return nothing;

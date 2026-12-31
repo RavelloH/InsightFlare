@@ -346,20 +346,14 @@ describe("chat provider settings", () => {
     expect((await call("GET", undefined, unbound)).data.state).toEqual({
       bindingAvailable: false,
       provider: null,
-      usage: null,
-      trend: null,
     });
     expect(insertConfig).not.toHaveBeenCalled();
   });
 
-  it("deletes the service and loads without a ledger that answers", async () => {
+  it("deletes the service", async () => {
     await connected();
-    ledger.today.mockRejectedValue(new Error("offline"));
-    ledger.history.mockRejectedValue(new Error("offline"));
     expect((await call("GET")).data.state).toMatchObject({
       provider: { model: "model-a" },
-      usage: null,
-      trend: null,
     });
     expect((await call("DELETE")).data.state.provider).toBeNull();
     expect(stored).toBeNull();

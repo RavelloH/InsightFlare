@@ -137,10 +137,15 @@ describe("AI usage ledger", () => {
     await spend(0, "again", 5);
     const days = async (range: number) =>
       (await ledger.history("neurons", range)).points.map((point) => point.day);
-    expect(await ledger.history("neurons", 1)).toEqual({
+    expect(await ledger.history("neurons", 1)).toMatchObject({
       today: "2026-12-24",
       points: [{ day: "2026-12-24", amount: 9, requests: 2 }],
+      entries: [{ amount: 9, requests: 2 }],
     });
+    // Days are added up for each user, feature and model.
+    expect((await ledger.history("neurons", 30)).entries).toMatchObject([
+      { amount: 12, requests: 3 },
+    ]);
     expect(await days(30)).toEqual(["2026-11-25", "2026-12-24"]);
     expect(await days(400)).toHaveLength(4);
 
@@ -174,6 +179,21 @@ describe("AI usage ledger", () => {
       used: 0,
       reserved: 60,
     });
+    vi.setSystemTime(START + DAY);
+    await ledger.reserve(input("c", 60, { unit: "tokens", userId: "other" }));
+    await ledger.settle({ id: "c", amount: 55, inputTokens: 45 });
+    await ledger.reserve(input("d", 20, { unit: "tokens" }));
+    await ledger.settle({
+      id: "d",
+      amount: 20,
+      inputTokens: 15,
+      cachedTokens: 5,
+      outputTokens: 5,
+    });
+    expect((await ledger.history("tokens", 2)).entries).toMatchObject([
+      { amount: 70, inputTokens: 55, cachedTokens: 35, requests: 2 },
+      { userId: "other", amount: 55, cachedTokens: 0, requests: 1 },
+    ]);
   });
 
   it("adds up cached input and deletes it with the usage", async () => {

@@ -183,7 +183,12 @@ function PanelHeader({
   const detail = useConversation(panel.id);
   const conversation = detail.data?.conversation;
   return (
-    <header className="flex h-10 shrink-0 items-center gap-1 ps-4 pe-2">
+    <header
+      className={cn(
+        "flex h-10 shrink-0 items-center gap-1 ps-4 pe-2",
+        !panel.collapsed && "border-b",
+      )}
+    >
       <PanelTitle panel={panel} />
       {panel.collapsed ? (
         <PanelAction
@@ -224,7 +229,7 @@ function PanelBody({
       axis="vertical"
       className="min-h-0 flex-1"
       viewportClassName="h-full min-h-0"
-      contentClassName="flex min-h-full flex-col px-4"
+      contentClassName="flex min-h-full flex-col px-4 pt-4"
       options={VERTICAL_SCROLLBAR_OPTIONS}
     >
       <ConversationView id={id} autoFocus={!restored} />

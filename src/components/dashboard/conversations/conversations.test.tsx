@@ -452,6 +452,41 @@ describe("the page of conversations", () => {
     });
   });
 
+  it("names what a question was about only when that changes", async () => {
+    const all = { ...done.page, siteId: null };
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [
+        done,
+        { ...done, id: 2 },
+        { ...done, id: 3, page: all },
+        // The site has been deleted since.
+        { ...done, id: 4, page: { ...all, siteId: "gone" } },
+      ],
+    };
+    await at("/en/app/conversations/c1");
+    await settle();
+    const lines = Array.from(
+      host.querySelectorAll("article"),
+      (article) => article.querySelector("p[title]")?.textContent,
+    );
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toContain("Shop");
+    expect(lines[1]).toBeUndefined();
+    expect(lines[2]).toContain(copy.context.allSites);
+    expect(lines[3]).not.toContain(copy.context.allSites);
+  });
+
+  it("shows no examples without a model service", async () => {
+    backend.list.mockResolvedValue({ available: false, conversations: [] });
+    await at("/en/app/conversations");
+    await settle();
+    expect(button(copy.examples.pages)).toBeUndefined();
+    expect(button(copy.openSettings).getAttribute("href")).toBe(
+      "/en/app/manage/ai",
+    );
+  });
+
   it("leaves an answer in progress folded on the next page", async () => {
     stored = { conversation, turns: [turn] };
     await at("/en/app/conversations/c1");
@@ -483,7 +518,7 @@ describe("the page of conversations", () => {
     backend.remove.mockResolvedValue(undefined);
     await at("/en/app/conversations/c1");
     await settle();
-    await click(button(copy.deleteAll));
+    await click(labelled(copy.deleteAll));
     expect(backend.remove).not.toHaveBeenCalled();
     await click(button(copy.delete));
     expect(backend.remove).toHaveBeenCalledWith(null);
@@ -512,7 +547,7 @@ describe("an answer", () => {
 });
 
 describe("asking from the search", () => {
-  const search = async () => {
+  const search = async (label = messages.search.triggerAsk) => {
     await render(
       <>
         <GlobalPerceptionSearch
@@ -523,7 +558,8 @@ describe("asking from the search", () => {
         <Panel />
       </>,
     );
-    await click(labelled(messages.search.trigger));
+    await settle();
+    await click(labelled(label));
     await settle();
     return document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   };
@@ -534,6 +570,7 @@ describe("asking from the search", () => {
   it("asks on Enter only when it reads like a question", async () => {
     backend.create.mockResolvedValue({ ok: true, conversation, turn });
     const input = await search();
+    expect(input.placeholder).toBe(messages.search.placeholders.ask);
     await type(input, "nothing");
     expect(selected()).toBeUndefined();
     await press(input, "Enter");
@@ -557,7 +594,8 @@ describe("asking from the search", () => {
 
   it("stays as it was without a model service", async () => {
     backend.list.mockResolvedValue({ available: false, conversations: [] });
-    const input = await search();
+    const input = await search(messages.search.trigger);
+    expect(input.placeholder).not.toBe(messages.search.placeholders.ask);
     await type(input, "How is traffic this week?");
     await press(input, "Enter", { ctrlKey: true });
     expect(document.body.textContent).not.toContain(copy.ask);

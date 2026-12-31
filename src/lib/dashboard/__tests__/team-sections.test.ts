@@ -7,6 +7,7 @@ import {
 import type { AppMessages } from "@/lib/i18n/messages";
 
 const messages = {
+  aiUsage: { title: "AI services" },
   insights: { title: "Insights" },
   teamManagement: {
     sites: { title: "Sites" },
@@ -104,6 +105,11 @@ describe("dashboard team section builders", () => {
         key: "system-performance",
         label: "System performance",
         href: "/en/app/manage/system-performance",
+      },
+      {
+        key: "ai-services",
+        label: "AI services",
+        href: "/en/app/manage/ai",
       },
       {
         key: "system-settings",

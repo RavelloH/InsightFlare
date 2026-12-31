@@ -217,6 +217,9 @@ export function GlobalPerceptionSearch({
   const navigationController = useRef<AbortController | null>(null);
   const id = useId();
   const { begin } = useConversations();
+  const triggerLabel = useConversationList().data?.available
+    ? copy.triggerAsk
+    : copy.trigger;
   /** The conversation takes the focus then. */
   const asked = useRef(false);
   const changeOpen = useCallback((next: boolean) => {
@@ -255,14 +258,14 @@ export function GlobalPerceptionSearch({
         className={selectTriggerStyles + " w-full"}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={copy.trigger}
+        aria-label={triggerLabel}
         aria-keyshortcuts="Control+K Meta+K"
         data-testid="perception-search-trigger"
         onClick={() => changeOpen(true)}
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <RiSearchLine aria-hidden="true" />
-          <span>{copy.trigger}</span>
+          <span className="truncate">{triggerLabel}</span>
         </span>
         <span aria-hidden="true" className="text-[10px] tracking-wide">
           {shortcut}
@@ -386,11 +389,13 @@ function SearchPalette({
 
   const contextMode = activeSite ? "site" : activeTeam ? "team" : "root";
   const placeholder =
-    view === "team" || contextMode === "root"
-      ? copy.placeholders.root
-      : view === "site" || contextMode === "team"
-        ? copy.placeholders.team
-        : copy.placeholders.site;
+    canAsk && !view
+      ? copy.placeholders.ask
+      : view === "team" || contextMode === "root"
+        ? copy.placeholders.root
+        : view === "site" || contextMode === "team"
+          ? copy.placeholders.team
+          : copy.placeholders.site;
   const showData = siteAllowed && !view;
   const parsed = showData
     ? interpret(query, section, siteDomain, typeFilter)

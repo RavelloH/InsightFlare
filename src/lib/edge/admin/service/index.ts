@@ -1,5 +1,5 @@
 import type { ChatProviderResult } from "@/lib/ai/chat-provider";
-import type { PublicAiConfig } from "@/lib/ai/config";
+import type { AiUsageReport, PublicAiConfig } from "@/lib/ai/config";
 import type { PublicAnalyticsEngineConfig } from "@/lib/analytics-engine-config";
 import type { AdminPublicLoginTurnstileConfig } from "@/lib/auth/login-turnstile-config";
 import type { AutomaticIssueFeedbackConfig } from "@/lib/automatic-issue-feedback-config";
@@ -70,6 +70,7 @@ export interface AdminServiceReadMap {
   "analytics-engine-config": PublicAnalyticsEngineConfig;
   "ai-config": PublicAiConfig;
   "ai-chat-provider": ChatProviderResult;
+  "ai-usage": AiUsageReport | null;
   "notifications/preferences": NotificationPreferencesData;
   "scheduled-tasks": ScheduledTasksData;
   "system-performance": SystemPerformanceData;

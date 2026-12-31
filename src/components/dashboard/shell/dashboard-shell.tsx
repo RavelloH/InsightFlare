@@ -605,14 +605,17 @@ export function DashboardShell({
     mainSiteSection === "visitors" &&
     mainSiteSubSection === "detail",
   );
-  const contentContainerClassName = isGeoRoute
-    ? "flex min-h-0 flex-1 min-w-0 w-full flex-col md:overflow-hidden [&>[data-page-transition]]:flex [&>[data-page-transition]]:h-full [&>[data-page-transition]]:min-h-0 [&>[data-page-transition]]:flex-1 [&>[data-page-transition]]:flex-col"
-    : isRealtimeRoute ||
-        isRequestObservationRoute ||
-        isSessionDetailRoute ||
-        isVisitorDetailRoute
-      ? "min-w-0 w-full"
-      : "mx-auto min-w-0 w-full max-w-[1400px] p-4 md:p-6";
+  const isConversationsRoute =
+    routeState.activeRootSectionKey === "conversations";
+  const contentContainerClassName =
+    isGeoRoute || isConversationsRoute
+      ? "flex min-h-0 flex-1 min-w-0 w-full flex-col md:overflow-hidden [&>[data-page-transition]]:flex [&>[data-page-transition]]:h-full [&>[data-page-transition]]:min-h-0 [&>[data-page-transition]]:flex-1 [&>[data-page-transition]]:flex-col"
+      : isRealtimeRoute ||
+          isRequestObservationRoute ||
+          isSessionDetailRoute ||
+          isVisitorDetailRoute
+        ? "min-w-0 w-full"
+        : "mx-auto min-w-0 w-full max-w-[1400px] p-4 md:p-6";
   const mobileCurrentLevelName = hasActiveSite
     ? activeSiteName
     : activeDashboardName || activeTeamName || messages.appName;

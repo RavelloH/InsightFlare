@@ -1,17 +1,20 @@
 import { DurableObject } from "cloudflare:workers";
 
-import type { AiUsageDay, AiUsagePoint } from "@/lib/ai/config";
+import type {
+  AiUnit,
+  AiUsageDay,
+  AiUsageEntry,
+  AiUsagePoint,
+} from "@/lib/ai/config";
 import type { Env } from "@/lib/edge/types";
 
 const DAY_MS = 86_400_000;
 /** A request that never reports back is charged its full estimate. */
 export const RESERVATION_TTL_MS = 10 * 60_000;
 
-/** Providers bill in different units, and each unit keeps its own account. */
-export type AiUnit = "neurons" | "tokens";
-
 export interface AiReservationInput {
   id: string;
+  /** Each unit keeps its own account. */
   unit: AiUnit;
   userId: string;
   feature: string;
@@ -169,33 +172,12 @@ export class AiUsageLedger extends DurableObject<Env> {
     const day = utcDay(now);
     return this.storage.transactionSync(() => {
       this.expire(now);
-      const entries = this.storage.sql
-        .exec<UsageRow>(
-          `SELECT user_id, feature, model, amount, input_tokens,
-             COALESCE(tokens, 0) AS cached_tokens, output_tokens, requests
-           FROM usage LEFT JOIN cached_input
-             USING (day, unit, user_id, feature, model)
-           WHERE day = ? AND unit = ? ORDER BY amount DESC`,
-          day,
-          unit,
-        )
-        .toArray()
-        .map((row) => ({
-          userId: row.user_id,
-          feature: row.feature,
-          model: row.model,
-          amount: row.amount,
-          inputTokens: row.input_tokens,
-          cachedTokens: row.cached_tokens,
-          outputTokens: row.output_tokens,
-          requests: row.requests,
-        }));
       return {
         day,
         used: this.sum("usage", day, unit),
         reserved: this.sum("reservations", day, unit),
         providerExhausted: this.isExhausted(day, unit),
-        entries,
+        entries: this.entriesSince(day, unit),
       };
     });
   }
@@ -204,18 +186,27 @@ export class AiUsageLedger extends DurableObject<Env> {
   async history(
     unit: AiUnit,
     days: number,
-  ): Promise<{ today: string; points: AiUsagePoint[] }> {
+  ): Promise<{
+    today: string;
+    points: AiUsagePoint[];
+    entries: AiUsageEntry[];
+  }> {
     const now = Date.now();
     return this.storage.transactionSync(() => {
       this.expire(now);
+      const first = utcDay(now - (days - 1) * DAY_MS);
       const points = this.storage.sql
         .exec<{ day: string; amount: number; requests: number }>(
-          "SELECT day, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day > ? AND unit = ? GROUP BY day ORDER BY day",
-          utcDay(now - days * DAY_MS),
+          "SELECT day, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day >= ? AND unit = ? GROUP BY day ORDER BY day",
+          first,
           unit,
         )
         .toArray();
-      return { today: utcDay(now), points };
+      return {
+        today: utcDay(now),
+        points,
+        entries: this.entriesSince(first, unit),
+      };
     });
   }
 
@@ -236,6 +227,34 @@ export class AiUsageLedger extends DurableObject<Env> {
       this.storage.sql.exec("DELETE FROM exhausted WHERE day <= ?", oldest);
       return Number(row?.days ?? 0);
     });
+  }
+
+  /** Who used what for which feature, largest first. */
+  private entriesSince(day: string, unit: AiUnit): AiUsageEntry[] {
+    return this.storage.sql
+      .exec<UsageRow>(
+        `SELECT user_id, feature, model, SUM(amount) AS amount,
+           SUM(input_tokens) AS input_tokens,
+           SUM(COALESCE(tokens, 0)) AS cached_tokens,
+           SUM(output_tokens) AS output_tokens, SUM(requests) AS requests
+         FROM usage LEFT JOIN cached_input
+           USING (day, unit, user_id, feature, model)
+         WHERE day >= ? AND unit = ?
+         GROUP BY user_id, feature, model ORDER BY SUM(amount) DESC`,
+        day,
+        unit,
+      )
+      .toArray()
+      .map((row) => ({
+        userId: row.user_id,
+        feature: row.feature,
+        model: row.model,
+        amount: row.amount,
+        inputTokens: row.input_tokens,
+        cachedTokens: row.cached_tokens,
+        outputTokens: row.output_tokens,
+        requests: row.requests,
+      }));
   }
 
   private isExhausted(day: string, unit: string): boolean {

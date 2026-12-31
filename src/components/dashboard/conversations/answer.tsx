@@ -100,14 +100,14 @@ function Steps({
     <Disclosure
       border={false}
       title={line}
-      triggerClassName="min-h-8 py-1.5"
+      triggerClassName="min-h-8 w-fit max-w-full gap-1 py-1.5"
       contentClassName="space-y-0 border-s border-border ps-3 pb-1"
     >
       {steps.map((step) => (
         <Disclosure
           key={step.id}
           border={false}
-          triggerClassName="min-h-8 py-1.5"
+          triggerClassName="min-h-8 w-fit max-w-full gap-1 py-1.5"
           title={
             <span className="flex items-start gap-2 font-normal">
               {step.state === "running" ? (
@@ -159,14 +159,16 @@ export function usePageLabel() {
 
 function Question({
   turn,
+  context,
   onAsk,
 }: {
   turn: Pick<ConversationTurn, "question" | "page">;
+  /** What it was asked about, unless that is clear from the one before. */
+  context: string | null;
   /** Present when the question can be changed. */
   onAsk?: (question: string) => void;
 }) {
   const copy = useConversations().messages.conversations;
-  const label = usePageLabel()(turn.page);
   const [editing, setEditing] = useState<string | null>(null);
   const submit = () => {
     if (!editing?.trim()) return;
@@ -218,19 +220,21 @@ function Question({
       </div>
     );
   return (
-    <div className="flex flex-col items-end gap-1">
-      <p className="max-w-[90%] bg-muted px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap">
-        {turn.question}
-      </p>
-      <div className="flex max-w-full items-center gap-2 text-xs text-muted-foreground">
-        <span className="min-w-0 truncate" title={label.filter ?? undefined}>
-          {[label.site, label.time, label.filter].filter(Boolean).join(" · ")}
-        </span>
+    <div className="group/question flex flex-col items-end gap-1.5">
+      {context ? (
+        <p
+          className="max-w-full truncate text-xs text-muted-foreground"
+          title={context}
+        >
+          {context}
+        </p>
+      ) : null}
+      <div className="flex max-w-[90%] items-center gap-1">
         {onAsk ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <Clickable
-                className="size-6 shrink-0 hover:text-foreground"
+                className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/question:opacity-100 hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                 aria-label={copy.edit}
                 onClick={() => setEditing(turn.question)}
               >
@@ -240,6 +244,9 @@ function Question({
             <TooltipContent>{copy.edit}</TooltipContent>
           </Tooltip>
         ) : null}
+        <p className="min-w-0 bg-muted px-3.5 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap">
+          {turn.question}
+        </p>
       </div>
     </div>
   );
@@ -258,7 +265,7 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
         <Tooltip>
           <TooltipTrigger asChild>
             <Clickable
-              className="size-6 hover:text-foreground"
+              className="-ms-1.5 size-6 hover:text-foreground"
               aria-label={copied ? copy.copied : copy.copy}
               onClick={async () => {
                 try {
@@ -307,11 +314,14 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
 }
 
 /** A question on its way, before there is an answer to show. */
-export function PendingTurn(turn: Pick<ConversationTurn, "question" | "page">) {
+export function PendingTurn({
+  context,
+  ...turn
+}: Pick<ConversationTurn, "question" | "page"> & { context: string | null }) {
   const { steps } = useConversations().messages.conversations;
   return (
-    <article className="space-y-2">
-      <Question turn={turn} />
+    <article className="space-y-3">
+      <Question turn={turn} context={context} />
       <div
         role="status"
         className="flex items-center gap-2 py-1.5 text-xs text-muted-foreground"
@@ -326,11 +336,13 @@ export function PendingTurn(turn: Pick<ConversationTurn, "question" | "page">) {
 export const Turn = memo(function Turn({
   conversationId,
   turn,
+  context,
   onAsk,
   onContinue,
 }: {
   conversationId: string;
   turn: ConversationTurn;
+  context: string | null;
   /** Both only for the last question, which can be asked again. */
   onAsk?: (question: string, turn: ConversationTurn) => void;
   onContinue?: (turn: ConversationTurn) => void;
@@ -349,9 +361,10 @@ export const Turn = memo(function Turn({
             ? copy.states.cut
             : null;
   return (
-    <article className="space-y-2">
+    <article className="space-y-3">
       <Question
         turn={turn}
+        context={context}
         onAsk={
           onAsk && !running ? (question) => onAsk(question, turn) : undefined
         }

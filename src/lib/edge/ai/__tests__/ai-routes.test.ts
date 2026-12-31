@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AI_MODELS } from "@/lib/ai/config";
 import { canManageTeam } from "@/lib/edge/admin/access";
 import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
+import { handleAiUsageAdmin } from "@/lib/edge/admin/ai/usage";
 import { requireActor } from "@/lib/edge/admin/auth";
 import { describeRule } from "@/lib/edge/ai/describe-rule";
 import { explainChart } from "@/lib/edge/ai/explain-chart";
@@ -54,6 +55,80 @@ beforeEach(() => {
   history.mockResolvedValue({ today: "2026-12-24", points: [] });
 });
 
+describe("AI usage", () => {
+  const call = async (query: string, target = env, method = "GET") => {
+    const url = new URL(`https://app.test/api/private/admin/ai-usage${query}`);
+    const response = await handleAiUsageAdmin(
+      new Request(url, { method }),
+      target,
+      url,
+    );
+    return {
+      status: response.status,
+      data: ((await response.json()) as { data?: unknown }).data,
+    };
+  };
+  const asAdmin = (isAdmin: boolean) =>
+    vi
+      .mocked(requireActor)
+      .mockResolvedValue({ user: { id: "u" }, isAdmin } as never);
+
+  it("is limited to system administrators and only reads", async () => {
+    asAdmin(false);
+    expect((await call("?unit=tokens")).status).toBe(403);
+    vi.mocked(requireActor).mockResolvedValue(
+      new Response("{}", { status: 401 }) as never,
+    );
+    expect((await call("?unit=tokens")).status).toBe(401);
+    asAdmin(true);
+    expect((await call("?unit=tokens", env, "POST")).status).toBe(405);
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("returns the days that are kept, up to those asked for", async () => {
+    asAdmin(true);
+    const shown = {
+      points: [{ day: "2026-12-24", amount: 11, requests: 1 }],
+      entries: [{ userId: "u1", amount: 11 }],
+    };
+    history.mockResolvedValue({ today: "2026-12-24", ...shown });
+    vi.mocked(readConfig).mockResolvedValue({ aiUsageDays: 40 });
+    expect((await call("?unit=tokens&days=7")).data).toEqual({
+      days: 7,
+      lastDay: "2026-12-24",
+      used: 11,
+      reserved: 0,
+      providerExhausted: false,
+      ...shown,
+    });
+    expect(today).toHaveBeenCalledWith("tokens");
+    expect(history).toHaveBeenLastCalledWith("tokens", 7);
+    expect((await call("?unit=neurons")).data).toMatchObject({ days: 40 });
+    expect(history).toHaveBeenLastCalledWith("neurons", 40);
+  });
+
+  it("refuses other units and ranges", async () => {
+    asAdmin(true);
+    for (const query of [
+      "",
+      "?unit=euros",
+      "?unit=tokens&days=0",
+      "?unit=tokens&days=91",
+      "?unit=tokens&days=1.5",
+      "?unit=tokens&days=all",
+    ])
+      expect((await call(query)).status, query).toBe(400);
+  });
+
+  it("has nothing to show without a ledger", async () => {
+    asAdmin(true);
+    expect(await call("?unit=tokens", {} as Env)).toEqual({
+      status: 200,
+      data: null,
+    });
+  });
+});
+
 describe("AI settings", () => {
   const call = async (method: string, body?: unknown, target = env) => {
     const response = await handleAiConfigAdmin(
@@ -84,7 +159,7 @@ describe("AI settings", () => {
     expect(upsertConfig).not.toHaveBeenCalled();
   });
 
-  it("returns the defaults, today's usage and model availability", async () => {
+  it("returns the defaults and model availability", async () => {
     asAdmin(true);
     expect((await call("GET")).body.data).toEqual({
       enabled: true,
@@ -98,41 +173,18 @@ describe("AI settings", () => {
         label,
         available: index === 0,
       })),
-      usage,
-      trend: { days: 30, today: "2026-12-24", points: [] },
     });
   });
 
-  it("shows the trend of the days that are kept, up to 90", async () => {
-    asAdmin(true);
-    const shown = {
-      today: "2026-12-24",
-      points: [{ day: "2026-12-24", amount: 11, requests: 1 }],
-    };
-    history.mockResolvedValue(shown);
-    const kept = async (aiUsageDays: number) => {
-      vi.mocked(readConfig).mockResolvedValue({ aiUsageDays });
-      return (await call("GET")).body.data.trend;
-    };
-    expect(await kept(7)).toEqual({ days: 7, ...shown });
-    expect(history).toHaveBeenLastCalledWith("neurons", 7);
-    expect(await kept(365)).toEqual({ days: 90, ...shown });
-  });
-
-  it("still loads when Cloudflare or the ledger cannot answer", async () => {
+  it("still loads when Cloudflare cannot answer", async () => {
     asAdmin(true);
     models.mockRejectedValue(new Error("offline"));
-    today.mockRejectedValue(new Error("offline"));
-    history.mockRejectedValue(new Error("offline"));
     expect((await call("GET")).body.data).toMatchObject({
       bindingAvailable: true,
       models: [{ available: null }, { available: null }],
-      usage: null,
-      trend: null,
     });
     expect((await call("GET", undefined, {} as Env)).body.data).toMatchObject({
       bindingAvailable: false,
-      usage: null,
     });
   });
 

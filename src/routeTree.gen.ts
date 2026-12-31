@@ -37,6 +37,7 @@ import { Route as LocaleAppTeamSlugWidgetsRouteImport } from './routes/$locale.a
 import { Route as LocaleAppConversationsChar123ConversationIdChar125RouteImport } from './routes/$locale.app.conversations.{-$conversationId}'
 import { Route as LocaleAppDashboardsDashboardIdRouteImport } from './routes/$locale.app.dashboards.$dashboardId'
 import { Route as LocaleAppDashboardsNewRouteImport } from './routes/$locale.app.dashboards.new'
+import { Route as LocaleAppManageAiRouteImport } from './routes/$locale.app.manage.ai'
 import { Route as LocaleAppManageRequestObservationRouteImport } from './routes/$locale.app.manage.request-observation'
 import { Route as LocaleAppManageScheduledTasksRouteImport } from './routes/$locale.app.manage.scheduled-tasks'
 import { Route as LocaleAppManageSystemPerformanceRouteImport } from './routes/$locale.app.manage.system-performance'
@@ -232,6 +233,11 @@ const LocaleAppDashboardsDashboardIdRoute =
 const LocaleAppDashboardsNewRoute = LocaleAppDashboardsNewRouteImport.update({
   id: '/dashboards/new',
   path: '/dashboards/new',
+  getParentRoute: () => LocaleAppRoute,
+} as any)
+const LocaleAppManageAiRoute = LocaleAppManageAiRouteImport.update({
+  id: '/manage/ai',
+  path: '/manage/ai',
   getParentRoute: () => LocaleAppRoute,
 } as any)
 const LocaleAppManageRequestObservationRoute =
@@ -532,6 +538,7 @@ export interface FileRoutesByFullPath {
   '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
+  '/$locale/app/manage/ai': typeof LocaleAppManageAiRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
@@ -603,6 +610,7 @@ export interface FileRoutesByTo {
   '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
+  '/$locale/app/manage/ai': typeof LocaleAppManageAiRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
@@ -680,6 +688,7 @@ export interface FileRoutesById {
   '/$locale/app/conversations/{-$conversationId}': typeof LocaleAppConversationsChar123ConversationIdChar125Route
   '/$locale/app/dashboards/$dashboardId': typeof LocaleAppDashboardsDashboardIdRoute
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
+  '/$locale/app/manage/ai': typeof LocaleAppManageAiRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
@@ -758,6 +767,7 @@ export interface FileRouteTypes {
     | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
+    | '/$locale/app/manage/ai'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/system-performance'
@@ -829,6 +839,7 @@ export interface FileRouteTypes {
     | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
+    | '/$locale/app/manage/ai'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/system-performance'
@@ -905,6 +916,7 @@ export interface FileRouteTypes {
     | '/$locale/app/conversations/{-$conversationId}'
     | '/$locale/app/dashboards/$dashboardId'
     | '/$locale/app/dashboards/new'
+    | '/$locale/app/manage/ai'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
     | '/$locale/app/manage/system-performance'
@@ -1155,6 +1167,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboards/new'
       fullPath: '/$locale/app/dashboards/new'
       preLoaderRoute: typeof LocaleAppDashboardsNewRouteImport
+      parentRoute: typeof LocaleAppRoute
+    }
+    '/$locale/app/manage/ai': {
+      id: '/$locale/app/manage/ai'
+      path: '/manage/ai'
+      fullPath: '/$locale/app/manage/ai'
+      preLoaderRoute: typeof LocaleAppManageAiRouteImport
       parentRoute: typeof LocaleAppRoute
     }
     '/$locale/app/manage/request-observation': {
@@ -1609,6 +1628,7 @@ interface LocaleAppRouteChildren {
   LocaleAppConversationsChar123ConversationIdChar125Route: typeof LocaleAppConversationsChar123ConversationIdChar125Route
   LocaleAppDashboardsDashboardIdRoute: typeof LocaleAppDashboardsDashboardIdRoute
   LocaleAppDashboardsNewRoute: typeof LocaleAppDashboardsNewRoute
+  LocaleAppManageAiRoute: typeof LocaleAppManageAiRoute
   LocaleAppManageRequestObservationRoute: typeof LocaleAppManageRequestObservationRoute
   LocaleAppManageScheduledTasksRoute: typeof LocaleAppManageScheduledTasksRoute
   LocaleAppManageSystemPerformanceRoute: typeof LocaleAppManageSystemPerformanceRoute
@@ -1628,6 +1648,7 @@ const LocaleAppRouteChildren: LocaleAppRouteChildren = {
     LocaleAppConversationsChar123ConversationIdChar125Route,
   LocaleAppDashboardsDashboardIdRoute: LocaleAppDashboardsDashboardIdRoute,
   LocaleAppDashboardsNewRoute: LocaleAppDashboardsNewRoute,
+  LocaleAppManageAiRoute: LocaleAppManageAiRoute,
   LocaleAppManageRequestObservationRoute:
     LocaleAppManageRequestObservationRoute,
   LocaleAppManageScheduledTasksRoute: LocaleAppManageScheduledTasksRoute,

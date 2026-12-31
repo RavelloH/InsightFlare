@@ -46,6 +46,10 @@ export interface AiConfig {
   updatedAt: number;
 }
 
+export const AI_UNITS = ["neurons", "tokens"] as const;
+/** Workers AI counts neurons, a connected model service counts tokens. */
+export type AiUnit = (typeof AI_UNITS)[number];
+
 export interface AiUsageEntry {
   userId: string;
   feature: string;
@@ -69,8 +73,8 @@ export interface AiUsageDay {
   entries: AiUsageEntry[];
 }
 
-/** Longest range of the usage trend, however long usage is kept. */
-export const AI_USAGE_TREND_DAYS = 90;
+/** Longest range that is shown, however long usage is kept. */
+export const AI_USAGE_MAX_DAYS = 90;
 
 /** Neurons or tokens, depending on the account.
  * Settled usage of one UTC day. Days without a request are left out. */
@@ -78,6 +82,20 @@ export interface AiUsagePoint {
   day: string;
   amount: number;
   requests: number;
+}
+
+export interface AiUsageReport {
+  /** Can be fewer than asked for, as older usage is deleted. */
+  days: number;
+  /** The last UTC day, by the clock of the server. */
+  lastDay: string;
+  /** Of the last day, with what running requests hold. */
+  used: number;
+  reserved: number;
+  providerExhausted: boolean;
+  points: AiUsagePoint[];
+  /** Of all days together, largest first. */
+  entries: AiUsageEntry[];
 }
 
 export interface PublicAiConfig extends AiConfig {
@@ -89,14 +107,6 @@ export interface PublicAiConfig extends AiConfig {
     /** Null when Cloudflare's catalogue could not be read. */
     available: boolean | null;
   }>;
-  usage: AiUsageDay | null;
-  /** Null when the ledger could not be read. */
-  trend: {
-    days: number;
-    /** The last UTC day of the trend, by the clock of the server. */
-    today: string;
-    points: AiUsagePoint[];
-  } | null;
 }
 
 export type AiConfigUpdate = Partial<

@@ -136,7 +136,7 @@ describe("conversations of the demo", () => {
       data: { items: [{ referrer: "", sessions: 9 }] },
     } as never);
     vi.mocked(fetchPages).mockResolvedValue({
-      data: { items: [{ pathname: "/a|b\\", views: 7 }] },
+      tabs: { path: [{ label: "/a|b\\", views: 7 }] },
     } as never);
     const backend = createDemoConversations(() => options);
     const answerTo = async (question: string, siteId: string | null) => {
@@ -154,7 +154,7 @@ describe("conversations of the demo", () => {
       "| /a\\|b\\\\ | 7 |",
     );
     vi.mocked(fetchOverview).mockResolvedValue({ data: metrics(0) } as never);
-    vi.mocked(fetchPages).mockResolvedValue({ data: { items: [] } } as never);
+    vi.mocked(fetchPages).mockResolvedValue({ tabs: { path: [] } } as never);
     for (const question of [examples.compare, examples.pages])
       expect(await answerTo(question, "demo-site-002")).toBe(
         "There is no data for Shop in this period.",

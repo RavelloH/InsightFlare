@@ -4555,9 +4555,11 @@ conversations:
   failed: "操作失败，请重试。"
   notice: "回答由 AI 生成，可能有错误，重要的数字请在报表中核实。"
   notAvailable: "还没有接入模型服务，暂时不能提问。"
-  askAdmin: "可由管理员在系统设置中接入。"
-  openSettings: "前往系统设置"
+  askAdmin: "可由管理员在“AI 服务”中接入。"
+  openSettings: "前往 AI 服务"
+  welcome: "想了解什么？"
   context:
+    allSites: "全部项目"
     label: "随问题附带"
     previousSite: "上一问的项目"
     filter: "筛选"
@@ -4613,6 +4615,41 @@ conversations:
     metric: "指标"
     current: "本时段"
     previous: "上一时段"
+aiUsage:
+  title: "AI 服务"
+  subtitle: "查看 AI 功能的用量，并设置所用的模型服务。"
+  service: "服务"
+  range: "时间范围"
+  loadFailed: "读取 AI 用量失败。"
+  today: "今日用量"
+  ofLimit: "已用 {share}，上限 {limit} {unit}"
+  total: "期间用量"
+  perDay: "日均 {amount} {unit}"
+  requests: "请求数"
+  perRequest: "平均每次 {amount} {unit}"
+  cached: "输入缓存命中率"
+  ofInput: "输入共 {input} token"
+  activeUsers: "使用人数"
+  withoutTasks: "不含定时任务"
+  units:
+    neurons: "神经元"
+    tokens: "token"
+  trend: "每日用量（UTC）"
+  users: "按用户"
+  featuresTitle: "按功能"
+  models: "按模型"
+  name: "名称"
+  usage: "用量"
+  share: "占比"
+  empty: "这段时间没有使用 AI。"
+  providerExhausted: "服务提示账户额度已用完，UTC 0 点前不再发送请求。"
+  background: "定时任务"
+  features:
+    chart_explanation: "图表解读"
+    rule_description: "用一句话填写通知规则"
+    report_summary: "报告总结"
+    conversation: "对话"
+    connection_test: "连接测试"
 aiReports:
   label: "在开头加上 AI 总结"
   hint: "用两三句话说明主要变化和主要来源。报告里没有的数字不会出现在总结中；无法生成总结时，报告照常发送。"
@@ -4663,25 +4700,6 @@ systemSettings:
     saved: "AI 设置已保存。"
     saveFailed: "保存 AI 设置失败。"
     loadFailed: "读取 AI 设置失败。"
-    trendTitle: "用量趋势"
-    trendTotal: "最近 {days} 天共 {used} 神经元"
-    usageTitle: "今日用量"
-    usageTotal: "{used} / {limit} 神经元"
-    usageEmpty: "今天还没有使用 AI。"
-    usageFailed: "读取今日用量失败。"
-    providerExhausted: "Cloudflare 提示账户的 AI 额度已用完，UTC 0 点前不再发送请求。"
-    user: "用户"
-    feature: "功能"
-    requests: "请求数"
-    neurons: "神经元"
-    cached: "缓存的输入"
-    features:
-      chart_explanation: "图表解读"
-      rule_description: "用一句话填写通知规则"
-      report_summary: "报告总结"
-      conversation: "对话"
-      connection_test: "连接测试"
-    background: "定时任务"
   aiChat:
     title: "AI 对话"
     description: "接入你选择的模型服务，用于针对统计数据的对话。需要兼容 OpenAI 的接口。"
@@ -4703,9 +4721,6 @@ systemSettings:
     deleteConfirm: "将删除接口地址、模型和 API 密钥。重新接入模型服务前，无法使用 AI 对话。"
     deleted: "模型服务已删除。"
     deleteFailed: "删除模型服务失败。"
-    tokens: "Token"
-    usageTotal: "{used} / {limit} token"
-    trendTotal: "最近 {days} 天共 {used} token"
     failureDetail: "服务返回：{detail}"
     failures:
       invalid_address: "请填写不带端口的公网 https 地址，例如 https://api.example.com/v1。"
@@ -6606,7 +6621,9 @@ search:
   title: 搜索
   description: 搜索分析页面、指标、站点和数据。
   trigger: 搜索
+  triggerAsk: 搜索或提问
   placeholders:
+    ask: "搜索，或直接提问…"
     root: 搜索团队…
     team: 搜索站点…
     site: 搜索页面、指标或数据…

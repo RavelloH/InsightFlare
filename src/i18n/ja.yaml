@@ -4569,9 +4569,11 @@ conversations:
   failed: "操作に失敗しました。もう一度お試しください。"
   notice: "回答は AI が作成したもので、誤りを含む場合があります。重要な数値はレポートで確認してください。"
   notAvailable: "モデルサービスに接続していないため、質問できません。"
-  askAdmin: "管理者がシステム設定で接続できます。"
-  openSettings: "システム設定を開く"
+  askAdmin: "管理者が「AI サービス」で接続できます。"
+  openSettings: "AI サービスを開く"
+  welcome: "何を知りたいですか？"
   context:
+    allSites: "すべてのプロジェクト"
     label: "質問と一緒に送る内容"
     previousSite: "前の質問のプロジェクト"
     filter: "フィルター"
@@ -4627,6 +4629,41 @@ conversations:
     metric: "指標"
     current: "この期間"
     previous: "前の期間"
+aiUsage:
+  title: "AI サービス"
+  subtitle: "AI 機能の使用量を確認し、利用するモデルサービスを設定します。"
+  service: "サービス"
+  range: "期間"
+  loadFailed: "AI の使用量を読み込めませんでした。"
+  today: "本日の使用量"
+  ofLimit: "上限 {limit} {unit}の {share}"
+  total: "期間の使用量"
+  perDay: "1 日平均 {amount} {unit}"
+  requests: "リクエスト数"
+  perRequest: "1 回平均 {amount} {unit}"
+  cached: "入力のキャッシュ率"
+  ofInput: "入力 {input} トークン"
+  activeUsers: "利用者数"
+  withoutTasks: "定期タスクを除く"
+  units:
+    neurons: "ニューロン"
+    tokens: "トークン"
+  trend: "1 日ごとの使用量（UTC）"
+  users: "ユーザー別"
+  featuresTitle: "機能別"
+  models: "モデル別"
+  name: "名前"
+  usage: "使用量"
+  share: "割合"
+  empty: "この期間の AI 使用はありません。"
+  providerExhausted: "アカウントの利用枠を使い切ったとサービスから報告されました。UTC 0 時までリクエストを停止します。"
+  background: "定期タスク"
+  features:
+    chart_explanation: "グラフの解説"
+    rule_description: "文章からの通知ルール入力"
+    report_summary: "レポートの要約"
+    conversation: "会話"
+    connection_test: "接続テスト"
 aiReports:
   label: "冒頭に AI による要約を付ける"
   hint: "主な変化と主な参照元を 2～3 文で伝えます。レポートにない数値は要約に含まれません。要約を作成できない場合も、レポートは通常どおり送信されます。"
@@ -4677,25 +4714,6 @@ systemSettings:
     saved: "AI 設定を保存しました。"
     saveFailed: "AI 設定を保存できませんでした。"
     loadFailed: "AI 設定を読み込めませんでした。"
-    trendTitle: "使用量の推移"
-    trendTotal: "直近 {days} 日間で {used} ニューロン"
-    usageTitle: "本日の使用量"
-    usageTotal: "{used} / {limit} ニューロン"
-    usageEmpty: "本日の AI 使用はありません。"
-    usageFailed: "本日の使用量を読み込めませんでした。"
-    providerExhausted: "Cloudflare からアカウントの AI 枠を使い切ったと報告されました。UTC 0 時までリクエストを停止します。"
-    user: "ユーザー"
-    feature: "機能"
-    requests: "リクエスト数"
-    neurons: "ニューロン"
-    cached: "キャッシュされた入力"
-    features:
-      chart_explanation: "グラフの解説"
-      rule_description: "文章からの通知ルール入力"
-      report_summary: "レポートの要約"
-      conversation: "対話"
-      connection_test: "接続テスト"
-    background: "定期タスク"
   aiChat:
     title: "AI との対話"
     description: "解析データについて対話するためのモデルサービスを接続します。OpenAI 互換の API が必要です。"
@@ -4717,9 +4735,6 @@ systemSettings:
     deleteConfirm: "API アドレス、モデル、API キーを削除します。サービスを再び接続するまで、AI との対話は使えません。"
     deleted: "モデルサービスを削除しました。"
     deleteFailed: "モデルサービスを削除できませんでした。"
-    tokens: "トークン"
-    usageTotal: "{used} / {limit} トークン"
-    trendTotal: "直近 {days} 日間で {used} トークン"
     failureDetail: "サービスの応答: {detail}"
     failures:
       invalid_address: "ポート番号のない公開 https アドレスを入力してください。例: https://api.example.com/v1"
@@ -6623,7 +6638,9 @@ search:
   title: 検索
   description: 分析ページ・指標・サイト・データを検索します。
   trigger: 検索
+  triggerAsk: 検索または質問
   placeholders:
+    ask: "検索、またはデータについて質問…"
     root: チームを検索…
     team: サイトを検索…
     site: ページ・指標・データを検索…

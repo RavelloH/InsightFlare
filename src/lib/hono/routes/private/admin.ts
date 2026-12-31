@@ -57,6 +57,7 @@ privateAdminRoutes.all(
   "/ai-chat-provider",
   adminServiceRoute("ai-chat-provider"),
 );
+privateAdminRoutes.all("/ai-usage", adminServiceRoute("ai-usage"));
 privateAdminRoutes.all(
   "/request-observation",
   adminServiceRoute("request-observation"),

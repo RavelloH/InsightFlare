@@ -24,6 +24,7 @@ import { RiSave3Line, RiSparkling2Line } from "@remixicon/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { aiConfigQueryOptions } from "@/lib/ai/admin-queries";
 import {
   type AiConfigUpdate,
   DEFAULT_AI_DAILY_LIMIT,
@@ -31,10 +32,7 @@ import {
   type PublicAiConfig,
 } from "@/lib/ai/config";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
-import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-
-import { AiUsage } from "./ai-usage";
 
 interface Draft {
   enabled: boolean;
@@ -58,23 +56,16 @@ function limitOf(value: string): number | null {
 }
 
 export function AiSettingsClient({
-  locale,
   messages,
   userId,
 }: {
-  locale: Locale;
   messages: AppMessages;
   userId: string;
 }) {
   const t = messages.systemSettings.ai;
   const queryClient = useQueryClient();
-  const queryKey = ["dashboard", "ai-config", userId];
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) =>
-      requestAdminService<PublicAiConfig>("ai-config", { signal }),
-    enabled: typeof window !== "undefined",
-  });
+  const options = aiConfigQueryOptions(userId);
+  const query = useQuery(options);
   const config = query.data;
   // Only edited fields are kept, so the others follow the saved settings and
   // saving does not undo what another administrator changed.
@@ -106,7 +97,7 @@ export function AiSettingsClient({
         method: "PATCH",
         body,
       });
-      queryClient.setQueryData(queryKey, next);
+      queryClient.setQueryData(options.queryKey, next);
       setEdits({});
       void queryClient.invalidateQueries({
         queryKey: ["dashboard", "ai-chart-status"],
@@ -232,22 +223,6 @@ export function AiSettingsClient({
                     ? messages.systemSettings.saving
                     : messages.systemSettings.save}
                 </Button>
-                {config.bindingAvailable ? (
-                  <AiUsage
-                    usage={config.usage}
-                    trend={config.trend}
-                    limit={config.dailyLimit}
-                    models={config.models}
-                    copy={{
-                      amount: t.neurons,
-                      total: t.usageTotal,
-                      trendTotal: t.trendTotal,
-                    }}
-                    locale={locale}
-                    messages={messages}
-                    userId={userId}
-                  />
-                ) : null}
               </div>
             ) : state === "error" ? (
               <div
