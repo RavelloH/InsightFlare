@@ -19,6 +19,7 @@ import type {
   QueryWindow,
 } from "./core";
 import {
+  buildTimeBuckets,
   buildVisitFilterSql,
   buildVisitSourceCte,
   emptyOverviewAggregateRow,
@@ -26,11 +27,16 @@ import {
   normalizePathname,
   percentChange,
   queryD1All,
+  timeBucketCase,
   visitSourceBindings,
 } from "./core";
 import {
+  mapPageTitleRow,
+  mapPageTrendRow,
   pageCursorBinding,
   pageEntryKindSql,
+  pageTitleCtes,
+  pageTrendSelectionSql,
   queryPageCardDetailsFromD1,
   queryPageCardMetricsAndDetailsFromD1,
   queryPageCardMetricsFromD1,
@@ -219,9 +225,34 @@ async function pagesDashboardComparisonCursorBinding(
     input.audience ?? "private-dashboard",
   );
 }
+/**
+ * Daily buckets across time changes are spelled out one by one, for both
+ * periods. Above this length the details are read separately, so that a long
+ * range still fits D1's limit for one statement.
+ */
+const MAX_COMPARISON_BUCKET_SQL_LENGTH = 50_000;
+/** What the tagged rows of the comparison take from a page row. */
+const COMPARISON_PAGE_COLUMNS = (["current", "reference"] as const).flatMap(
+  (prefix) =>
+    [
+      "views",
+      "sessions",
+      "visitors",
+      "entrances",
+      "bounces",
+      "total_duration",
+      "duration_views",
+    ].map((column) => `${prefix}_${column}`),
+);
+type PageCardDetails = Awaited<ReturnType<typeof queryPageCardDetailsFromD1>>;
+/**
+ * Ranks the pages of two periods and reads the titles and trends of the listed
+ * ones from the same two relations, so each period is filtered once.
+ */
 async function queryPageDashboardComparisonPageFromD1(
   env: Env,
   siteId: string,
+  interval: PagesDashboardReaderInput["interval"],
   current: QueryWindow,
   currentFilters: FilterDocument,
   reference: QueryWindow,
@@ -240,6 +271,8 @@ async function queryPageDashboardComparisonPageFromD1(
     reference: PageCardAggregateRow;
   }>;
   hasMore: boolean;
+  currentDetails: PageCardDetails;
+  referenceDetails: PageCardDetails;
 }> {
   const currentSide = pageDashboardComparisonSide(
     siteId,
@@ -288,7 +321,8 @@ async function queryPageDashboardComparisonPageFromD1(
   const sideSql = (side: PageDashboardComparisonSide, prefix: string) => `
 ${prefix}_visits AS MATERIALIZED (
   SELECT pathname, session_id AS sessionId, visitor_id AS visitorId,
-    duration_ms AS durationMs, ${pageEntryKindSql(side.relation, side.hasRowId)} AS entryKind
+    duration_ms AS durationMs, started_at AS startedAt,${prefix === "current" ? " title," : ""}
+    ${pageEntryKindSql(side.relation, side.hasRowId)} AS entryKind
   FROM ${side.relation}
   ${side.filterClause || "WHERE 1 = 1"}
   AND TRIM(COALESCE(pathname, '')) != ''
@@ -320,6 +354,20 @@ ${prefix}_metrics AS (
     CASE WHEN pr.${prefix}_sessions <= 0 THEN 0.0 ELSE pr.${prefix}_total_duration * 1.0 / pr.${prefix}_sessions END AS ${prefix}_avg_duration_ms
   FROM ${prefix}_path_rollup pr
 )`;
+  const currentBuckets = buildTimeBuckets(current, interval);
+  const referenceBuckets = buildTimeBuckets(reference, interval);
+  const bucketOf = (buckets: typeof currentBuckets) =>
+    timeBucketCase(buckets, "startedAt", { compactUniform: true });
+  let currentBucket = bucketOf(currentBuckets);
+  let referenceBucket = bucketOf(referenceBuckets);
+  const detailsFit =
+    currentBucket.sql.length + referenceBucket.sql.length <=
+    MAX_COMPARISON_BUCKET_SQL_LENGTH;
+  if (!detailsFit) {
+    currentBucket = { sql: "NULL", bindings: [] };
+    referenceBucket = currentBucket;
+  }
+  const noColumns = COMPARISON_PAGE_COLUMNS.map(() => "NULL").join(", ");
   const sql = `
 WITH
 ${currentSide.ctes},
@@ -359,12 +407,49 @@ joined AS (
 projected AS (
   SELECT *, ${relative} AS change_relative, ${changeClass} AS change_class
   FROM joined
+),
+page_rows AS MATERIALIZED (
+  SELECT *, ROW_NUMBER() OVER (ORDER BY ${orderExpression}) AS rowOrder
+  FROM projected
+  WHERE 1 = 1
+  ${cursorClause}
+  ORDER BY ${orderExpression}
+  LIMIT ?
+),
+selected_paths AS MATERIALIZED (
+  SELECT TRIM(pathname) AS pathname FROM page_rows WHERE rowOrder <= ?
+),
+current_details AS MATERIALIZED (
+  SELECT pathname, title, startedAt, visitorId FROM current_visits
+  WHERE TRIM(pathname) IN (SELECT pathname FROM selected_paths)
+),
+${pageTitleCtes("current_details")},
+current_trend AS (
+  ${pageTrendSelectionSql("current_details", currentBucket.sql)}
+),
+reference_details AS (
+  SELECT pathname, startedAt, visitorId FROM reference_visits
+  WHERE TRIM(pathname) IN (SELECT pathname FROM selected_paths)
+),
+reference_trend AS (
+  ${pageTrendSelectionSql("reference_details", referenceBucket.sql)}
+),
+tagged AS (
+  SELECT 'metric' AS rowKind, rowOrder, pathname, NULL AS title, NULL AS bucket,
+    NULL AS views, NULL AS visitors, ${COMPARISON_PAGE_COLUMNS.join(", ")}
+  FROM page_rows
+  UNION ALL
+  SELECT 'title', titleRank, pathname, title, NULL, views, NULL, ${noColumns}
+  FROM ranked_titles WHERE titleRank <= ?
+  UNION ALL
+  SELECT 'currentTrend', bucket, pathname, NULL, bucket, views, visitors, ${noColumns}
+  FROM current_trend
+  UNION ALL
+  SELECT 'referenceTrend', bucket, pathname, NULL, bucket, views, visitors, ${noColumns}
+  FROM reference_trend
 )
-SELECT * FROM projected
-WHERE 1 = 1
-${cursorClause}
-ORDER BY ${orderExpression}
-LIMIT ?
+SELECT * FROM tagged
+ORDER BY rowKind, CASE WHEN rowKind = 'metric' THEN rowOrder ELSE 0 END, pathname, rowOrder
 `;
   const searchBindings = options.search?.trim()
     ? [
@@ -403,10 +488,16 @@ LIMIT ?
     ...searchBindings,
     ...cursorBindings,
     limit + 1,
+    detailsFit ? limit : 0,
+    ...currentBucket.bindings,
+    ...referenceBucket.bindings,
+    3,
   ]);
   const number = (row: Record<string, unknown>, key: string) =>
     Number(row[key] ?? 0);
-  const mapped = rows.map((row) => ({
+  const rowsOfKind = (kind: string) =>
+    rows.filter((row) => row.rowKind === kind);
+  const mapped = rowsOfKind("metric").map((row) => ({
     current: {
       pathname: String(row.pathname ?? ""),
       views: number(row, "current_views"),
@@ -428,9 +519,51 @@ LIMIT ?
       durationViews: number(row, "reference_duration_views"),
     },
   }));
+  const page = mapped.slice(0, limit);
+  const paths = page.map((row) => row.current.pathname);
+  // SQLite TRIM and JS trim differ for some legacy whitespace, and the separate
+  // reader decides which titles and trends such an address gets.
+  const separate = !detailsFit || paths.some((path) => path !== path.trim());
+  const [currentDetails, referenceDetails] = separate
+    ? await Promise.all([
+        queryPageCardDetailsFromD1(
+          env,
+          siteId,
+          current,
+          interval,
+          currentFilters,
+          paths,
+          3,
+        ),
+        queryPageCardDetailsFromD1(
+          env,
+          siteId,
+          reference,
+          interval,
+          referenceFilters,
+          paths,
+          0,
+        ),
+      ])
+    : [
+        {
+          titles: rowsOfKind("title").map(mapPageTitleRow),
+          trend: rowsOfKind("currentTrend").map((row) =>
+            mapPageTrendRow(row, currentBuckets),
+          ),
+        },
+        {
+          titles: [],
+          trend: rowsOfKind("referenceTrend").map((row) =>
+            mapPageTrendRow(row, referenceBuckets),
+          ),
+        },
+      ];
   return {
-    rows: mapped.slice(0, limit),
+    rows: page,
     hasMore: mapped.length > limit,
+    currentDetails,
+    referenceDetails,
   };
 }
 /**
@@ -450,8 +583,8 @@ export async function queryPagesDashboard(
         filters: comparison.reference.filters ?? filters,
       }
     : null;
-  let currentDetails:
-    Awaited<ReturnType<typeof queryPageCardDetailsFromD1>> | undefined;
+  let details: PageCardDetails;
+  let comparisonDetails: PageCardDetails = { titles: [], trend: [] };
   let currentRows: PageCardAggregateRow[];
   let hasMore: boolean;
   let nextCursor: string | null;
@@ -477,6 +610,7 @@ export async function queryPagesDashboard(
     const comparisonPage = await queryPageDashboardComparisonPageFromD1(
       env,
       siteId,
+      interval,
       window,
       filters,
       referenceWindow,
@@ -495,6 +629,8 @@ export async function queryPagesDashboard(
       comparisonPage.rows.map((row) => [row.current.pathname, row.reference]),
     );
     hasMore = comparisonPage.hasMore;
+    details = comparisonPage.currentDetails;
+    comparisonDetails = comparisonPage.referenceDetails;
     const lastPair = comparisonPage.rows.at(-1);
     nextCursor =
       hasMore && lastPair
@@ -553,22 +689,22 @@ export async function queryPagesDashboard(
       "pages-dashboard",
       pageDashboardCursor,
     );
-    const { metrics: requestedRows, details } =
-      await queryPageCardMetricsAndDetailsFromD1(
-        env,
-        siteId,
-        window,
-        interval,
-        filters,
-        page.limit,
-        {
-          cursor,
-          search: input.search,
-          sort: input.sort?.key,
-          direction: input.sort?.direction,
-        },
-      );
-    currentDetails = details;
+    const combined = await queryPageCardMetricsAndDetailsFromD1(
+      env,
+      siteId,
+      window,
+      interval,
+      filters,
+      page.limit,
+      {
+        cursor,
+        search: input.search,
+        sort: input.sort?.key,
+        direction: input.sort?.direction,
+      },
+    );
+    const requestedRows = combined.metrics;
+    details = combined.details;
     hasMore = requestedRows.length > page.limit;
     currentRows = hasMore ? requestedRows.slice(0, page.limit) : requestedRows;
     const lastRow = currentRows.at(-1);
@@ -631,34 +767,11 @@ export async function queryPagesDashboard(
     timeZone: window.timeZone,
   };
 
-  const [previousRows, details, comparisonDetails] = await Promise.all([
-    comparison
-      ? Promise.resolve([] as PageCardAggregateRow[])
-      : queryPageCardMetricsFromD1(env, siteId, previousWindow, filters, {
-          pathnames,
-        }),
-    currentDetails ??
-      queryPageCardDetailsFromD1(
-        env,
-        siteId,
-        window,
-        interval,
-        filters,
+  const previousRows = comparison
+    ? []
+    : await queryPageCardMetricsFromD1(env, siteId, previousWindow, filters, {
         pathnames,
-        3,
-      ),
-    comparisonReference
-      ? queryPageCardDetailsFromD1(
-          env,
-          siteId,
-          comparisonReference.window,
-          interval,
-          comparisonReference.filters,
-          pathnames,
-          0,
-        )
-      : Promise.resolve({ titles: [], trend: [] }),
-  ]);
+      });
 
   const previousByPath = new Map<string, PageCardAggregateRow>();
   for (const row of previousRows) {

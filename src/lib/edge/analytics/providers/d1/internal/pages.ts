@@ -825,6 +825,52 @@ export async function queryPageCardMetricsFromD1(
     )
   ).map(mapPageCardAggregate);
 }
+/** The visits per page and time bucket of a relation that is already filtered. */
+export function pageTrendSelectionSql(
+  source: string,
+  bucketSql: string,
+): string {
+  return `SELECT pathname, ${bucketSql} AS bucket, count(*) AS views,
+    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors
+  FROM ${source}
+  GROUP BY pathname, bucket`;
+}
+/** The titles per page of the same kind of relation, most viewed first. */
+export function pageTitleCtes(source: string): string {
+  return `title_rollup AS (
+  SELECT pathname, TRIM(COALESCE(title, '')) AS title, count(*) AS views
+  FROM ${source}
+  WHERE TRIM(COALESCE(title, '')) != ''
+  GROUP BY pathname, TRIM(COALESCE(title, ''))
+),
+ranked_titles AS (
+  SELECT pathname, title, views,
+    ROW_NUMBER() OVER (PARTITION BY pathname ORDER BY views DESC, title ASC) AS titleRank
+  FROM title_rollup
+)`;
+}
+export function mapPageTitleRow(
+  row: Record<string, unknown>,
+): PageCardTitleRow {
+  return {
+    pathname: String(row.pathname ?? ""),
+    title: String(row.title ?? ""),
+    views: Number(row.views ?? 0),
+  };
+}
+export function mapPageTrendRow(
+  row: Record<string, unknown>,
+  buckets: ReturnType<typeof buildTimeBuckets>,
+): PageCardTrendRow {
+  const bucket = Number(row.bucket ?? 0);
+  return {
+    pathname: String(row.pathname ?? ""),
+    bucket,
+    timestampMs: timeBucketTimestamp(buckets, bucket),
+    views: Number(row.views ?? 0),
+    visitors: Number(row.visitors ?? 0),
+  };
+}
 /**
  * One materialized scoped fact relation supplies page selection and details.
  * The extra metric row remains a pagination sentinel, not a detail candidate.
@@ -862,22 +908,9 @@ detail_visits AS MATERIALIZED (
   FROM filtered_visits
   WHERE TRIM(pathname) IN (SELECT pathname FROM selected_paths)
 ),
-title_rollup AS (
-  SELECT pathname, TRIM(COALESCE(title, '')) AS title, count(*) AS views
-  FROM detail_visits
-  WHERE TRIM(COALESCE(title, '')) != ''
-  GROUP BY pathname, TRIM(COALESCE(title, ''))
-),
-ranked_titles AS (
-  SELECT pathname, title, views,
-    ROW_NUMBER() OVER (PARTITION BY pathname ORDER BY views DESC, title ASC) AS titleRank
-  FROM title_rollup
-),
+${pageTitleCtes("detail_visits")},
 trend_rollup AS (
-  SELECT pathname, ${bucket.sql} AS bucket, count(*) AS views,
-    count(DISTINCT CASE WHEN visitorId != '' THEN visitorId ELSE NULL END) AS visitors
-  FROM detail_visits
-  GROUP BY pathname, bucket
+  ${pageTrendSelectionSql("detail_visits", bucket.sql)}
 ),
 tagged AS (
   SELECT 'metric' AS rowKind, pathname, views, sessions, visitors, entrances, bounces,
@@ -919,27 +952,17 @@ ORDER BY rowKind, CASE WHEN rowKind = 'metric' THEN rowOrder ELSE 0 END, pathnam
       ),
     };
   }
-  const titles: PageCardTitleRow[] = [];
-  const trend: PageCardTrendRow[] = [];
-  for (const row of rows) {
-    if (row.rowKind === "title")
-      titles.push({
-        pathname: String(row.pathname ?? ""),
-        title: String(row.title ?? ""),
-        views: Number(row.views ?? 0),
-      });
-    if (row.rowKind === "trend") {
-      const index = Number(row.bucket ?? 0);
-      trend.push({
-        pathname: String(row.pathname ?? ""),
-        bucket: index,
-        timestampMs: timeBucketTimestamp(buckets, index),
-        views: Number(row.views ?? 0),
-        visitors: Number(row.visitors ?? 0),
-      });
-    }
-  }
-  return { metrics, details: { titles, trend } };
+  return {
+    metrics,
+    details: {
+      titles: rows
+        .filter((row) => row.rowKind === "title")
+        .map(mapPageTitleRow),
+      trend: rows
+        .filter((row) => row.rowKind === "trend")
+        .map((row) => mapPageTrendRow(row, buckets)),
+    },
+  };
 }
 export async function queryPageCardTitlesFromD1(
   env: Env,
