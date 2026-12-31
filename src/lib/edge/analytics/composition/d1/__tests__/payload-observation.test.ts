@@ -9,6 +9,7 @@ import { payloadObservationMiddleware } from "@/lib/edge/analytics/composition/d
 import { compileFilterDocument } from "@/lib/edge/analytics/providers/d1/internal/filter-compiler";
 import {
   decodePayloadObservationBuckets,
+  persistPayloadObservations,
   resetPayloadObservationThrottle,
 } from "@/lib/edge/events/payload-index-observation";
 import {
@@ -273,6 +274,39 @@ describe("payload index observation middleware", () => {
       { id: 10, path: "/plan", statements: 1 },
       { id: 10, path: "/size", statements: 1 },
     ]);
+  });
+
+  it("keeps sampled demand under the day it was observed", async () => {
+    const { db, env } = setup();
+    const runtime = createDatabaseRuntime(env.DB);
+    const candidate = {
+      site: "one",
+      event: "checkout",
+      path: "/plan",
+      valueType: 1 as const,
+      statements: 1,
+      rowsRead: 0,
+      costedStatements: 0,
+    };
+    const midnight = 20_000 * 86_400_000;
+    const observe = (at: number, managedEligible: boolean) =>
+      persistPayloadObservations(
+        runtime,
+        [{ ...candidate, managedEligible }],
+        at,
+      );
+    for (let n = 0; n < 8; n += 1) await observe(midnight - 300_000 + n, true);
+    await observe(midnight + 360_000, false);
+    await observe(midnight + 960_000, false);
+    const [row] = db
+      .prepare(
+        "SELECT observation_buckets_json AS json FROM event_payload_indexes",
+      )
+      .all() as { json: string }[];
+    expect(decodePayloadObservationBuckets(row!.json)).toMatchObject({
+      19999: { requests: 8, managedRequests: 8 },
+      20000: { requests: 2, managedRequests: 0 },
+    });
   });
 
   it("handles several candidate statements in one D1 batch", async () => {

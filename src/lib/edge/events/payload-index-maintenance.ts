@@ -19,7 +19,10 @@ import {
   type PayloadValueType,
   scalarJsonPath,
 } from "./payload-index-shape";
-import { SITE_AUTOMATION_OFF_PREFIX } from "./smart-index-diagnostics";
+import {
+  SITE_AUTOMATION_OFF_PREFIX,
+  SMART_INDEX_ENABLED_KEY,
+} from "./smart-index-diagnostics";
 
 const DAY_MS = 86_400_000;
 const LEASE_MS = 5 * 60 * 1_000;
@@ -417,7 +420,7 @@ async function retire(
   )
     return false;
   const { meta } = await db.run({
-    sql: `UPDATE event_payload_indexes SET status='deprecated',physical_status='dropping',
+    sql: `UPDATE event_payload_indexes SET physical_status='dropping',
       phase_changed_at=?,revision=revision+1 WHERE id=? AND revision=? AND policy<>'pinned'
       AND physical_status='ready' AND physical_index_name=?`,
     bindings: [now, row.id, row.revision, owner.name],
@@ -451,8 +454,8 @@ async function retire(
       tag: "events.payload_index.drop",
     },
     {
-      sql: `UPDATE event_payload_indexes SET physical_status='absent',physical_index_name=NULL,
-        definition_hash=NULL,index_dropped_at=?,cooldown_until=?,revision=revision+1
+      sql: `UPDATE event_payload_indexes SET status='deprecated',physical_status='absent',
+        physical_index_name=NULL,definition_hash=NULL,index_dropped_at=?,cooldown_until=?,revision=revision+1
         WHERE id=? AND physical_index_name=?`,
       bindings: [now, now + cooldownMs, row.id, owner.name],
       tag: "events.payload_index.finish_drop",
@@ -553,6 +556,7 @@ async function createTrial(
         AND EXISTS(SELECT 1 FROM configs WHERE config_key=? AND value_json=?)
         AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?)
         AND NOT EXISTS(SELECT 1 FROM configs WHERE config_key=?)
+        AND EXISTS(SELECT 1 FROM configs WHERE config_key=?)
         THEN 1 ELSE json('smart_index_build_guard') END AS admitted
         FROM extent CROSS JOIN volume`,
       bindings: [
@@ -583,6 +587,7 @@ async function createTrial(
         owner.pendingOwnerJson,
         owner.name,
         SITE_AUTOMATION_OFF_PREFIX + row.site_pk,
+        SMART_INDEX_ENABLED_KEY,
       ],
       tag: "events.payload_index.build_guard",
     },
@@ -650,7 +655,8 @@ async function dropVerifiedOrphan(db: DatabaseRuntime, now: number) {
       SELECT parsed.*,s.sql FROM parsed JOIN sqlite_schema s
         ON s.name=parsed.name AND s.type='index' AND s.tbl_name='events'
       WHERE parsed.claimedUntil<=? AND parsed.proof='owned'
-        AND NOT EXISTS(SELECT 1 FROM site_identities WHERE site_pk=parsed.sitePk)`,
+        AND NOT EXISTS(SELECT 1 FROM event_payload_indexes
+          WHERE physical_index_name=parsed.name)`,
     bindings: [
       OWNER_PREFIX,
       OWNER_PREFIX + "~",
@@ -698,14 +704,14 @@ async function dropVerifiedOrphan(db: DatabaseRuntime, now: number) {
         ) AND EXISTS(
           SELECT 1 FROM configs WHERE config_key=? AND value_json=?
         ) AND NOT EXISTS(
-          SELECT 1 FROM site_identities WHERE site_pk=?
+          SELECT 1 FROM event_payload_indexes WHERE physical_index_name=?
         ) THEN 1 ELSE json('smart_index_drop_conflict') END AS admitted`,
         bindings: [
           expected.name,
           expected.sqliteSchemaSql,
           config_key,
           value_json,
-          sitePk,
+          expected.name,
         ],
         tag: "events.payload_index.orphan_drop_guard",
       },

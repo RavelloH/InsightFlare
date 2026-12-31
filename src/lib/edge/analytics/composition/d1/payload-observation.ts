@@ -172,12 +172,15 @@ export function payloadObservationMiddleware(
     const target = eventTargetField(query);
     const explore =
       operation === "explore" ? (input as ExploreQuery) : undefined;
-    const managedDemand =
+    const eligible =
       explore?.source === "event"
-        ? eligibleSmartIndexExplore(siteId, explore) !== null
-        : operation === "event-records" &&
-          target !== undefined &&
-          eligibleSmartIndexEventRecord(siteId, query.filters) !== null;
+        ? eligibleSmartIndexExplore(siteId, explore)
+        : operation === "event-records" && target !== undefined
+          ? eligibleSmartIndexEventRecord(siteId, query.filters)
+          : null;
+    const managed = new Set(
+      eligible?.candidates.map(({ shape }) => payloadIndexMarker(shape)),
+    );
     const names = restrictEventNames(
       query,
       operation === "explore"
@@ -220,7 +223,7 @@ export function payloadObservationMiddleware(
           rewrittenStatements:
             names.length === 1 ? cost.rewrittenStatements : 0,
           managedEligible:
-            managedDemand &&
+            managed.has(marker) &&
             names.length === 1 &&
             cost.costedStatements > 0 &&
             (operation !== "explore" || cost.eligibleStatements > 0),

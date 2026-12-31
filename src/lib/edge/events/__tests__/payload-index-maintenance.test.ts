@@ -49,6 +49,7 @@ function setup(
   sqlite.exec(`
     INSERT INTO site_identities(site_pk,site_id) VALUES(1,'one'),(2,'two');
     INSERT INTO event_names(id,site_pk,name) VALUES(11,1,'checkout'),(12,2,'checkout');
+    INSERT INTO configs(config_key,value_json) VALUES('events.payload-index.enabled','true');
   `);
   const seed = sqlite.prepare(`
     WITH RECURSIVE i(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM i WHERE n<256)
@@ -243,12 +244,59 @@ describe("scheduled payload index management", () => {
     expect(indexes()).toEqual([]);
     await changeSmartIndexSiteAutomation(runtime, "one", true);
     expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
-    // Off again before promotion: the unproven trial is retired.
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("effective");
     await changeSmartIndexSiteAutomation(runtime, "one", false);
-    expect(await managePayloadIndexes(runtime, NOW)).not.toBe("effective");
-    await changeSmartIndexSiteAutomation(runtime, "one", true);
-    expect(registry()).toMatchObject([{ site: 1 }]);
-    expect(indexes().length).toBeLessThanOrEqual(1);
+    expect(await managePayloadIndexes(runtime, NOW + 8 * DAY)).toBe("idle");
+    expect(registry()).toMatchObject([
+      { status: "effective", physical: "ready" },
+    ]);
+    expect(indexes()).toHaveLength(1);
+  });
+
+  it("retires an unproven trial once site automation is off", async () => {
+    const { add, runtime, indexes } = setup();
+    add();
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
+    await changeSmartIndexSiteAutomation(runtime, "one", false);
+    expect(await managePayloadIndexes(runtime, NOW + DAY)).toBe("dropped");
+    expect(indexes()).toEqual([]);
+  });
+
+  it("does not build once the master switch was turned off mid-run", async () => {
+    const { add, runtime, indexes } = setup({
+      beforeCreate: (db) =>
+        db.exec(
+          "DELETE FROM configs WHERE config_key='events.payload-index.enabled'",
+        ),
+    });
+    add();
+    await expect(managePayloadIndexes(runtime, NOW)).rejects.toThrow();
+    expect(indexes()).toEqual([]);
+  });
+
+  it("keeps a trial retryable when its DROP fails", async () => {
+    const { add, sqlite, runtime, registry, indexes } = setup();
+    add();
+    expect(await managePayloadIndexes(runtime, NOW)).toBe("created");
+    sqlite.exec(
+      "UPDATE event_payload_indexes SET observation_buckets_json='{}'",
+    );
+    const failing: DatabaseRuntime = {
+      ...runtime,
+      batch: async () => {
+        throw new Error("fixture DROP failure");
+      },
+    };
+    await expect(managePayloadIndexes(failing, NOW + DAY)).rejects.toThrow(
+      "fixture DROP failure",
+    );
+    expect(registry()).toMatchObject([
+      { status: "evaluating", physical: "dropping" },
+    ]);
+    const later = NOW + 2 * DAY;
+    await reconcilePayloadIndexOwnership(runtime, later);
+    expect(await managePayloadIndexes(runtime, later)).toBe("dropped");
+    expect(indexes()).toEqual([]);
   });
 
   it("allows larger builds only on a database past the Free size", () => {
@@ -267,8 +315,11 @@ describe("scheduled payload index management", () => {
   });
 
   it("leaves DDL off when a scheduled task was not opted in", async () => {
-    const { add, binding, trace, registry, indexes } = setup();
+    const { add, binding, sqlite, trace, registry, indexes } = setup();
     add();
+    sqlite.exec(
+      "DELETE FROM configs WHERE config_key='events.payload-index.enabled'",
+    );
     const logger = {
       info: async () => undefined,
       warn: async () => undefined,
@@ -544,8 +595,8 @@ describe("scheduled payload index management", () => {
       DELETE FROM event_payload_indexes WHERE site_pk=1;
       DELETE FROM events WHERE site_pk=1;
       DELETE FROM event_names WHERE site_pk=1;
-      DELETE FROM site_identities WHERE site_pk=1;
     `);
+    // Site deletion keeps the identity row.
     expect(await managePayloadIndexes(runtime, NOW + DAY)).toBe("dropped");
     expect(indexes()).toEqual([]);
     expect(

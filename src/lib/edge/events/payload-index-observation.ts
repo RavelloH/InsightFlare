@@ -66,13 +66,18 @@ export function extractPayloadFilterShapes(
   return [...shapes.values()];
 }
 
-interface Pending {
+interface Counters {
   requests: number;
   statements: number;
   rowsRead: number;
   costedStatements: number;
   managedRequests: number;
   rewrittenStatements: number;
+}
+
+interface Pending {
+  /** Unflushed counters per observation day, oldest first. */
+  readonly days: Map<number, Counters>;
   lastWriteAt: number | null;
 }
 
@@ -254,6 +259,7 @@ export async function persistPayloadObservations(
       candidate: PayloadCandidateObservation;
       pending: Pending;
     }[] = [];
+    const flushedDays: number[] = [];
     const seen = new Set<string>();
     const day = Math.floor(now / DAY_MS);
     for (const candidate of candidates) {
@@ -263,20 +269,27 @@ export async function persistPayloadObservations(
       if (seen.has(key)) continue;
       seen.add(key);
       const pending = throttle.get(key) ?? {
+        days: new Map<number, Counters>(),
+        lastWriteAt: null,
+      };
+      for (const old of pending.days.keys())
+        if (old <= day - OBSERVATION_LIMITS.bucketDays)
+          pending.days.delete(old);
+      const counters = pending.days.get(day) ?? {
         requests: 0,
         statements: 0,
         rowsRead: 0,
         costedStatements: 0,
         managedRequests: 0,
         rewrittenStatements: 0,
-        lastWriteAt: null,
       };
-      pending.requests += 1;
-      pending.statements += candidate.statements;
-      pending.rowsRead += candidate.rowsRead;
-      pending.costedStatements += candidate.costedStatements;
-      pending.managedRequests += Number(candidate.managedEligible === true);
-      pending.rewrittenStatements += candidate.rewrittenStatements ?? 0;
+      counters.requests += 1;
+      counters.statements += candidate.statements;
+      counters.rowsRead += candidate.rowsRead;
+      counters.costedStatements += candidate.costedStatements;
+      counters.managedRequests += Number(candidate.managedEligible === true);
+      counters.rewrittenStatements += candidate.rewrittenStatements ?? 0;
+      pending.days.set(day, counters);
       remember(key, pending);
       if (
         pending.lastWriteAt !== null &&
@@ -294,6 +307,8 @@ export async function persistPayloadObservations(
       0,
       OBSERVATION_LIMITS.maxWritesPerObservation,
     )) {
+      // One day per write; later days follow in the next windows.
+      const [observedDay, counters] = pending.days.entries().next().value!;
       statements.push({
         sql: OBSERVATION_SQL,
         bindings: [
@@ -301,38 +316,34 @@ export async function persistPayloadObservations(
           candidate.event,
           candidate.path,
           candidate.valueType,
-          pending.requests,
-          pending.statements,
-          pending.rowsRead,
+          counters.requests,
+          counters.statements,
+          counters.rowsRead,
           now,
           Math.trunc(now / 1000),
-          String(day),
+          String(observedDay),
           day - OBSERVATION_LIMITS.bucketDays + 1,
           now - OBSERVATION_LIMITS.observationWindowMs,
           OBSERVATION_LIMITS.maxCandidatesPerSite - 1,
           OBSERVATION_LIMITS.bucketDays,
           OBSERVATION_LIMITS.maxCandidatesPerDatabase - 1,
-          pending.costedStatements,
-          pending.managedRequests,
-          pending.rewrittenStatements,
+          counters.costedStatements,
+          counters.managedRequests,
+          counters.rewrittenStatements,
         ],
         tag: "events.payload_index.observe",
       });
       flushed.push(key);
+      flushedDays.push(observedDay);
     }
     if (statements.length === 0) return;
     // Sampling state advances before the write: a failed write is not retried
     // within the window, which keeps D1 pressure bounded.
-    for (const key of flushed) {
-      remember(key, {
-        requests: 0,
-        statements: 0,
-        rowsRead: 0,
-        costedStatements: 0,
-        managedRequests: 0,
-        rewrittenStatements: 0,
-        lastWriteAt: now,
-      });
+    for (const [index, key] of flushed.entries()) {
+      const pending = throttle.get(key);
+      if (!pending) continue;
+      pending.days.delete(flushedDays[index]!);
+      pending.lastWriteAt = now;
     }
     for (const statement of statements) {
       try {

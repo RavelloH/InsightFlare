@@ -43,7 +43,7 @@ import {
   RiSpeedUpLine,
   RiTimeLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { SmartIndexActivity } from "@/components/dashboard/admin/smart-index-activity";
@@ -88,6 +88,7 @@ export function SmartIndexClient({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [confirmingOff, setConfirmingOff] = useState(false);
   const [samples, setSamples] = useState<Record<string, SmartIndexSample>>({});
+  const queryClient = useQueryClient();
   const diagnostics = useQuery({
     queryKey: ["dashboard", "smart-index", userId, afterId, status],
     enabled: typeof window !== "undefined",
@@ -123,7 +124,10 @@ export function SmartIndexClient({
     } catch {
       toast.error(t.updateFailed);
     } finally {
-      await diagnostics.refetch();
+      // Every status tab caches its own copy of the switches and rows.
+      await queryClient.invalidateQueries({
+        queryKey: ["dashboard", "smart-index", userId],
+      });
       setBusy(false);
     }
   }

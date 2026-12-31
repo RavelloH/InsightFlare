@@ -89,7 +89,11 @@ const list = () => (candidates ??= seed());
 export function generateDemoSmartIndex(
   status?: unknown,
 ): SmartIndexDiagnostics {
-  const rows = list();
+  const rows = list().map((row) =>
+    row.policy === "disabled"
+      ? { ...row, recommendation: "disabled" as const }
+      : row,
+  );
   const activity = rows[0]!.daily.map(({ day }, index) => ({
     day,
     statements: rows.reduce((a, row) => a + row.daily[index]!.statements, 0),
