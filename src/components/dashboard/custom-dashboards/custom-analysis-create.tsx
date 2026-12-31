@@ -852,8 +852,13 @@ function AnalysisDraftForm({
           {mode === "generate" && result && !result.ok && (
             <p role="alert" className="mr-auto text-xs text-destructive">
               {formatI18nTemplate(copy.guided.failed, {
-                detail:
-                  result.issues[0]?.detail ?? result.issues[0]?.code ?? "",
+                detail: result.issues
+                  .slice(0, 1)
+                  .map(
+                    (issue) =>
+                      ("detail" in issue && issue.detail) || issue.code,
+                  )
+                  .join(""),
               })}
             </p>
           )}
