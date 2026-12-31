@@ -239,6 +239,18 @@ describe("the figures suggested for an event", () => {
     },
   );
 
+  it("shows what each account has left now, never the average of its past", async () => {
+    const made = build(BUSINESS.quota);
+    expect(
+      made.titles.some((title) => /^(Average|Median) remaining/.test(title)),
+    ).toBe(false);
+    expect(await made.by("Latest remaining by account_id")).toEqual({
+      "acct-0": 100,
+      "acct-1": 3200,
+      "acct-2": 7300,
+    });
+  });
+
   it("keeps two ways that money goes apart, and asks for its unit", async () => {
     const { account } = BUSINESS;
     const [question] = questionsOf(suggestFor(account)).filter(

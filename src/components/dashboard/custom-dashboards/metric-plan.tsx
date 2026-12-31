@@ -10,6 +10,7 @@ import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canva
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { GuidedFields } from "@/lib/custom-dashboards/presets/guided";
 import {
+  cutText,
   fieldName,
   metricLabels,
   metricProblemText,
@@ -43,6 +44,8 @@ interface Row {
   readonly further: readonly string[];
   readonly cards: readonly CompiledMetric[];
   readonly problem?: string;
+  /** Says that a card holds only part of its groups. */
+  readonly cut?: string;
   readonly open: boolean;
   readonly chosen: boolean;
   readonly written: WrittenMetric;
@@ -95,13 +98,14 @@ export function useMetricPlan({
   const suggestions = read
     ? suggestMetrics({ eventKey, ...read, answers: said.answers })
     : [];
-  const compile = ({ metric, typed }: WrittenMetric) =>
+  const compile = ({ metric, typed, others }: WrittenMetric) =>
     compileMetric({
       siteId,
       eventKey,
       fields: [...(read?.fields ?? []), ...typed],
       metric,
       labels: metricLabels(metric, copy),
+      others,
     });
   const rowOf = (
     id: string,
@@ -127,6 +131,10 @@ export function useMetricPlan({
         rest.open || first!.card.ok
           ? undefined
           : metricProblemText(first!.card.problem, copy),
+      cut:
+        first!.card.ok && first!.card.cut
+          ? cutText(first!.card.cut, copy)
+          : undefined,
       chosen: usable && (said.chosen[id] ?? true),
       written: metrics[0]!,
     };
@@ -374,6 +382,11 @@ export function MetricPlanSection({
                         ...row.repeated,
                         field: fieldName(row.repeated.path),
                       })}
+                    </span>
+                  )}
+                  {row.cut && (
+                    <span className="block text-xs text-muted-foreground">
+                      {row.cut}
                     </span>
                   )}
                   {(row.open || row.problem) && (

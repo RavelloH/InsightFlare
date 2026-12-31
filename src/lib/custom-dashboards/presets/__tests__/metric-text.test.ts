@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  cutText,
   fieldName,
   metricLabels,
   metricProblemText,
@@ -125,6 +126,33 @@ describe("a figure written out", () => {
     expect(labels("all").raw("Total")).toBe("Total (as recorded)");
     expect(fieldName("/a~1b/c")).toBe("a/b / c");
   });
+});
+
+it("names the other event, and whose records a condition is about", () => {
+  expect(
+    metricTitle(
+      {
+        operation: "ratio",
+        conditions: [is("/status", "success")],
+        groups: [{ kind: "field", path: "/currency" }],
+        unit: { kind: "none" },
+        parts: [
+          { operation: "sum", path: "/amount", event: "custom:refund" },
+          { operation: "sum", path: "/amount" },
+        ],
+      },
+      copy,
+    ),
+  ).toBe("refund · Total amount ÷ Total amount (status = success) by currency");
+  expect(
+    metricProblemText(
+      { code: "otherGroup", path: "/channel", event: "custom:refund" },
+      copy,
+    ),
+  ).toContain("refund has no field channel");
+  expect(cutText({ path: "/account", count: 401 }, copy)).toContain(
+    "account has 401 different values and a card holds 400",
+  );
 });
 
 it("says what is missing, or what is too much", () => {

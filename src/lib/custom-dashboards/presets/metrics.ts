@@ -136,6 +136,9 @@ export interface MetricPart {
   readonly path?: string;
   /** Besides those of the whole figure. */
   readonly conditions?: readonly MetricCondition[];
+  /** Another event it is read from. The conditions of the whole figure are
+   * about the first event's records, so they do not hold for this one. */
+  readonly event?: string;
 }
 
 export interface Metric {
@@ -155,16 +158,14 @@ export interface Metric {
   readonly unit: MetricUnit;
 }
 
+type FieldProblem =
+  "unknownField" | "listField" | "groupField" | "mixedField" | "notNumber";
 export type MetricProblem =
   /** Something is not filled in yet. */
   | { readonly code: "incomplete"; readonly part: MetricPartName }
   | {
       readonly code:
-        | "unknownField"
-        | "listField"
-        | "groupField"
-        | "mixedField"
-        | "notNumber"
+        | FieldProblem
         | "mixedUnits"
         | "moreUnits"
         | "tooManySamples"
@@ -172,6 +173,13 @@ export type MetricProblem =
       readonly path: string;
       readonly count?: number;
       readonly limit?: number;
+    }
+  /** The other event has no such field, so its figures cannot be told apart by
+   * it. */
+  | {
+      readonly code: "otherGroup";
+      readonly path: string;
+      readonly event: string;
     }
   /** The filters are longer than a query takes. */
   | { readonly code: "tooLong" };
@@ -190,6 +198,8 @@ export interface MetricLabels {
 export type MetricCard =
   | {
       readonly ok: true;
+      /** There are more groups than the card reads. */
+      readonly cut?: { readonly path: string; readonly count: number };
       readonly card: Extract<AnalysisCard, { recipe: unknown }>;
     }
   | { readonly ok: false; readonly problem: MetricProblem };
@@ -200,7 +210,7 @@ export type CompiledMetric = Extract<MetricCard, { ok: true }>["card"];
 
 /** The groups that one card reads, and that one query may have. */
 export const MAX_ROWS = 400;
-const MAX_GROUPS = 1000;
+export const MAX_GROUPS = 1000;
 export const MAX_SAMPLES = 20_000;
 const FILTER_LENGTH = 65_536;
 const NUMBER = /^-?\d+(\.\d+)?$/;
@@ -211,7 +221,7 @@ export function fieldProblem(
   path: string,
   /** "any" takes numbers among other things, and any other one type. */
   use: "number" | "value" | "any",
-): Extract<MetricProblem, { path: string }>["code"] | null {
+): FieldProblem | null {
   const field = fields.find((entry) => entry.path === path);
   // A filter on a list matches nothing, and says nothing about it.
   if (
@@ -375,6 +385,7 @@ export function compileMetric({
   fields,
   metric,
   labels,
+  others = {},
   counted: countsRecords = false,
 }: {
   readonly siteId: string;
@@ -382,21 +393,50 @@ export function compileMetric({
   readonly fields: readonly GuidedField[];
   readonly metric: Metric;
   readonly labels: MetricLabels;
+  /** The fields of other events that are read, by event. */
+  readonly others?: Readonly<Record<string, readonly GuidedField[]>>;
   /** Whether each group also says how many records it was read from. */
   readonly counted?: boolean;
 }): MetricCard {
-  const { operation, conditions, groups, unit } = metric;
+  const { operation, groups, unit } = metric;
   const source = { type: "site" as const, siteId };
-  const keys = [eventKey];
   const refuse = (problem: MetricProblem): MetricCard => ({
     ok: false,
     problem,
   });
-  const fieldAt = (path: string) =>
-    fields.find((field) => field.path === path)!;
+  const fieldAt = (path: string, among = fields) =>
+    among.find((field) => field.path === path)!;
+  const fieldsOf = (part?: MetricPart) =>
+    part?.event ? (others[part.event] ?? []) : fields;
 
   const paired = operation === "ratio" || operation === "difference";
-  const parts: readonly MetricPart[] = paired ? (metric.parts ?? []) : [];
+  const written: readonly MetricPart[] = paired ? (metric.parts ?? []) : [];
+  const apart = written.some((part) => part.event);
+  // Of two events, each side keeps to its own conditions.
+  const conditions = apart ? [] : metric.conditions;
+  const parts = apart
+    ? written.map((part) =>
+        part.event
+          ? part
+          : {
+              ...part,
+              conditions: [...metric.conditions, ...(part.conditions ?? [])],
+            },
+      )
+    : written;
+  /** Whether every event that is read has the field, and as the same thing. */
+  const lacking = (path: string): MetricProblem | null => {
+    for (const { event } of parts) {
+      const among = event ? (others[event] ?? []) : fields;
+      if (
+        event &&
+        (fieldProblem(among, path, "value") ||
+          fieldAt(path, among).valueType !== fieldAt(path).valueType)
+      )
+        return { code: "otherGroup", path, event };
+    }
+    return null;
+  };
   if (paired && !parts.length)
     return refuse({ code: "incomplete", part: "parts" });
   if (operation === "share" && !metric.share?.conditions.length)
@@ -406,33 +446,41 @@ export function compileMetric({
   if (parts.some((part) => part.operation !== "count" && !part.path))
     return refuse({ code: "incomplete", part: "parts" });
 
-  const numbers = [
-    ...(needsNumber(operation) ? [metric.path!] : []),
+  /** Every number that is worked out, with the records it is taken from. */
+  const measured = [
+    ...(needsNumber(operation)
+      ? [{ path: metric.path!, part: undefined }]
+      : []),
     ...parts.flatMap((part) =>
-      part.operation === "sum" || part.operation === "latest" ? part.path! : [],
+      part.operation === "sum" || part.operation === "latest"
+        ? { path: part.path!, part }
+        : [],
     ),
   ];
+  const numbers = measured.map(({ path }) => path);
   const counted = [
-    ...(operation === "distinct" ? [metric.path!] : []),
+    ...(operation === "distinct"
+      ? [{ path: metric.path!, part: undefined }]
+      : []),
     ...parts.flatMap((part) =>
-      part.operation === "distinct" ? part.path! : [],
+      part.operation === "distinct" ? { path: part.path!, part } : [],
     ),
   ];
-  for (const [paths, use] of [
-    [numbers, "number"],
+  for (const [list, use] of [
+    [measured, "number"],
     [counted, "value"],
   ] as const)
-    for (const path of paths) {
-      const code = fieldProblem(fields, path, use);
+    for (const { path, part } of list) {
+      const code = fieldProblem(fieldsOf(part), path, use);
       if (code) return refuse({ code, path });
     }
-  for (const [list, part] of [
-    [conditions, "conditions"],
-    [operation === "share" ? metric.share!.conditions : [], "share"],
-    [parts.flatMap((part) => part.conditions ?? []), "parts"],
+  for (const [list, at, part] of [
+    [conditions, "conditions", undefined],
+    [operation === "share" ? metric.share!.conditions : [], "share", undefined],
+    ...parts.map((part) => [part.conditions ?? [], "parts", part] as const),
   ] as const)
     for (const condition of list) {
-      const problem = conditionProblem(fields, condition, part);
+      const problem = conditionProblem(fieldsOf(part), condition, at);
       if (problem) return refuse(problem);
     }
   // A figure has one stretch of time, and is split by anything else once.
@@ -443,12 +491,15 @@ export function compileMetric({
       if (!group.path) return refuse({ code: "incomplete", part: "groups" });
       const code = fieldProblem(fields, group.path, "value");
       if (code) return refuse({ code, path: group.path });
+      const problem = lacking(group.path);
+      if (problem) return refuse(problem);
     }
 
   // Amounts in different units are never combined into one figure.
-  const unitPaths = new Set(
-    numbers.flatMap((path) => unitHints(path, fields).unitField ?? []),
-  );
+  const unitPaths = measured.flatMap(({ path, part }) => {
+    const { unitField } = unitHints(path, fieldsOf(part));
+    return unitField ? { path: unitField, part } : [];
+  });
   const convert = unit.kind === "convert" && numbers.length ? unit : undefined;
   /** Each unit with the factor it is multiplied by. */
   let factors: (readonly [string, string])[] = [];
@@ -474,6 +525,14 @@ export function compileMetric({
     (unit.minor === undefined || (!unit.path && !unit.code?.trim()))
   )
     return refuse({ code: "incomplete", part: "unit" });
+  /** The units of every event that is read. */
+  const unitsBy = (path: string) =>
+    (apart ? parts : [undefined]).map((part) =>
+      unitsConverted(fieldAt(path, fieldsOf(part)), [
+        ...conditions,
+        ...(part?.conditions ?? []),
+      ]),
+    );
   const unitBy =
     (unit.kind === "currency" || convert) && "path" in unit && numbers.length
       ? unit.path
@@ -481,19 +540,21 @@ export function compileMetric({
   if (unitBy) {
     const code = fieldProblem(fields, unitBy, "value");
     if (code) return refuse({ code, path: unitBy });
+    const problem = lacking(unitBy);
+    if (problem) return refuse(problem);
     // Yen among cents would be divided by a hundred as well.
     if (
       unit.kind === "currency" &&
       unit.minor &&
       operation !== "ratio" &&
-      !unitsConverted(fieldAt(unitBy), conditions).complete
+      !unitsBy(unitBy).every(({ complete }) => complete)
     )
       return refuse({ code: "moreUnits", path: unitBy });
-    unitPaths.add(unitBy);
+    unitPaths.push({ path: unitBy, part: undefined });
   }
-  const only = (path: string) => {
-    const field = fieldAt(path);
-    const chosen = conditions.find(
+  const only = (path: string, part?: MetricPart) => {
+    const field = fieldAt(path, fieldsOf(part));
+    const chosen = [...conditions, ...(part?.conditions ?? [])].find(
       (condition) =>
         condition.path === path &&
         condition.operator === "is" &&
@@ -505,11 +566,19 @@ export function compileMetric({
       (!field.moreValues && choices.length === 1 ? choices[0] : undefined)
     );
   };
+  /** The one unit that every side is in. */
+  const chosen = unitBy
+    ? (apart ? parts : [undefined]).map((part) => only(unitBy, part))
+    : [];
+  const single =
+    unitBy && !convert && chosen.every((code) => code === chosen[0])
+      ? chosen[0]
+      : undefined;
   const shown = [...groups];
   if (
     unitBy &&
     !convert &&
-    only(unitBy) === undefined &&
+    single === undefined &&
     !shown.some((group) => group.kind === "field" && group.path === unitBy) &&
     shown.length < 2
   )
@@ -522,9 +591,10 @@ export function compileMetric({
     )
       ? [...shown, { kind: "field", path: convert.path }]
       : shown;
-  for (const path of unitPaths)
+  for (const { path, part } of unitPaths)
     if (
-      only(path) === undefined &&
+      !(path === unitBy && single !== undefined) &&
+      only(path, part) === undefined &&
       !by.some((group) => group.kind === "field" && group.path === path)
     )
       return refuse({ code: "mixedUnits", path });
@@ -544,7 +614,19 @@ export function compileMetric({
     (unit.kind === "currency" && Boolean(unit.minor && unitBy));
   const sizes = by.flatMap((group) =>
     group.kind === "field"
-      ? [{ path: group.path, count: kindsOf(fieldAt(group.path), conditions) }]
+      ? [
+          {
+            path: group.path,
+            count: Math.max(
+              ...(apart ? parts : [undefined]).map((part) =>
+                kindsOf(fieldAt(group.path, fieldsOf(part)), [
+                  ...conditions,
+                  ...(apart ? (part?.conditions ?? []) : []),
+                ]),
+              ),
+            ),
+          },
+        ]
       : [],
   );
   const rows = sizes.reduce((total, { count }) => total * count, 1);
@@ -574,8 +656,8 @@ export function compileMetric({
           : "category",
   );
   const interval = by.find((group) => group.kind === "time");
-  const typed = (path: string) =>
-    propertyField(path, fieldAt(path).valueType as "string");
+  const typed = (path: string, part?: MetricPart) =>
+    propertyField(path, fieldAt(path, fieldsOf(part)).valueType as "string");
   const shape = {
     ...(by.length
       ? {
@@ -596,16 +678,19 @@ export function compileMetric({
     ...(interval?.kind === "time" ? { interval: interval.interval } : {}),
   };
 
-  const single = unitBy && !convert ? only(unitBy) : undefined;
-  const filters = (list: readonly MetricCondition[]) =>
-    list.map((condition) => conditionFilter(fields, condition));
+  const filters = (list: readonly MetricCondition[], part?: MetricPart) =>
+    list.map((condition) => conditionFilter(fieldsOf(part), condition));
   // One text among the numbers would fail the whole read.
-  const numeric = (path: string) =>
-    fieldAt(path).mixed ? [`${payload(path)} gte -1e15`] : [];
+  const numeric = (part?: MetricPart) =>
+    measured.flatMap((entry) =>
+      entry.part === part && fieldAt(entry.path, fieldsOf(entry.part)).mixed
+        ? `${payload(entry.path)} gte -1e15`
+        : [],
+    );
   const scope = [
     ...filters(conditions),
     // Of two figures, each leaves out its own.
-    ...(paired ? [] : numbers.flatMap(numeric)),
+    ...numeric(),
     // One unit is filtered to, so a later one cannot slip into the figures.
     ...(single === undefined ? [] : [matching(fieldAt(unitBy!), [single])]),
     ...(convert
@@ -631,6 +716,7 @@ export function compileMetric({
     figures: Readonly<Record<string, MetricPart["operation"] | object>>,
     extra: readonly string[] = [],
     top?: string,
+    keys: readonly string[] = [eventKey],
   ) => {
     const filterDsl = [...new Set([...scope, ...extra])].join(" AND ");
     const entries = Object.entries(figures) as [
@@ -662,7 +748,7 @@ export function compileMetric({
     part.operation === "count"
       ? countOf("event")
       : part.operation === "distinct"
-        ? reduce("count_distinct", typed(part.path!))
+        ? reduce("count_distinct", typed(part.path!, part))
         : reduce(
             part.operation === "latest" ? "last" : "sum",
             propertyField(part.path!, "number"),
@@ -742,25 +828,32 @@ export function compileMetric({
     const adds = (part: MetricPart) =>
       part.operation === "count" || part.operation === "sum";
     const extra = (part: MetricPart) => [
-      ...filters(part.conditions ?? []),
-      ...(part.operation === "sum" || part.operation === "latest"
-        ? numeric(part.path!)
-        : []),
+      ...filters(part.conditions ?? [], part),
+      ...numeric(part),
     ];
     const narrowed = [top, bottom].map((part) => extra(part).length);
-    if (narrowed[0] || narrowed[1]) {
+    if (narrowed[0] || narrowed[1] || apart) {
       // Each stands beside every group there is, so that one that only the
       // other has is not lost. A figure of all records has them all itself.
       const sides = [
         ["first", top],
         ["second", bottom],
       ] as const;
-      const own = narrowed.indexOf(0);
-      if (own < 0) read("figures", { records: countOf("event") });
-      else read("figures", { [sides[own]![0]]: figure(sides[own]![1]) });
+      const own = apart ? (by.length ? -1 : 1) : narrowed.indexOf(0);
+      const keyOf = ({ event }: MetricPart) => event ?? eventKey;
+      if (own < 0)
+        read("figures", { records: countOf("event") }, [], undefined, [
+          ...new Set(parts.map(keyOf)),
+        ]);
+      else {
+        const [as, part] = sides[own]!;
+        read("figures", { [as]: figure(part) }, extra(part), undefined, [
+          keyOf(part),
+        ]);
+      }
       for (const [index, [as, part]] of sides.entries()) {
         if (index === own) continue;
-        read(as, { [as]: figure(part) }, extra(part));
+        read(as, { [as]: figure(part) }, extra(part), undefined, [keyOf(part)]);
         join(as, adds(part) ? "sum" : "max");
       }
     } else read("figures", { first: figure(top), second: figure(bottom) });
@@ -779,7 +872,7 @@ export function compileMetric({
       adds(top) &&
       adds(bottom) &&
       // A single figure set beside another one no longer counts as a total.
-      (names.length || !(narrowed[0] || narrowed[1]))
+      (names.length || !(narrowed[0] || narrowed[1] || apart))
     ) {
       // Added up first and divided after, never a mean of ratios.
       summarize("divided", names, [
@@ -842,7 +935,7 @@ export function compileMetric({
       ? []
       : unit.path
         ? single === undefined
-          ? unitsConverted(fieldAt(unit.path), conditions).units
+          ? [...new Set(unitsBy(unit.path).flatMap(({ units }) => units))]
           : [single]
         : [unit.code ?? ""].filter(Boolean);
   // A ratio of two amounts in one currency has no unit left.
@@ -961,6 +1054,7 @@ export function compileMetric({
     recipe: Omit<CardRecipe, "queries" | "transforms">,
   ): MetricCard => ({
     ok: true,
+    ...(widest && rows > MAX_ROWS ? { cut: widest } : {}),
     card: {
       id: "metric",
       title: title.slice(0, DASHBOARD_LIMITS.titleLength),

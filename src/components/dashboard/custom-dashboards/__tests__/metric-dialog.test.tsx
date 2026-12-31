@@ -148,7 +148,10 @@ vi.mock("@/components/dashboard/custom-dashboards/metric-preview", () => ({
 }));
 vi.mock("@/lib/dashboard/client/data/tabs", () => ({
   fetchEventTypesTab: async () => ({
-    items: [{ label: "payment", eventKey: "custom:payment" }],
+    items: ["payment", "refund"].map((label) => ({
+      label,
+      eventKey: `custom:${label}`,
+    })),
   }),
 }));
 
@@ -359,6 +362,81 @@ describe("writing out a figure", () => {
     await choose(copy.unit, "percent");
     await choose(copy.recorded, "ratio");
     expect(metric().unit).toEqual({ kind: "percent", recorded: "ratio" });
+  });
+
+  it("divides by another event, with the fields and conditions of each", async () => {
+    await open(BUSINESS.payment, "custom:payment");
+    readFields.mockImplementation(async (_site: string, key: string) => {
+      if (key !== "custom:refund") throw new Error("not asked for");
+      return { fields: fieldsOf(BUSINESS.refund), context: {}, open: false };
+    });
+    await choose(copy.operation, "ratio");
+    await vi.waitFor(() => expect(host.textContent).toContain("refund"));
+    await choose("Pick an event", "refund", 0);
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("about records of payment"),
+    );
+    await choose(copy.operation, "sum", 1);
+    await choose(copy.field, "/amount", 0);
+    await choose(copy.operation, "sum", 2);
+    await choose(copy.field, "/amount", 1);
+    // Three currencies are not one amount.
+    expect(said().textContent).toContain("currency says that the unit differs");
+    await choose(copy.groupBy, "/method");
+    expect(said().textContent).toContain("refund has no field method");
+    await choose(copy.groupBy, "/currency");
+    expect(said().textContent).toBe(
+      "refund · Total amount ÷ Total amount by currency",
+    );
+    await press(copy.submit);
+    const [written, { card }] = onAdd.mock.calls[0]!;
+    expect(written.others["custom:refund"]).toHaveLength(4);
+    expect(JSON.stringify(card)).toContain("custom:refund");
+  });
+
+  it("goes back to the one event, and says when the other cannot be read", async () => {
+    await open(BUSINESS.payment, "custom:payment");
+    readFields.mockRejectedValue(new Error("request_failed"));
+    await choose(copy.operation, "difference");
+    await vi.waitFor(() => expect(host.textContent).toContain("refund"));
+    await choose("Pick an event", "refund", 1);
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(
+        messages.customAnalyses.catalog.unavailable,
+      ),
+    );
+    expect(said().textContent).toBe("");
+    readFields.mockResolvedValue({ fields: [], context: {}, open: false });
+    await press(messages.customDashboards.presets.retry);
+    await vi.waitFor(() =>
+      expect(said().textContent).toBe(copy.incomplete.parts),
+    );
+    await press(copy.manual, 1);
+    await type(copy.path, "cost");
+    await press(copy.usePath);
+    expect(metric().parts![1]).toEqual({
+      operation: "sum",
+      event: "custom:refund",
+      path: "/cost",
+    });
+    await choose("Pick an event", "payment", 1);
+    expect(metric().parts![1]).toEqual({ operation: "sum" });
+  });
+
+  it("says that a card holds only part of many accounts", async () => {
+    await open(
+      Array.from({ length: 802 }, (_, index) => ({
+        account: `a${index % 401}`,
+        left: index,
+      })),
+      "custom:quota",
+    );
+    await choose(copy.operation, "latest");
+    await choose(copy.field, "/left");
+    await choose(copy.groupBy, "/account");
+    expect(host.textContent).toContain("401 different values and a card holds");
+    await press(copy.submit);
+    expect(onAdd).toHaveBeenCalledOnce();
   });
 
   it("compares the numbers of a mixed field, and drops a unit nothing is in", async () => {
