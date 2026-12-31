@@ -102,6 +102,7 @@ export async function readGuidedAnalysisFields(
         pages:
           !samples.sources.length ||
           samples.sources.some(({ pages }) => pages > 0),
+        records: samples.sources.reduce((sum, row) => sum + row.events, 0),
         twins: fieldPairs.filter((_, index) => same[index]),
       },
       open: samples.moreFields,

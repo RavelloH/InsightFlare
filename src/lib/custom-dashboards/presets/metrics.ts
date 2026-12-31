@@ -14,13 +14,12 @@ import {
 import {
   choicesOf,
   decimalsOf,
-  guessField,
   type GuidedField,
   matching,
   minorUnits,
   namesCurrency,
   rescale,
-  unitFieldOf,
+  unitHints,
 } from "./guided";
 import {
   align,
@@ -35,6 +34,8 @@ import type { CardRecipe } from "./types";
 
 export const METRIC_OPERATIONS = [
   "count",
+  "visitors",
+  "sessions",
   "distinct",
   "sum",
   "avg",
@@ -193,6 +194,10 @@ export type MetricCard =
     }
   | { readonly ok: false; readonly problem: MetricProblem };
 
+/** The column with the records behind a figure. */
+export const RECORDS = "records";
+export type CompiledMetric = Extract<MetricCard, { ok: true }>["card"];
+
 /** The groups that one card reads, and that one query may have. */
 export const MAX_ROWS = 400;
 const MAX_GROUPS = 1000;
@@ -312,24 +317,21 @@ export const splitsAlike = (first: MetricGroup, second: MetricGroup) =>
 
 /** The unit a number's name and its neighbours speak of. */
 export function suggestedUnit(
-  eventKey: string,
   path: string,
   fields: readonly GuidedField[],
 ): MetricUnit {
-  const field = fields.find((entry) => entry.path === path);
-  if (!field) return { kind: "none" };
-  const guess = guessField(eventKey, { ...field, valueType: "number" }, fields);
-  const named = fields.find((entry) => entry.path === guess.unitField);
+  const { unitField, unit, cents } = unitHints(path, fields);
+  const named = fields.find((entry) => entry.path === unitField);
   if (named && namesCurrency(named))
     return {
       kind: "currency",
       path: named.path,
-      ...(guess.scale === 100 ? { minor: true } : {}),
+      ...(cents ? { minor: true } : {}),
     };
-  switch (guess.unit) {
+  switch (unit) {
     case "ms":
     case "s":
-      return { kind: "duration", recorded: guess.unit };
+      return { kind: "duration", recorded: unit };
     case "B":
       return { kind: "bytes", shown: "MiB" };
     case "%":
@@ -373,12 +375,15 @@ export function compileMetric({
   fields,
   metric,
   labels,
+  counted: countsRecords = false,
 }: {
   readonly siteId: string;
   readonly eventKey: string;
   readonly fields: readonly GuidedField[];
   readonly metric: Metric;
   readonly labels: MetricLabels;
+  /** Whether each group also says how many records it was read from. */
+  readonly counted?: boolean;
 }): MetricCard {
   const { operation, conditions, groups, unit } = metric;
   const source = { type: "site" as const, siteId };
@@ -442,7 +447,7 @@ export function compileMetric({
 
   // Amounts in different units are never combined into one figure.
   const unitPaths = new Set(
-    numbers.flatMap((path) => unitFieldOf(eventKey, path, fields) ?? []),
+    numbers.flatMap((path) => unitHints(path, fields).unitField ?? []),
   );
   const convert = unit.kind === "convert" && numbers.length ? unit : undefined;
   /** Each unit with the factor it is multiplied by. */
@@ -612,6 +617,14 @@ export function compileMetric({
         ]
       : []),
   ];
+  // Records without a number have no part in a figure of numbers. Those that
+  // hold another value cannot be counted beside how many there are of it.
+  const countedBy =
+    !paired && numbers[0]
+      ? reduce("count_present", propertyField(numbers[0], "number"))
+      : operation === "distinct"
+        ? null
+        : countOf("event");
   const queries: ReturnType<typeof eventQuery>[] = [];
   const read = (
     id: string,
@@ -636,7 +649,10 @@ export function compileMetric({
       eventQuery(id, source, keys, {
         ...shape,
         ...(filterDsl ? { context: { filterDsl } } : {}),
-        measures: pick(false),
+        measures: {
+          ...pick(false),
+          ...(countsRecords && countedBy ? { [RECORDS]: countedBy } : {}),
+        },
         ...(Object.keys(statistics).length ? { statistics } : {}),
         ...(top && by.length && !interval ? { top } : {}),
       }),
@@ -806,13 +822,15 @@ export function compileMetric({
       "figures",
       {
         value:
-          operation === "count" ||
-          operation === "distinct" ||
-          operation === "latest"
-            ? figure({ operation, path: metric.path })
-            : quantile
-              ? percentile(field!, quantile)
-              : reduce(operation, field!),
+          operation === "visitors" || operation === "sessions"
+            ? countOf(operation === "visitors" ? "visitor" : "session")
+            : operation === "count" ||
+                operation === "distinct" ||
+                operation === "latest"
+              ? figure({ operation, path: metric.path })
+              : quantile
+                ? percentile(field!, quantile)
+                : reduce(operation, field!),
       },
       [],
       convert ? undefined : "value",

@@ -227,6 +227,7 @@ describe("reading an event for the generator", () => {
       visitors: "none",
       sessions: "none",
       pages: false,
+      records: 7,
       twins: [["/code", "/plan"]],
     });
   });
@@ -291,7 +292,13 @@ describe("reading an event for the generator", () => {
     // Without any record, nothing says that anything is missing.
     await expect(readFields("never")).resolves.toEqual({
       fields: [],
-      context: { visitors: "all", sessions: "all", pages: true, twins: [] },
+      context: {
+        visitors: "all",
+        sessions: "all",
+        pages: true,
+        records: 0,
+        twins: [],
+      },
       open: false,
     });
   });

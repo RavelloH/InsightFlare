@@ -446,44 +446,33 @@ async function verifyAnalysisHandoff(
 }
 
 const MEDIAN = "Median amount, only plan = monthly";
-const PAID = "Share of all records with paid = 1 by plan";
+const PAID = "Share of all records with paid = 1 by coupon";
 
-/** Answers what the page cannot know: that amounts add up, in one unit, and
- * over every record. */
-async function confirmCheckoutFields(page: Page, planned: Locator) {
-  const choose = async (field: string, option: string) => {
-    await page.getByRole("combobox", { name: field, exact: true }).click();
-    await page.getByRole("option", { name: option, exact: true }).click();
-  };
-  const openDraft = page.getByRole("button", {
-    name: "Open draft",
+/** Answers what the page cannot know: that every amount is in one unit. */
+async function confirmCheckoutFigures(page: Page, planned: Locator) {
+  const total = page.getByRole("checkbox", {
+    name: "Total amount",
     exact: true,
   });
-  await expect(
-    page.getByRole("heading", { name: "Confirm what the data means" }),
-  ).toBeVisible();
-  // Two plans are plainly a category; what an amount means is asked.
-  await expect(
-    page.getByRole("combobox", { name: "plan", exact: true }),
-  ).toHaveText("Category code");
+  await expect(total).toBeDisabled();
   await expect(page.getByText("1 left to confirm")).toBeVisible();
-  await expect(openDraft).toBeDisabled();
-  await expect(planned).toBeHidden();
-
-  await choose("amount", "Adds up");
-  await expect(page.getByText("2 left to confirm")).toBeVisible();
-  await choose("Is the unit the same?", "Always one unit");
-  await page.getByRole("textbox", { name: "Unit name (optional)" }).fill("USD");
-  await expect(openDraft).toBeDisabled();
-  await choose("Which records count toward totals?", "All records");
-  // Yes and no written as text have a share like a boolean's.
-  await choose("paid", "Yes or no share");
-  await choose("Split the trend by", "plan");
+  await expect(planned.getByText("Total amount", { exact: true })).toBeHidden();
+  // What needs no answer is chosen already. Yes and no written as text have a
+  // share like a boolean's.
   await expect(
-    planned.getByText("paid · Yes share by plan", { exact: true }),
+    planned.getByText("Share of all records with paid = 1", { exact: true }),
   ).toBeVisible();
+
+  await page
+    .getByRole("radiogroup", {
+      name: "Are all numbers in amount in one unit?",
+      exact: true,
+    })
+    .getByRole("radio", { name: "Yes, one unit", exact: true })
+    .click();
+  await expect(total).toBeChecked();
   await expect(page.getByText(/left to confirm/)).toBeHidden();
-  // The questions fit a phone as well.
+  // The questions and figures fit a phone as well.
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
@@ -495,7 +484,7 @@ async function confirmCheckoutFields(page: Page, planned: Locator) {
     .toBeLessThanOrEqual(1);
   await page.setViewportSize(size);
   await expect(
-    planned.getByText("amount (USD) · Total", { exact: true }),
+    planned.getByText("Total amount", { exact: true }),
   ).toBeVisible();
 }
 
@@ -529,10 +518,12 @@ async function addMetric(
       await expect(item).toHaveCount(0);
     },
   });
-  await expect(dialog.getByRole("status")).toHaveText(title);
+  // The card above it has a status of its own while it is read.
+  const said = dialog.getByRole("status").last();
+  await expect(said).toHaveText(title);
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog.getByRole("status")).toHaveText(title);
+  await expect(said).toHaveText(title);
   await expect
     .poll(() =>
       dialog.evaluate((element) =>
@@ -767,12 +758,12 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             events: [checkout],
             count: 3,
             figures: {
-              "amount (USD) · Total": "90",
-              "paid · Yes share": "66.7%",
-              "By coupon": "Not set",
+              "Total amount": "90",
+              "Share of all records with paid = 1": "66.7%",
+              "Records by coupon": "Not set",
               // All three have a median of 30.
               [MEDIAN]: "20",
-              [PAID]: "yearly",
+              [PAID]: "summer",
             },
           },
           {
@@ -824,12 +815,12 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             });
             const generated = sample.mode === "Generate from events";
             if (generated) {
-              await confirmCheckoutFields(page, planned);
+              await confirmCheckoutFigures(page, planned);
               await addMetric(
                 page,
                 async ({ dialog, choose, pick }) => {
                   await choose("Work out", "Median");
-                  await expect(dialog.getByRole("status")).toHaveText(
+                  await expect(dialog.getByRole("status").last()).toHaveText(
                     "Choose a field.",
                   );
                   await pick("Field", "amount");
@@ -847,8 +838,9 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
                 planned.getByText(MEDIAN, { exact: true }),
               ).toBeVisible();
             }
+            const activityTitle = generated ? "Records" : "Event activity";
             await expect(
-              planned.getByText("Event activity", { exact: true }),
+              planned.getByText(activityTitle, { exact: true }),
             ).toBeVisible();
             const openDraft = page.getByRole("button", {
               name: "Open draft",
@@ -877,7 +869,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
                   await dialog
                     .getByRole("checkbox", { name: "1", exact: true })
                     .click();
-                  await pick("Split by", "plan");
+                  await pick("Split by", "coupon");
                 },
                 PAID,
               );
@@ -899,10 +891,9 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             saved.push(sample.name);
             expect(data.config.cards.length).toBeGreaterThan(3);
             const activity = data.config.cards.find(
-              (card) => card.title === "Event activity",
+              (card) => card.title === activityTitle,
             );
-            if (!activity)
-              throw new Error("Missing the saved Event activity card");
+            if (!activity) throw new Error("Missing the saved activity card");
             for (const [title, text] of Object.entries(sample.figures ?? {})) {
               const card = data.config.cards.find(
                 (item) => item.title === title,
@@ -911,7 +902,10 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               shown.push([card.id, text]);
             }
             expect(activity).toMatchObject({
-              visualization: { mode: "preset", presetId: "metric-list" },
+              visualization: {
+                mode: "preset",
+                presetId: generated ? "metric" : "metric-list",
+              },
               queries: [
                 {
                   kind: "explore",
@@ -922,7 +916,11 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
                       (eventName) => "custom:" + eventName,
                     ),
                     measures: expect.arrayContaining([
-                      { id: "events", operation: "count", entity: "event" },
+                      {
+                        id: generated ? "value" : "events",
+                        operation: "count",
+                        entity: "event",
+                      },
                     ]),
                   },
                 },

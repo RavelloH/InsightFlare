@@ -262,6 +262,30 @@ describe("the questions a single event answers", () => {
     ).resolves.toEqual({ "": "null" });
   });
 
+  it("says how many records a figure was read from", async () => {
+    const rows = [{ price: 3 }, { price: 5 }, { plan: "a" }, {}];
+    recordEvents(db, "business", rows);
+    const read = async (asked: Asked) => {
+      const made = compileMetric({
+        siteId: "site-a",
+        eventKey: "custom:business",
+        fields: fieldsOf(rows),
+        metric: metricOf(asked),
+        labels,
+        counted: true,
+      });
+      if (!made.ok) throw new Error(made.problem.code);
+      const [row] = await shownRows(env, configOf(made.card), made.card.title);
+      return row!.records;
+    };
+    // Two of the four have a price.
+    expect(await read({ operation: "avg", path: "/price" })).toBe(2);
+    expect(
+      await read({ operation: "distinct", path: "/plan" }),
+    ).toBeUndefined();
+    expect(await read({ operation: "count" })).toBe(4);
+  });
+
   it("divides one newest figure by another", async () => {
     await expect(
       figures(BUSINESS.quota, {
@@ -1054,7 +1078,7 @@ describe("the units of a figure", () => {
       field("/cpu_pct", "number"),
       field("/level", "number"),
     ];
-    const suggest = (path: string) => suggestedUnit("custom:x", path, fields);
+    const suggest = (path: string) => suggestedUnit(path, fields);
     const currency = { kind: "currency", path: "/currency" };
     expect(suggest("/amountCents")).toEqual({ ...currency, minor: true });
     // 1999 may be 19.99, so the scale is asked for.

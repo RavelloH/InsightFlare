@@ -187,6 +187,7 @@ export async function readDemoGuidedFields(
       visitors: coverage(sources!, "visitors"),
       sessions: coverage(sources!, "sessions"),
       pages: !pages!.length || pages!.some((row) => row.page !== null),
+      records: sources!.reduce((sum, row) => sum + Number(row.events), 0),
       twins: pairs.flatMap(([first, second], index) =>
         oneToOne(paired[index]!) ? [[first.path, second.path]] : [],
       ),

@@ -488,7 +488,7 @@ function Unit({
 }) {
   const { messages, fields } = shared;
   const copy = messages.customAnalyses.metric;
-  const { scales } = messages.customAnalyses.guided;
+  const { scales } = messages.customAnalyses.metric;
   const start: Record<MetricUnit["kind"], MetricUnit> = {
     none: { kind: "none" },
     percent: { kind: "percent", recorded: "percent" },
@@ -686,7 +686,7 @@ export function MetricForm({
   context,
   ...shared
 }: MetricFormProps) {
-  const { eventKey, fields, messages } = shared;
+  const { fields, messages } = shared;
   const copy = messages.customAnalyses.metric;
   const { operation, groups } = metric;
   const field = fields.find(({ path }) => path === metric.path);
@@ -724,9 +724,13 @@ export function MetricForm({
         <Choice
           label={copy.operation}
           value={operation}
-          options={METRIC_OPERATIONS.map(
-            (id) => [id, copy.operations[id]] as const,
-          )}
+          options={METRIC_OPERATIONS.filter(
+            (id) =>
+              id === operation ||
+              (id !== "visitors" && id !== "sessions") ||
+              // A figure that no record carries would only be zero.
+              context[id] !== "none",
+          ).map((id) => [id, copy.operations[id]] as const)}
           onChange={(next) => onChange(withOperation(metric, next))}
         />
         {needsField(operation) && (
@@ -740,7 +744,7 @@ export function MetricForm({
                 ...metric,
                 path,
                 unit: needsNumber(operation)
-                  ? suggestedUnit(eventKey, path, fields)
+                  ? suggestedUnit(path, fields)
                   : metric.unit,
               })
             }

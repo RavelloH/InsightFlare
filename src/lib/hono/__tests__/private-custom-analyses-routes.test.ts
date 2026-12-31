@@ -210,6 +210,7 @@ describe("private project analysis transport over migrated SQLite", () => {
           visitors: "none",
           sessions: "none",
           pages: false,
+          records: 1,
           twins: [],
         },
         open: false,
