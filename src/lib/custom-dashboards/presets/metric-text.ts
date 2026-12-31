@@ -38,7 +38,7 @@ function conditionText(
   const field = fieldName(path);
   return operator === "present" || operator === "absent"
     ? formatI18nTemplate(copy.titles[operator], { field })
-    : `${field} ${SIGNS[operator]} ${values.join(", ")}`;
+    : `${field} ${SIGNS[operator]} ${values.join(", ") || "…"}`;
 }
 const conditionsText = (list: readonly MetricCondition[], copy: Copy) =>
   list.map((condition) => conditionText(condition, copy)).join(copy.titles.and);

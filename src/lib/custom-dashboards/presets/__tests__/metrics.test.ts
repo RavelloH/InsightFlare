@@ -1054,7 +1054,7 @@ describe("the units of a figure", () => {
       field("/cpu_pct", "number"),
       field("/level", "number"),
     ];
-    const suggest = (path: string) => suggestedUnit("custom:x", path, fields);
+    const suggest = (path: string) => suggestedUnit(path, fields);
     const currency = { kind: "currency", path: "/currency" };
     expect(suggest("/amountCents")).toEqual({ ...currency, minor: true });
     // 1999 may be 19.99, so the scale is asked for.

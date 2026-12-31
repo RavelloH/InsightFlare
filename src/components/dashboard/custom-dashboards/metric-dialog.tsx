@@ -17,7 +17,7 @@ import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canva
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
-import { withMetricCards } from "@/lib/custom-dashboards/editor/metric-cards";
+import { analysisOfCards } from "@/lib/custom-dashboards/editor/metric-cards";
 import type {
   GuidedField,
   GuidedFields,
@@ -27,9 +27,9 @@ import {
   metricProblemText,
 } from "@/lib/custom-dashboards/presets/metric-text";
 import {
+  type CompiledMetric,
   compileMetric,
   type Metric,
-  type MetricCard,
 } from "@/lib/custom-dashboards/presets/metrics";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import {
@@ -42,8 +42,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { EventPicker } from "./canvas-event-pickers";
 import { presetResourceWindow } from "./card-preset-form";
 import { EMPTY_METRIC, MetricForm } from "./metric-form";
-
-export type CompiledMetric = Extract<MetricCard, { ok: true }>["card"];
+import { MetricPreview } from "./metric-preview";
 
 const DAY = 86_400_000;
 
@@ -74,6 +73,12 @@ export const guidedFieldsQuery = (
   staleTime: 60_000,
 });
 
+/** A figure with the fields that were typed for it. */
+export interface WrittenMetric {
+  readonly metric: Metric;
+  readonly typed: readonly GuidedField[];
+}
+
 /** Writes out one figure and hands over the card made from it. */
 export function MetricDialog({
   open,
@@ -81,6 +86,7 @@ export function MetricDialog({
   viewer,
   siteId,
   event,
+  initial,
   selection,
   locale,
   messages,
@@ -92,20 +98,24 @@ export function MetricDialog({
   readonly siteId: string;
   /** The event it is about; without one, the reader picks it here. */
   readonly event?: string;
+  /** The figure to change; without one, a new figure is written. */
+  readonly initial?: WrittenMetric;
   readonly selection: CanvasCardSelection;
   readonly locale: Locale;
   readonly messages: AppMessages;
-  /** Receives the card as it was made, and as a canvas keeps it. */
+  /** Receives the figure, and its card as a canvas keeps it. */
   readonly onAdd: (
-    metric: CompiledMetric,
+    written: WrittenMetric,
     placed: { readonly card: DashboardCardV2; readonly size: CardSize },
   ) => void;
 }) {
   const copy = messages.customAnalyses.metric;
   const status = useId();
   const [picked, setPicked] = useState("");
-  const [metric, setMetric] = useState<Metric>(EMPTY_METRIC);
-  const [typed, setTyped] = useState<readonly GuidedField[]>([]);
+  const [metric, setMetric] = useState<Metric>(initial?.metric ?? EMPTY_METRIC);
+  const [typed, setTyped] = useState<readonly GuidedField[]>(
+    initial?.typed ?? [],
+  );
   const chosen = event ?? picked;
   const read = useQuery({
     ...guidedFieldsQuery(
@@ -117,23 +127,25 @@ export function MetricDialog({
     enabled: open && Boolean(chosen),
   });
   const fields = read.data && [...read.data.fields, ...typed];
-  const compiled =
-    fields &&
+  const compile = (counted: boolean) =>
     compileMetric({
       siteId,
       eventKey: chosen,
-      fields,
+      fields: fields ?? [],
       metric,
       labels: metricLabels(metric, copy),
+      counted,
     });
+  const compiled = fields && compile(false);
   // A card that the contract refuses is told apart before it is added.
   const place = (card: CompiledMetric) => {
-    const config = withMetricCards(siteId, null, [card]);
+    const config = analysisOfCards(siteId, [card]);
     return (
       config && { card: config.cards[0]!, size: config.layout.items[0]!.size }
     );
   };
   const card = compiled?.ok && place(compiled.card) ? compiled.card : null;
+  const counted = card && compile(true);
   const reset = () => {
     setMetric(EMPTY_METRIC);
     setTyped([]);
@@ -143,7 +155,7 @@ export function MetricDialog({
       <ResponsiveDialogContent desktopClassName="max-w-2xl">
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle icon={RiFunctionLine}>
-            {copy.add}
+            {initial ? copy.change : copy.add}
           </ResponsiveDialogTitle>
           <ResponsiveDialogDescription>
             {copy.description}
@@ -169,6 +181,11 @@ export function MetricDialog({
                 </span>
               )}
             </div>
+          )}
+          {read.data?.open && (
+            <p className="text-xs text-muted-foreground">
+              {messages.customAnalyses.metric.fieldsBeyond}
+            </p>
           )}
           {fields ? (
             <MetricForm
@@ -211,6 +228,16 @@ export function MetricDialog({
               </div>
             )
           )}
+          {counted?.ok && (
+            <MetricPreview
+              siteId={siteId}
+              viewer={viewer}
+              card={counted.card}
+              selection={selection}
+              locale={locale}
+              messages={messages}
+            />
+          )}
         </ResponsiveDialogBody>
         <ResponsiveDialogFooter>
           <p
@@ -222,7 +249,7 @@ export function MetricDialog({
               ? card.title
               : compiled
                 ? compiled.ok
-                  ? messages.customAnalyses.guided.failures.card
+                  ? copy.problems.card
                   : metricProblemText(compiled.problem, copy)
                 : ""}
           </p>
@@ -232,13 +259,15 @@ export function MetricDialog({
             aria-describedby={status}
             onClick={() => {
               if (!card) return;
-              const added = { ...card, id: newEditorId("card_") };
-              onAdd(added, place(added)!);
-              reset();
+              onAdd(
+                { metric, typed },
+                place({ ...card, id: newEditorId("card_") })!,
+              );
+              if (!initial) reset();
               onOpenChange(false);
             }}
           >
-            {copy.submit}
+            {initial ? messages.customDashboards.actions.save : copy.submit}
           </Button>
         </ResponsiveDialogFooter>
       </ResponsiveDialogContent>

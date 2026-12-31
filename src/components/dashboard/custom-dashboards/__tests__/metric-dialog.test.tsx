@@ -141,6 +141,11 @@ vi.mock("@/components/dashboard/common/searchable-picker", () => ({
     );
   },
 }));
+vi.mock("@/components/dashboard/custom-dashboards/metric-preview", () => ({
+  MetricPreview: ({ card }: { card: { title: string } }) => (
+    <output>{card.title}</output>
+  ),
+}));
 vi.mock("@/lib/dashboard/client/data/tabs", () => ({
   fetchEventTypesTab: async () => ({
     items: [{ label: "payment", eventKey: "custom:payment" }],
@@ -267,10 +272,10 @@ describe("writing out a figure", () => {
     );
     await press(copy.submit);
     expect(onAdd).toHaveBeenCalledOnce();
-    const [made, { card, size }] = onAdd.mock.calls[0]!;
-    expect(made.id).toMatch(/^card_/);
-    expect(card.id).toContain(made.id);
-    expect(size).toBe(made.size);
+    const [written, { card, size }] = onAdd.mock.calls[0]!;
+    expect(written.metric).toMatchObject({ operation: "sum", path: "/amount" });
+    expect(card.id).toMatch(/^card_/);
+    expect(size).toBe("fat");
     expect(JSON.stringify(card)).toContain("/isTest");
     // The next one starts from nothing.
     expect(metric()).toMatchObject({ operation: "count", conditions: [] });
