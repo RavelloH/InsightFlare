@@ -27,6 +27,7 @@ import {
   normalizePathname,
   percentChange,
   queryD1All,
+  sqlIntegerLiteral,
   timeBucketCase,
   visitSourceBindings,
 } from "./core";
@@ -417,7 +418,8 @@ page_rows AS MATERIALIZED (
   LIMIT ?
 ),
 selected_paths AS MATERIALIZED (
-  SELECT TRIM(pathname) AS pathname FROM page_rows WHERE rowOrder <= ?
+  SELECT TRIM(pathname) AS pathname FROM page_rows
+  WHERE rowOrder <= ${sqlIntegerLiteral(detailsFit ? limit : 0)}
 ),
 current_details AS MATERIALIZED (
   SELECT pathname, title, startedAt, visitorId FROM current_visits
@@ -440,7 +442,7 @@ tagged AS (
   FROM page_rows
   UNION ALL
   SELECT 'title', titleRank, pathname, title, NULL, views, NULL, ${noColumns}
-  FROM ranked_titles WHERE titleRank <= ?
+  FROM ranked_titles WHERE titleRank <= 3
   UNION ALL
   SELECT 'currentTrend', bucket, pathname, NULL, bucket, views, visitors, ${noColumns}
   FROM current_trend
@@ -488,10 +490,8 @@ ORDER BY rowKind, CASE WHEN rowKind = 'metric' THEN rowOrder ELSE 0 END, pathnam
     ...searchBindings,
     ...cursorBindings,
     limit + 1,
-    detailsFit ? limit : 0,
     ...currentBucket.bindings,
     ...referenceBucket.bindings,
-    3,
   ]);
   const number = (row: Record<string, unknown>, key: string) =>
     Number(row[key] ?? 0);

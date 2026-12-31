@@ -2410,7 +2410,9 @@ describe("edge paginated page and referrer readers", () => {
         });
         expect(calls[0].sql.match(/LOWER\(pathname\) LIKE/g)).toHaveLength(2);
         expect(calls).toHaveLength(1);
-        expect(calls[0].bindings.join()).toContain(",%docs%,%docs%,2,1,");
+        // The caps of the details are literals: both filters share the limit
+        // of bound values.
+        expect(calls[0].bindings.slice(-3)).toEqual(["%docs%", "%docs%", 2]);
       }
     }
     const normalRow = {
