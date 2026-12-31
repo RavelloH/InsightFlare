@@ -13497,6 +13497,35 @@
               }
             }
           },
+          "422": {
+            "description": "API v1 error: too_many_buckets.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_buckets",
+                    "message": "The requested trend contains too many buckets.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
           "500": {
             "description": "API v1 error: internal_error.",
             "headers": {
@@ -14524,6 +14553,35 @@
                   "error": {
                     "code": "unsupported_media_type",
                     "message": "The request media type is unsupported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: too_many_buckets.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_buckets",
+                    "message": "The requested trend contains too many buckets.",
                     "retryable": false
                   },
                   "meta": {
@@ -27343,7 +27401,7 @@
       "post": {
         "operationId": "site.analytics.goalTimeseries",
         "summary": "Get goal time series",
-        "description": "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket. Send either goalId or expression.",
+        "description": "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket (maximum 512 buckets). Send either goalId or expression.",
         "tags": [
           "Goals"
         ],
@@ -28410,6 +28468,35 @@
                   "error": {
                     "code": "unsupported_media_type",
                     "message": "The request media type is unsupported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: too_many_buckets.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_buckets",
+                    "message": "The requested trend contains too many buckets.",
                     "retryable": false
                   },
                   "meta": {
@@ -30740,6 +30827,35 @@
                   "error": {
                     "code": "unsupported_media_type",
                     "message": "The request media type is unsupported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: too_many_buckets.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_buckets",
+                    "message": "The requested trend contains too many buckets.",
                     "retryable": false
                   },
                   "meta": {
@@ -36492,6 +36608,35 @@
                   "error": {
                     "code": "unsupported_media_type",
                     "message": "The request media type is unsupported.",
+                    "retryable": false
+                  },
+                  "meta": {
+                    "requestId": "req_01J7EXAMPLE"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "API v1 error: too_many_buckets.",
+            "headers": {
+              "X-Request-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiV1ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "too_many_buckets",
+                    "message": "The requested trend contains too many buckets.",
                     "retryable": false
                   },
                   "meta": {
@@ -71450,7 +71595,7 @@
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "Successful response.",
             "headers": {
               "ETag": {

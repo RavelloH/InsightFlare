@@ -13,6 +13,7 @@ import {
   SiteGoalTimeseriesQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import {
+  apiV1ErrorRegistry,
   fromInputIssues,
   fromRequestBodyError,
   fromZodIssues,
@@ -126,6 +127,8 @@ function requestError(
     | "internal_error"
     | "data_unavailable"
     | "unsupported_query"
+    | "too_many_buckets"
+    | "range_too_wide"
     | "deadline_exceeded"
     | "not_acceptable"
     | "unsupported_media_type",
@@ -320,8 +323,8 @@ async function executeGoalQuery(
   if ((cost.bucketCount ?? 1) > GOAL_TIMESERIES_MAX_BUCKETS)
     return requestError(
       request,
-      "validation_failed",
-      "The requested time range contains too many buckets",
+      "too_many_buckets",
+      apiV1ErrorRegistry.too_many_buckets.message,
       422,
     );
   const query = {
@@ -430,6 +433,21 @@ async function executeGoalQuery(
           "Request cancelled",
           499,
         );
+      if (
+        result.error.kind === "domain-error" &&
+        result.error.error.kind === "range-not-supported"
+      ) {
+        const code =
+          result.error.error.reason === "too-wide"
+            ? "range_too_wide"
+            : "too_many_buckets";
+        return requestError(
+          request,
+          code,
+          apiV1ErrorRegistry[code].message,
+          422,
+        );
+      }
       return requestError(
         request,
         "unsupported_query",

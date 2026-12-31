@@ -548,4 +548,43 @@ describe("API v1 query application adapter", () => {
       expect(result).toMatchObject({ ok: true, value: entry.expected });
     }
   });
+
+  it("preserves range-not-supported domain errors for non-comparison time-series operations", async () => {
+    const registry = new AnalyticsProviderRegistry().register(
+      canonicalQueryOperationFor("site.analytics.timeseries"),
+      {
+        execute: async () => ({
+          value: { interval: "minute", points: [] },
+        }),
+      } as never,
+    );
+    const wideTime = createQueryTime(
+      Date.parse("2026-08-01T00:00:00.000Z"),
+      Date.parse("2026-08-03T00:00:00.000Z"),
+      "UTC",
+      Date.parse("2026-08-03T00:00:00.000Z"),
+    );
+    const result = await executeApiV1Query(
+      undefined,
+      {
+        operation: "site.analytics.timeseries",
+        context,
+        query: {
+          context,
+          time: wideTime,
+          filters: EMPTY_FILTER_DOCUMENT,
+          interval: "minute",
+        },
+        executor: createAnalyticsQueryRuntime(registry),
+      },
+      {},
+    );
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        kind: "domain-error",
+        error: { kind: "range-not-supported", reason: "too-many-buckets" },
+      },
+    });
+  });
 });

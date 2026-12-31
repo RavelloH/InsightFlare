@@ -633,4 +633,18 @@ describe("target API v1 route registry", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("declares too_many_buckets on all five non-comparison time-series routes", () => {
+    for (const routeId of [
+      "site.analytics.timeseries",
+      "team.analytics.timeseries",
+      "site.analytics.goalTimeseries",
+      "site.analytics.performanceTimeseries",
+      "site.analytics.eventsTimeseries",
+    ] as const) {
+      expect(apiV1RouteById(routeId)?.declaredErrors).toContain(
+        "too_many_buckets",
+      );
+    }
+  });
 });

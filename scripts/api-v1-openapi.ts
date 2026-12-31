@@ -298,6 +298,7 @@ function successStatus(method: string, operationId: string): string {
     operationId === "sites.create" ||
     operationId === "projects.create" ||
     operationId === "funnels.create" ||
+    operationId === "goals.create" ||
     operationId === "annotations.create"
   ) {
     return "201";

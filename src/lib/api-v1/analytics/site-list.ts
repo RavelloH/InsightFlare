@@ -635,6 +635,16 @@ export async function handlePlannedSiteList<
       if (serviceResult.error.kind === "invalid-cursor") {
         return errorResponse("invalid_cursor");
       }
+      if (
+        serviceResult.error.kind === "domain-error" &&
+        serviceResult.error.error.kind === "range-not-supported"
+      ) {
+        return errorResponse(
+          serviceResult.error.error.reason === "too-wide"
+            ? "range_too_wide"
+            : "too_many_buckets",
+        );
+      }
       return errorResponse("unsupported_query");
     }
     const value = snapshot

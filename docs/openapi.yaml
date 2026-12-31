@@ -9681,6 +9681,25 @@ paths:
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
         "500":
           description: "API v1 error: internal_error."
           headers:
@@ -10405,6 +10424,25 @@ paths:
                 error:
                   code: unsupported_media_type
                   message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -19530,7 +19568,8 @@ paths:
       operationId: site.analytics.goalTimeseries
       summary: Get goal time series
       description: Returns the conversions of a goal, or of a condition that is not
-        saved, for each time bucket. Send either goalId or expression.
+        saved, for each time bucket (maximum 512 buckets). Send either goalId or
+        expression.
       tags:
         - Goals
       security:
@@ -20311,6 +20350,25 @@ paths:
                 error:
                   code: unsupported_media_type
                   message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -21986,6 +22044,25 @@ paths:
                 error:
                   code: unsupported_media_type
                   message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -26074,6 +26151,25 @@ paths:
                 error:
                   code: unsupported_media_type
                   message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -51010,7 +51106,7 @@ paths:
               filterDslVersion: 1
               filterDsl: event.name eq "newsletter_signup"
       responses:
-        "200":
+        "201":
           description: Successful response.
           headers:
             ETag:

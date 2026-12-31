@@ -440,24 +440,49 @@ describe("typed Goal analytics HTTP adapter", () => {
     const goalReader = vi.fn(async () => ({ goal: goalRow(), summary: {} }));
     const registry = createTestProviderRegistry(goalReader as never);
 
-    await expect(
-      handlePlannedSiteGoalTimeseries(
-        env,
-        request({
-          ...body,
-          interval: "minute",
-          timeRange: {
-            kind: "absolute",
-            from: "2020-01-01T00:00:00.000Z",
-            to: "2026-01-01T00:00:00.000Z",
-            timeZone: "UTC",
-          },
-        }),
-        principal(),
-        "site-1",
-        registry,
-      ),
-    ).resolves.toHaveProperty("status", 422);
+    const tooManyBuckets = await handlePlannedSiteGoalTimeseries(
+      env,
+      request({
+        ...body,
+        interval: "minute",
+        timeRange: {
+          kind: "absolute",
+          from: "2020-01-01T00:00:00.000Z",
+          to: "2026-01-01T00:00:00.000Z",
+          timeZone: "UTC",
+        },
+      }),
+      principal(),
+      "site-1",
+      registry,
+    );
+    expect(tooManyBuckets.status).toBe(422);
+    await expect(tooManyBuckets.json()).resolves.toMatchObject({
+      error: { code: "too_many_buckets" },
+    });
+    expect(goalReader).not.toHaveBeenCalled();
+
+    const overGoalCap = await handlePlannedSiteGoalTimeseries(
+      env,
+      request({
+        ...body,
+        interval: "minute",
+        timeRange: {
+          kind: "absolute",
+          from: "2026-08-01T00:00:00.000Z",
+          to: "2026-08-01T09:00:00.000Z",
+          timeZone: "UTC",
+        },
+      }),
+      principal(),
+      "site-1",
+      registry,
+    );
+    expect(overGoalCap.status).toBe(422);
+    await expect(overGoalCap.json()).resolves.toMatchObject({
+      error: { code: "too_many_buckets" },
+    });
+    expect(goalReader).not.toHaveBeenCalled();
 
     await expect(
       handlePlannedSiteGoalSummary(

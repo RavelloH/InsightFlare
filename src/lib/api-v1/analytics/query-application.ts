@@ -206,6 +206,9 @@ function serviceError<Result>(
       error: { kind: "invalid-cursor", cursorKind: result.error.cursorKind },
     };
   }
+  if (result.error.kind === "range-not-supported") {
+    return { ok: false, error: { kind: "domain-error", error: result.error } };
+  }
   if (result.error.kind === "internal") {
     return null;
   }

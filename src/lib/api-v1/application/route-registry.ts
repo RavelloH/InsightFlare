@@ -416,6 +416,7 @@ export const apiV1AnalyticsTimeseriesRouteRegistry = [
     responseSchema: AnalyticsTimeseriesResponseSchema,
     declaredErrors: [
       "validation_failed",
+      "too_many_buckets",
       "missing_scope",
       "resource_not_found",
       "data_unavailable",
@@ -437,6 +438,7 @@ export const apiV1AnalyticsTimeseriesRouteRegistry = [
     responseSchema: AnalyticsTimeseriesResponseSchema,
     declaredErrors: [
       "validation_failed",
+      "too_many_buckets",
       "missing_scope",
       "data_unavailable",
       "deadline_exceeded",
@@ -759,6 +761,7 @@ export const apiV1AnalyticsGoalRouteRegistry = [
     responseSchema: AnalyticsGoalTimeseriesResponseSchema,
     declaredErrors: [
       "validation_failed",
+      "too_many_buckets",
       "missing_scope",
       "resource_not_found",
       "data_unavailable",
@@ -813,6 +816,7 @@ export const apiV1AnalyticsPerformanceRouteRegistry = [
     responseSchema: AnalyticsPerformanceTimeseriesResponseSchema,
     declaredErrors: [
       "validation_failed",
+      "too_many_buckets",
       "missing_scope",
       "resource_not_found",
       "deadline_exceeded",
@@ -1148,6 +1152,7 @@ export const apiV1AnalyticsEventsRouteRegistry = [
     responseSchema: AnalyticsEventsTimeseriesResponseSchema,
     declaredErrors: [
       "validation_failed",
+      "too_many_buckets",
       "missing_scope",
       "resource_not_found",
       "deadline_exceeded",
