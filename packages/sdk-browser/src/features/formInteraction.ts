@@ -2,17 +2,8 @@ import type { FormAttemptResult } from "../client";
 import { api, S, settle, type Visit } from "../kernel";
 import { isPrivate, visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import {
-  formOf,
-  formWatcher,
-  identify,
-  now,
-  onInput,
-  pruneForms,
-  SEARCH,
-  since,
-  type FormIdentity,
-} from "./forms";
+import { formOf, identify, SEARCH, type FormIdentity } from "./forms";
+import { formWatcher, now, onInput, pruneForms, since } from "./formTrack";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -49,6 +40,7 @@ function useOf(element: Element) {
   pruneForms(
     forms,
     (item, use) => {
+      clearInput();
       watchForm(item, 1);
       forms.delete(item);
       abandon(use);
@@ -99,6 +91,7 @@ listen("focusin", FEATURE, (event) => {
 const clearInput = onInput(
   FEATURE,
   (event, target, form) => {
+    if (form === null) return S.visit_ ?? null;
     if (!visited(event)) return;
     settle();
     let use = form && forms.get(form);

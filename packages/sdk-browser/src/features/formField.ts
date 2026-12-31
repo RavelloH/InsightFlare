@@ -5,16 +5,8 @@ import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { S, settle, type Visit } from "../kernel";
 import { visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import {
-  formOf,
-  formWatcher,
-  identify,
-  now,
-  onInput,
-  pruneForms,
-  since,
-  type FormIdentity,
-} from "./forms";
+import { formOf, identify, type FormIdentity } from "./forms";
+import { formWatcher, now, onInput, pruneForms, since } from "./formTrack";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -101,7 +93,7 @@ function begin(use?: FieldUse) {
   start = now();
 }
 
-function touched(event: Event): FieldUse | undefined {
+function touched(event: Event): FieldUse | null | undefined {
   if (!visited(event)) return;
   settle();
   const field = event.target as HTMLInputElement;
@@ -112,14 +104,14 @@ function touched(event: Event): FieldUse | undefined {
   if (field.type == PW) addPassword(field);
   const type = typeOf(field);
   if (!type || passwords.has(field) || isSensitiveField(describes(field)))
-    return;
+    return null;
   // The options of one question share a name.
   const name =
     (/^(?:radio|checkbox)$/.test(type) &&
       !("insightflareName" in field.dataset) &&
       cleanIdentifier(field.name)) ||
     nameOf(field);
-  if (!name || cfg.formField!.excludeFields.includes(name)) return;
+  if (!name || cfg.formField!.excludeFields.includes(name)) return null;
   let fields = filled.get(form);
   if (!fields) filled.set(form, (fields = new Map()));
   let use = fields.get(name);
@@ -140,7 +132,7 @@ function touched(event: Event): FieldUse | undefined {
 }
 
 listen("focusin", FEATURE, (event) => {
-  const use = touched(event);
+  const use = touched(event) || undefined;
   if (use && use != last && use.focusMs_) use.refocused_++;
   last = use;
   begin(use);
@@ -153,10 +145,10 @@ listen("visibilitychange", FEATURE, () => {
   } else if (paused) begin(paused);
 });
 
-const clearInput = onInput(FEATURE, (event, field) => {
-  if (passwords.has(field)) return;
+const clearInput = onInput(FEATURE, (event, field, form) => {
+  if (form === null || passwords.has(field)) return S.visit_ ?? null;
   const use = touched(event);
-  if (!use) return;
+  if (!use) return use === null ? (S.visit_ ?? null) : undefined;
   if (!use.changed_) {
     use.changed_ = true;
     use.hesitation_ = since(use.first_);
@@ -164,8 +156,8 @@ const clearInput = onInput(FEATURE, (event, field) => {
   return use.visit_;
 });
 
-function finish(form: HTMLFormElement, prune?: unknown) {
-  if (!prune) clearInput();
+function finish(form: HTMLFormElement) {
+  clearInput();
   watchForm(form, 1);
   const fields = filled.get(form);
   filled.delete(form);
