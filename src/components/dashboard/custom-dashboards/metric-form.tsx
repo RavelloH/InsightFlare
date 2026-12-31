@@ -768,7 +768,14 @@ export function MetricForm({
               label={label}
               value={groupValue(groups[index]) || "none"}
               use="value"
-              first={general}
+              // Two stretches of time would not fit one figure.
+              first={
+                groups[1 - index]?.kind === "time"
+                  ? general.filter(
+                      ({ value }) => !TIMES.some((time) => time === value),
+                    )
+                  : general
+              }
               onChange={(value) => setGroup(index, value)}
             />
           ))}

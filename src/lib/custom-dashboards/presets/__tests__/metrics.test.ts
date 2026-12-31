@@ -650,6 +650,27 @@ describe("the questions a single event answers", () => {
     ).resolves.toEqual({ "": 401 });
   });
 
+  it("shows a converted total by the unit that it came in", async () => {
+    const rows = [
+      { weight: 2, unit: "kg" },
+      { weight: 3, unit: "kg" },
+      { weight: 500, unit: "g" },
+    ];
+    await expect(
+      figures(rows, {
+        operation: "sum",
+        path: "/weight",
+        unit: {
+          kind: "convert",
+          name: "kg",
+          path: "/unit",
+          factors: { kg: "1", g: "0.001" },
+        },
+        groups: [{ kind: "field", path: "/unit" }],
+      }),
+    ).resolves.toEqual({ kg: 5, g: 0.5 });
+  });
+
   it("divides minor units only where every currency is known", async () => {
     const rows = [
       { amount: 1999, currency: "USD" },
@@ -826,6 +847,18 @@ describe("what keeps a figure from being made", () => {
         },
       },
       { part: "unit" },
+    ],
+    [
+      "two stretches of time",
+      payment,
+      {
+        operation: "count",
+        groups: [
+          { kind: "time", interval: "day" },
+          { kind: "time", interval: "week" },
+        ],
+      },
+      { part: "groups" },
     ],
     [
       "a field that is not there",

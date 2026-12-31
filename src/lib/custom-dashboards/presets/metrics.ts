@@ -424,6 +424,9 @@ export function compileMetric({
       const problem = conditionProblem(fields, condition, part);
       if (problem) return refuse(problem);
     }
+  // A figure has one stretch of time, and a second would be dropped.
+  if (groups.filter(({ kind }) => kind === "time").length > 1)
+    return refuse({ code: "incomplete", part: "groups" });
   for (const group of groups)
     if (group.kind === "field") {
       if (!group.path) return refuse({ code: "incomplete", part: "groups" });
@@ -501,9 +504,13 @@ export function compileMetric({
   )
     shown.push({ kind: "field", path: unitBy });
   // Converted totals are read by unit, and added up after.
-  const by: readonly MetricGroup[] = convert
-    ? [...shown, { kind: "field", path: convert.path }]
-    : shown;
+  const by: readonly MetricGroup[] =
+    convert &&
+    !shown.some(
+      (group) => group.kind === "field" && group.path === convert.path,
+    )
+      ? [...shown, { kind: "field", path: convert.path }]
+      : shown;
   for (const path of unitPaths)
     if (
       only(path) === undefined &&
@@ -821,7 +828,7 @@ export function compileMetric({
   if (convert) {
     summarize(
       "by-unit",
-      names.filter((name) => name !== UNIT_DIMENSION),
+      names.slice(0, shown.length),
       factors.map(([code], index) => ({
         fieldId: "value",
         as: `unit${index}`,
