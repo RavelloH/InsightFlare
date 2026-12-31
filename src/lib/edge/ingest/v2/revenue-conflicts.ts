@@ -1,4 +1,5 @@
 import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
+import { businessFingerprint } from "@insightflare/sdk-core/registry";
 
 import type { DatabaseRuntime } from "@/lib/db";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
@@ -10,6 +11,54 @@ const SYSTEM_IDS: readonly number[] = [
   SYSTEM_EVENT_IDS["@purchase"],
   SYSTEM_EVENT_IDS["@refund"],
 ];
+
+export function isRevenueSystemId(systemId: number | null): systemId is number {
+  return systemId !== null && SYSTEM_IDS.includes(systemId);
+}
+
+export type RevenueReplayClassification =
+  | { kind: "not_revenue" }
+  | { kind: "duplicate" }
+  | { kind: "conflict"; recordedEventId: string | null };
+
+export interface RevenueReplayInput {
+  readonly eventId: string;
+  /** Business fingerprint of the existing fact, or null/undefined if non-revenue. */
+  readonly existingBusiness: string | null | undefined;
+  /** System ID of the incoming event, or null for custom events. */
+  readonly incomingSystemId: number | null;
+  /** Raw JSON properties of the incoming event. */
+  readonly incomingPropertiesJson: string;
+}
+
+/**
+ * Classifies an incoming event whose `eventId` already exists in hot LogDO
+ * state or cold D1 storage. Only `@purchase` and `@refund` incoming events
+ * produce revenue replay classifications; non-revenue incoming events return
+ * `not_revenue` so no `revenue_conflicts` row is written for them.
+ */
+export function classifyRevenueReplay(
+  input: RevenueReplayInput,
+): RevenueReplayClassification {
+  if (!isRevenueSystemId(input.incomingSystemId))
+    return { kind: "not_revenue" };
+  const incomingBusiness = businessFingerprint(
+    input.incomingSystemId,
+    JSON.parse(input.incomingPropertiesJson) as Record<string, unknown>,
+  );
+  const existingIsRevenue =
+    input.existingBusiness !== null && input.existingBusiness !== undefined;
+  if (
+    existingIsRevenue &&
+    incomingBusiness !== null &&
+    input.existingBusiness === incomingBusiness
+  )
+    return { kind: "duplicate" };
+  return {
+    kind: "conflict",
+    recordedEventId: existingIsRevenue ? input.eventId : null,
+  };
+}
 
 export interface RejectedRevenueReport {
   readonly record: Pick<

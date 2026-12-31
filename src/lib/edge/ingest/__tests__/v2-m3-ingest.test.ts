@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 
-import type { EventEnvelopeV1 } from "@insightflare/sdk-core/protocol";
+import {
+  type EventEnvelopeV1,
+  SYSTEM_EVENT_IDS,
+} from "@insightflare/sdk-core/protocol";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
 import { deleteSiteData } from "@/lib/edge/admin/sites/handler";
+import { FLUSHED_BUFFER_RETENTION_MS } from "@/lib/edge/ingest/constants";
 import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
 import { initializeIngestSqlSchema } from "@/lib/edge/ingest/schema";
 import { quarantineInvalidEvent } from "@/lib/edge/ingest/v2/control";
@@ -807,6 +811,298 @@ describe("LogDO replayed revenue events", () => {
       expect(noted()).toHaveLength(1);
     } finally {
       f.close();
+    }
+  });
+
+  it("matches D1 preflight revenue_conflicts rows across hot and cold eventId reuse", async () => {
+    const purchaseEnvelope = (
+      eventId: string,
+      orderId: string,
+      amountMinor: number,
+      occurredAt = now - 1_000,
+    ) =>
+      envelope({
+        eventId,
+        name: "@purchase",
+        systemId: SYSTEM_EVENT_IDS["@purchase"],
+        properties: JSON.stringify({
+          orderId,
+          amountMinor,
+          currency: "USD",
+        }),
+        nodeCount: 4,
+        occurredAt,
+      });
+
+    const refundEnvelope = (
+      eventId: string,
+      refundId: string,
+      amountMinor: number,
+      occurredAt = now - 1_000,
+    ) =>
+      envelope({
+        eventId,
+        name: "@refund",
+        systemId: SYSTEM_EVENT_IDS["@refund"],
+        properties: JSON.stringify({
+          refundId,
+          orderId: "o1",
+          amountMinor,
+          currency: "USD",
+        }),
+        nodeCount: 5,
+        occurredAt,
+      });
+
+    const observationEnvelope = (eventId: string, occurredAt = now - 1_000) =>
+      envelope({
+        eventId,
+        name: "#site_search",
+        systemId: SYSTEM_EVENT_IDS["#site_search"],
+        source: "browser",
+        visitId: null,
+        userId: null,
+        properties: JSON.stringify({
+          method: "form",
+          query: "analytics",
+        }),
+        nodeCount: 3,
+        occurredAt,
+      });
+
+    const queryConflicts = (f: ReturnType<typeof engineFixture>) =>
+      f.d1.db
+        .prepare(
+          `SELECT event_name_id, order_id, refund_id, currency, amount_minor, occurred_at, recorded_event_id
+            FROM revenue_conflicts
+            ORDER BY event_name_id, order_id, refund_id, amount_minor`,
+        )
+        .all();
+
+    const runHot = async (first: EventEnvelopeV1, second: EventEnvelopeV1) => {
+      const f = engineFixture();
+      try {
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [first] }),
+            )
+          ).status,
+        ).toBe(202);
+        expect(f.engine.storageEngine.state.events.has(first.eventId)).toBe(
+          true,
+        );
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [second] }),
+            )
+          ).status,
+        ).toBe(202);
+        return queryConflicts(f);
+      } finally {
+        f.close();
+      }
+    };
+
+    const runCold = async (first: EventEnvelopeV1, second: EventEnvelopeV1) => {
+      const f = engineFixture();
+      const coordinator = new D1FlushCoordinator();
+      const afterRetention = now + FLUSHED_BUFFER_RETENTION_MS + 1;
+      try {
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [first] }),
+            )
+          ).status,
+        ).toBe(202);
+        await coordinator.flush({
+          db: f.db,
+          storage: f.storage,
+          engine: f.engine.storageEngine,
+          sitePk: 1,
+          now: () => now,
+          forceKeys: new Set<string>(),
+        });
+        f.engine.storageEngine.prune(afterRetention);
+        expect(f.engine.storageEngine.state.events.has(first.eventId)).toBe(
+          false,
+        );
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [second] }),
+            )
+          ).status,
+        ).toBe(202);
+        await coordinator.flush({
+          db: f.db,
+          storage: f.storage,
+          engine: f.engine.storageEngine,
+          sitePk: 1,
+          now: () => afterRetention,
+          forceKeys: new Set<string>(),
+        });
+        return queryConflicts(f);
+      } finally {
+        f.close();
+      }
+    };
+
+    const cases: Array<{
+      name: string;
+      first: EventEnvelopeV1;
+      second: EventEnvelopeV1;
+      expected: Array<Record<string, unknown>>;
+    }> = [
+      {
+        name: "custom event -> @purchase",
+        first: envelope({
+          eventId: "shared-custom-purchase",
+          name: "checkout_started",
+        }),
+        second: purchaseEnvelope("shared-custom-purchase", "o1", 250),
+        expected: [
+          {
+            event_name_id: SYSTEM_EVENT_IDS["@purchase"],
+            order_id: "o1",
+            refund_id: "",
+            currency: "USD",
+            amount_minor: 250,
+            occurred_at: now - 1_000,
+            recorded_event_id: null,
+          },
+        ],
+      },
+      {
+        name: "custom event -> @refund",
+        first: envelope({
+          eventId: "shared-custom-refund",
+          name: "support_ticket",
+        }),
+        second: refundEnvelope("shared-custom-refund", "r1", 50),
+        expected: [
+          {
+            event_name_id: SYSTEM_EVENT_IDS["@refund"],
+            order_id: "o1",
+            refund_id: "r1",
+            currency: "USD",
+            amount_minor: 50,
+            occurred_at: now - 1_000,
+            recorded_event_id: null,
+          },
+        ],
+      },
+      {
+        name: "# observation -> @purchase",
+        first: observationEnvelope("shared-obs-purchase"),
+        second: purchaseEnvelope("shared-obs-purchase", "o2", 400),
+        expected: [
+          {
+            event_name_id: SYSTEM_EVENT_IDS["@purchase"],
+            order_id: "o2",
+            refund_id: "",
+            currency: "USD",
+            amount_minor: 400,
+            occurred_at: now - 1_000,
+            recorded_event_id: null,
+          },
+        ],
+      },
+      {
+        name: "# observation -> @refund",
+        first: observationEnvelope("shared-obs-refund"),
+        second: refundEnvelope("shared-obs-refund", "r2", 75),
+        expected: [
+          {
+            event_name_id: SYSTEM_EVENT_IDS["@refund"],
+            order_id: "o1",
+            refund_id: "r2",
+            currency: "USD",
+            amount_minor: 75,
+            occurred_at: now - 1_000,
+            recorded_event_id: null,
+          },
+        ],
+      },
+      {
+        name: "@refund identical replay with shifted time",
+        first: refundEnvelope("shared-refund-same", "r3", 60, now - 2_000),
+        second: refundEnvelope("shared-refund-same", "r3", 60, now - 500),
+        expected: [],
+      },
+      {
+        name: "@refund changed-amount replay",
+        first: refundEnvelope("shared-refund-diff", "r4", 60),
+        second: refundEnvelope("shared-refund-diff", "r4", 90),
+        expected: [
+          {
+            event_name_id: SYSTEM_EVENT_IDS["@refund"],
+            order_id: "o1",
+            refund_id: "r4",
+            currency: "USD",
+            amount_minor: 90,
+            occurred_at: now - 1_000,
+            recorded_event_id: "shared-refund-diff",
+          },
+        ],
+      },
+      {
+        name: "@purchase -> @refund eventId reuse",
+        first: purchaseEnvelope("shared-purchase-refund", "o1", 100),
+        second: refundEnvelope("shared-purchase-refund", "r5", 100),
+        expected: [
+          {
+            event_name_id: SYSTEM_EVENT_IDS["@refund"],
+            order_id: "o1",
+            refund_id: "r5",
+            currency: "USD",
+            amount_minor: 100,
+            occurred_at: now - 1_000,
+            recorded_event_id: "shared-purchase-refund",
+          },
+        ],
+      },
+      {
+        name: "@refund -> @purchase eventId reuse",
+        first: refundEnvelope("shared-refund-purchase", "r6", 100),
+        second: purchaseEnvelope("shared-refund-purchase", "o1", 100),
+        expected: [
+          {
+            event_name_id: SYSTEM_EVENT_IDS["@purchase"],
+            order_id: "o1",
+            refund_id: "",
+            currency: "USD",
+            amount_minor: 100,
+            occurred_at: now - 1_000,
+            recorded_event_id: "shared-refund-purchase",
+          },
+        ],
+      },
+      {
+        name: "@purchase -> custom event writes no revenue_conflicts row",
+        first: purchaseEnvelope("shared-purchase-custom", "o1", 100),
+        second: envelope({
+          eventId: "shared-purchase-custom",
+          name: "checkout_finished",
+        }),
+        expected: [],
+      },
+      {
+        name: "@purchase -> # observation writes no revenue_conflicts row",
+        first: purchaseEnvelope("shared-purchase-obs", "o1", 100),
+        second: observationEnvelope("shared-purchase-obs"),
+        expected: [],
+      },
+    ];
+
+    for (const testCase of cases) {
+      const hotRows = await runHot(testCase.first, testCase.second);
+      const coldRows = await runCold(testCase.first, testCase.second);
+      expect(hotRows, `${testCase.name} (hot)`).toEqual(testCase.expected);
+      expect(coldRows, `${testCase.name} (cold)`).toEqual(testCase.expected);
+      expect(hotRows, `${testCase.name} (hot vs cold)`).toEqual(coldRows);
     }
   });
 });

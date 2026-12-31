@@ -3,10 +3,7 @@ import {
   isEventEnvelopeV1,
   SERVER_EVENT_LIMITS,
 } from "@insightflare/sdk-core/protocol";
-import {
-  businessFingerprint,
-  resolveEventName,
-} from "@insightflare/sdk-core/registry";
+import { resolveEventName } from "@insightflare/sdk-core/registry";
 
 import type { DatabaseRuntime } from "@/lib/db";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
@@ -34,6 +31,7 @@ import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
 import { LogDoMaintenance } from "./maintenance";
 import { canApplyVisibility, canBufferSubmitLifecycle } from "./reducer";
 import {
+  classifyRevenueReplay,
   noteRevenueConflicts,
   type RejectedRevenueReport,
 } from "./revenue-conflicts";
@@ -223,23 +221,21 @@ export class LogDoEngine {
         const known = engine.state.events.get(envelope.eventId);
         if (known) {
           duplicate = true;
-          // It never reaches the D1 check, so a changed amount is noted here.
-          if (
-            known.business !== undefined &&
-            envelope.systemId !== null &&
-            known.business !==
-              businessFingerprint(
-                envelope.systemId,
-                JSON.parse(envelope.properties),
-              )
-          )
+          // It never reaches the D1 check, so a revenue collision is noted here.
+          const replay = classifyRevenueReplay({
+            eventId: envelope.eventId,
+            existingBusiness: known.business,
+            incomingSystemId: envelope.systemId,
+            incomingPropertiesJson: envelope.properties,
+          });
+          if (replay.kind === "conflict")
             changed.push({
               record: {
                 systemId: envelope.systemId,
                 eventDataJson: envelope.properties,
                 occurredAt: envelope.occurredAt,
               },
-              recordedEventId: envelope.eventId,
+              recordedEventId: replay.recordedEventId,
             });
           return [{ eventId: envelope.eventId, durable: "wal" as const }];
         }
