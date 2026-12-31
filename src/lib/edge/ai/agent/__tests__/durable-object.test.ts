@@ -25,6 +25,7 @@ vi.mock("../connection", async (load) => ({
 }));
 
 const DAY = 86_400_000;
+const realTimeout = setTimeout;
 const PAGE: ConversationPage = {
   siteId: SHOP.id,
   from: TODAY - 6 * DAY,
@@ -136,7 +137,11 @@ describe("ConversationAgent", () => {
       void run.finally(() => {
         done = true;
       });
-      while (!done) await vi.advanceTimersByTimeAsync(500);
+      while (!done) {
+        // Hashing takes real time, and queries have a deadline.
+        await new Promise((resolve) => realTimeout(resolve, 10));
+        await vi.advanceTimersByTimeAsync(500);
+      }
       await run;
     }
   };
