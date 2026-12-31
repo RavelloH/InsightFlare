@@ -752,6 +752,22 @@ describe("what an answer proposes", () => {
     );
   });
 
+  it("notes later what it could not note, without saving again", async () => {
+    saving.createGoal.mockClear();
+    saving.createGoal.mockResolvedValue({ data: { goal: { id: "g1" } } });
+    await show(goal);
+    backend.act.mockRejectedValue(new Error("offline"));
+    await click(button(text.create));
+    await appears(() => host.textContent?.includes(text.notNoted));
+    backend.act.mockReset();
+    backend.act.mockResolvedValue({ ok: true, conversation, turn: null });
+    await click(button(copy.retry));
+    marked("g1", "Cart");
+    await settle();
+    expect(host.textContent).not.toContain(text.notNoted);
+    expect(saving.createGoal).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
   it("begins the editor of a funnel with it", async () => {
     saving.createFunnel.mockResolvedValue({ data: { funnel: { id: "f1" } } });
     await show(funnel);

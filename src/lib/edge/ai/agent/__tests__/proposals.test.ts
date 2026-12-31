@@ -7,6 +7,7 @@ import {
   proposalQueries,
 } from "@/lib/edge/ai/agent/proposals";
 import { PROPOSE_HELP } from "@/lib/edge/ai/agent/propose-help";
+import * as stepReads from "@/lib/edge/ai/agent/steps";
 
 import {
   BLOG,
@@ -34,9 +35,11 @@ async function propose(
     sites = SITES as readonly AgentSite[],
     details = false,
     signal = new AbortController().signal,
+    page = LAST_7_DAYS,
+    timeZone = TIME_ZONE,
+    saved = [] as Omit<AnswerProposal, "created">[],
   } = {},
 ) {
-  const saved: Omit<AnswerProposal, "created">[] = [];
   const prepare = vi.spyOn(world.env.DB, "prepare");
   try {
     const result = await createProposals({
@@ -44,8 +47,8 @@ async function propose(
       userId: "owner",
       sites,
       details,
-      page: { ...LAST_7_DAYS, filter: 'page.path eq "/mug"' },
-      timeZone: TIME_ZONE,
+      page: { ...page, filter: 'page.path eq "/mug"' },
+      timeZone,
       now: NOW,
       signal,
       card: (id) => (id === "trend" ? trend : null),
@@ -176,6 +179,98 @@ describe("proposals", () => {
     ]);
   });
 
+  it("needs no range for an annotation, but a minute that comes once", async () => {
+    const { saved } = await propose([annotation], {
+      page: { ...LAST_7_DAYS, from: NOW + 1, to: NOW + 2 },
+    });
+    expect(saved).toHaveLength(1);
+    const twice = await propose([{ ...annotation, at: "2026-11-01T01:30" }], {
+      timeZone: "America/New_York",
+    });
+    expect(twice).toMatchObject({ failed: true, saved: [] });
+    expect(twice.text).toContain("comes twice");
+    // A day begins with the first of its two midnights.
+    const day = await propose([{ ...annotation, at: "2026-11-01" }], {
+      timeZone: "America/Havana",
+    });
+    expect(day.saved).toMatchObject([
+      { change: { occurredAt: Date.parse("2026-11-01T04:00:00Z") } },
+    ]);
+  });
+
+  it("knows all that is saved, however many and however old", async () => {
+    const add = (kind: string, name: string, config: object) =>
+      world.db
+        .prepare(
+          "INSERT INTO analysis_definitions(id, site_id, kind, name, config_json, config_version) VALUES(?, ?, ?, ?, ?, 1)",
+        )
+        .run(`many-${name}`, SHOP.id, kind, name, JSON.stringify(config));
+    const reaches = (path: string) => ({
+      filterDslVersion: 1,
+      filterDsl: `page.path eq "${path}"`,
+    });
+    for (let i = 0; i < 101; i += 1) add("goal", `A${i}`, reaches(`/a${i}`));
+    add("goal", "Z", reaches("/z"));
+    add("funnel", "Old", {
+      steps: [
+        { type: "pageview", value: "/old" },
+        { type: "event", value: "add" },
+      ],
+    });
+    try {
+      const { text, saved } = await propose([
+        { ...goal, name: "New", filter: 'page.path eq "/z"' },
+        {
+          ...funnel,
+          steps: [
+            { filter: 'page.path eq "/old"' },
+            { filter: 'event.name eq "add"' },
+          ],
+        },
+      ]);
+      expect(saved).toEqual([]);
+      expect(text).toContain('"Z" is saved already');
+      expect(text).toContain('"Old" is saved already');
+    } finally {
+      world.db.exec("DELETE FROM analysis_definitions WHERE id LIKE 'many-%'");
+    }
+  });
+
+  it("finds an unknown event among many", async () => {
+    world.db.exec(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1100) INSERT INTO event_names(id, site_pk, name) SELECT 5000 + i, 1, 'a' || i FROM n",
+    );
+    try {
+      const { text } = await propose([
+        { ...goal, filter: 'event.name eq "nope"' },
+      ]);
+      expect(text).toContain('No event "nope"');
+    } finally {
+      world.db.exec("DELETE FROM event_names WHERE id > 5000");
+    }
+  });
+
+  it("proposes nothing after a stop", async () => {
+    const stop = new AbortController();
+    const reason = new Error("stopped");
+    const read = vi
+      .spyOn(stepReads, "readSteps")
+      .mockImplementation(async () => {
+        stop.abort(reason);
+        return [];
+      });
+    const saved: Omit<AnswerProposal, "created">[] = [];
+    try {
+      await expect(
+        propose([funnel], { signal: stop.signal, saved }),
+      ).rejects.toBe(reason);
+      expect(read).toHaveBeenCalled();
+      expect(saved).toEqual([]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("makes a dashboard of cards, which needs no rights on a site", async () => {
     const sites = SITES.map((site) => ({ ...site, canManage: false }));
     const { saved } = await propose(
@@ -210,6 +305,7 @@ describe("proposals", () => {
     [{ ...goal, kind: "alert" }, "goal, funnel, annotation or dashboard"],
     [{ ...goal, name: " " }, 'needs "name"'],
     [{ ...goal, name: "x".repeat(121) }, "at most 120"],
+    [{ ...annotation, name: "🎉".repeat(61) }, "at most 120"],
     [{ ...goal, filter: undefined }, 'needs a "filter"'],
     [{ ...goal, filter: "page.path is /mug" }, "does not work here"],
     [{ ...goal, filter: 'event.name eq "nope"' }, 'No event "nope"'],

@@ -4,7 +4,10 @@ import type {
   ProposedChange,
 } from "@/lib/ai/conversations";
 import { DASHBOARD_NAME_MAX } from "@/lib/custom-dashboards/contract/resource";
-import type { FunnelStepV2 } from "@/lib/edge/analytics/contract/funnel-config";
+import {
+  decodeFunnelConfig,
+  type FunnelStepV2,
+} from "@/lib/edge/analytics/contract/funnel-config";
 import type { Env } from "@/lib/edge/types";
 import { toolsFor } from "@/lib/mcp/analytics";
 import { annotationTimeCandidates } from "@/lib/site-annotations/annotation-time";
@@ -52,8 +55,8 @@ const refuse = (text: string): never => {
 const textOf = (value: unknown, what: string, max: number): string => {
   const text = typeof value === "string" ? value.trim() : "";
   if (!text) refuse(`It needs "${what}".`);
-  if ([...text].length > max)
-    refuse(`"${what}" has at most ${max} characters.`);
+  // Counted as it is when it is saved.
+  if (text.length > max) refuse(`"${what}" has at most ${max} characters.`);
   return text;
 };
 
@@ -80,22 +83,20 @@ export function createProposals(input: ProposalInput) {
     conditions: readonly string[],
     windowMs: number | null = null,
   ) => {
-    for (const saved of await readDefinitions(siteId)) {
+    for (const saved of await readDefinitions(siteId, -1)) {
       if (saved.kind !== kind) continue;
       let same = saved.name.trim().toLowerCase() === name.toLowerCase();
       try {
-        const { filterDsl, steps, conversionWindowMs } = JSON.parse(
-          saved.configJson,
-        ) as {
-          filterDsl?: string;
-          steps?: { filterDsl: string }[];
-          conversionWindowMs?: number | null;
-        };
+        const funnel =
+          kind === "funnel"
+            ? decodeFunnelConfig(saved.configVersion, saved.configJson)
+            : null;
+        const own = funnel
+          ? funnel.steps.map((step) => step.filterDsl)
+          : [(JSON.parse(saved.configJson) as Json).filterDsl];
         same ||=
-          (conversionWindowMs ?? null) === windowMs &&
-          JSON.stringify(
-            steps?.map((step) => step.filterDsl) ?? [filterDsl],
-          ) === JSON.stringify(conditions);
+          (funnel?.conversionWindowMs ?? null) === windowMs &&
+          JSON.stringify(own) === JSON.stringify(conditions);
       } catch {
         // The name still tells them apart.
       }
@@ -106,10 +107,46 @@ export function createProposals(input: ProposalInput) {
     }
   };
 
+  function readAnnotation(entry: Json): {
+    change: ProposedChange;
+    text: string;
+  } {
+    const name = textOf(entry.name, "name", MAX_NAME);
+    const description =
+      entry.text === undefined
+        ? ""
+        : textOf(entry.text, "text", MAX_DESCRIPTION);
+    const at = textOf(entry.at, "at", 40);
+    const day = /^\d{4}-\d\d-\d\d$/.test(at);
+    const [occurredAt, later] = annotationTimeCandidates(
+      day ? `${at}T00:00` : at.replace(" ", "T"),
+      input.timeZone,
+    );
+    if (occurredAt === undefined)
+      return refuse(
+        `"at" is a day like 2026-12-20 or a minute like 2026-12-20T14:00.`,
+      );
+    if (later !== undefined && !day)
+      refuse(
+        "The clocks go back on that day, so this minute comes twice. Take one before or after that hour, or ask the user.",
+      );
+    return {
+      change: {
+        kind: "annotation",
+        name,
+        description,
+        occurredAt,
+        timeZone: input.timeZone,
+      },
+      text: `At ${ranges.timeOf(occurredAt)}.`,
+    };
+  }
+
   async function read(
     entry: Json,
     site: AgentSite,
   ): Promise<{ change: ProposedChange; text: string }> {
+    if (entry.kind === "annotation") return readAnnotation(entry);
     const range = ranges.ofPage(page.from, page.to);
     const { from, to } = range;
     if (entry.kind === "goal") {
@@ -149,90 +186,61 @@ export function createProposals(input: ProposalInput) {
         text: `${range.label}: ${converted} of ${total} sessions reach it.`,
       };
     }
-    if (entry.kind === "funnel") {
-      const name = textOf(entry.name, "name", MAX_NAME);
-      const steps = listOf(entry.steps)
-        .filter(isObject)
-        .map((step, index): FunnelStepV2 => {
-          const filterDsl = filterOf(step.filter);
-          return {
-            id: `step-${index + 1}`,
-            ...(step.name === undefined
-              ? {}
-              : { name: textOf(step.name, "name", MAX_NAME) }),
-            filterDsl,
-          };
-        });
-      const hours = entry.within_hours;
-      if (
-        hours !== undefined &&
-        !(typeof hours === "number" && hours > 0 && hours <= MAX_WINDOW_HOURS)
-      )
-        refuse(
-          `"within_hours" is a number of hours up to ${MAX_WINDOW_HOURS}.`,
-        );
-      const config = {
-        filterDslVersion: 1 as const,
-        progressionScope:
-          hours === undefined ? ("session" as const) : ("visitor" as const),
-        conversionWindowMs:
-          hours === undefined ? null : Math.round(Number(hours) * HOUR_MS),
-        steps,
-      };
-      const conditions = steps.map(({ filterDsl }) => filterDsl);
-      await checkEventNames(site.id, conditions.join(" and "));
-      await assertNew(
-        site.id,
-        "funnel",
-        name,
-        conditions,
-        config.conversionWindowMs,
-      );
-      const reached = await readSteps(
-        env,
-        site.id,
-        range,
-        input.timeZone,
-        config,
-      );
-      const counts = reached.map(({ progression }) => progression.count);
-      const who =
-        config.progressionScope === "session" ? "sessions" : "visitors";
-      return {
-        change: {
-          kind: "funnel",
-          name,
-          progressionScope: config.progressionScope,
-          conversionWindowMs: config.conversionWindowMs,
-          steps,
-          result: { from, to, counts },
-        },
-        text: `${range.label}: ${counts.map((count, index) => `step ${index + 1}: ${count} ${who}`).join(", ")}${counts[0] ? `; ${round((counts.at(-1)! / counts[0]) * 100, 1)}% complete it` : ""}.`,
-      };
-    }
     const name = textOf(entry.name, "name", MAX_NAME);
-    const description =
-      entry.text === undefined
-        ? ""
-        : textOf(entry.text, "text", MAX_DESCRIPTION);
-    const at = textOf(entry.at, "at", 40);
-    const [occurredAt] = annotationTimeCandidates(
-      /^\d{4}-\d\d-\d\d$/.test(at) ? `${at}T00:00` : at.replace(" ", "T"),
-      input.timeZone,
+    const steps = listOf(entry.steps)
+      .filter(isObject)
+      .map((step, index): FunnelStepV2 => {
+        const filterDsl = filterOf(step.filter);
+        return {
+          id: `step-${index + 1}`,
+          ...(step.name === undefined
+            ? {}
+            : { name: textOf(step.name, "name", MAX_NAME) }),
+          filterDsl,
+        };
+      });
+    const hours = entry.within_hours;
+    if (
+      hours !== undefined &&
+      !(typeof hours === "number" && hours > 0 && hours <= MAX_WINDOW_HOURS)
+    )
+      refuse(`"within_hours" is a number of hours up to ${MAX_WINDOW_HOURS}.`);
+    const config = {
+      filterDslVersion: 1 as const,
+      progressionScope:
+        hours === undefined ? ("session" as const) : ("visitor" as const),
+      conversionWindowMs:
+        hours === undefined ? null : Math.round(Number(hours) * HOUR_MS),
+      steps,
+    };
+    const conditions = steps.map(({ filterDsl }) => filterDsl);
+    await checkEventNames(site.id, conditions.join(" and "));
+    await assertNew(
+      site.id,
+      "funnel",
+      name,
+      conditions,
+      config.conversionWindowMs,
     );
-    if (occurredAt === undefined)
-      return refuse(
-        `"at" is a day like 2026-12-20 or a minute like 2026-12-20T14:00.`,
-      );
+    const reached = await readSteps(
+      env,
+      site.id,
+      range,
+      input.timeZone,
+      config,
+    );
+    const counts = reached.map(({ progression }) => progression.count);
+    const who = config.progressionScope === "session" ? "sessions" : "visitors";
     return {
       change: {
-        kind: "annotation",
+        kind: "funnel",
         name,
-        description,
-        occurredAt,
-        timeZone: input.timeZone,
+        progressionScope: config.progressionScope,
+        conversionWindowMs: config.conversionWindowMs,
+        steps,
+        result: { from, to, counts },
       },
-      text: `At ${ranges.timeOf(occurredAt)}.`,
+      text: `${range.label}: ${counts.map((count, index) => `step ${index + 1}: ${count} ${who}`).join(", ")}${counts[0] ? `; ${round((counts.at(-1)! / counts[0]) * 100, 1)}% complete it` : ""}.`,
     };
   }
 
@@ -275,6 +283,8 @@ export function createProposals(input: ProposalInput) {
         `The user may only read ${site.name}. An owner or administrator of its team can add a ${kind}.`,
       );
     const { change, text } = await read(entry, site);
+    // Not everything it reads ends with the signal.
+    signal.throwIfAborted();
     input.save({ id, site: { id: site.id, name: site.name }, change });
     return ready(text);
   }
@@ -288,6 +298,7 @@ export function createProposals(input: ProposalInput) {
       const texts: string[] = [];
       for (const entry of list.slice(0, MAX_PROPOSALS)) {
         try {
+          signal.throwIfAborted();
           texts.push(await make(entry));
           failed = false;
         } catch (error) {

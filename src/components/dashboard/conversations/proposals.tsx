@@ -8,13 +8,18 @@ import {
   RiFlagLine,
   RiPriceTag3Line,
 } from "@remixicon/react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useConversations } from "@/components/dashboard/conversations/conversations-provider";
 import { useConversationSites } from "@/components/dashboard/conversations/question-page";
 import { Reveal } from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import {
+  ADD_CARDS_KEY,
   cacheSavedDashboard,
   createDashboardWithCards,
 } from "@/components/dashboard/custom-dashboards/new-card-dashboard";
@@ -244,6 +249,9 @@ function Proposal({
       ),
   });
 
+  // The dialog can be closed while it still saves.
+  const adding = useIsMutating({ mutationKey: ADD_CARDS_KEY }) > 0;
+  const saving = save.isPending || (change.kind === "dashboard" && adding);
   const created = proposal.created ?? save.data ?? kept.variables;
   const place = sites.find(({ id }) => id === site?.id);
   const team = teams.find(({ id }) => id === place?.teamId);
@@ -275,19 +283,36 @@ function Proposal({
       </div>
       <Reveal id={created ? "created" : "proposed"} className="space-y-3">
         {created ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <RiCheckLine aria-hidden className="size-4" />
-            <span role="status" className="flex-1">
-              {copy.created}
-            </span>
-            {href ? (
-              <Button asChild size="sm" variant="outline">
-                <Link href={href} onClick={takeAlong}>
-                  {copy.open}
-                </Link>
-              </Button>
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <RiCheckLine aria-hidden className="size-4" />
+              <span role="status" className="flex-1">
+                {copy.created}
+              </span>
+              {href ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={href} onClick={takeAlong}>
+                    {copy.open}
+                  </Link>
+                </Button>
+              ) : null}
+            </div>
+            {kept.isError && !proposal.created ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <p role="alert" className="flex-1">
+                  {copy.notNoted}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => kept.mutate(created)}
+                >
+                  {messages.conversations.retry}
+                </Button>
+              </div>
             ) : null}
-          </div>
+          </>
         ) : (
           <>
             <div className="space-y-2 text-xs leading-relaxed">
@@ -297,17 +322,17 @@ function Proposal({
               <Button
                 type="button"
                 size="sm"
-                disabled={save.isPending}
+                disabled={saving}
                 onClick={() => save.mutate(change)}
               >
-                {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {saving ? <Spinner data-icon="inline-start" /> : null}
                 {copy.create}
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={save.isPending}
+                disabled={saving}
                 onClick={() => setEditing(true)}
               >
                 {change.kind === "dashboard" ? copy.choose : copy.edit}

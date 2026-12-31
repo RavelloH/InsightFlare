@@ -4719,6 +4719,7 @@ conversations:
     created: "已创建"
     open: "打开"
     failed: "保存失败，请重试。"
+    notNoted: "内容已保存，但未能在此对话中标记。"
     cards: "{count} 张卡片"
     goalResult: "{range}：{total} 次会话中有 {count} 次达成（{rate}）"
     funnelSessions: "{range}：{rate} 的会话完成了全部步骤"

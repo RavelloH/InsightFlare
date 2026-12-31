@@ -784,6 +784,10 @@ describe("cli", () => {
     ],
     [`funnel 'page.path eq "/"' 'geo.city eq "Hangzhou"'`, "not shared"],
     ["funnel 'page.path' 'nothing'", "does not work here"],
+    [
+      `funnel 'page.path eq "/"' 'page.path eq "/tee"' --by day`,
+      "funnel takes no --by",
+    ],
     [`goal 'event.name eq "buy"'`, 'No event "buy" was ever recorded'],
     [`goal 'event.name in ["add", "buy"]'`, 'No event "buy" was'],
     [`goal 'event.name in ["@purchase", "buy"]'`, 'No event "buy" was'],

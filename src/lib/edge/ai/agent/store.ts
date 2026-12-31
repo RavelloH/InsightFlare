@@ -415,7 +415,8 @@ export class ConversationStore {
       text,
       // Not while the text still comes in: each piece would carry them again.
       cards: row.status === "running" ? [] : this.cardsOf(row, text),
-      proposals: row.status === "running" ? [] : this.proposalsOf(row.id),
+      // An answer that can still go on may make them again.
+      proposals: row.status === "done" ? this.proposalsOf(row.id) : [],
       createdAt: row.created_at,
       finishedAt: row.finished_at,
       inputTokens: row.input_tokens,

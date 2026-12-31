@@ -4722,6 +4722,7 @@ conversations:
     created: "已建立"
     open: "開啟"
     failed: "儲存失敗，請重試。"
+    notNoted: "內容已儲存，但未能在此對話中標記。"
     cards: "{count} 張卡片"
     goalResult: "{range}：{total} 次工作階段中有 {count} 次達成（{rate}）"
     funnelSessions: "{range}：{rate} 的工作階段完成了全部步驟"

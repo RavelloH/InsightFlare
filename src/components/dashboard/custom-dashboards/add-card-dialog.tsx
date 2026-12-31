@@ -31,6 +31,7 @@ import { useRouter } from "@/lib/router";
 
 import { Growing, Reveal } from "./canvas-editor-motion";
 import {
+  ADD_CARDS_KEY,
   type AddCardItem,
   cacheSavedDashboard,
   createDashboardWithCards,
@@ -129,6 +130,7 @@ export function AddCardDialog({
   const ready = Boolean(item) && (target === NEW || Boolean(chosen));
 
   const add = useMutation({
+    mutationKey: ADD_CARDS_KEY,
     mutationFn: async (to: DashboardSummary | undefined) => {
       if (!item) throw new Error("There is no card to add");
       if (!to) {

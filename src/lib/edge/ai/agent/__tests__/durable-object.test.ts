@@ -615,6 +615,18 @@ describe("ConversationAgent", () => {
     );
     expect(running).toEqual([]);
 
+    // An answer that can go on may still make it again.
+    const shown = async (status: string) => {
+      storage.sql.exec(
+        "UPDATE turns SET status = ? WHERE id = ?",
+        status,
+        turnId,
+      );
+      return (await turnsOf(id))[0]!.proposals.length;
+    };
+    expect(await shown("stopped")).toBe(0);
+    expect(await shown("done")).toBe(1);
+
     const created = { id: "goal-1", name: "Mugs" };
     expect(await agent.markCreated("other", turnId, "g", created)).toEqual({
       ok: false,

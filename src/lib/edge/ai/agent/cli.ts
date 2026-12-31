@@ -563,6 +563,8 @@ export function createCli(input: CliInput) {
       throw new CliUsageError("Only paths takes --after and --before.");
     if (command === "notes" && (by || options.compare !== undefined))
       throw new CliUsageError("notes takes only --site, --range and --limit.");
+    if (command === "funnel" && args.length > 1 && by !== undefined)
+      throw new CliUsageError("funnel takes no --by. Use --filter for a part.");
     assertShared(
       details,
       [by, and].some((x) => x !== undefined && PLACES.includes(x)),

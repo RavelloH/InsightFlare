@@ -36,6 +36,7 @@ export interface SavedDefinition {
   kind: string;
   name: string;
   configJson: string;
+  configVersion: number;
 }
 
 export interface CliOptions {

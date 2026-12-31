@@ -4823,6 +4823,7 @@ conversations:
     created: "Created"
     open: "Open"
     failed: "It could not be saved. Try again."
+    notNoted: "It is saved, but this conversation could not note it."
     cards: "Cards ({count})"
     goalResult: "{range}: {count} of {total} sessions reach it ({rate})"
     funnelSessions: "{range}: {rate} of sessions complete all steps"

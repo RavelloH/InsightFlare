@@ -25,6 +25,9 @@ export interface AddCardItem {
   readonly name: string;
 }
 
+/** What saves cards on a dashboard, also after its dialog was closed. */
+export const ADD_CARDS_KEY = ["custom-dashboard", "add-cards"];
+
 /** Null when they do not fit in. */
 export const withCopies = (config: DashboardConfigV2, { cards }: AddCardItem) =>
   cards.reduce<DashboardConfigV2 | null>(

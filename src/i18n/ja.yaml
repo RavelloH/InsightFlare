@@ -4733,6 +4733,7 @@ conversations:
     created: "作成しました"
     open: "開く"
     failed: "保存できませんでした。もう一度お試しください。"
+    notNoted: "保存済みですが、この会話に記録できませんでした。"
     cards: "カード {count} 枚"
     goalResult: "{range}：{total} セッション中 {count} 件が達成（{rate}）"
     funnelSessions: "{range}：セッションの {rate} が全ステップを完了"
