@@ -362,6 +362,17 @@ describe("writing out a figure", () => {
     ).toEqual(["gt", "gte", "lt", "lte"]);
     await type(copy.value, "500");
     expect(said().textContent).toBe("Records, only status_code ≥ 500");
+    // One that is not listed may be of any type.
+    await press(copy.addCondition);
+    await press(copy.manual, 1);
+    await type(copy.path, "enabled");
+    await choose(copy.type, "boolean");
+    await press(copy.usePath);
+    await tick("true");
+    expect(said().textContent).toBe(
+      "Records, only status_code ≥ 500 and enabled = true",
+    );
+    await press(copy.removeCondition, 1);
 
     await choose(copy.operation, "difference");
     await choose(copy.field, "/status_code", 0);

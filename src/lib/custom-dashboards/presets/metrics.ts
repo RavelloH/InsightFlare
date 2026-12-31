@@ -245,10 +245,10 @@ function conditionProblem(
   const field = fields.find((entry) => entry.path === path)!;
   const complete =
     values.length > 0 &&
-    (!compares || values.length === 1) &&
-    (field.valueType === "string" && !compares
-      ? true
-      : values.every((value) =>
+    (compares
+      ? values.length === 1 && NUMBER.test(values[0]!)
+      : field.valueType === "string" ||
+        values.every((value) =>
           field.valueType === "boolean"
             ? value === "true" || value === "false"
             : NUMBER.test(value),
@@ -288,15 +288,21 @@ function kindsOf(field: GuidedField, conditions: readonly MetricCondition[]) {
   return Math.min(field.distinct ?? 1, ...chosen);
 }
 
-/** The units that a conversion has to know: those kept, or else all listed. */
-export const unitsConverted = (
+/** The units that a conversion has to know: those that a condition keeps, or
+ * else all of them, as far as they are listed. */
+export function unitsConverted(
   field: GuidedField,
   conditions: readonly MetricCondition[],
-): readonly string[] =>
-  conditions.find(
+) {
+  const kept = conditions.find(
     ({ path, operator, values }) =>
       path === field.path && operator === "is" && values.length,
-  )?.values ?? choicesOf(field);
+  )?.values;
+  return {
+    units: kept ?? choicesOf(field),
+    complete: kept !== undefined || !field.moreValues,
+  };
+}
 
 /** The unit a number's name and its neighbours speak of. */
 export function suggestedUnit(
@@ -430,24 +436,22 @@ export function compileMetric({
     numbers.flatMap((path) => unitFieldOf(eventKey, path, fields) ?? []),
   );
   const convert = unit.kind === "convert" && numbers.length ? unit : undefined;
+  /** Each unit with the factor it is multiplied by. */
+  let factors: (readonly [string, string])[] = [];
   if (convert) {
-    const factors = Object.values(convert.factors);
     const from = fieldAt(convert.path);
-    const units = from ? unitsConverted(from, conditions) : [];
+    const { units, complete } = from
+      ? unitsConverted(from, conditions)
+      : { units: [], complete: true };
+    // Records in a unit that is not listed would be missing without a word.
+    if (!complete) return refuse({ code: "moreUnits", path: convert.path });
+    factors = units.map((code) => [code, convert.factors[code] ?? ""]);
     if (
       operation !== "sum" ||
-      !convert.path ||
       !factors.length ||
-      !factors.every((factor) => NUMBER.test(factor)) ||
-      units.some((code) => !convert.factors[code])
+      !factors.every(([, factor]) => NUMBER.test(factor))
     )
       return refuse({ code: "incomplete", part: "unit" });
-    // Records in a unit that is not listed would be missing without a word.
-    const kept = conditions.some(
-      ({ path, operator }) => path === from.path && operator === "is",
-    );
-    if (from.moreValues && !kept)
-      return refuse({ code: "moreUnits", path: from.path });
   }
   if (
     unit.kind === "currency" &&
@@ -463,6 +467,14 @@ export function compileMetric({
   if (unitBy) {
     const code = fieldProblem(fields, unitBy, "value");
     if (code) return refuse({ code, path: unitBy });
+    // Yen among cents would be divided by a hundred as well.
+    if (
+      unit.kind === "currency" &&
+      unit.minor &&
+      operation !== "ratio" &&
+      !unitsConverted(fieldAt(unitBy), conditions).complete
+    )
+      return refuse({ code: "moreUnits", path: unitBy });
     unitPaths.add(unitBy);
   }
   const only = (path: string) => {
@@ -579,7 +591,12 @@ export function compileMetric({
     // One unit is filtered to, so a later one cannot slip into the figures.
     ...(single === undefined ? [] : [matching(fieldAt(unitBy!), [single])]),
     ...(convert
-      ? [matching(fieldAt(convert.path), Object.keys(convert.factors))]
+      ? [
+          matching(
+            fieldAt(convert.path),
+            factors.map(([code]) => code),
+          ),
+        ]
       : []),
   ];
   const queries: ReturnType<typeof eventQuery>[] = [];
@@ -788,7 +805,7 @@ export function compileMetric({
       ? []
       : unit.path
         ? single === undefined
-          ? choicesOf(fieldAt(unit.path))
+          ? unitsConverted(fieldAt(unit.path), conditions).units
           : [single]
         : [unit.code ?? ""].filter(Boolean);
   // A ratio of two amounts in one currency has no unit left.
@@ -802,11 +819,10 @@ export function compileMetric({
     value = "shown";
   };
   if (convert) {
-    const units = Object.entries(convert.factors);
     summarize(
       "by-unit",
       names.filter((name) => name !== UNIT_DIMENSION),
-      units.map(([code], index) => ({
+      factors.map(([code], index) => ({
         fieldId: "value",
         as: `unit${index}`,
         operator: "sum",
@@ -821,10 +837,10 @@ export function compileMetric({
     calculate(
       "converted",
       "shown",
-      units
+      factors
         .map(([, factor], index) => `coalesce(unit${index}, 0) * ${factor}`)
         .join(" + "),
-      ...units.map((_, index) => `unit${index}`),
+      ...factors.map((_, index) => `unit${index}`),
     );
     value = "shown";
   } else if (divided.length > 1) {

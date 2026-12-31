@@ -644,9 +644,49 @@ describe("the questions a single event answers", () => {
     expect(compile(rows, asked(listed, "a", "z"), typed)).toMatchObject({
       problem: { code: "incomplete", part: "unit" },
     });
+    // What was entered for a unit that is left out does not matter.
     await expect(
-      figures(rows, asked({ a: "1", z: "100" }, "a", "z"), typed),
+      figures(rows, asked({ a: "1", b: "", z: "100" }, "a", "z"), typed),
     ).resolves.toEqual({ "": 401 });
+  });
+
+  it("divides minor units only where every currency is known", async () => {
+    const rows = [
+      { amount: 1999, currency: "USD" },
+      { amount: 500, currency: "JPY" },
+      { amount: 1234, currency: "KWD" },
+    ];
+    const cents = (...kept: string[]): Asked => ({
+      operation: "sum",
+      path: "/amount",
+      unit: { kind: "currency", path: "/currency", minor: true },
+      conditions: kept.length ? [is("/currency", ...kept)] : [],
+    });
+    const typed = [
+      // As one that was typed: none of its values is known.
+      field("/currency", "string", { events: 0, moreValues: true }),
+    ];
+    expect(compile(rows, cents(), typed)).toEqual({
+      ok: false,
+      problem: { code: "moreUnits", path: "/currency" },
+    });
+    await expect(figures(rows, cents("USD", "JPY"), typed)).resolves.toEqual({
+      USD: 19.99,
+      JPY: 500,
+    });
+    await expect(figures(rows, cents("KWD"), typed)).resolves.toEqual({
+      "": 1.234,
+    });
+  });
+
+  it("compares the numbers of a field that also holds yes and no", async () => {
+    const rows = [{ score: 40 }, { score: true }, { score: 60 }];
+    await expect(
+      figures(rows, {
+        operation: "count",
+        conditions: [than("/score", "gte", "50")],
+      }),
+    ).resolves.toEqual({ "": 1 });
   });
 
   it("leaves text out of the figure that it stands in only", async () => {

@@ -158,7 +158,7 @@ function FieldChoice({
             setTyping({ ...typing, text: event.target.value })
           }
         />
-        {use === "value" && !only && (
+        {use !== "number" && !only && (
           <Choice
             label={copy.type}
             value={typing.type}
@@ -565,7 +565,7 @@ function Unit({
             onChange={(path) => onChange({ ...unit, path, factors: {} })}
           />
           {from &&
-            unitsConverted(from, conditions).map((code) => (
+            unitsConverted(from, conditions).units.map((code) => (
               <Label key={code} className="flex w-full flex-wrap gap-2">
                 <span className="text-muted-foreground">
                   {formatI18nTemplate(copy.factor, {
