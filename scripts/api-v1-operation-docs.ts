@@ -397,7 +397,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "settings.tracking.get": {
     summary: "Get tracking settings",
     description:
-      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and legacy allowed domains and excluded paths projections (empty when governed by versioned blocking rules, v1 or v2).",
+      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and stored legacy allowedDomains and excludedPaths projections (empty when governed by versioned blocking rules, v1 or v2). For legacy allowedDomains, domain restriction applies only when stored entries compile into executable collector allow rules; an empty list or a legacy list with zero compiled rules imposes no domain allowlist restriction.",
   },
   "settings.tracking.update": {
     summary: "Update tracking settings",
@@ -407,7 +407,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
       trackingStrength:
         "How visitors are identified: `strong`, `smart` (default), or `weak`. See the tracking settings guide.",
       allowedDomains:
-        "Legacy domain allowlist. When non-empty, only these hostnames are allowed (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected if versioned blocking rules (v1 or v2) govern domains or if a non-empty list compiles no valid collector domain rule.",
+        "Legacy domain allowlist. When non-empty, domain restriction applies to entries that compile into executable collector allow rules (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected if versioned blocking rules (v1 or v2) govern domains or if a non-empty list compiles no executable collector allow rule.",
       excludedPaths:
         "Legacy path patterns that are never recorded. Rejected if versioned blocking rules (v1 or v2) govern paths.",
     },

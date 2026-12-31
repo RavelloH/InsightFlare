@@ -1496,7 +1496,7 @@ function buildSchemas(): Record<string, unknown> {
           type: "array",
           items: { type: "string", maxLength: 255 },
           description:
-            "Legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, a non-empty list allows only those hostnames (include the site's primary domain if it should remain allowed) and an empty list imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules.",
+            "Stored legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, GET returns the stored legacy list as-is; domain restriction takes effect only when entries compile into executable collector allow rules (include the site's primary domain if it should remain allowed), whereas an empty list or a legacy list whose entries compile to zero rules imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules.",
         },
         excludedPaths: {
           type: "array",

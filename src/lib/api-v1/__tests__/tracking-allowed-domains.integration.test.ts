@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handlePlannedResourceRoute } from "@/lib/api-v1/resources/handler";
-import { parseBlockingRules } from "@/lib/blocking";
+import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import { handleCollectRequest } from "@/lib/edge/collector/collect";
 import {
   readSiteTrackingConfig,
@@ -641,5 +641,98 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
     expect(
       await sendCollectFromOrigin(env, ingestDo, "https://old.example.test"),
     ).toEqual({ accepted: false });
+  });
+
+  it("returns stored legacy uncompilable domainWhitelist as-is on GET while actual collector matcher imposes no restriction, without mutating legacy data", async () => {
+    const { env, kv, kvPut, ingestDo } = makeEnv();
+    const legacyUncompilableRaw = JSON.stringify({
+      siteId: SITE_ID,
+      siteDomain: PRIMARY_DOMAIN,
+      domainWhitelist: ["abc"],
+    });
+    kv.set(SITE_ID, legacyUncompilableRaw);
+
+    // GET returns the stored legacy list as-is without mutating existing data.
+    expect((await getTracking(env)).data.allowedDomains).toEqual(["abc"]);
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(kv.get(SITE_ID)).toBe(legacyUncompilableRaw);
+
+    // Actual collector parser + matcher compiles zero domain rules and permits other.example.
+    const stored = await readSiteTrackingConfigDirect(env, SITE_ID);
+    const parsed = parseBlockingRules(stored);
+    expect(parsed.fields.domains.source).toBe("legacy");
+    expect(parsed.fields.domains.rules).toEqual([]);
+    expect(
+      matchBlockingRules(parsed, {
+        originHostname: "other.example",
+        hostname: "other.example",
+      }).allowed,
+    ).toBe(true);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://other.example"),
+    ).toEqual({ accepted: true });
+
+    // A new PATCH with the same invalid-only list is still rejected without mutating KV.
+    const rejected = await patchTrackingResponse(env, {
+      allowedDomains: ["abc"],
+    });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({
+      error: { code: "validation_failed" },
+    });
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(kv.get(SITE_ID)).toBe(legacyUncompilableRaw);
+
+    // Contrast: a legacy list with an executable allow rule restricts other.example.
+    const {
+      env: restrictedEnv,
+      kv: restrictedKv,
+      ingestDo: restrictedDo,
+    } = makeEnv();
+    restrictedKv.set(
+      SITE_ID,
+      JSON.stringify({
+        siteId: SITE_ID,
+        siteDomain: PRIMARY_DOMAIN,
+        domainWhitelist: ["allowed.example"],
+      }),
+    );
+    expect((await getTracking(restrictedEnv)).data.allowedDomains).toEqual([
+      "allowed.example",
+    ]);
+    const restrictedParsed = parseBlockingRules(
+      await readSiteTrackingConfigDirect(restrictedEnv, SITE_ID),
+    );
+    expect(restrictedParsed.fields.domains.source).toBe("legacy");
+    expect(restrictedParsed.fields.domains.lines).toEqual([
+      "*",
+      "-allowed.example",
+    ]);
+    expect(
+      matchBlockingRules(restrictedParsed, {
+        originHostname: "other.example",
+        hostname: "other.example",
+      }).allowed,
+    ).toBe(false);
+    expect(
+      matchBlockingRules(restrictedParsed, {
+        originHostname: "allowed.example",
+        hostname: "allowed.example",
+      }).allowed,
+    ).toBe(true);
+    expect(
+      await sendCollectFromOrigin(
+        restrictedEnv,
+        restrictedDo,
+        "https://other.example",
+      ),
+    ).toEqual({ accepted: false });
+    expect(
+      await sendCollectFromOrigin(
+        restrictedEnv,
+        restrictedDo,
+        "https://allowed.example",
+      ),
+    ).toEqual({ accepted: true });
   });
 });
