@@ -533,6 +533,9 @@ function sumCells(cells: readonly DatasetValue[]): DatasetValue {
   };
 }
 
+/** The column by which a split marks the row that adds up the smaller groups. */
+export const REMAINDER_COLUMN = "canvas-other";
+
 /**
  * A query grouped by more dimensions than the chart shows repeats its
  * categories, so sums are added up over the ones left out. Null when the
@@ -576,6 +579,7 @@ function groupByCategories(
     (column) =>
       names.includes(column.id) ||
       summed(column) ||
+      column.id === REMAINDER_COLUMN ||
       repeated.every((rows) => {
         const same = createDatasetKey([readDatasetValue(rows[0]!, column.id)]);
         return rows.every(
@@ -594,11 +598,22 @@ function groupByCategories(
           column.id,
           summed(column)
             ? sumCells(rows.map((row) => readDatasetValue(row, column.id)))
-            : readDatasetValue(rows[0]!, column.id),
+            : column.id === REMAINDER_COLUMN
+              ? remainderOf(rows)
+              : readDatasetValue(rows[0]!, column.id),
         ]),
       ),
     })),
   };
+}
+
+/** Rows added up hold the smaller groups as soon as one of them does. */
+function remainderOf(rows: readonly DatasetRow[]) {
+  const cells = rows.map((row) => readDatasetValue(row, REMAINDER_COLUMN));
+  return (
+    cells.find((cell) => cell.kind === "value" && cell.value === true) ??
+    cells[0]!
+  );
 }
 
 /** Shares are drawn over a ranked breakdown's own whole, when it has one. */

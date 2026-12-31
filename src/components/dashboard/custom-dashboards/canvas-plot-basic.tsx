@@ -76,6 +76,7 @@ import {
 import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
+  canvasOmittedText,
   canvasValueDisplay,
   canvasValueText,
   CategoryLabel,
@@ -1069,6 +1070,15 @@ function CanvasTableText({
 }) {
   const cell = canvasFieldValue(field, row);
   const shown = canvasShownValue(field, row);
+  const omitted = canvasOmittedText(field, shown, locale, row);
+  if (omitted)
+    return (
+      <HoverHint content={omitted} whenTruncated>
+        <span data-value-state={shown.kind} className="block truncate">
+          {omitted}
+        </span>
+      </HoverHint>
+    );
   const display = canvasValueDisplay(field, model.visual);
   // Queries return exact decimals as text, which still format as numbers.
   const numeric = /^(integer|number|decimal)$/.test(field.column.type);

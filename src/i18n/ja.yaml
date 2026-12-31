@@ -5578,6 +5578,9 @@ customDashboards:
     activeHours: アクティブな時間帯
     currentPeriod: 現在の期間
     newInPeriod: 新規
+    notSet: "未入力"
+    notSetNull: "未入力（null）"
+    notSetEmpty: "未入力（空の文字列）"
     rangeReversed: "すべての行で下限が上限を上回っています"
   definitions:
     revenue.gross: "総売上"
@@ -7374,7 +7377,14 @@ customAnalyses:
     split: "推移を分割する項目"
     noSplit: "分割しない"
     remaining: "未確認の項目：{count}"
-    failed: "この回答からはカードを生成できません。フィールドの用途を変更して、もう一度お試しください。（{detail}）"
+    failures:
+      event: "このイベントのカードは作成できません。イベント名が使えません。"
+      values: "選択した値が多すぎるか長すぎます。減らしてもう一度お試しください。"
+      card: "この回答では作成できないカードがあります。フィールドの用途を変えてもう一度お試しください。"
+    moreFields: "あと {count} 個のフィールドが表示されていません"
+    moreFieldsOpen: "少なくともあと {count} 個のフィールドが表示されていません"
+    fieldsBeyond: "記録の多い順に 200 個までのフィールドを表示します"
+    loadFields: "フィールドをさらに表示"
     unitQuestion: "{field} の単位と換算"
     unitSource: "単位は同じですか"
     singleUnit: "単位は同じ"
@@ -7428,6 +7438,10 @@ customAnalyses:
       byValue: "{field} 別"
       distinct: "{field} · 固有値の数"
       share: "{field} · 「はい」の割合"
+      shareOf: "割合"
+      matched: "値が {values} の記録"
+      base: "{field} が入力された記録"
+      shareBy: "{title}（{group} 別）"
       overTime: "{field} · 日次推移"
       averageBy: "{group} 別の平均 {field}"
       dailyAverage: "1 日平均の {field}"

@@ -5564,6 +5564,9 @@ customDashboards:
     activeHours: 活躍時段
     currentPeriod: 本期
     newInPeriod: 新
+    notSet: "未填寫"
+    notSetNull: "未填寫（null）"
+    notSetEmpty: "未填寫（空文字）"
     rangeReversed: "每一列的下限都高於上限"
   definitions:
     revenue.gross: "總收入"
@@ -7360,7 +7363,14 @@ customAnalyses:
     split: "趨勢圖依什麼拆分"
     noSplit: "不拆分"
     remaining: "還有 {count} 項待確認"
-    failed: "依這些回答無法產生卡片，請調整欄位用途後重試。（{detail}）"
+    failures:
+      event: "無法為這個事件產生卡片：事件名稱不可用。"
+      values: "選取的值太多或太長，請減少後重試。"
+      card: "依這些回答有一張卡片無法產生，請調整欄位用途後重試。"
+    moreFields: "還有 {count} 個欄位沒有列出"
+    moreFieldsOpen: "至少還有 {count} 個欄位沒有列出"
+    fieldsBeyond: "最多列出記錄最多的 200 個欄位"
+    loadFields: "繼續列出欄位"
     unitQuestion: "{field} 的單位和換算"
     unitSource: "單位是否一致"
     singleUnit: "單位一致"
@@ -7414,6 +7424,10 @@ customAnalyses:
       byValue: "依 {field}"
       distinct: "{field} · 不同值數量"
       share: "{field} · 「是」的占比"
+      shareOf: "佔比"
+      matched: "值為 {values} 的紀錄"
+      base: "填寫了 {field} 的紀錄"
+      shareBy: "{title}（按 {group}）"
       overTime: "{field} · 每日變化"
       averageBy: "各 {group} 的平均 {field}"
       dailyAverage: "每日平均 {field}"

@@ -21,11 +21,13 @@ import {
   RiHashtag,
   RiMagicLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useHydrated } from "@/hooks/use-hydrated";
 import {
   analysisHref,
+  GUIDED_FIELDS,
+  type GuidedFields,
   readCustomAnalysisCatalog,
   readCustomAnalysisDraft,
   readGuidedFields,
@@ -44,9 +46,11 @@ import {
   answerable,
   answerWith,
   type CountUnit,
+  failureReason,
   type FieldAnswer,
   generateGuidedAnalysis,
   guessField,
+  keptAnswer,
   needsSumScope,
   redundantFields,
   resolved,
@@ -214,6 +218,8 @@ function AnalysisDraftForm({
   // Unset follows the suggestion; empty is the owner's "no split".
   const [splitBy, setSplitBy] = useState<string>();
   const [sumScopes, setSumScopes] = useState<Record<string, SumScope>>({});
+  const [fieldLimits, setFieldLimits] = useState<Record<string, number>>({});
+  const queryClient = useQueryClient();
   const [presetSearch, setPresetSearch] = useState("");
   const preset = ANALYSIS_PRESETS.find((entry) => entry.id === presetId)!;
   const labels: Readonly<Record<string, string>> = copy.presetNames;
@@ -270,16 +276,20 @@ function AnalysisDraftForm({
   const needsFields =
     mode === "preset" && preset.params.some(({ kind }) => kind === "property");
   const eventKeyChosen = mode === "generate" ? (eventKeys[0] ?? "") : "";
+  const guidedKey = [
+    "analysis-guided-fields",
+    viewer,
+    site.id,
+    eventKeyChosen,
+    ...range,
+  ];
+  const listed = fieldLimits[eventKeyChosen] ?? GUIDED_FIELDS;
+  const listedBefore = [...guidedKey, listed - GUIDED_FIELDS];
   const guidedFields = useQuery({
-    queryKey: [
-      "analysis-guided-fields",
-      viewer,
-      site.id,
-      eventKeyChosen,
-      ...range,
-    ],
-    queryFn: ({ signal }) =>
-      readGuidedFields(
+    queryKey: [...guidedKey, listed],
+    queryFn: ({ signal }) => {
+      const before = queryClient.getQueryState<GuidedFields>(listedBefore);
+      return readGuidedFields(
         site.id,
         eventKeyChosen,
         {
@@ -287,7 +297,18 @@ function AnalysisDraftForm({
           from: Math.max(window.from, window.to - 30 * 86_400_000),
         },
         signal,
-      ),
+        listed,
+        // Only while they are as fresh as a read of their own would be.
+        before && before.dataUpdatedAt > Date.now() - 60_000
+          ? before.data?.fields
+          : [],
+      );
+    },
+    // The fields already answered stay while further ones load.
+    placeholderData: (previous, query) =>
+      query?.queryKey.slice(0, -1).join() === guidedKey.join()
+        ? previous
+        : undefined,
     enabled: Boolean(eventKeyChosen),
     staleTime: 60_000,
   });
@@ -309,14 +330,22 @@ function AnalysisDraftForm({
   const fieldAnswers = Object.fromEntries(
     fields.data?.map(({ entry, fields }) => [entry.eventKey, fields]) ?? [],
   );
-  const guided = guidedFields.data?.fields;
-  const context = guidedFields.data?.context;
+  // When further fields cannot be read, those already listed stay.
+  const guidedRead =
+    guidedFields.data ??
+    (guidedFields.isError
+      ? queryClient.getQueryData<GuidedFields>(listedBefore)
+      : undefined);
+  const guided = guidedRead?.fields;
+  const context = guidedRead?.context;
   const answers: Record<string, FieldAnswer> = {};
   for (const field of guided ?? []) {
     if (!answerable(field)) continue;
     const guess = guessField(eventKeyChosen, field, guided!);
-    answers[field.path] =
-      edited[eventKeyChosen]?.[field.path] ?? answerWith(guess.role, guess);
+    const said = edited[eventKeyChosen]?.[field.path];
+    answers[field.path] = said
+      ? keptAnswer(field, said)
+      : answerWith(guess.role, guess);
   }
   const asksScope = Boolean(guided && needsSumScope(guided, answers));
   const chosenScope = sumScopes[eventKeyChosen];
@@ -373,6 +402,12 @@ function AnalysisDraftForm({
               successRate: (field, values) =>
                 formatI18nTemplate(titles.successRate, { field, values }),
               share: titled(titles.share),
+              shareOf: titles.shareOf,
+              matched: (values) =>
+                formatI18nTemplate(titles.matched, { values }),
+              base: titled(titles.base),
+              shareBy: (title, group) =>
+                formatI18nTemplate(titles.shareBy, { title, group }),
               overTime: titled(titles.overTime),
               byValue: titled(titles.byValue),
               distinct: titled(titles.distinct),
@@ -697,6 +732,47 @@ function AnalysisDraftForm({
                       }))
                     }
                   />
+                  {(guidedRead!.more > 0 || guidedRead!.open) && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <p
+                        role="status"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {guidedFields.isError
+                          ? copy.catalog.unavailable
+                          : guidedRead!.more > 0
+                            ? formatI18nTemplate(
+                                guidedRead!.open
+                                  ? copy.guided.moreFieldsOpen
+                                  : copy.guided.moreFields,
+                                { count: guidedRead!.more },
+                              )
+                            : copy.guided.fieldsBeyond}
+                      </p>
+                      {guidedRead!.more > 0 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={guidedFields.isFetching}
+                          onClick={() =>
+                            guidedFields.isError
+                              ? void guidedFields.refetch()
+                              : setFieldLimits((current) => ({
+                                  ...current,
+                                  [eventKeyChosen]: listed + GUIDED_FIELDS,
+                                }))
+                          }
+                        >
+                          {guidedFields.isPlaceholderData
+                            ? messages.common.loading
+                            : guidedFields.isError
+                              ? messages.customDashboards.presets.retry
+                              : copy.guided.loadFields}
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {asksScope && (
                     <GuidedSumScope
                       fields={guided}
@@ -852,15 +928,7 @@ function AnalysisDraftForm({
           )}
           {mode === "generate" && result && !result.ok && (
             <p role="alert" className="mr-auto text-xs text-destructive">
-              {formatI18nTemplate(copy.guided.failed, {
-                detail: result.issues
-                  .slice(0, 1)
-                  .map(
-                    (issue) =>
-                      ("detail" in issue && issue.detail) || issue.code,
-                  )
-                  .join(""),
-              })}
+              {copy.guided.failures[failureReason(result.issues)]}
             </p>
           )}
           <Button asChild variant="outline">

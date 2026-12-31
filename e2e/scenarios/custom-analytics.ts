@@ -288,7 +288,7 @@ async function verifyAnalysisHandoff(
   });
   expect(draft.executed).toBe(false);
   expect(draft.catalog).toEqual([
-    { eventKey, status: "available", fields: 2, truncated: false },
+    { eventKey, status: "available", fields: 4, truncated: false },
   ]);
   const expected = [{ values: { events: { value: 3 } } }];
   expect(draft.data.cards[0]?.data?.datasets[0]?.rows).toMatchObject(expected);
@@ -473,7 +473,24 @@ async function confirmCheckoutFields(page: Page, planned: Locator) {
   await page.getByRole("textbox", { name: "Unit name (optional)" }).fill("USD");
   await expect(openDraft).toBeDisabled();
   await choose("Which records count toward totals?", "All records");
+  // Yes and no written as text have a share like a boolean's.
+  await choose("paid", "Yes or no share");
+  await choose("Split the trend by", "plan");
+  await expect(
+    planned.getByText("paid · Yes share by plan", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/left to confirm/)).toBeHidden();
+  // The questions fit a phone as well.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+  await page.setViewportSize(size);
   await expect(
     planned.getByText("amount (USD) · Total", { exact: true }),
   ).toBeVisible();
@@ -635,9 +652,20 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               window,
               "insightflare",
             ) as InsightFlareClient;
-            sdk.track(checkout, { plan: "monthly", amount: 10 });
-            sdk.track(checkout, { plan: "yearly", amount: 20 });
-            sdk.track(checkout, { plan: "monthly", amount: 30 });
+            sdk.track(checkout, {
+              plan: "monthly",
+              amount: 10,
+              paid: "1",
+              coupon: "spring",
+            });
+            // No coupon: the record still has its place among the others.
+            sdk.track(checkout, { plan: "yearly", amount: 20, paid: "0" });
+            sdk.track(checkout, {
+              plan: "monthly",
+              amount: 30,
+              paid: "1",
+              coupon: "summer",
+            });
             sdk.track(signup, { plan: "free" });
             sdk.track(signup, { plan: "pro" });
             sdk.track(unrelated, { plan: "team" });
@@ -686,7 +714,11 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             name: "Generated checkout",
             events: [checkout],
             count: 3,
-            figures: { "amount (USD) · Total": "60" },
+            figures: {
+              "amount (USD) · Total": "60",
+              "paid · Yes share": "66.7%",
+              "By coupon": "Not set",
+            },
           },
           {
             mode: "Business preset",

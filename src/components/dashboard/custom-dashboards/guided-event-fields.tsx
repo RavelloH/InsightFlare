@@ -346,7 +346,7 @@ export function GuidedEventFields({
                       <SelectValue placeholder={copy.choose} />
                     </SelectTrigger>
                     <SelectContent>
-                      {rolesFor(field.valueType).map((role) => (
+                      {rolesFor(field).map((role) => (
                         <SelectItem key={role} value={role}>
                           {copy.roles[role]}
                         </SelectItem>

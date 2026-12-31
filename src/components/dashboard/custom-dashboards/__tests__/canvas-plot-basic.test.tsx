@@ -43,7 +43,8 @@ import {
 } from "@/lib/analytics/dataset";
 import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
-import type { AppMessages } from "@/lib/i18n/messages";
+import { type AppMessages, getMessages } from "@/lib/i18n/messages";
+import { loadRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 /** Radix tabs switch on mouse down, not on click. */
 /** A tab change swaps its rows in after the old ones fade out. */
@@ -273,6 +274,80 @@ describe("Canvas Focus details and pivot totals", () => {
     expect(partial).toContain("9,007,199,254,740,992");
     expect(partial).not.toContain("9,007,199,254,740,993");
     expect(partial).not.toContain("9,007,199,254,740,995");
+  });
+});
+
+describe("event records that leave a property out", () => {
+  it("are named in a table, whatever the display", async () => {
+    await loadRuntimeMessages("en");
+    const site = {
+      ...dimension("c"),
+      nullable: true,
+      dimensionIdentity: JSON.stringify(["property", "/site", "string"]),
+    };
+    const rows = [
+      { kind: "missing" } as const,
+      { kind: "null" } as const,
+      value(""),
+      value("example.com"),
+    ].map((cell, index) => ({
+      key: [cell],
+      values: { c: cell, v: value(4 - index) },
+    }));
+    const draw = (presetId: string, bindings: object) => {
+      const model = buildCanvasViewModel(
+        presetVisualizationSchema.parse({
+          mode: "preset",
+          presetId,
+          presetVersion: 1,
+          bindings,
+          overrides: [
+            {
+              ref: { datasetId: "sites", fieldId: "c" },
+              style: { valueDisplay: "domain" },
+            },
+          ],
+        }),
+        [
+          {
+            kind: "table",
+            id: "sites",
+            columns: [site, measure],
+            rows,
+            totals: { v: value(10) },
+            metadata: {
+              factSource: "event",
+              precision: "exact",
+              provenance: "raw",
+              completeness: "complete",
+              totalBasis: "computed",
+              additivePartitionFields: ["v"],
+            },
+          },
+        ],
+        [],
+        "fat",
+      );
+      expect(model.issues).toEqual([]);
+      return renderToStaticMarkup(
+        <CanvasBasicPlot
+          model={model}
+          size="fat"
+          locale="en"
+          messages={getMessages("en")}
+        />,
+      );
+    };
+    const field = (fieldId: string) => ({ datasetId: "sites", fieldId });
+    const html = draw("table", {
+      dimensions: [field("c")],
+      measures: [field("v")],
+    });
+    expect(html).toContain("Not set<");
+    expect(html).toContain("Not set (null)<");
+    expect(html).toContain("Not set (empty text)<");
+    expect(html).toContain("example.com");
+    expect(html).not.toContain("Direct");
   });
 });
 

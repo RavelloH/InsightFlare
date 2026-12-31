@@ -5684,6 +5684,9 @@ customDashboards:
     activeHours: Active hours
     currentPeriod: This period
     newInPeriod: New
+    notSet: "Not set"
+    notSetNull: "Not set (null)"
+    notSetEmpty: "Not set (empty text)"
     rangeReversed: "The lower value is above the upper value in every row"
   definitions:
     revenue.gross: "Gross revenue"
@@ -7480,7 +7483,14 @@ customAnalyses:
     split: "Split the trend by"
     noSplit: "No split"
     remaining: "{count} left to confirm"
-    failed: "These answers cannot be turned into cards. Change how a field is used and try again. ({detail})"
+    failures:
+      event: "Cards cannot be made for this event. Its name is not one that can be read."
+      values: "Too many values are chosen, or they are too long. Choose fewer and try again."
+      card: "One of the cards cannot be made from these answers. Change how a field is used and try again."
+    moreFields: "{count} more fields are not listed yet"
+    moreFieldsOpen: "At least {count} more fields are not listed yet"
+    fieldsBeyond: "Only the 200 most recorded fields can be listed"
+    loadFields: "List more fields"
     unitQuestion: "Unit and scale of {field}"
     unitSource: "Is the unit the same?"
     singleUnit: "Always one unit"
@@ -7534,6 +7544,10 @@ customAnalyses:
       byValue: "By {field}"
       distinct: "{field} · Distinct values"
       share: "{field} · Yes share"
+      shareOf: "Share"
+      matched: "Records with {values}"
+      base: "Records with a value for {field}"
+      shareBy: "{title} by {group}"
       overTime: "{field} · Over time"
       averageBy: "{field} · Average by {group}"
       dailyAverage: "Daily average {field}"
