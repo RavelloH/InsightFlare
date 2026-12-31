@@ -782,4 +782,60 @@ describe("insight days", () => {
     });
     expect(goalCallsPerDay).toBeGreaterThanOrEqual(2);
   });
+
+  it("excludes events from all local hosts in countDayBySqlBatch at 20 and 21 local hosts while capping returned localHosts at 20", async () => {
+    const day = dayOf("2026-12-10");
+    // 20 distinct local hosts, each with an associated signup event, plus 1 standalone event.
+    for (let i = 1; i <= 20; i += 1) {
+      const host = `dev-${String(i).padStart(2, "0")}.localhost`;
+      const visitId = visit("2026-12-10T10:00:00Z", {
+        hostname: host,
+        visitor_id: `dev-visitor-${i}`,
+      });
+      event("signup", "2026-12-10T10:00:30Z", visitId);
+    }
+    event("signup", "2026-12-10T10:01:00Z");
+
+    await buildInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const [js20] = await readInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const sql20 = await countDayBySqlBatch(env, SITE, TIME_ZONE, day);
+    expect(js20!.counts.event).toEqual({ signup: 1 });
+    expect(sql20.summary.counts.event).toEqual({ signup: 1 });
+    expect(sql20.localHosts).toHaveLength(20);
+
+    // 21st local host with an associated signup event: standalone count must remain 1,
+    // while displayed/returned localHosts stays capped at 20.
+    const visit21 = visit("2026-12-10T11:00:00Z", {
+      hostname: "dev-21.localhost",
+      visitor_id: "dev-visitor-21",
+    });
+    event("signup", "2026-12-10T11:00:30Z", visit21);
+
+    await buildInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const [js21] = await readInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const sql21 = await countDayBySqlBatch(env, SITE, TIME_ZONE, day);
+    expect(js21!.counts.event).toEqual({ signup: 1 });
+    expect(sql21.summary.counts.event).toEqual({ signup: 1 });
+    expect(sql21.localHosts).toHaveLength(20);
+  });
 });

@@ -73,6 +73,12 @@ interface ActiveRun {
 interface RunnerState {
   pending?: TaskJob;
   active?: ActiveRun;
+  /**
+   * Preserved progress when a checkpointed task hits a continuation, retry, or
+   * claim-attempt cap without an explicit `stop()`. The next `start()` resumes
+   * from this checkpoint instead of restarting from the beginning.
+   */
+  resumableCheckpoint?: Record<string, unknown>;
 }
 
 /**
@@ -106,14 +112,16 @@ export class TaskRunner extends DurableObject<Env> {
       (await this.storage.getAlarm()) !== null
     )
       return false;
+    const { resumableCheckpoint, ...restState } = state;
     await this.storage.put<RunnerState>(STATE_KEY, {
-      ...state,
+      ...restState,
       pending: {
         ...input,
         followUp: false,
         runAt: Date.now(),
         retries: 0,
         continuations: 0,
+        ...(resumableCheckpoint ? { checkpoint: resumableCheckpoint } : {}),
       },
     });
     await this.storage.setAlarm(Date.now());
@@ -167,6 +175,18 @@ export class TaskRunner extends DurableObject<Env> {
     if (pending) await this.storage.setAlarm(pending.runAt);
   }
 
+  private async preserveResumableCheckpoint(
+    checkpoint: Record<string, unknown> | undefined,
+  ): Promise<void> {
+    if (checkpoint && !this.stopRequested) {
+      await this.storage.put<RunnerState>(STATE_KEY, {
+        resumableCheckpoint: checkpoint,
+      });
+      return;
+    }
+    await this.schedule(undefined);
+  }
+
   private async runNext(env: Env, logger: InvocationLogger): Promise<void> {
     const state = await this.read();
     let job = state.pending;
@@ -210,9 +230,13 @@ export class TaskRunner extends DurableObject<Env> {
       logger.warn("scheduled_task.not_claimed");
       // A task that is still due is offered again by the next Cron tick. Other
       // runs exist only here, so they wait until the claim is free.
-      await this.schedule(
-        allowed && !onSchedule ? this.claimLater(job) : undefined,
-      );
+      const retryClaim =
+        allowed && !onSchedule ? this.claimLater(job) : undefined;
+      if (retryClaim) {
+        await this.schedule(retryClaim);
+      } else {
+        await this.preserveResumableCheckpoint(job.checkpoint);
+      }
       return;
     }
 
@@ -247,13 +271,24 @@ export class TaskRunner extends DurableObject<Env> {
       },
       logger,
     );
-    if (!result.ok) await this.schedule(this.retryOf(job));
-    else if (
+    if (!result.ok) {
+      const retry = this.retryOf(job);
+      if (retry) await this.schedule(retry);
+      else await this.preserveResumableCheckpoint(job.checkpoint);
+    } else if (
       result.outcome.stopped === "time_limit" ||
       result.outcome.stopped === "subrequest_limit"
-    )
-      await this.schedule(this.continuationOf(job, result.outcome.checkpoint));
-    else await this.schedule(undefined);
+    ) {
+      const next = this.continuationOf(job, result.outcome.checkpoint);
+      if (next) {
+        await this.schedule(next);
+      } else if (!this.stopRequested && result.outcome.checkpoint) {
+        logger.warn("scheduled_task.continuation_cap_reached");
+        await this.preserveResumableCheckpoint(result.outcome.checkpoint);
+      } else {
+        await this.schedule(undefined);
+      }
+    } else await this.schedule(undefined);
   }
 
   /** The instance that ran this was ended by a deployment, limit or crash. */

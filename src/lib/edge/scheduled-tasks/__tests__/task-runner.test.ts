@@ -548,12 +548,24 @@ describe("TaskRunner", () => {
     expect(storage.alarmAt).toBeNull();
   });
 
-  it("bounds delayed continuations at MAX_DELAYED_CONTINUATIONS", async () => {
+  it("bounds delayed continuations at MAX_DELAYED_CONTINUATIONS and preserves resumable checkpoint for the next start", async () => {
     d1.seed("site_insights", SECONDS);
-    runScheduledTask.mockResolvedValue({
-      status: "success",
-      stopped: "subrequest_limit",
-      checkpoint: { phase: "live", liveAfterSiteId: "site-0001" },
+    let step = 0;
+    const totalCapRuns =
+      (MAX_DELAYED_CONTINUATIONS + 1) * (MAX_CONTINUATIONS + 1);
+    runScheduledTask.mockImplementation(async () => {
+      step += 1;
+      if (step <= totalCapRuns) {
+        return {
+          status: "success",
+          stopped: "subrequest_limit",
+          checkpoint: {
+            phase: "live",
+            liveAfterSiteId: `site-${String(step).padStart(4, "0")}`,
+          },
+        };
+      }
+      return { status: "success" };
     });
 
     await start("site_insights");
@@ -567,12 +579,34 @@ describe("TaskRunner", () => {
       }
     }
     expect(runners.instance("site_insights").storage.alarmAt).toBeNull();
+    expect(runScheduledTask).toHaveBeenCalledTimes(totalCapRuns);
+    expect(
+      runners.instance("site_insights").storage.values.get("state"),
+    ).toEqual({
+      resumableCheckpoint: {
+        phase: "live",
+        liveAfterSiteId: `site-${String(totalCapRuns).padStart(4, "0")}`,
+      },
+    });
+
+    // Next scheduled start resumes from the preserved durable checkpoint and clears state on completion.
+    vi.setSystemTime(Date.now() + 30 * 60_000);
+    const startedAgain = await runners.instance("site_insights").runner.start({
+      taskKey: "site_insights",
+      trigger: "cron",
+      scheduledTime: Date.now(),
+    });
+    expect(startedAgain).toBe(true);
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(totalCapRuns + 1);
+    const resumedCall = runScheduledTask.mock.calls.at(-1)!;
+    expect(resumedCall[7]).toEqual({
+      phase: "live",
+      liveAfterSiteId: `site-${String(totalCapRuns).padStart(4, "0")}`,
+    });
     expect(
       runners.instance("site_insights").storage.values.get("state"),
     ).toEqual({});
-    expect(runScheduledTask).toHaveBeenCalledTimes(
-      (MAX_DELAYED_CONTINUATIONS + 1) * (MAX_CONTINUATIONS + 1),
-    );
   });
 
   it("rejects unsupported low TASK_SUBREQUEST_LIMIT values below MIN_SUBREQUEST_LIMIT", () => {
@@ -580,6 +614,9 @@ describe("TaskRunner", () => {
       DEFAULT_SUBREQUEST_LIMIT,
     );
     expect(resolveSubrequestLimit({ TASK_SUBREQUEST_LIMIT: "20" })).toBe(
+      DEFAULT_SUBREQUEST_LIMIT,
+    );
+    expect(resolveSubrequestLimit({ TASK_SUBREQUEST_LIMIT: "34" })).toBe(
       DEFAULT_SUBREQUEST_LIMIT,
     );
     expect(

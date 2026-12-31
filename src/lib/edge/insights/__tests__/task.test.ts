@@ -2120,6 +2120,241 @@ describe("the insight task", () => {
       lastDay: YESTERDAY,
     });
   });
+
+  it(
+    "makes forward progress on a 20-goal worst-case site at MIN_SUBREQUEST_LIMIT through TaskRunner",
+    { timeout: 20_000 },
+    async () => {
+      history(3);
+      await enable({});
+      // 20 complex goals with many event.payload clauses so each goal splits into its own query.
+      for (let g = 0; g < 20; g += 1) {
+        const clauses = Array.from(
+          { length: 12 },
+          (_, k) => `event.payload("/wg_${k}") eq "v_${g}_${k}"`,
+        ).join(" OR ");
+        db.prepare(
+          `INSERT INTO analysis_definitions
+             (id, site_id, kind, name, config_json, config_version)
+           VALUES (?, ?, 'goal', ?, ?, 1)`,
+        ).run(
+          `wg-${g}`,
+          SITE,
+          `Worst Goal ${g}`,
+          JSON.stringify({
+            filterDslVersion: 1,
+            filterDsl: `event.name eq "wg_ev_${g}" AND (${clauses})`,
+          }),
+        );
+      }
+
+      const nowSec = Math.trunc(NOW / 1000);
+      db.prepare(
+        `INSERT OR REPLACE INTO scheduled_task_schedule_state
+           (task_key, enabled, next_run_at, schedule_json, schedule_anchor_at)
+         VALUES ('site_insights', 1, ?, '{"kind":"interval","everyMinutes":30}', ?)`,
+      ).run(nowSec, nowSec);
+
+      const storageValues = new Map<string, unknown>();
+      let alarmAt: number | null = null;
+      const storage = {
+        get: async (key: string) => structuredClone(storageValues.get(key)),
+        put: async (key: string, value: unknown) => {
+          storageValues.set(key, structuredClone(value));
+        },
+        getAlarm: async () => alarmAt,
+        setAlarm: async (at: number) => {
+          alarmAt = at;
+        },
+      };
+      const minLimitEnv = {
+        ...env,
+        TASK_SUBREQUEST_LIMIT: String(MIN_SUBREQUEST_LIMIT),
+      } as Env;
+      const runner = new TaskRunner(
+        { storage, waitUntil: vi.fn() } as unknown as DurableObjectState,
+        minLimitEnv,
+      );
+
+      await runner.start({
+        taskKey: "site_insights",
+        trigger: "cron",
+        scheduledTime: NOW,
+      });
+      let runs = 0;
+      while (alarmAt !== null && runs < 15) {
+        if (alarmAt > Date.now()) vi.setSystemTime(alarmAt);
+        alarmAt = null;
+        await runner.alarm();
+        runs += 1;
+      }
+      expect(runs).toBeLessThan(15);
+      expect(alarmAt).toBeNull();
+      expect(storageValues.get("state")).toEqual({});
+      expect(await settings()).toMatchObject({
+        pending: null,
+        lastDay: YESTERDAY,
+      });
+      expect(
+        Number(
+          db.prepare("SELECT COUNT(*) AS n FROM site_insight_days").get()!.n,
+        ),
+      ).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it("refreshes live checks and notifications during long daily continuation chains without losing daily checkpoint progress", async () => {
+    // Seed 35 days of baseline history on SITE and analyze up to YESTERDAY - 2.
+    for (let before = 2; before <= 36; before += 1) {
+      visitors(before, 15, SITE);
+    }
+    await saveInsightSettings(env, {
+      siteId: SITE,
+      enabled: true,
+      timeZone: TIME_ZONE,
+      runSlot: 4,
+      userId: "user-1",
+    });
+    vi.setSystemTime(NOW - 2 * DAY_MS);
+    await run();
+    vi.setSystemTime(NOW);
+    visitors(1, 15, SITE);
+    visitors(0, 15, SITE);
+
+    // Add a live traffic spike in the last hour + enabled live health rule.
+    const spikeAt = NOW - 30 * 60_000;
+    const insertVisit = db.prepare(
+      `INSERT INTO visits (visit_id, site_id, site_pk, visitor_id, session_id,
+         status, started_at, last_activity_at, duration_ms, pathname, hostname,
+         country)
+       VALUES (?, ?, 1, ?, ?, 'finalized', ?, ?, 1000, '/', 'example.com', 'DE')`,
+    );
+    for (let i = 0; i < 80; i += 1) {
+      insertVisit.run(
+        `chain-spike-${i}`,
+        SITE,
+        `chain-visitor-${i}`,
+        `chain-spike-${i}`,
+        spikeAt,
+        spikeAt,
+      );
+    }
+    db.prepare(
+      `INSERT OR IGNORE INTO team_members (team_id, user_id, role, site_ids_json)
+       VALUES ('team-1', 'user-1', 'owner', '[]')`,
+    ).run();
+    await createNotificationRule(
+      env,
+      {
+        isAdmin: true,
+        user: {
+          id: "user-1",
+          username: "owner",
+          email: "owner@example.test",
+          name: "Owner",
+          systemRole: "admin",
+        },
+      } as never,
+      {
+        teamId: "team-1",
+        siteId: SITE,
+        name: "Live alert during daily chain",
+        type: "health",
+        schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+        recipient: { mode: "all_team_members" },
+        condition: {
+          check: "insight",
+          categories: ["traffic", "data"],
+          direction: "both",
+          importantOnly: false,
+          moments: ["live"],
+        },
+      },
+    );
+
+    // Simulate a daily continuation where 30 minutes have elapsed since lastLiveAtMs,
+    // with persisted dailySite & dailyAttempts progress. Verify both live detection +
+    // live notification delivery AND preservation of dailySite / dailyAttempts across
+    // the interleaved live refresh.
+    const budget = createSubrequestBudget(50, 14);
+    const trackedEnv = withSubrequestBudget(env, budget);
+    const outcome = await runInsightTask({
+      env: trackedEnv,
+      runId: "run-live-refresh",
+      startedAt: NOW,
+      logger: { info: vi.fn(), warn: vi.fn(), error: errors },
+      subrequestBudget: budget,
+      checkpoint: {
+        phase: "daily",
+        lastLiveAtMs: NOW - 30 * 60_000,
+        dailyAttempts: { "site-other": 1 },
+        dailySite: {
+          siteId: SITE,
+          timeZone: TIME_ZONE,
+          lastDay: YESTERDAY,
+          refreshedDays: [YESTERDAY - 2],
+        },
+      },
+      shouldStop: () => (budget.exhausted() ? "subrequest_limit" : null),
+    } as unknown as ScheduledTaskContext);
+
+    expect(errors).not.toHaveBeenCalled();
+    // Live spike must have been detected AND notified during the daily continuation chain.
+    const liveItems = (await listInsights(env, SITE, { limit: 10 })).items;
+    expect(liveItems.some((item) => item.live?.active)).toBe(true);
+    const notifCount = Number(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM notification_messages WHERE site_id = ?",
+        )
+        .get(SITE)!.n,
+    );
+    expect(notifCount).toBeGreaterThanOrEqual(1);
+    // If it paused before finishing daily, daily checkpoint progress + updated lastLiveAtMs are preserved.
+    if (outcome.stopped) {
+      expect(outcome.checkpoint).toMatchObject({
+        lastLiveAtMs: NOW,
+        dailyAttempts: { "site-other": 1 },
+      });
+    } else {
+      expect(await settings()).toMatchObject({
+        pending: null,
+        lastDay: YESTERDAY,
+      });
+    }
+
+    // Also verify that pausing mid-live-refresh preserves dailySite & dailyAttempts verbatim.
+    const pausedOutcome = await runInsightTask({
+      env,
+      runId: "run-live-refresh-paused",
+      startedAt: NOW,
+      logger: { info: vi.fn(), warn: vi.fn(), error: errors },
+      checkpoint: {
+        phase: "daily",
+        lastLiveAtMs: NOW - 30 * 60_000,
+        dailyAttempts: { "site-other": 1 },
+        dailySite: {
+          siteId: SITE,
+          timeZone: TIME_ZONE,
+          lastDay: YESTERDAY,
+          refreshedDays: [YESTERDAY - 2],
+        },
+      },
+      shouldStop: () => "subrequest_limit",
+    } as unknown as ScheduledTaskContext);
+    expect(pausedOutcome.stopped).toBe("subrequest_limit");
+    expect(pausedOutcome.checkpoint).toMatchObject({
+      phase: "daily",
+      lastLiveAtMs: NOW - 30 * 60_000,
+      dailyAttempts: { "site-other": 1 },
+      dailySite: {
+        siteId: SITE,
+        timeZone: TIME_ZONE,
+        lastDay: YESTERDAY,
+        refreshedDays: [YESTERDAY - 2],
+      },
+    });
+  });
 });
 
 describe("reading insights", () => {

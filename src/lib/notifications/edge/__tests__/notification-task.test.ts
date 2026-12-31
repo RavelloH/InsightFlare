@@ -1130,4 +1130,106 @@ describe("notification task", () => {
       db.close();
     }
   });
+
+  it("checkpoints ordinary runNotificationTick mid-recipients without advancing the rule and resumes remaining recipients only", async () => {
+    const ordinaryRule = rule({
+      id: "rule-ordinary-3-recipients",
+      type: "threshold",
+    });
+    const triggeredEvaluation = {
+      status: "triggered" as const,
+      cooldownUntil: 1_700_003_600,
+      state: { lastBucket: 42 },
+      message: {
+        type: "threshold" as const,
+        severity: "warning" as const,
+        requiresAttention: true,
+        title: "Traffic threshold",
+        summary: "Summary",
+        bodyText: "Body",
+        data: { value: 10 },
+      },
+    };
+    const threeRecipients = [
+      { id: "c", email: "c@example.test", preferencesJson: "{}" },
+      { id: "a", email: "a@example.test", preferencesJson: "{}" },
+      { id: "b", email: "b@example.test", preferencesJson: "{}" },
+    ];
+    listDueNotificationRules.mockResolvedValue([ordinaryRule]);
+    evaluateNotificationRule.mockResolvedValue(triggeredEvaluation);
+    resolveNotificationRecipients.mockResolvedValue(threeRecipients);
+    loadNotificationChart.mockResolvedValue(null);
+
+    // Control: full run delivers all three [a, b, c] and advances the rule once.
+    const fullDelivered: string[] = [];
+    createNotificationMessage.mockImplementation(async (_env, input) => {
+      fullDelivered.push(input.userId);
+      return message({
+        id: `full-${input.userId}`,
+        ruleId: input.ruleId,
+        userId: input.userId,
+      });
+    });
+    deliverNotificationMessage.mockImplementation(async (_env, msg) => msg);
+
+    const fullOutcome = await runNotificationTick(context());
+    expect(fullOutcome.status).toBe("success");
+    expect(fullOutcome.stopped).toBeUndefined();
+    expect(fullOutcome.checkpoint).toBeUndefined();
+    expect(fullDelivered).toEqual(["a", "b", "c"]);
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledTimes(1);
+
+    // Deadline-stopped run: stop immediately after recipient [a].
+    advanceNotificationRuleSchedule.mockClear();
+    const pausedDelivered: string[] = [];
+    let stopNow = false;
+    createNotificationMessage.mockImplementation(async (_env, input) => {
+      pausedDelivered.push(input.userId);
+      return message({
+        id: `paused-${input.userId}`,
+        ruleId: input.ruleId,
+        userId: input.userId,
+      });
+    });
+    deliverNotificationMessage.mockImplementation(async (_env, msg) => {
+      if (msg.userId === "a") stopNow = true;
+      return msg;
+    });
+
+    const firstOutcome = await runNotificationTick({
+      ...context(),
+      shouldStop: () => (stopNow ? "time_limit" : null),
+    });
+    expect(firstOutcome.status).toBe("success");
+    expect(firstOutcome.stopped).toBe("time_limit");
+    expect(firstOutcome.checkpoint).toEqual({
+      activeRuleId: ordinaryRule.id,
+      afterUserId: "a",
+    });
+    expect(pausedDelivered).toEqual(["a"]);
+    // Rule must NOT be advanced until remaining recipients [b, c] are delivered.
+    expect(advanceNotificationRuleSchedule).not.toHaveBeenCalled();
+
+    // Continuation run: resume from checkpoint; only [b, c] are delivered, then rule advances once.
+    stopNow = false;
+    const secondOutcome = await runNotificationTick({
+      ...context(),
+      checkpoint: firstOutcome.checkpoint,
+      shouldStop: () => null,
+    });
+    expect(secondOutcome.status).toBe("success");
+    expect(secondOutcome.stopped).toBeUndefined();
+    expect(secondOutcome.checkpoint).toBeUndefined();
+    expect(pausedDelivered).toEqual(["a", "b", "c"]);
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledTimes(1);
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        rule: ordinaryRule,
+        triggeredAt: expect.any(Number),
+        cooldownUntil: 1_700_003_600,
+        state: { lastBucket: 42 },
+      }),
+    );
+  });
 });

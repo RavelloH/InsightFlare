@@ -19,6 +19,7 @@ import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type {
   ScheduledTaskContext,
   ScheduledTaskOutcome,
+  ScheduledTaskStopReason,
 } from "@/lib/edge/scheduled-tasks/runner";
 import { isSubrequestLimitError } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import type { Env } from "@/lib/edge/types";
@@ -412,6 +413,41 @@ async function createAndDeliverMessages(
     ...(lastUserId ? { lastUserId } : {}),
   };
 }
+interface NotificationTickCheckpoint {
+  readonly activeRuleId?: string;
+  readonly afterUserId?: string;
+}
+
+function parseNotificationTickCheckpoint(
+  raw: Record<string, unknown> | undefined,
+): NotificationTickCheckpoint {
+  if (!raw || typeof raw !== "object") return {};
+  const activeRuleId =
+    typeof raw.activeRuleId === "string" && raw.activeRuleId.length > 0
+      ? raw.activeRuleId
+      : undefined;
+  const afterUserId =
+    activeRuleId &&
+    typeof raw.afterUserId === "string" &&
+    raw.afterUserId.length > 0
+      ? raw.afterUserId
+      : undefined;
+  return {
+    ...(activeRuleId ? { activeRuleId } : {}),
+    ...(afterUserId ? { afterUserId } : {}),
+  };
+}
+
+function serializeNotificationTickCheckpoint(
+  checkpoint: NotificationTickCheckpoint,
+): Record<string, unknown> | undefined {
+  if (!checkpoint.activeRuleId) return undefined;
+  return {
+    activeRuleId: checkpoint.activeRuleId,
+    ...(checkpoint.afterUserId ? { afterUserId: checkpoint.afterUserId } : {}),
+  };
+}
+
 export async function runNotificationTick(
   context: ScheduledTaskContext,
 ): Promise<ScheduledTaskOutcome> {
@@ -420,10 +456,33 @@ export async function runNotificationTick(
   const summary = emptySummary(startedAt);
   const cache = createNotificationInvocationCache();
   const retention = context.retention ?? DEFAULT_RETENTION_CONFIG;
+  const initialCheckpoint = parseNotificationTickCheckpoint(context.checkpoint);
+  let activeRuleId = initialCheckpoint.activeRuleId;
+  let afterUserId = initialCheckpoint.afterUserId;
+  let stoppedReason: ScheduledTaskStopReason | null =
+    context.shouldStop?.() ?? null;
 
   await logger.info("notification_tick_start", "Notification tick started", {
     now,
   });
+  if (stoppedReason) {
+    const nextCheckpoint = serializeNotificationTickCheckpoint({
+      activeRuleId,
+      afterUserId,
+    });
+    summary.durationMs = Date.now() - startedAt;
+    await logger.info(
+      "notification_tick_finish",
+      "Notification tick paused before scanning rules",
+      { ...summary, stopped: stoppedReason },
+    );
+    return {
+      status: "success",
+      summary: { ...summary },
+      stopped: stoppedReason,
+      ...(nextCheckpoint ? { checkpoint: nextCheckpoint } : {}),
+    };
+  }
   const rules = await listDueNotificationRules(env, now);
   summary.rulesScanned = rules.length;
   await logger.info(
@@ -434,8 +493,29 @@ export async function runNotificationTick(
     },
   );
 
-  for (const rule of rules) {
+  // Resume a partially delivered rule first so its remaining recipients finish
+  // before other due rules consume the invocation deadline.
+  let orderedRules = rules;
+  if (activeRuleId) {
+    const activeIndex = rules.findIndex((rule) => rule.id === activeRuleId);
+    if (activeIndex >= 0) {
+      orderedRules = [
+        rules[activeIndex]!,
+        ...rules.slice(0, activeIndex),
+        ...rules.slice(activeIndex + 1),
+      ];
+    } else {
+      activeRuleId = undefined;
+      afterUserId = undefined;
+    }
+  }
+
+  for (const rule of orderedRules) {
+    stoppedReason = context.shouldStop?.() ?? null;
+    if (stoppedReason) break;
+
     const checkedAt = Math.floor(appNow() / 1000);
+    const resumingUserId = rule.id === activeRuleId ? afterUserId : undefined;
     try {
       await logger.info(
         "notification_rule_checked",
@@ -471,6 +551,10 @@ export async function runNotificationTick(
             ...(evaluation.data ?? {}),
           },
         );
+        if (rule.id === activeRuleId) {
+          activeRuleId = undefined;
+          afterUserId = undefined;
+        }
         await advanceNotificationRuleSchedule(env, { rule, checkedAt });
         continue;
       }
@@ -486,6 +570,10 @@ export async function runNotificationTick(
             ...(evaluation.data ?? {}),
           },
         );
+        if (rule.id === activeRuleId) {
+          activeRuleId = undefined;
+          afterUserId = undefined;
+        }
         await advanceNotificationRuleSchedule(env, {
           rule,
           checkedAt,
@@ -496,7 +584,7 @@ export async function runNotificationTick(
       }
 
       summary.rulesTriggered += 1;
-      const { messages } = await createAndDeliverMessages({
+      const delivery = await createAndDeliverMessages({
         env,
         context,
         rule,
@@ -506,8 +594,19 @@ export async function runNotificationTick(
         summary,
         cache,
         retention,
+        ...(resumingUserId ? { afterUserId: resumingUserId } : {}),
       });
-      if (messages.length === 0) {
+      if (delivery.stopped) {
+        activeRuleId = rule.id;
+        afterUserId = delivery.lastUserId;
+        stoppedReason = context.shouldStop?.() ?? "time_limit";
+        break;
+      }
+      if (rule.id === activeRuleId) {
+        activeRuleId = undefined;
+        afterUserId = undefined;
+      }
+      if (delivery.messages.length === 0 && !resumingUserId) {
         // Nobody was told, so the rule must not remember having reported it.
         // Insights are only for who was there to hear about them.
         await advanceNotificationRuleSchedule(env, {
@@ -527,6 +626,10 @@ export async function runNotificationTick(
       });
     } catch (error) {
       summary.rulesSkipped += 1;
+      if (rule.id === activeRuleId) {
+        activeRuleId = undefined;
+        afterUserId = undefined;
+      }
       await logger.error(
         "notification_rule_failed",
         "Notification rule failed; continuing with remaining rules",
@@ -539,13 +642,19 @@ export async function runNotificationTick(
     }
   }
 
+  const nextCheckpoint = stoppedReason
+    ? serializeNotificationTickCheckpoint({ activeRuleId, afterUserId })
+    : undefined;
   summary.durationMs = Date.now() - startedAt;
   await logger.info("notification_tick_finish", "Notification tick finished", {
     ...summary,
+    ...(stoppedReason ? { stopped: stoppedReason } : {}),
   });
   return {
     status: summary.emailFailed > 0 ? "partial" : "success",
     summary: { ...summary },
+    ...(stoppedReason ? { stopped: stoppedReason } : {}),
+    ...(nextCheckpoint ? { checkpoint: nextCheckpoint } : {}),
   };
 }
 export interface SendLiveInsightsOptions {

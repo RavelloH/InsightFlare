@@ -75,6 +75,13 @@ const urgency = ({ pending, lastDay }: InsightSettingsRow) =>
 const ANALYSIS_FINISH_SUBREQUESTS = 4;
 const ANALYSIS_FINISH_WITH_CHARTS_SUBREQUESTS = 7;
 
+/**
+ * Maximum interval between live insight + live notification refreshes while a
+ * long daily continuation chain is in progress, matching the 30-minute regular
+ * `site_insights` cadence so live alerts are not starved behind backfills.
+ */
+export const LIVE_REFRESH_INTERVAL_MS = 30 * 60_000;
+
 type InsightTaskPhase = "onboarding" | "live" | "live_notify" | "daily";
 
 interface DailySiteProgress {
@@ -90,6 +97,7 @@ interface InsightTaskCheckpoint {
   readonly liveNotifyAfterRuleId?: string;
   readonly liveNotifyActiveRuleId?: string;
   readonly liveNotifyAfterUserId?: string;
+  readonly lastLiveAtMs?: number;
   readonly dailyAttempts?: Record<string, number>;
   readonly dailySite?: DailySiteProgress;
 }
@@ -172,6 +180,12 @@ function parseCheckpoint(
     }
     if (entries.length > 0) dailyAttempts = Object.fromEntries(entries);
   }
+  const lastLiveAtMs =
+    typeof raw.lastLiveAtMs === "number" &&
+    Number.isFinite(raw.lastLiveAtMs) &&
+    raw.lastLiveAtMs >= 0
+      ? Math.trunc(raw.lastLiveAtMs)
+      : undefined;
   const dailySite = parseDailySiteProgress(raw.dailySite);
   return {
     phase,
@@ -179,6 +193,7 @@ function parseCheckpoint(
     ...(liveNotifyAfterRuleId ? { liveNotifyAfterRuleId } : {}),
     ...(liveNotifyActiveRuleId ? { liveNotifyActiveRuleId } : {}),
     ...(liveNotifyAfterUserId ? { liveNotifyAfterUserId } : {}),
+    ...(lastLiveAtMs !== undefined ? { lastLiveAtMs } : {}),
     ...(dailyAttempts ? { dailyAttempts } : {}),
     ...(dailySite ? { dailySite } : {}),
   };
@@ -200,6 +215,9 @@ function serializeCheckpoint(
       : {}),
     ...(checkpoint.liveNotifyActiveRuleId && checkpoint.liveNotifyAfterUserId
       ? { liveNotifyAfterUserId: checkpoint.liveNotifyAfterUserId }
+      : {}),
+    ...(checkpoint.lastLiveAtMs !== undefined
+      ? { lastLiveAtMs: checkpoint.lastLiveAtMs }
       : {}),
     ...(checkpoint.dailyAttempts &&
     Object.keys(checkpoint.dailyAttempts).length > 0
@@ -553,6 +571,7 @@ export async function runInsightTask(
   let liveNotifyAfterRuleId = initialCheckpoint.liveNotifyAfterRuleId;
   let liveNotifyActiveRuleId = initialCheckpoint.liveNotifyActiveRuleId;
   let liveNotifyAfterUserId = initialCheckpoint.liveNotifyAfterUserId;
+  let lastLiveAtMs = initialCheckpoint.lastLiveAtMs;
   let dailySite = initialCheckpoint.dailySite;
   const attempts = new Map<string, number>(
     Object.entries(initialCheckpoint.dailyAttempts ?? {}),
@@ -562,6 +581,21 @@ export async function runInsightTask(
   let live = 0;
   let liveFailed = 0;
   let stopped = stopReason();
+
+  // During long daily continuation chains, periodically refresh live checks and
+  // live notifications without discarding persisted `dailySite` / `attempts`.
+  if (
+    !stopped &&
+    phase === "daily" &&
+    lastLiveAtMs !== undefined &&
+    Date.now() - lastLiveAtMs >= LIVE_REFRESH_INTERVAL_MS
+  ) {
+    phase = "live";
+    liveAfterSiteId = undefined;
+    liveNotifyAfterRuleId = undefined;
+    liveNotifyActiveRuleId = undefined;
+    liveNotifyAfterUserId = undefined;
+  }
 
   if (!stopped && phase === "onboarding") {
     try {
@@ -636,6 +670,7 @@ export async function runInsightTask(
       liveNotifyActiveRuleId = notifyResult.activeRuleId;
       liveNotifyAfterUserId = notifyResult.lastUserId;
       if (notifyResult.done) {
+        lastLiveAtMs = Date.now();
         phase = "daily";
         liveNotifyAfterRuleId = undefined;
         liveNotifyActiveRuleId = undefined;
@@ -827,10 +862,11 @@ export async function runInsightTask(
         liveNotifyAfterUserId
           ? { liveNotifyAfterUserId }
           : {}),
-        ...(phase === "daily" && attempts.size > 0
+        ...(lastLiveAtMs !== undefined ? { lastLiveAtMs } : {}),
+        ...(attempts.size > 0
           ? { dailyAttempts: Object.fromEntries(attempts) }
           : {}),
-        ...(phase === "daily" && dailySite ? { dailySite } : {}),
+        ...(dailySite ? { dailySite } : {}),
       })
     : undefined;
   return {

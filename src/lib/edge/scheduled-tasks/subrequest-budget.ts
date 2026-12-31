@@ -17,11 +17,17 @@ export const DEFAULT_SUBREQUEST_LIMIT = 50;
  */
 export const DEFAULT_SUBREQUEST_RESERVE = 14;
 /**
- * Minimum active subrequests required to cover runner setup + claim
- * (4 calls, or 6 after crash recovery) plus at least one complete work unit
- * (including daily analysis finalization with chart generation).
+ * Minimum active subrequests required to guarantee forward progress on a fresh
+ * `site_insights` invocation, including worst-case daily work:
+ * - Runner setup + claim + startRun (3 calls; up to 5 after crash recovery or
+ *   lazy task registration)
+ * - Daily setup (`readEnabledInsightSettings`, `readHistoryRowsToday`,
+ *   `readFirstInsightDay`, `findMissingInsightDays`: 5 calls)
+ * - One worst-case day with `MAX_INSIGHT_GOALS` (20) non-batchable goal
+ *   queries (`CHUNK_FIXED_SUBREQUESTS` 2 + `countDay`/SQL batch 2 + 20 goals =
+ *   24 calls)
  */
-export const MIN_ACTIVE_SUBREQUESTS = 20;
+export const MIN_ACTIVE_SUBREQUESTS = 34;
 export const MIN_SUBREQUEST_LIMIT =
   DEFAULT_SUBREQUEST_RESERVE + MIN_ACTIVE_SUBREQUESTS;
 

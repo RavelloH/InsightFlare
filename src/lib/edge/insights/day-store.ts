@@ -226,7 +226,7 @@ export async function countDayBySqlBatch(
         WHERE site_pk = ${SITE_PK_PARAM1_SQL}
           AND started_at >= ?2 AND started_at < ?3
           AND ${LOCAL_HOST_ONLY_SQL}
-        ORDER BY host LIMIT ${MAX_LOCAL_HOSTS}`,
+        ORDER BY host`,
       bindings: [siteId, startMs, endMs],
       tag: "insights.days.sql_local_hosts",
     },
@@ -350,7 +350,7 @@ export async function countDayBySqlBatch(
   const bouncesRow = (batchResults[1]?.results[0] ?? {}) as {
     bounces?: number;
   };
-  const localHosts = (
+  const allLocalHosts = (
     (batchResults[2]?.results ?? []) as { host: string }[]
   ).map((row) => row.host);
   const toCounts = (rows: unknown[] | undefined): InsightCounts =>
@@ -388,14 +388,14 @@ export async function countDayBySqlBatch(
     return diff.slice(0, slots).map((delta) => (count += delta));
   });
 
-  const hasLocalHosts = localHosts.length > 0;
+  const hasLocalHosts = allLocalHosts.length > 0;
   const events = await database.all<{ event: string }>({
     sql: eventsSql(hasLocalHosts),
     bindings: [
       siteId,
       startMs,
       endMs,
-      ...(hasLocalHosts ? [JSON.stringify(localHosts)] : []),
+      ...(hasLocalHosts ? [JSON.stringify(allLocalHosts)] : []),
     ],
     tag: "insights.days.count_events",
   });
@@ -424,7 +424,7 @@ export async function countDayBySqlBatch(
         gap: Number(bounds.gap ?? 0),
       },
     },
-    localHosts,
+    localHosts: allLocalHosts.slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
   };
 }
