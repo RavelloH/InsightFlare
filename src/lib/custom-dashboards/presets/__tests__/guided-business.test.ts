@@ -160,6 +160,19 @@ describe("yes and no without a boolean", () => {
       ]),
     );
   });
+
+  it("gives no share when not every group with a match was read", async () => {
+    const rows = Array.from({ length: 450 }, (_, index) => ({
+      ok: "1",
+      kind: `k${index}`,
+    }));
+    const { shown } = build(
+      rows,
+      { "/ok": { role: "flag" }, "/kind": { role: "category" } },
+      { splitBy: "/kind" },
+    );
+    await expect(shown("ok share by kind")).rejects.toThrow("incomplete_data");
+  });
 });
 
 describe("what a share is taken from", () => {

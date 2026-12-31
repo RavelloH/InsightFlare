@@ -986,22 +986,27 @@ describe("Canvas plot rendered coordinates", () => {
 
   it("does not call the smaller groups of a split records without a value", async () => {
     await loadRuntimeMessages("en");
-    const draw = (values: Parameters<typeof source>[2]) => {
-      const data = source(
-        "groups",
-        [
-          {
-            ...col("cat", "string"),
-            dimensionIdentity: JSON.stringify([
-              "property",
-              "/reason",
-              "string",
-            ]),
-          },
-          col("canvas-other", "boolean"),
-          col("value", "integer", "measure"),
-        ],
-        values,
+    const draw = (
+      values: Parameters<typeof source>[2],
+      before: Parameters<typeof source>[2] = [],
+    ) => {
+      const [data, reference] = [values, before].map((rows) =>
+        source(
+          "groups",
+          [
+            {
+              ...col("cat", "string"),
+              dimensionIdentity: JSON.stringify([
+                "property",
+                "/reason",
+                "string",
+              ]),
+            },
+            col("canvas-other", "boolean"),
+            col("value", "integer", "measure"),
+          ],
+          rows,
+        ),
       );
       const ref = (fieldId: string) => ({ datasetId: "groups", fieldId });
       const model = buildCanvasViewModel(
@@ -1011,8 +1016,8 @@ describe("Canvas plot rendered coordinates", () => {
           presetVersion: 1,
           bindings: { category: [ref("cat")], value: [ref("value")] },
         }),
-        [data],
-        [],
+        [data!],
+        before.length ? [reference!] : [],
         "fat",
       );
       const field = model.roles.category![0]!;
@@ -1025,6 +1030,7 @@ describe("Canvas plot rendered coordinates", () => {
       if (scene?.kind !== "rows") throw new Error("expected category rows");
       return {
         bars: scene.rows.map((row) => row.label),
+        previous: scene.rows.map((row) => Object.values(row.previous ?? {})[0]),
         texts: field.dataset.rows.map((row) =>
           canvasValueText(field, row, "en", model.visual),
         ),
@@ -1034,7 +1040,7 @@ describe("Canvas plot rendered coordinates", () => {
     const late = { cat: "late", "canvas-other": false, value: 3 };
     const none = { "canvas-other": false, value: 2 };
     const rest = { "canvas-other": true, value: 9 };
-    expect(draw([late, none])).toEqual({
+    expect(draw([late, none])).toMatchObject({
       bars: ["late", "Not set"],
       texts: ["late", "Not set"],
       // Without its row, what is missing cannot be told apart.
@@ -1049,6 +1055,10 @@ describe("Canvas plot rendered coordinates", () => {
       bars: ["late"],
       texts: ["late", undefined],
     });
+    // Nor do they stand in for them in the previous period.
+    const { previous } = draw([late, none], [late, rest]);
+    expect(previous).toEqual([3, undefined]);
+    expect(draw([late, none], [late, none]).previous).toEqual([3, 2]);
   });
 
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {

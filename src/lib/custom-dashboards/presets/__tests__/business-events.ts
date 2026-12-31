@@ -168,7 +168,7 @@ export async function shownRows(
     status: string;
     queries: { current: TypedDataset }[];
   };
-  if (read.status !== "ok")
+  if (read.status !== "ok" && read.status !== "partial")
     throw new Error(`${title}: ${JSON.stringify(read).slice(0, 600)}`);
   let datasets: readonly TypedDataset[] = read.queries.map(
     ({ current }) => current,

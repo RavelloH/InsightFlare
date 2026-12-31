@@ -919,9 +919,21 @@ export function generateGuidedAnalysis({
             chart: "category-bar",
             queries: reads(split),
             transforms: [
+              // Refuses groups that were cut off, which would read as zero.
+              {
+                id: "found",
+                kind: "group",
+                inputs: ["matched"],
+                params: {
+                  keys: ["category"],
+                  measures: [
+                    { fieldId: "value", as: "value", operator: "sum" },
+                  ],
+                },
+              },
               align(
                 "joined",
-                ["known", "matched"],
+                ["known", "found"],
                 "category",
                 { value: "matched" },
                 "left",

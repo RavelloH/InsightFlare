@@ -318,9 +318,14 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     if (!rows || !twin || !twinCat || (series && !twinSeries)) continue;
     compared = true;
     for (const row of rows) {
-      const group = groups.get(
-        createDatasetKey([canvasFieldValue(twinCat, row)]),
-      );
+      const cell = canvasFieldValue(twinCat, row);
+      // The smaller groups of a split are not the records without a value.
+      if (
+        cell.kind !== "value" &&
+        !canvasOmittedText(twinCat, cell, props.locale, row)
+      )
+        continue;
+      const group = groups.get(createDatasetKey([cell]));
       const value = number(twin, row);
       if (!group || value === null) continue;
       const id = partId(
