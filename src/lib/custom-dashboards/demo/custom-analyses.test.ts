@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CustomAnalysisDetail } from "@/lib/custom-dashboards/contract/custom-analysis";
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
@@ -43,6 +43,9 @@ const config = {
 };
 
 beforeEach(() => sessionStorage.clear());
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("Demo project analysis", () => {
   it("keeps a reloadable tab snapshot, validates site scope and versions", async () => {
@@ -112,8 +115,11 @@ describe("Demo project analysis", () => {
         ({ name }) => name,
       );
     };
+    vi.useFakeTimers({ toFake: ["Date"] });
     const orders = await create("orders");
+    vi.setSystemTime(Date.now() + 60_000);
     await create("Activity");
+    vi.setSystemTime(Date.now() + 60_000);
     const { body } = await handleDemoAnalysisResource(
       endpoint(orders.id),
       "PATCH",
@@ -127,7 +133,7 @@ describe("Demo project analysis", () => {
     expect(named).toEqual(
       [...named].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
     );
-    expect((await list(""))[0]).toBe("orders");
+    expect((await list("")).slice(0, 2)).toEqual(["orders", "Activity"]);
     expect(await list("&search=changed%20LAST")).toEqual(["orders"]);
     expect(demoAnalysisConfig(siteId, orders.id)?.cards).toHaveLength(1);
     expect(demoAnalysisConfig(second!.id, orders.id)).toBeUndefined();
@@ -140,6 +146,33 @@ describe("Demo project analysis", () => {
         '"' + orders.version + '"',
       ),
     ).resolves.toMatchObject({ status: 409 });
+  });
+
+  it("keeps a full tab from taking more, while a saved one can still change", async () => {
+    const create = (name: string) =>
+      handleDemoAnalysisResource(endpoint(), "POST", { name, config }, null);
+    const saved: CustomAnalysisDetail[] = [];
+    for (;;) {
+      const { status, body } = await create("Analysis " + saved.length);
+      if (!body.ok) {
+        expect(status).toBe(429);
+        break;
+      }
+      saved.push(body.data as CustomAnalysisDetail);
+    }
+    expect(saved.length).toBeGreaterThan(5);
+    const [oldest] = saved;
+    await expect(
+      handleDemoAnalysisResource(
+        endpoint(oldest!.id),
+        "PATCH",
+        { name: "Renamed" },
+        '"' + oldest!.version + '"',
+      ),
+    ).resolves.toMatchObject({
+      status: 200,
+      body: { data: { name: "Renamed" } },
+    });
   });
 
   it("queries ordinary Canvas data in the fixture Worker under the same single-site constraint", async () => {
