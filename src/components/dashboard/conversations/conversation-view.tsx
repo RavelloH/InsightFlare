@@ -38,9 +38,11 @@ import {
   MAX_RUNNING_ANSWERS,
 } from "@/lib/ai/conversations";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import { cn } from "@/lib/utils";
 
 const NEAR_END = 80;
 const SITE_EXAMPLES = [
+  { key: "summary", icon: RiDashboardLine },
   { key: "compare", icon: RiLineChartLine },
   { key: "sources", icon: RiShareForwardLine },
   { key: "pages", icon: RiFileTextLine },
@@ -66,6 +68,7 @@ function Welcome({
 }) {
   const copy = useConversations().messages.conversations;
   const available = useConversationList().data?.available !== false;
+  const examples = siteId || isDemo ? SITE_EXAMPLES : ALL_EXAMPLES;
   return (
     <div className="@container flex flex-1 flex-col items-center justify-center gap-6 py-8">
       <div className="space-y-2 text-center">
@@ -83,25 +86,28 @@ function Welcome({
         <div
           role="group"
           aria-label={copy.examples.title}
-          className="grid w-full gap-2 @lg:grid-cols-3"
-        >
-          {(siteId || isDemo ? SITE_EXAMPLES : ALL_EXAMPLES).map(
-            ({ key, icon: Icon }) => (
-              <button
-                key={key}
-                type="button"
-                className="flex cursor-pointer items-center gap-3 border border-border p-3 text-start text-xs leading-relaxed transition-colors outline-none hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 @lg:flex-col @lg:items-start"
-                disabled={disabled}
-                onClick={() => onAsk(copy.examples[key])}
-              >
-                <Icon
-                  aria-hidden
-                  className="size-4 shrink-0 text-muted-foreground"
-                />
-                {copy.examples[key]}
-              </button>
-            ),
+          className={cn(
+            "grid w-full gap-2",
+            examples.length === 4
+              ? "@lg:grid-cols-2 @2xl:grid-cols-4"
+              : "@lg:grid-cols-3",
           )}
+        >
+          {examples.map(({ key, icon: Icon }) => (
+            <button
+              key={key}
+              type="button"
+              className="flex cursor-pointer items-center gap-3 border border-border p-3 text-start text-xs leading-relaxed transition-colors outline-none hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 @lg:flex-col @lg:items-start"
+              disabled={disabled}
+              onClick={() => onAsk(copy.examples[key])}
+            >
+              <Icon
+                aria-hidden
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              {copy.examples[key]}
+            </button>
+          ))}
         </div>
       ) : null}
     </div>

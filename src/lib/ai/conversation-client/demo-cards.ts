@@ -15,7 +15,77 @@ import {
 } from "@/lib/custom-dashboards/presets/dashboards";
 import { explore, fixed } from "@/lib/custom-dashboards/presets/recipes";
 
-export type DemoCard = "compare" | "sources" | "pages";
+const value = { datasetId: "q", fieldId: "value" };
+const figure = (definition: string) => ({
+  chart: "metric",
+  size: "cube" as const,
+  queries: (source: DataSource) => [
+    fixed("q", source, definition, "scalar", {
+      context: { comparison: "previous" },
+    }),
+    fixed("days", source, definition, "time-series"),
+  ],
+  bindings: {
+    value: [value],
+    trend: [{ datasetId: "days", fieldId: "value" }],
+  },
+  options: { trend: "sparkline" },
+});
+const groups = (definition: string, dimension: string) => ({
+  queries: (source: DataSource) => [
+    fixed("q", source, definition, "category-series", {
+      semanticParams: { dimension },
+    }),
+  ],
+});
+const category = { datasetId: "q", fieldId: "category" };
+const bars = {
+  chart: "category-bar",
+  size: "fat" as const,
+  bindings: { category: [category], value: [value] },
+  options: { orientation: "horizontal", displayLimit: 8 },
+};
+const shares = {
+  chart: "donut",
+  size: "cube" as const,
+  bindings: { category: [category], weight: [value] },
+  options: {},
+};
+
+const CARDS = {
+  views: figure("traffic.views"),
+  visitors: figure("traffic.visitors"),
+  sessions: figure("traffic.sessions"),
+  bounceRate: figure("traffic.bounce-rate"),
+  channels: { ...shares, ...groups("traffic.sessions", "source.channel") },
+  devices: { ...shares, ...groups("traffic.sessions", "client.deviceType") },
+  pages: { ...bars, ...groups("traffic.views", "page.path") },
+  sources: {
+    ...bars,
+    queries: (source: DataSource) => [
+      explore("q", source, "visit", {
+        dimensions: { category: { kind: "visit", field: "referrerHost" } },
+        measures: { value: { operation: "metric", metric: "sessions" } },
+        top: "value",
+      }),
+    ],
+  },
+  compare: {
+    chart: "line",
+    size: "fat" as const,
+    queries: (source: DataSource) => [
+      fixed("q", source, "traffic.views", "time-series", {
+        context: { comparison: "previous" },
+      }),
+    ],
+    bindings: {
+      time: [{ datasetId: "q", fieldId: "time" }],
+      value: [value],
+    },
+    options: {},
+  },
+};
+export type DemoCard = keyof typeof CARDS;
 
 function cardOf(
   id: DemoCard,
@@ -23,38 +93,18 @@ function cardOf(
   measure: string,
   source: DataSource,
 ): DashboardCardV2 {
-  const time = id === "compare";
-  const category = { datasetId: "q", fieldId: "category" };
-  const value = { datasetId: "q", fieldId: "value" };
+  const { chart, queries, bindings, options } = CARDS[id];
   return dashboardCardV2Schema.parse({
     id,
     title,
-    queries: [
-      time
-        ? fixed("q", source, "traffic.views", "time-series", {
-            context: { comparison: "previous" },
-          })
-        : id === "pages"
-          ? fixed("q", source, "traffic.views", "category-series", {
-              semanticParams: { dimension: "page.path" },
-            })
-          : explore("q", source, "visit", {
-              dimensions: {
-                category: { kind: "visit", field: "referrerHost" },
-              },
-              measures: { value: { operation: "metric", metric: "sessions" } },
-              top: "value",
-            }),
-    ],
+    queries: queries(source),
     transforms: [],
     visualization: {
       mode: "preset",
-      presetId: time ? "line" : "category-bar",
+      presetId: chart,
       presetVersion: 1,
-      bindings: time
-        ? { time: [{ datasetId: "q", fieldId: "time" }], value: [value] }
-        : { category: [category], value: [value] },
-      options: time ? {} : { orientation: "horizontal", displayLimit: 8 },
+      bindings,
+      options,
       overrides: [{ ref: value, style: { label: measure } }],
     },
   });
@@ -67,7 +117,7 @@ export async function readDemoCard(
   site: { id: string; name: string },
   page: ConversationPage,
 ): Promise<AnswerCard> {
-  const size = "fat";
+  const { size } = CARDS[id];
   const card = cardOf(id, title, measure, { type: "site", siteId: site.id });
   const blank = instantiateDashboardPreset(
     DASHBOARD_PRESETS[0]!,

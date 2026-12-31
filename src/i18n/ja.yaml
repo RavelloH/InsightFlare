@@ -4700,6 +4700,7 @@ conversations:
     filter: "フィルター"
     remove: "{name}を外す"
   examples:
+    summary: "トラフィックの概要をまとめて"
     overview: "すべてのプロジェクトの概要をまとめて"
     growth: "前の期間と比べて最も変化したプロジェクトは？"
     ranking: "訪問が最も多いプロジェクトと、その参照元は？"
@@ -4745,7 +4746,9 @@ conversations:
   demo:
     notice: "デモ用の定型回答です。AI モデルは呼び出しません。"
     unknown: "デモで回答できるのは、次の定型の質問だけです："
+    summaryGroups: "訪問の流入元、使用されたデバイス、表示回数の多いページ："
     why:
+      summary: "主な指標とその内訳を確認"
       compare: "前の期間とアクセスを比較"
       sources: "参照元ごとの訪問を調査"
       pages: "ページごとの表示回数を調査"
@@ -4755,6 +4758,8 @@ conversations:
     pages: "{site}で最も見られているページは **{name}** で、{value} 回表示されました。"
     noData: "{site}のこの期間のデータはありません。"
     titles:
+      channels: "チャネル別のセッション"
+      devices: "デバイス別のセッション"
       compare: "1 日ごとの表示回数"
       sources: "参照元別のセッション"
       pages: "ページ別の表示回数"

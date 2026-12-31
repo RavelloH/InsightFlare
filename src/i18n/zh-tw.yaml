@@ -4689,6 +4689,7 @@ conversations:
     filter: "篩選"
     remove: "移除{name}"
   examples:
+    summary: "做一份流量概覽"
     overview: "做一份所有專案的概覽"
     growth: "和上一時段相比，哪些專案變化最大？"
     ranking: "哪個專案的造訪最多，主要來自哪裡？"
@@ -4734,7 +4735,9 @@ conversations:
   demo:
     notice: "這裡是展示用的預設回答，不會呼叫 AI 模型。"
     unknown: "展示站只能回答這些預設問題："
+    summaryGroups: "造訪的來源、使用的裝置，以及瀏覽量最高的頁面："
     why:
+      summary: "讀取主要指標及其構成"
       compare: "對比本時段與上一時段的瀏覽量"
       sources: "查詢各來源的造訪"
       pages: "查詢各頁面的瀏覽量"
@@ -4744,6 +4747,8 @@ conversations:
     pages: "{site}瀏覽量最高的頁面是 **{name}**，共 {value} 次瀏覽。"
     noData: "{site}在這段時間沒有資料。"
     titles:
+      channels: "各管道的工作階段占比"
+      devices: "各裝置的工作階段占比"
       compare: "每天的瀏覽量"
       sources: "各來源的工作階段數"
       pages: "各頁面的瀏覽量"

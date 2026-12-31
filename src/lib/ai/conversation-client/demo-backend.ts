@@ -29,6 +29,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import type { ConversationBackend, ConversationListener } from "./backend";
+import type { DemoCard } from "./demo-cards";
 
 const DEMO_SITE = "demo-site-001";
 const ROWS = 5;
@@ -38,9 +39,10 @@ const LETTERS = 6;
 /** The number goes up when the shape of what is kept changes. */
 const STORAGE_KEY = "insightflare-demo-conversations:2";
 
-const QUESTIONS = ["compare", "sources", "pages"] as const;
+const QUESTIONS = ["summary", "compare", "sources", "pages"] as const;
 type Question = (typeof QUESTIONS)[number];
 const COMMANDS: Record<Question, string> = {
+  summary: "traffic --compare prev",
   compare: "traffic --compare prev",
   sources: `traffic --by source --limit ${ROWS}`,
   pages: `traffic --by page --limit ${ROWS}`,
@@ -62,6 +64,8 @@ const table = (head: readonly string[], rows: readonly string[][]) =>
       row(cells.map((cell) => cell.replace(/[\\|]/g, "\\$&"))),
     ),
   ].join("\n");
+
+const markOf = (id: DemoCard) => `[[card:${id}]]`;
 
 /** Reads the same data as the pages of the demo, for the preset questions. */
 async function answer(
@@ -88,32 +92,32 @@ async function answer(
     text: formatI18nTemplate(copy.noData, { site }),
     cards: [],
   };
-  /** The summary with its card, or with the rows when there is none. */
+  /** The text with its cards, or with the rows when there are none. */
   const show = async (
     summary: string,
     details: string,
-    labels: { title: string; measure: string },
-    after = "",
+    labels: Partial<Record<DemoCard, [title: string, measure: string]>>,
+    layout = (Object.keys(labels) as DemoCard[]).map(markOf).join("\n"),
   ) => {
     try {
       const { readDemoCard } = await import("./demo-cards");
-      const card = await readDemoCard(
-        question,
-        labels,
-        { id: siteId, name: site },
-        page,
+      const cards = await Promise.all(
+        Object.entries(labels).map(([id, [title, measure]]) =>
+          readDemoCard(
+            id as DemoCard,
+            { title, measure },
+            { id: siteId, name: site },
+            page,
+          ),
+        ),
       );
-      return {
-        output: details,
-        text: `${summary}\n\n[[card:${question}]]${after}`,
-        cards: [card],
-      };
+      return { output: details, text: `${summary}\n\n${layout}`, cards };
     } catch {
       return { output: details, text: `${summary}\n\n${details}`, cards: [] };
     }
   };
 
-  if (question === "compare") {
+  if (question === "compare" || question === "summary") {
     const { data, previousData } = await fetchOverview(
       siteId,
       window,
@@ -160,11 +164,37 @@ async function answer(
         change: change(data.views, previousData?.views),
       },
     );
+    const { views, visitors, sessions, bounceRate: bounces } = messages.common;
+    const { titles } = copy;
+    if (question === "compare")
+      return show(
+        summary,
+        details,
+        { compare: [titles.compare, views] },
+        `${markOf("compare")}\n\n${details}`,
+      );
     return show(
       summary,
       details,
-      { title: copy.titles.compare, measure: messages.common.views },
-      `\n\n${details}`,
+      {
+        views: [views, views],
+        visitors: [visitors, visitors],
+        sessions: [sessions, sessions],
+        bounceRate: [bounces, bounces],
+        compare: [titles.compare, views],
+        channels: [titles.channels, sessions],
+        devices: [titles.devices, sessions],
+        pages: [titles.pages, views],
+      },
+      [
+        (["views", "visitors", "sessions", "bounceRate"] as const)
+          .map(markOf)
+          .join("\n"),
+        markOf("compare"),
+        copy.summaryGroups,
+        [markOf("channels"), markOf("devices")].join("\n"),
+        markOf("pages"),
+      ].join("\n\n"),
     );
   }
 
@@ -195,8 +225,10 @@ async function answer(
     value: count(first.value),
   });
   return show(summary, details, {
-    title: copy.titles[question],
-    measure: bySource ? messages.common.sessions : messages.common.views,
+    [question]: [
+      copy.titles[question],
+      bySource ? messages.common.sessions : messages.common.views,
+    ],
   });
 }
 

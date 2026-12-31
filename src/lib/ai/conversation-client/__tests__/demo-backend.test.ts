@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { answerParts } from "@/lib/ai/answer-parts";
 import {
   createDemoConversations,
   type DemoConversationOptions,
@@ -190,6 +191,29 @@ describe("conversations of the demo", () => {
       { id: "demo-site-002", name: "Shop" },
       page,
     );
+  });
+
+  it("combines cards for an overview", async () => {
+    vi.mocked(fetchOverview).mockResolvedValue({
+      data: metrics(1_100),
+      previousData: metrics(1_000),
+    } as never);
+    vi.mocked(readDemoCard).mockImplementation(async (id) => ({ id }) as never);
+    const backend = createDemoConversations(() => options);
+    const { id } = created(
+      await backend.create({ question: examples.summary, page }),
+    );
+    await finish();
+    const [turn] = (await backend.detail(id))!.turns;
+    const rows = answerParts(turn!.text).flatMap((part) =>
+      "cards" in part ? [part.cards] : [],
+    );
+    expect(rows).toEqual([
+      ["views", "visitors", "sessions", "bounceRate", "compare"],
+      ["channels", "devices", "pages"],
+    ]);
+    // Every card that was read is shown.
+    expect(turn!.cards.map((card) => card.id)).toEqual(rows.flat());
   });
 
   it("can be stopped, continued, asked again and renamed", async () => {

@@ -4790,6 +4790,7 @@ conversations:
     filter: "Filter"
     remove: "Remove {name}"
   examples:
+    summary: "Give me an overview of the traffic"
     overview: "Give me an overview of all projects"
     growth: "Which projects changed most compared with the period before?"
     ranking: "Which project gets the most visits, and from where?"
@@ -4835,7 +4836,9 @@ conversations:
   demo:
     notice: "Preset demo answers. No AI model is called."
     unknown: "The demo only answers these preset questions:"
+    summaryGroups: "Where the visits came from, the devices they used, and the pages with the most views:"
     why:
+      summary: "Read the main figures and what they are made of"
       compare: "Compare traffic with the period before"
       sources: "Look up visits by source"
       pages: "Look up views by page"
@@ -4845,6 +4848,8 @@ conversations:
     pages: "The most viewed page of {site} is **{name}**, with {value} views."
     noData: "There is no data for {site} in this period."
     titles:
+      channels: "Sessions by channel"
+      devices: "Sessions by device"
       compare: "Views per day"
       sources: "Sessions by source"
       pages: "Views by page"
