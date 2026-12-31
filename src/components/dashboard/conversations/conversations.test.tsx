@@ -40,6 +40,13 @@ const { backend, route, router } = vi.hoisted(() => ({
 vi.mock("@/lib/ai/conversation-client/server-backend", () => ({
   serverConversations: backend,
 }));
+vi.mock("@/lib/dashboard-api/client/edge", async (original) => ({
+  ...(await original<object>()),
+  fetchAdminSites: vi.fn(async () => [
+    { id: "site-1", name: "Shop", domain: "shop.test" },
+    { id: "site-2", name: "Docs", domain: "docs.test" },
+  ]),
+}));
 vi.mock("@/lib/router", () => ({
   default: ({
     href,
@@ -97,6 +104,7 @@ const conversation = {
   askedAt: 1,
   running: true,
   unread: false,
+  siteId: SITE,
 };
 const turn: ConversationTurn = {
   id: 1,
@@ -167,7 +175,7 @@ const render = async (children: ReactNode = <Panel />) =>
               userId="u"
               isAdmin
               siteId={SITE}
-              teams={[]}
+              teams={[{ id: "t", name: "Acme", slug: "acme" }]}
               siteNames={new Map([[SITE, "Shop"]])}
             >
               {children}
@@ -414,7 +422,7 @@ describe("a conversation in the panel", () => {
     expect(field().value).toBe("How is traffic?");
   });
 
-  it("asks without the parts that were taken away", async () => {
+  it("asks about another project and time when they are chosen", async () => {
     stored = {
       conversation: { ...conversation, running: false },
       turns: [done],
@@ -427,7 +435,19 @@ describe("a conversation in the panel", () => {
     await settle();
     // Nothing takes the focus after the page was loaded again.
     expect(document.activeElement).not.toBe(field());
-    await click(labelled("Remove Shop"));
+    await click(labelled(`${copy.context.site}: Shop`));
+    await click(button("Docs"));
+    const time = () =>
+      Array.from(host.querySelectorAll<HTMLElement>("button")).find((item) =>
+        item.getAttribute("aria-label")?.startsWith(copy.context.time),
+      )!;
+    await press(time(), "Enter");
+    await click(
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+      ).find(({ textContent }) => textContent === messages.ranges.yesterday)!,
+    );
+    expect(time().textContent).toBe(messages.ranges.yesterday);
     await type(field(), "And yesterday?");
     await press(field(), "Enter", { shiftKey: true });
     expect(backend.act).not.toHaveBeenCalled();
@@ -435,9 +455,23 @@ describe("a conversation in the panel", () => {
     expect(backend.act).toHaveBeenCalledWith("c1", {
       action: "ask",
       question: "And yesterday?",
+      page: expect.objectContaining({ siteId: "site-2", filter: null }),
+    });
+    const { page } = backend.act.mock.lastCall![1] as {
+      page: { from: number; to: number };
+    };
+    expect(page.to - page.from).toBe(86_400_000);
+    expect(field().value).toBe("");
+    // It stays for the next question, until all are asked about.
+    await click(labelled(`${copy.context.site}: Docs`));
+    await click(button(copy.context.allSites));
+    await type(field(), "And all?");
+    await press(field(), "Enter");
+    expect(backend.act).toHaveBeenLastCalledWith("c1", {
+      action: "ask",
+      question: "And all?",
       page: expect.objectContaining({ siteId: null }),
     });
-    expect(field().value).toBe("");
   });
 
   it("changes the last question with what it was asked about", async () => {
@@ -605,6 +639,61 @@ describe("the page of conversations", () => {
     }
   });
 
+  it("groups the conversations by day and finds them by project", async () => {
+    const now = Date.now();
+    const list = Array.from({ length: 9 }, (_, index) => ({
+      ...conversation,
+      id: `c${index}`,
+      title: `Question ${index}`,
+      running: false,
+      askedAt: now - index * 5 * 86_400_000,
+      siteId: [SITE, "site-2", null][index % 3]!,
+    }));
+    backend.list.mockResolvedValue({ available: true, conversations: list });
+    await at("/en/app/conversations");
+    await settle();
+    const groups = () =>
+      Array.from(host.querySelectorAll("aside section"), (group) => [
+        group.getAttribute("aria-label"),
+        group.querySelectorAll("li").length,
+      ]);
+    expect(groups()).toEqual([
+      [messages.ranges.today, 1],
+      [messages.ranges.last7d, 1],
+      [copy.earlier, 7],
+    ]);
+    // The examples are about all projects or about the one on the page.
+    expect(button(copy.examples.pages)).toBeTruthy();
+    await click(labelled(`${copy.context.site}: Shop`));
+    await click(button(copy.context.allSites));
+    expect(button(copy.examples.pages)).toBeUndefined();
+    expect(button(copy.examples.overview)).toBeTruthy();
+    const search = labelled(copy.search) as HTMLInputElement;
+    await type(search, "docs");
+    expect(host.querySelectorAll("aside li")).toHaveLength(3);
+    await type(search, "nothing like it");
+    expect(host.querySelector("aside")!.textContent).toContain(copy.noMatches);
+  });
+
+  it("goes back to the end of a long conversation", async () => {
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [done],
+    };
+    await at("/en/app/conversations/c1");
+    await settle();
+    expect(labelled(copy.toEnd)).toBeNull();
+    const scroller = host
+      .querySelector("article")!
+      .closest<HTMLElement>("[data-scrollbar-axis]")!;
+    Object.defineProperty(scroller, "scrollHeight", { value: 2_000 });
+    Object.defineProperty(scroller, "clientHeight", { value: 500 });
+    scroller.scrollTop = 0;
+    await act(async () => void scroller.dispatchEvent(new Event("scroll")));
+    await click(labelled(copy.toEnd));
+    expect(scroller.scrollTop).toBe(2_000);
+  });
+
   it("shows no examples without a model service", async () => {
     backend.list.mockResolvedValue({ available: false, conversations: [] });
     await at("/en/app/conversations");
@@ -646,7 +735,15 @@ describe("the page of conversations", () => {
     backend.remove.mockResolvedValue(undefined);
     await at("/en/app/conversations/c1");
     await settle();
-    await click(labelled(copy.deleteAll));
+    await press(
+      labelled(`${messages.common.management}: ${copy.title}`),
+      "Enter",
+    );
+    await click(
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find(({ textContent }) => textContent === copy.deleteAll)!,
+    );
     expect(backend.remove).not.toHaveBeenCalled();
     await click(button(copy.delete));
     expect(backend.remove).toHaveBeenCalledWith(null);

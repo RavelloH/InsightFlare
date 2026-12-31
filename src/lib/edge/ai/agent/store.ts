@@ -35,6 +35,7 @@ type ConversationRow = {
   asked_at: number;
   unread: number;
   running: number;
+  site_id: string | null;
 };
 type TurnRow = {
   id: number;
@@ -211,7 +212,9 @@ export class ConversationStore {
   conversations(id?: string): ConversationSummary[] {
     return this.all<ConversationRow>(
       `SELECT *, EXISTS (SELECT 1 FROM turns WHERE conversation_id = c.id
-          AND status = 'running') AS running
+          AND status = 'running') AS running,
+          (SELECT json_extract(page, '$.siteId') FROM turns
+            WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1) AS site_id
         FROM conversations c WHERE ?1 IS NULL OR id = ?1
         ORDER BY asked_at DESC, id LIMIT ${MAX_LISTED}`,
       id ?? null,
@@ -222,6 +225,7 @@ export class ConversationStore {
       askedAt: row.asked_at,
       running: Boolean(row.running),
       unread: Boolean(row.unread),
+      siteId: row.site_id,
     }));
   }
 

@@ -1,8 +1,10 @@
 import type {
   AnswerFailure,
   ConversationPage,
+  ConversationSummary,
   ConversationTurn,
 } from "@/lib/ai/conversations";
+import { startOfZonedDay } from "@/lib/analytics/time-zone";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 type FailureText = keyof AppMessages["conversations"]["failures"];
@@ -66,3 +68,27 @@ export const isPartOfDay = ({
     hour: "2-digit",
     minute: "2-digit",
   }).format(from) !== "00:00";
+
+const GROUPS = ["today", "yesterday", "week", "earlier"] as const;
+
+/** The conversations by the day of their last question, without empty groups. */
+export function groupConversations(
+  conversations: readonly ConversationSummary[],
+  now: number,
+  timeZone: string,
+): { key: (typeof GROUPS)[number]; items: ConversationSummary[] }[] {
+  const today = startOfZonedDay(now, timeZone);
+  const yesterday = startOfZonedDay(today - 1, timeZone);
+  const groupOf = ({ askedAt }: ConversationSummary) =>
+    askedAt >= today
+      ? "today"
+      : askedAt >= yesterday
+        ? "yesterday"
+        : askedAt >= today - 7 * DAY_MS
+          ? "week"
+          : "earlier";
+  return GROUPS.map((key) => ({
+    key,
+    items: conversations.filter((item) => groupOf(item) === key),
+  })).filter(({ items }) => items.length > 0);
+}

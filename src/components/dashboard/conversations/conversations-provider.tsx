@@ -33,6 +33,7 @@ import {
   type ConversationPage,
   MAX_QUESTION_LENGTH,
 } from "@/lib/ai/conversations";
+import type { RangePreset } from "@/lib/dashboard/query-state";
 import { formatFilterDsl } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -68,6 +69,19 @@ export interface AskProblem {
   reason: AskRefusal | "failed";
 }
 
+/** What the user chose for the next question instead of what is on the page. */
+export interface QuestionChoice {
+  /** The conversation it is for. */
+  id: string | null;
+  /** What the user looked at. It ends when that changes. */
+  subject: string;
+  /** Null is all sites. */
+  siteId?: string | null;
+  range?: RangePreset;
+  withoutFilter?: boolean;
+  at: number;
+}
+
 /** Whose dashboards can take cards of an answer. */
 interface ConversationTeam {
   readonly id: string;
@@ -95,6 +109,8 @@ interface Conversations {
   opened: string | null | undefined;
   /** Shows the conversation in the panel after a link in it was followed. */
   takeAlong: () => void;
+  choice: QuestionChoice | null;
+  setChoice: (choice: QuestionChoice) => void;
   /** A question on its way to the server. */
   asking: AskInput | null;
   problem: AskProblem | null;
@@ -200,7 +216,19 @@ export function ConversationsProvider({
   const { from, to, timeZone } = useDashboardTimeWindow();
   const { filters } = useDashboardQuery();
   const siteName = useCallback((id: string) => siteNames.get(id), [siteNames]);
-  const backend = backendOf({ locale, messages, siteName });
+  const backend = backendOf({
+    locale,
+    messages,
+    // Another project than the one on the page can be chosen.
+    siteName: (id) =>
+      siteName(id) ??
+      client
+        .getQueriesData<{ id: string; name: string }[]>({
+          queryKey: ["custom-dashboard", "sites", userId],
+        })
+        .flatMap(([, sites]) => sites ?? [])
+        .find((site) => site.id === id)?.name,
+  });
   const cache = useMemo(
     () => new ConversationCache(client, userId),
     [client, userId],
@@ -208,6 +236,7 @@ export function ConversationsProvider({
   const [panel, setPanel] = usePanelState(userId);
   const [asking, setAsking] = useState<AskInput | null>(null);
   const [problem, setProblem] = useState<AskProblem | null>(null);
+  const [choice, setChoice] = useState<QuestionChoice | null>(null);
   const [connected, setConnected] = useState(false);
   const [watching, setWatching] = useState(0);
   const page = useMemo<ConversationPage>(
@@ -311,6 +340,7 @@ export function ConversationsProvider({
           if (!kept || id !== null || !isLast()) return;
           const { opened, panel } = latest.current;
           const next = result.conversation.id;
+          setChoice((now) => (now?.id === null ? { ...now, id: next } : now));
           if (opened === null) router.replace(hrefOf(next), { scroll: false });
           else if (opened === undefined && panel?.id === null)
             setPanel({ ...panel, id: next });
@@ -383,6 +413,8 @@ export function ConversationsProvider({
       setPanel,
       opened,
       takeAlong,
+      choice,
+      setChoice,
       asking,
       problem,
       clearProblem,
@@ -408,6 +440,7 @@ export function ConversationsProvider({
       setPanel,
       opened,
       takeAlong,
+      choice,
       asking,
       problem,
       clearProblem,

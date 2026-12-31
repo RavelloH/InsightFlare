@@ -26,6 +26,7 @@ import {
   CodeBlock,
 } from "@/components/dashboard/conversations/answer-markdown";
 import { useConversations } from "@/components/dashboard/conversations/conversations-provider";
+import { useConversationSites } from "@/components/dashboard/conversations/question-page";
 import { formatDateSpan } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { answerParts, answerText } from "@/lib/ai/answer-parts";
 import { conversationKeys } from "@/lib/ai/conversation-client/cache";
@@ -172,10 +173,11 @@ function Steps({
 }
 
 export function usePageLabel() {
-  const { locale, messages, siteName } = useConversations();
+  const { locale, messages } = useConversations();
+  const { nameOf } = useConversationSites();
   const copy = messages.conversations.context;
   return (page: ConversationPage) => ({
-    site: page.siteId && (siteName(page.siteId) ?? null),
+    site: page.siteId && (nameOf(page.siteId) ?? null),
     time: [
       formatDateSpan(locale, page.timeZone, page.from, page.to - 1),
       // The dates alone would be the same for each of these.

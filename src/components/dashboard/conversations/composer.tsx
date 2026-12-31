@@ -2,8 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { Button } from "@insightflare/ui/button";
 import { Clickable } from "@insightflare/ui/clickable";
-import type { RemixiconComponentType } from "@remixicon/react";
 import {
+  ResponsiveDropdownMenu,
+  ResponsiveDropdownMenuContent,
+  ResponsiveDropdownMenuRadioGroup,
+  ResponsiveDropdownMenuRadioItem,
+  ResponsiveDropdownMenuTrigger,
+} from "@insightflare/ui/responsive-dropdown-menu";
+import {
+  RiArrowDownSLine,
   RiArrowUpLine,
   RiCalendarLine,
   RiCloseLine,
@@ -12,27 +19,39 @@ import {
   RiStopFill,
 } from "@remixicon/react";
 
+import { SearchablePicker } from "@/components/dashboard/common/searchable-picker";
 import { usePageLabel } from "@/components/dashboard/conversations/answer";
 import {
   isDemo,
   useConversationList,
   useConversations,
 } from "@/components/dashboard/conversations/conversations-provider";
+import {
+  type QuestionPage,
+  useConversationSites,
+} from "@/components/dashboard/conversations/question-page";
 import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { useDashboardTimeQuery } from "@/components/dashboard/shell/dashboard-query-provider";
-import { nextPage } from "@/lib/ai/conversation-client/text";
 import {
   type ConversationPage,
-  type ConversationTurn,
   MAX_QUESTION_LENGTH,
   MAX_RUNNING_ANSWERS,
 } from "@/lib/ai/conversations";
-import {
-  DEFAULT_RANGE_PRESET,
-  resolveTimeWindow,
-} from "@/lib/dashboard/query-state";
+import type { RangePreset } from "@/lib/dashboard/query-state";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import Link from "@/lib/router";
+import { cn } from "@/lib/utils";
+
+/** Other times can be named in the question. */
+const RANGES: readonly RangePreset[] = [
+  "today",
+  "yesterday",
+  "7d",
+  "30d",
+  "90d",
+  "thisMonth",
+  "12m",
+];
 
 /** Text that was not sent stays in the tab, also after the page loads again. */
 function useDraft(key: string) {
@@ -55,47 +74,113 @@ function useDraft(key: string) {
   return [text, change] as const;
 }
 
-function ContextPart({
-  icon: Icon,
-  label,
-  title = label,
-  onRemove,
-}: {
-  icon: RemixiconComponentType;
-  label: string;
-  title?: string;
-  onRemove?: () => void;
-}) {
+const part =
+  "h-6 max-w-full min-w-0 gap-1 border border-border px-1.5 text-xs font-normal text-muted-foreground";
+
+function SitePart({ page, choose }: Pick<QuestionPage, "page" | "choose">) {
   const copy = useConversations().messages.conversations.context;
+  const { teams, sites, nameOf } = useConversationSites();
   return (
-    <span className="inline-flex h-6 max-w-full min-w-0 items-center gap-1 border border-border px-1.5 text-xs text-muted-foreground">
-      <Icon aria-hidden className="size-3 shrink-0" />
-      <span className="truncate" title={title}>
-        {label}
-      </span>
-      {onRemove ? (
-        <Clickable
-          className="size-4 shrink-0 hover:text-foreground"
-          aria-label={formatI18nTemplate(copy.remove, { name: label })}
-          onClick={onRemove}
+    <SearchablePicker
+      icon={<RiGlobalLine aria-hidden className="size-3 shrink-0" />}
+      label={copy.site}
+      value={page.siteId ?? ""}
+      display={
+        page.siteId ? (nameOf(page.siteId) ?? copy.previousSite) : copy.allSites
+      }
+      emptyOption={copy.allSites}
+      groups={teams.map(({ id, name }) => ({
+        key: id,
+        label: teams.length > 1 ? name : undefined,
+        items: sites
+          .filter(({ teamId }) => teamId === id)
+          .map((site) => ({
+            value: site.id,
+            label: nameOf(site.id) ?? site.name,
+          })),
+      }))}
+      searchPlaceholder={copy.searchSites}
+      emptyLabel={copy.noSites}
+      className={part}
+      align="start"
+      onChange={(value) => choose({ siteId: value || null })}
+    />
+  );
+}
+
+function TimePart({ page, range, choose }: QuestionPage) {
+  const { messages } = useConversations();
+  const copy = messages.conversations.context;
+  const label = usePageLabel()(page).time;
+  const now = useDashboardTimeQuery().range;
+  return (
+    <ResponsiveDropdownMenu>
+      <ResponsiveDropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          aria-label={`${copy.time}: ${label}`}
+          title={label}
+          className={part}
         >
-          <RiCloseLine className="size-3" />
-        </Clickable>
-      ) : null}
+          <RiCalendarLine aria-hidden className="size-3 shrink-0" />
+          <span className="min-w-0 truncate">
+            {range === "custom" ? label : rangeLabel(messages, range)}
+          </span>
+          <RiArrowDownSLine aria-hidden className="size-3.5 shrink-0" />
+        </Button>
+      </ResponsiveDropdownMenuTrigger>
+      <ResponsiveDropdownMenuContent align="start" title={copy.time}>
+        <ResponsiveDropdownMenuRadioGroup
+          value={range}
+          onValueChange={(value) =>
+            choose({
+              range: value === now ? undefined : (value as RangePreset),
+            })
+          }
+        >
+          {(RANGES.includes(now) ? RANGES : [now, ...RANGES]).map((preset) => (
+            <ResponsiveDropdownMenuRadioItem key={preset} value={preset}>
+              {rangeLabel(messages, preset)}
+            </ResponsiveDropdownMenuRadioItem>
+          ))}
+        </ResponsiveDropdownMenuRadioGroup>
+      </ResponsiveDropdownMenuContent>
+    </ResponsiveDropdownMenu>
+  );
+}
+
+function FilterPart({ page, choose }: Pick<QuestionPage, "page" | "choose">) {
+  const copy = useConversations().messages.conversations.context;
+  if (!page.filter) return null;
+  return (
+    <span className={cn("inline-flex items-center", part)}>
+      <RiFilter3Line aria-hidden className="size-3 shrink-0" />
+      <span className="truncate" title={page.filter}>
+        {page.filter}
+      </span>
+      <Clickable
+        className="size-4 shrink-0 hover:text-foreground"
+        aria-label={formatI18nTemplate(copy.remove, { name: page.filter })}
+        onClick={() => choose({ withoutFilter: true })}
+      >
+        <RiCloseLine className="size-3" />
+      </Clickable>
     </span>
   );
 }
 
 export function Composer({
   id,
-  turns,
+  about,
   running,
   autoFocus,
   onAsk,
   onStop,
 }: {
   id: string | null;
-  turns: readonly ConversationTurn[];
+  /** What is sent with the question. */
+  about: QuestionPage;
   running: boolean;
   autoFocus: boolean;
   onAsk: (question: string, page: ConversationPage) => void;
@@ -106,55 +191,23 @@ export function Composer({
     messages,
     userId,
     isAdmin,
-    page: now,
     asking,
     problem: anyProblem,
     clearProblem,
   } = useConversations();
   const copy = messages.conversations;
-  const { range } = useDashboardTimeQuery();
   const list = useConversationList();
-  const pageLabel = usePageLabel();
   const input = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useDraft(
     `insightflare-conversation-draft:${userId}:${id ?? ""}`,
   );
   const problem = anyProblem?.id === id ? anyProblem : null;
 
-  // What is left out stays so until the user looks at something else.
-  const all = nextPage(now, turns);
-  const subject = JSON.stringify([
-    all.siteId,
-    all.filter,
-    range,
-    // The other ranges move on with the clock.
-    range === "custom" && [now.from, now.to],
-  ]);
-  const [left, setLeft] = useState({ subject, parts: "", at: 0 });
-  if (left.subject !== subject) setLeft({ subject, parts: "", at: 0 });
-  const without = left.subject === subject ? left.parts : "";
-  const leaveOut = (part: "site" | "filter" | "time") =>
-    setLeft({ subject, parts: `${without} ${part}`, at: Date.now() });
-  const page: ConversationPage = {
-    ...all,
-    ...(without.includes("site") ? { siteId: null, filter: null } : {}),
-    ...(without.includes("filter") ? { filter: null } : {}),
-  };
-  if (without.includes("time")) {
-    const usual = resolveTimeWindow(DEFAULT_RANGE_PRESET, left.at, {
-      timeZone: now.timeZone,
-    });
-    page.from = usual.from;
-    page.to = usual.to;
-  }
-  const label = pageLabel(page);
-  const preset = without.includes("time") ? DEFAULT_RANGE_PRESET : range;
-
   const busy = running || asking !== null;
   const submit = () => {
     if (busy || !text.trim()) return;
     setText("");
-    onAsk(text, page);
+    onAsk(text, about.page);
   };
 
   // A question that was refused comes back, unless a new one was begun.
@@ -229,34 +282,9 @@ export function Composer({
             aria-label={copy.context.label}
             className="flex min-w-0 flex-1 flex-wrap gap-1"
           >
-            {page.siteId ? (
-              <ContextPart
-                icon={RiGlobalLine}
-                label={label.site ?? copy.context.previousSite}
-                onRemove={() => leaveOut("site")}
-              />
-            ) : (
-              <ContextPart icon={RiGlobalLine} label={copy.context.allSites} />
-            )}
-            <ContextPart
-              icon={RiCalendarLine}
-              label={
-                preset === "custom" ? label.time : rangeLabel(messages, preset)
-              }
-              title={label.time}
-              onRemove={
-                range === DEFAULT_RANGE_PRESET || without.includes("time")
-                  ? undefined
-                  : () => leaveOut("time")
-              }
-            />
-            {page.filter ? (
-              <ContextPart
-                icon={RiFilter3Line}
-                label={page.filter}
-                onRemove={() => leaveOut("filter")}
-              />
-            ) : null}
+            <SitePart {...about} />
+            <TimePart {...about} />
+            <FilterPart {...about} />
           </div>
           {running ? (
             <Button

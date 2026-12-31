@@ -1,10 +1,17 @@
 import { type ComponentProps, useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Clickable } from "@insightflare/ui/clickable";
+import { Input } from "@insightflare/ui/input";
 import {
   OverlayScrollbar,
   VERTICAL_SCROLLBAR_OPTIONS,
 } from "@insightflare/ui/overlay-scrollbar";
+import {
+  ResponsiveDropdownMenu,
+  ResponsiveDropdownMenuContent,
+  ResponsiveDropdownMenuItem,
+  ResponsiveDropdownMenuTrigger,
+} from "@insightflare/ui/responsive-dropdown-menu";
 import { Skeleton } from "@insightflare/ui/skeleton";
 import {
   Tooltip,
@@ -16,6 +23,8 @@ import {
   RiChatHistoryLine,
   RiCloseLine,
   RiDeleteBinLine,
+  RiMoreLine,
+  RiSearchLine,
 } from "@remixicon/react";
 
 import {
@@ -29,13 +38,20 @@ import {
   useConversationList,
   useConversations,
 } from "@/components/dashboard/conversations/conversations-provider";
+import { useConversationSites } from "@/components/dashboard/conversations/question-page";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { CONVERSATION_RETENTION_DAYS } from "@/lib/ai/conversations";
-import { shortDateTime } from "@/lib/dashboard/format";
+import { groupConversations } from "@/lib/ai/conversation-client/text";
+import {
+  CONVERSATION_RETENTION_DAYS,
+  type ConversationSummary,
+} from "@/lib/ai/conversations";
+import { intlLocale } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import Link from "@/lib/router";
 import { cn } from "@/lib/utils";
 
+/** Fewer are found faster by looking. */
+const SEARCH_FROM = 8;
 const iconAction =
   "flex size-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60";
 
@@ -102,6 +118,8 @@ function ConversationList({
   const { locale, messages, hrefOf, page } = useConversations();
   const copy = messages.conversations;
   const list = useConversationList();
+  const { nameOf } = useConversationSites();
+  const [search, setSearch] = useState("");
   const conversations = list.data?.conversations;
   if (list.isError && !conversations)
     return (
@@ -129,43 +147,101 @@ function ConversationList({
     return (
       <p className="px-4 py-2 text-xs text-muted-foreground">{copy.none}</p>
     );
+  const term = search.trim().toLowerCase();
+  const siteOf = ({ siteId }: ConversationSummary) =>
+    siteId === null ? copy.context.allSites : (nameOf(siteId) ?? "");
+  const found = conversations.filter((item) =>
+    `${item.title} ${siteOf(item)}`.toLowerCase().includes(term),
+  );
+  const groups = groupConversations(found, Date.now(), page.timeZone);
+  const names = {
+    today: messages.ranges.today,
+    yesterday: messages.ranges.yesterday,
+    week: messages.ranges.last7d,
+    earlier: copy.earlier,
+  };
+  const format = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(intlLocale(locale), {
+      ...options,
+      timeZone: page.timeZone,
+    });
+  const time = format({ hour: "2-digit", minute: "2-digit" });
+  const day = format({ month: "short", day: "numeric" });
   return (
-    <ul>
-      {conversations.map((item) => (
-        <li
-          key={item.id}
-          className={cn(
-            "group/item flex items-center gap-1 border-s-2 border-transparent pe-2 transition-colors hover:bg-muted/60",
-            item.id === current && "border-primary bg-muted",
-          )}
-        >
-          <Link
-            href={hrefOf(item.id)}
-            scroll={false}
-            data-skip-page-transition
-            aria-current={item.id === current ? "page" : undefined}
-            className="flex min-w-0 flex-1 items-center gap-2 py-2 ps-3.5 outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
-            onClick={onOpen}
-          >
-            <span className="min-w-0 flex-1 space-y-0.5">
-              <span
+    <div className="space-y-3">
+      {conversations.length > SEARCH_FROM ? (
+        <div className="relative px-4 pt-1">
+          <RiSearchLine
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-6.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            className="h-8 ps-8 text-xs"
+            aria-label={copy.search}
+            placeholder={copy.search}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+      ) : null}
+      {groups.length === 0 ? (
+        <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
+          {copy.noMatches}
+        </p>
+      ) : null}
+      {groups.map(({ key, items }) => (
+        <section key={key} aria-label={names[key]}>
+          <h2 className="px-4 py-1.5 text-xs text-muted-foreground">
+            {names[key]}
+          </h2>
+          <ul>
+            {items.map((item) => (
+              <li
+                key={item.id}
                 className={cn(
-                  "block truncate text-xs",
-                  item.unread && "font-semibold",
+                  "group/item flex items-center gap-1 border-s-2 border-transparent pe-2 transition-colors hover:bg-muted/60",
+                  item.id === current && "border-primary bg-muted",
                 )}
               >
-                {item.title}
-              </span>
-              <span className="block text-xs text-muted-foreground tabular-nums">
-                {shortDateTime(locale, item.askedAt, page.timeZone)}
-              </span>
-            </span>
-            <ConversationStatus conversation={item} />
-          </Link>
-          <ConversationMenu conversation={item} />
-        </li>
+                <Link
+                  href={hrefOf(item.id)}
+                  scroll={false}
+                  data-skip-page-transition
+                  aria-current={item.id === current ? "page" : undefined}
+                  className="flex min-w-0 flex-1 items-center gap-2 py-2 ps-3.5 outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
+                  onClick={onOpen}
+                >
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span
+                      className={cn(
+                        "block truncate text-xs",
+                        item.unread && "font-semibold",
+                      )}
+                    >
+                      {item.title}
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground tabular-nums">
+                      {[
+                        siteOf(item),
+                        (key === "today" || key === "yesterday"
+                          ? time
+                          : day
+                        ).format(item.askedAt),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </span>
+                  <ConversationStatus conversation={item} />
+                </Link>
+                <ConversationMenu conversation={item} />
+              </li>
+            ))}
+          </ul>
+        </section>
       ))}
-    </ul>
+    </div>
   );
 }
 
@@ -202,14 +278,28 @@ export function ConversationsPage({ id }: { id: string | null }) {
             <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
               {copy.title}
             </h1>
-            {some ? (
-              <IconAction
-                icon={RiDeleteBinLine}
-                label={copy.deleteAll}
-                onClick={() => setDeleting(true)}
-              />
-            ) : null}
             <NewConversation onClick={showConversation} />
+            {some ? (
+              <ResponsiveDropdownMenu>
+                <ResponsiveDropdownMenuTrigger asChild>
+                  <Clickable
+                    className={iconAction}
+                    aria-label={`${messages.common.management}: ${copy.title}`}
+                  >
+                    <RiMoreLine className="size-4" />
+                  </Clickable>
+                </ResponsiveDropdownMenuTrigger>
+                <ResponsiveDropdownMenuContent align="end" title={copy.title}>
+                  <ResponsiveDropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => setDeleting(true)}
+                  >
+                    <RiDeleteBinLine />
+                    {copy.deleteAll}
+                  </ResponsiveDropdownMenuItem>
+                </ResponsiveDropdownMenuContent>
+              </ResponsiveDropdownMenu>
+            ) : null}
             <IconAction
               icon={RiCloseLine}
               label={copy.close}

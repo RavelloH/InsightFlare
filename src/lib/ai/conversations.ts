@@ -125,6 +125,8 @@ export interface ConversationSummary {
   running: boolean;
   /** Finished while nobody was looking. */
   unread: boolean;
+  /** What the last question was about. Null is all sites. */
+  siteId: string | null;
 }
 
 export interface ConversationDetail {

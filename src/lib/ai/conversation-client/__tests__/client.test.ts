@@ -10,6 +10,7 @@ import {
 import { serverConversations } from "@/lib/ai/conversation-client/server-backend";
 import {
   failureText,
+  groupConversations,
   isQuestion,
   nextPage,
   runningStep,
@@ -39,6 +40,7 @@ const summary = (
   askedAt: 1,
   running: false,
   unread: false,
+  siteId: null,
   ...more,
 });
 const turn = (
@@ -491,5 +493,32 @@ describe("the words around a conversation", () => {
       "whatsapp.com",
     ])
       expect(isQuestion(words), words).toBe(false);
+  });
+
+  it("groups conversations by the day of the user", () => {
+    const at = (text: string) => Date.parse(text);
+    const list = [
+      ["a", "2026-12-31T00:30:00+08:00"],
+      ["b", "2026-12-30T23:30:00+08:00"],
+      ["c", "2026-12-25T10:00:00+08:00"],
+      ["d", "2026-12-01T10:00:00+08:00"],
+    ].map(([id, asked]) => summary(id!, { askedAt: at(asked!) }));
+    const groups = (zone: string) =>
+      groupConversations(list, at("2026-12-31T12:00:00+08:00"), zone).map(
+        ({ key, items }) => [key, items.map(({ id }) => id).join("")],
+      );
+    expect(groups("Asia/Shanghai")).toEqual([
+      ["today", "a"],
+      ["yesterday", "b"],
+      ["week", "c"],
+      ["earlier", "d"],
+    ]);
+    // Both were before midnight there.
+    expect(groups("UTC")).toEqual([
+      ["yesterday", "ab"],
+      ["week", "c"],
+      ["earlier", "d"],
+    ]);
+    expect(groupConversations([], 0, "UTC")).toEqual([]);
   });
 });

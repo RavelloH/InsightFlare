@@ -380,6 +380,7 @@ export function createDemoConversations(
       askedAt: now,
       running: true,
       unread: false,
+      siteId: turn.page.siteId,
     });
     const { id } = detail.conversation;
     start(id, turn.id);
@@ -407,6 +408,7 @@ export function createDemoConversations(
           askedAt: 0,
           running: false,
           unread: false,
+          siteId: null,
         },
         turns: [],
       };

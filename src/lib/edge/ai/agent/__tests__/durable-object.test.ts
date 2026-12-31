@@ -175,6 +175,7 @@ describe("ConversationAgent", () => {
       title: "How many visits?",
       running: true,
       unread: false,
+      siteId: expect.any(String),
     });
     await settle();
 

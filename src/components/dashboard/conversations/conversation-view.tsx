@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@insightflare/ui/button";
 import { Spinner } from "@insightflare/ui/spinner";
 import {
+  RiArrowDownLine,
+  RiBarChartHorizontalLine,
+  RiDashboardLine,
   RiFileTextLine,
   RiLineChartLine,
   RiShareForwardLine,
@@ -16,10 +25,12 @@ import {
 } from "@/components/dashboard/conversations/answer";
 import { Composer } from "@/components/dashboard/conversations/composer";
 import {
+  isDemo,
   useConversation,
   useConversationList,
   useConversations,
 } from "@/components/dashboard/conversations/conversations-provider";
+import { useQuestionPage } from "@/components/dashboard/conversations/question-page";
 import {
   type ConversationAction,
   type ConversationPage,
@@ -27,22 +38,31 @@ import {
   MAX_RUNNING_ANSWERS,
 } from "@/lib/ai/conversations";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import { cn } from "@/lib/utils";
 
 const NEAR_END = 80;
-const EXAMPLES = [
+const SITE_EXAMPLES = [
   { key: "compare", icon: RiLineChartLine },
   { key: "sources", icon: RiShareForwardLine },
   { key: "pages", icon: RiFileTextLine },
 ] as const;
+const ALL_EXAMPLES = [
+  { key: "overview", icon: RiDashboardLine },
+  { key: "growth", icon: RiLineChartLine },
+  { key: "ranking", icon: RiBarChartHorizontalLine },
+] as const;
 
 /** Before the first question. */
 function Welcome({
+  siteId,
   disabled,
   onAsk,
+  children,
 }: {
+  siteId: string | null;
   disabled: boolean;
   onAsk: (question: string) => void;
+  /** Where the question is written. */
+  children: ReactNode;
 }) {
   const copy = useConversations().messages.conversations;
   const available = useConversationList().data?.available !== false;
@@ -58,27 +78,30 @@ function Welcome({
           {copy.description}
         </p>
       </div>
+      <div className="w-full">{children}</div>
       {available ? (
         <div
           role="group"
           aria-label={copy.examples.title}
           className="grid w-full gap-2 @lg:grid-cols-3"
         >
-          {EXAMPLES.map(({ key, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              className="flex cursor-pointer items-center gap-3 border border-border p-3 text-start text-xs leading-relaxed transition-colors outline-none hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 @lg:flex-col @lg:items-start"
-              disabled={disabled}
-              onClick={() => onAsk(copy.examples[key])}
-            >
-              <Icon
-                aria-hidden
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              {copy.examples[key]}
-            </button>
-          ))}
+          {(siteId || isDemo ? SITE_EXAMPLES : ALL_EXAMPLES).map(
+            ({ key, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                className="flex cursor-pointer items-center gap-3 border border-border p-3 text-start text-xs leading-relaxed transition-colors outline-none hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 @lg:flex-col @lg:items-start"
+                disabled={disabled}
+                onClick={() => onAsk(copy.examples[key])}
+              >
+                <Icon
+                  aria-hidden
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                {copy.examples[key]}
+              </button>
+            ),
+          )}
         </div>
       ) : null}
     </div>
@@ -87,6 +110,7 @@ function Welcome({
 
 /** Follows an answer while it grows, unless the user has scrolled away. */
 function useFollow(key: string, enabled: boolean) {
+  const [away, setAway] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   useEffect(() => {
@@ -101,7 +125,9 @@ function useFollow(key: string, enabled: boolean) {
       following.current =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <
         NEAR_END;
+      setAway(!following.current);
     };
+    setAway(false);
     toEnd();
     const observer = new ResizeObserver(toEnd);
     observer.observe(content);
@@ -114,7 +140,14 @@ function useFollow(key: string, enabled: boolean) {
   const follow = useCallback(() => {
     following.current = true;
   }, []);
-  return { root, follow };
+  const goToEnd = useCallback(() => {
+    following.current = true;
+    const scroller = root.current?.closest<HTMLElement>(
+      "[data-scrollbar-axis]",
+    );
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }, []);
+  return { root, follow, goToEnd, away };
 }
 
 /** Reads an answer that finished while nobody looked, once somebody does. */
@@ -146,7 +179,7 @@ export function ConversationView({
   /** Something else is shown in its place, so new answers stay unread. */
   covered?: boolean;
 }) {
-  const { messages, watch, act, ask, asking, page } = useConversations();
+  const { messages, watch, act, ask, asking } = useConversations();
   const copy = messages.conversations;
   const query = useConversation(id);
   const detail = id === null ? undefined : query.data;
@@ -155,10 +188,11 @@ export function ConversationView({
     (turn) => turn.id !== pending?.replaces,
   );
   const last = turns.at(-1);
-  const { root, follow } = useFollow(
+  const { root, follow, goToEnd, away } = useFollow(
     id ?? "",
     turns.length > 0 || pending !== null,
   );
+  const about = useQuestionPage(id, turns);
   const pageLabel = usePageLabel();
   const contextOf = (page: ConversationPage) => {
     const { site, time, filter } = pageLabel(page);
@@ -242,15 +276,32 @@ export function ConversationView({
         )}
       </div>
     );
+  const composer = (
+    <Composer
+      key={id ?? ""}
+      id={id}
+      about={about}
+      running={last?.status === "running"}
+      autoFocus={autoFocus}
+      onAsk={send}
+      onStop={() => void run({ action: "stop", turnId: last?.id ?? 0 })}
+    />
+  );
+  if (contexts.length === 0)
+    return (
+      <div ref={root} className="flex min-w-0 flex-1 flex-col">
+        <Welcome
+          siteId={about.page.siteId}
+          disabled={asking !== null}
+          onAsk={(question) => send(question, about.page)}
+        >
+          {composer}
+        </Welcome>
+      </div>
+    );
   return (
     <div ref={root} className="flex min-w-0 flex-1 flex-col">
-      {contexts.length === 0 ? (
-        <Welcome
-          disabled={asking !== null}
-          onAsk={(question) => send(question, page)}
-        />
-      ) : null}
-      <div className={cn("space-y-8 pb-6", contexts.length > 0 && "flex-1")}>
+      <div className="flex-1 space-y-8 pb-6">
         {turns.map((turn, index) => (
           <Turn
             key={turn.id}
@@ -270,15 +321,20 @@ export function ConversationView({
         ) : null}
       </div>
       <div className="sticky bottom-0 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-background before:to-transparent">
-        <Composer
-          key={id ?? ""}
-          id={id}
-          turns={turns}
-          running={last?.status === "running"}
-          autoFocus={autoFocus}
-          onAsk={send}
-          onStop={() => void run({ action: "stop", turnId: last?.id ?? 0 })}
-        />
+        {away ? (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="outline"
+            className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 bg-background text-muted-foreground"
+            aria-label={copy.toEnd}
+            title={copy.toEnd}
+            onClick={goToEnd}
+          >
+            <RiArrowDownLine />
+          </Button>
+        ) : null}
+        {composer}
       </div>
     </div>
   );
