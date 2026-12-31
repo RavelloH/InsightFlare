@@ -136,7 +136,7 @@ describe("conversations of the demo", () => {
       data: { items: [{ referrer: "", sessions: 9 }] },
     } as never);
     vi.mocked(fetchPages).mockResolvedValue({
-      data: { items: [{ pathname: "/a|b", views: 7 }] },
+      data: { items: [{ pathname: "/a|b\\", views: 7 }] },
     } as never);
     const backend = createDemoConversations(() => options);
     const answerTo = async (question: string, siteId: string | null) => {
@@ -151,7 +151,7 @@ describe("conversations of the demo", () => {
     );
     expect(await answerTo(examples.sources, null)).toContain("9 sessions");
     expect(await answerTo(examples.pages, "demo-site-002")).toContain(
-      "| /a\\|b | 7 |",
+      "| /a\\|b\\\\ | 7 |",
     );
     vi.mocked(fetchOverview).mockResolvedValue({ data: metrics(0) } as never);
     vi.mocked(fetchPages).mockResolvedValue({ data: { items: [] } } as never);

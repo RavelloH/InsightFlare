@@ -57,7 +57,7 @@ const table = (head: readonly string[], rows: readonly string[][]) =>
     row(head),
     row(head.map((_, index) => (index === 0 ? "---" : "---:"))),
     ...rows.map((cells) =>
-      row(cells.map((cell) => cell.replace(/\|/g, "\\|"))),
+      row(cells.map((cell) => cell.replace(/[\\|]/g, "\\$&"))),
     ),
   ].join("\n");
 
