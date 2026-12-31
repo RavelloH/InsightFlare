@@ -71,6 +71,8 @@ function stepsFrom(funnel?: FunnelDefinition): FunnelStep[] {
 /** What the editor of a new funnel starts with. */
 export interface FunnelDraft {
   readonly name: string;
+  readonly progressionScope?: "session" | "visitor";
+  readonly conversionWindowMs?: number | null;
   readonly steps: readonly FunnelStep[];
   /** Shown above the steps. */
   readonly notes: readonly string[];
@@ -120,12 +122,14 @@ export function FunnelEditor({
   useEffect(() => {
     if (!open) return;
     setName(funnel?.name ?? draft?.name ?? "");
-    setScope(funnel?.progressionScope ?? "session");
-    setConversionWindowMs(funnel?.conversionWindowMs ?? null);
-    const nextWindowMode = windowModeFromMs(funnel?.conversionWindowMs ?? null);
+    const start = funnel ?? draft;
+    const nextWindowMs = start?.conversionWindowMs ?? null;
+    setScope(start?.progressionScope ?? "session");
+    setConversionWindowMs(nextWindowMs);
+    const nextWindowMode = windowModeFromMs(nextWindowMs);
     setWindowMode(nextWindowMode);
-    if (nextWindowMode === "custom" && funnel?.conversionWindowMs) {
-      setCustomWindowHours(String(funnel.conversionWindowMs / HOUR_MS));
+    if (nextWindowMode === "custom" && nextWindowMs) {
+      setCustomWindowHours(String(nextWindowMs / HOUR_MS));
     } else {
       setCustomWindowHours("");
     }

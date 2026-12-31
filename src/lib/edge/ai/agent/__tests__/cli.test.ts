@@ -535,6 +535,17 @@ describe("cli", () => {
       sessions: totals(FROM, NOW, "pathname = '/tee'").sessions,
     });
     expect(steps).toHaveLength(2);
+    // The same steps without a saved funnel, also with a filter.
+    const same = `funnel 'page.path eq "/tee"' 'event.name eq "add"'`;
+    expect(await cli.rows(same)).toEqual(steps);
+    const [mobile] = await cli.rows(
+      `${same} --filter 'client.deviceType eq "mobile"'`,
+    );
+    expect(mobile!.sessions).toBeLessThan(Number(steps[0]!.sessions));
+    const [, paid] = await cli.rows(
+      `funnel 'page.path eq "/tee"' 'event.name eq "@purchase"'`,
+    );
+    expect(paid!.sessions).toBeGreaterThan(0);
   });
 
   it("reads revenue and what earned it", async () => {
@@ -765,6 +776,14 @@ describe("cli", () => {
     ["goal 'open", "quote is not closed"],
     ["goal Missing", "Goals: Added"],
     ["funnel Missing", "Funnels: Buying"],
+    [`funnel 'page.path eq "/"' 'event.name eq "buy"'`, 'No event "buy"'],
+    [`funnel 'page.path eq "/"' 'visitor.id eq "v0-1"'`, "does not work here"],
+    [
+      `funnel 'page.path eq "/"' 'page.path eq "/tee"' --filter 'session.id eq "s1"'`,
+      "does not work here",
+    ],
+    [`funnel 'page.path eq "/"' 'geo.city eq "Hangzhou"'`, "not shared"],
+    ["funnel 'page.path' 'nothing'", "does not work here"],
     [`goal 'event.name eq "buy"'`, 'No event "buy" was ever recorded'],
     [`goal 'event.name in ["add", "buy"]'`, 'No event "buy" was'],
     [`goal 'event.name in ["@purchase", "buy"]'`, 'No event "buy" was'],

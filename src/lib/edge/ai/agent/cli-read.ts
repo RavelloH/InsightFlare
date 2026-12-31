@@ -148,6 +148,31 @@ export const wideOf = (x: Measures): CliValue[] => [
 
 const BOX_NAMES: Record<string, string> = { lower: "min", upper: "max" };
 
+/** The steps of a funnel by their conditions. */
+export const funnelTable = (
+  conditions: readonly string[],
+  steps: readonly {
+    sessions: number;
+    progression: {
+      conversionRate: number | null;
+      stepConversionRate: number | null;
+    };
+  }[],
+): CliTable => ({
+  columns: [
+    { name: "step", key: true },
+    { name: "sessions" },
+    { name: "rate_from_first" },
+    { name: "rate_from_previous" },
+  ],
+  rows: steps.map(({ sessions, progression }, i) => [
+    `${i + 1}. ${conditions[i] ?? ""}`,
+    sessions,
+    round(progression.conversionRate ?? 0),
+    round(progression.stepConversionRate ?? 0),
+  ]),
+});
+
 /** Reads one period of a command as a table. */
 export async function readCommand(
   input: ReadInput,
@@ -836,34 +861,18 @@ export async function readCommand(
     );
     if (!funnel)
       throw new CliUsageError(
-        `There is no funnel "${subject ?? ""}" on ${input.site.name}. Funnels: ${namesOf(definitions, "funnel")}.`,
+        `There is no funnel "${subject ?? ""}" on ${input.site.name}. Funnels: ${namesOf(definitions, "funnel")}. For one that is not saved, give the conditions of its steps.`,
       );
     const data = await query<{
       funnel: { steps: Array<{ filterDsl: string }> };
-      analysis: {
-        steps: Array<{
-          sessions: number;
-          progression: {
-            conversionRate: number | null;
-            stepConversionRate: number | null;
-          };
-        }>;
-      };
+      analysis: { steps: Parameters<typeof funnelTable>[1] };
     }>("funnel", undefined, { funnelId: funnel.id });
-    return {
-      columns: [
-        key("step"),
-        { name: "sessions" },
-        { name: "rate_from_first" },
-        { name: "rate_from_previous" },
-      ],
-      rows: data.analysis.steps.map(({ sessions, progression }, i) => [
-        `${i + 1}. ${sharedCondition(data.funnel.steps[i]?.filterDsl ?? "", input.details)}`,
-        sessions,
-        round(progression.conversionRate ?? 0),
-        round(progression.stepConversionRate ?? 0),
-      ]),
-    };
+    return funnelTable(
+      data.funnel.steps.map(({ filterDsl }) =>
+        sharedCondition(filterDsl, input.details),
+      ),
+      data.analysis.steps,
+    );
   };
 
   const readRevenue = async (): Promise<CliTable> => {

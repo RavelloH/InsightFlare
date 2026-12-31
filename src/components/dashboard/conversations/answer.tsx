@@ -26,6 +26,7 @@ import {
   CodeBlock,
 } from "@/components/dashboard/conversations/answer-markdown";
 import { useConversations } from "@/components/dashboard/conversations/conversations-provider";
+import { Proposals } from "@/components/dashboard/conversations/proposals";
 import { useConversationSites } from "@/components/dashboard/conversations/question-page";
 import {
   Reveal,
@@ -60,9 +61,9 @@ const SaveCardsDialog = lazy(() =>
   ),
 );
 
-/** Cards are easier to read over several lines. */
+/** JSON is easier to read over several lines. */
 const inputOf = ({ tool, input }: AnswerStep) => {
-  if (tool !== "cards") return input;
+  if (tool !== "cards" && tool !== "propose") return input;
   try {
     return JSON.stringify(JSON.parse(input), null, 2);
   } catch {
@@ -124,7 +125,13 @@ function Steps({
     ? current?.why.trim() || (turn.text ? copy.writing : copy.thinking)
     : formatI18nTemplate(copy.count, { count: steps.length });
   const kind = ({ tool }: AnswerStep) =>
-    tool === "run_js" ? copy.code : tool === "cards" ? copy.cards : copy.query;
+    (
+      ({
+        run_js: copy.code,
+        cards: copy.cards,
+        propose: copy.proposals,
+      }) as const
+    )[tool as "run_js" | "cards" | "propose"] ?? copy.query;
   const some = steps.length > 0;
   return (
     <AutoTransition
@@ -498,6 +505,7 @@ export const Turn = memo(function Turn({
           <AnswerCards key={index} ids={part.cards} turn={turn} />
         ),
       )}
+      <Proposals conversationId={conversationId} turn={turn} />
       <Reveal
         id={`${running}:${note ?? ""}`}
         empty={!note && !footer}

@@ -7,9 +7,12 @@ import type { AnswerCard } from "@/lib/ai/conversations";
 import { useConversations } from "./conversations-provider";
 
 type Props = {
-  cards: readonly AnswerCard[];
+  cards: readonly Pick<AnswerCard, "card" | "size">[];
   name: string;
-} & Pick<ComponentProps<typeof AddCardDialog>, "open" | "onOpenChange">;
+} & Pick<
+  ComponentProps<typeof AddCardDialog>,
+  "open" | "onOpenChange" | "onAdded"
+>;
 
 function Dialog({ cards, name, ...state }: Props) {
   const { locale, messages, userId, teams } = useConversations();

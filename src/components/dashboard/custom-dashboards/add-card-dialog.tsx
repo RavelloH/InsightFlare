@@ -17,36 +17,25 @@ import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
-  createCanvasDashboard,
-  dashboardKeys,
   dashboardListQueryOptions,
   DashboardRequestError,
   getCanvasDashboard,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
-import type {
-  DashboardCardV2,
-  DashboardConfigV2,
-} from "@/lib/custom-dashboards/contract/config-v2";
-import {
-  DASHBOARD_NAME_MAX,
-  type DashboardSummary,
-} from "@/lib/custom-dashboards/contract/resource";
-import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import {
-  cardFitsTeam,
-  withCardCopy,
-} from "@/lib/custom-dashboards/editor/copy-card";
-import {
-  DASHBOARD_PRESETS,
-  instantiateDashboardPreset,
-} from "@/lib/custom-dashboards/presets/dashboards";
+import type { DashboardSummary } from "@/lib/custom-dashboards/contract/resource";
+import { cardFitsTeam } from "@/lib/custom-dashboards/editor/copy-card";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 
 import { Growing, Reveal } from "./canvas-editor-motion";
+import {
+  type AddCardItem,
+  cacheSavedDashboard,
+  createDashboardWithCards,
+  withCopies,
+} from "./new-card-dashboard";
 import type { SourceCatalog } from "./source-catalog";
 
 /** A new personal dashboard, among the ids of those that exist. */
@@ -73,21 +62,6 @@ function failureText(error: unknown, messages: AppMessages) {
   }
 }
 
-export interface AddCardItem {
-  readonly cards: readonly {
-    readonly card: DashboardCardV2;
-    readonly size: CardSize;
-  }[];
-  /** What they show, as it is titled where they come from. */
-  readonly name: string;
-}
-
-const withCopies = (config: DashboardConfigV2, { cards }: AddCardItem) =>
-  cards.reduce<DashboardConfigV2 | null>(
-    (to, { card, size }) => to && withCardCopy(to, card, size),
-    config,
-  );
-
 /**
  * Puts a copy of one card or several on a dashboard the viewer edits, or on a new one.
  * The dashboard is read again right before it is saved, under the revision
@@ -102,6 +76,7 @@ export function AddCardDialog({
   currentId,
   catalog,
   dashboardHref,
+  onAdded,
   messages,
 }: {
   readonly item: AddCardItem | null;
@@ -113,6 +88,7 @@ export function AddCardDialog({
   readonly catalog: SourceCatalog;
   /** Absent while leaving the page would lose work: no link is offered. */
   readonly dashboardHref?: (id: string, teamId: string | null) => string;
+  readonly onAdded?: (dashboard: { id: string; name: string }) => void;
   readonly messages: AppMessages;
 }) {
   const copy = messages.customDashboards.addCard;
@@ -156,22 +132,10 @@ export function AddCardDialog({
     mutationFn: async (to: DashboardSummary | undefined) => {
       if (!item) throw new Error("There is no card to add");
       if (!to) {
-        const blank = instantiateDashboardPreset(
-          DASHBOARD_PRESETS[0]!,
-          {},
-          { cards: {}, titles: {} },
+        return createDashboardWithCards(
+          item,
+          messages.customDashboards.create.defaultName,
         );
-        const config = blank.ok && withCopies(blank.config, item);
-        if (!config) throw new Error("A new dashboard could not be made");
-        return createCanvasDashboard({
-          teamId: null,
-          name: (
-            item.name.trim() || messages.customDashboards.create.defaultName
-          ).slice(0, DASHBOARD_NAME_MAX),
-          description: "",
-          visibility: "private",
-          config,
-        });
       }
       const { dashboard } = await getCanvasDashboard(to.id);
       const config = withCopies(dashboard.config, item);
@@ -182,13 +146,8 @@ export function AddCardDialog({
       });
     },
     onSuccess: ({ dashboard }) => {
-      queryClient.setQueryData(
-        dashboardKeys.canvasDetail(userId, dashboard.id),
-        { dashboard },
-      );
-      void queryClient.invalidateQueries({
-        queryKey: [...dashboardKeys.all(userId), "list"],
-      });
+      cacheSavedDashboard(queryClient, userId, dashboard);
+      onAdded?.(dashboard);
       setTarget(undefined);
       onOpenChange(false);
       const href = dashboardHref?.(dashboard.id, dashboard.teamId);

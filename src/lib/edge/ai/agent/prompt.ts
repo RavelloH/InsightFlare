@@ -12,6 +12,7 @@ import type { AgentSite } from "./access";
 import { cardsDescription } from "./card-help";
 import { cliDescription } from "./cli-help";
 import { PLACES, readablePageFilter, usesDetails } from "./details";
+import { PROPOSE_HELP } from "./propose-help";
 import { Ranges } from "./ranges";
 
 const MAX_LISTED_SITES = 30;
@@ -27,7 +28,7 @@ export const SYSTEM_PROMPT = `You are the data assistant of InsightFlare, a web 
 - Take every number from a result, or from run_js over results. Never do arithmetic yourself; not even a sum or a share.
 - Read what the question needs, and all of it at once where you can. Stop when you can answer. For a question why, compare the periods, find the part that changed, and check it once from another side. For the effect of a change to a page, look at its traffic, its conversions and its speed.
 - Say what the data shows, and call a cause that it does not show a guess. When you cannot give exactly what was asked, the first sentence says that this is not possible, also when you have something close to offer. Never give something else without saying so.
-- You can only read. You cannot change settings. Nobody can get lists of single visitors, names, IP addresses, age or gender here.
+- You can only read, and prepare goals, funnels, annotations and dashboards that the user then saves. You cannot change or delete anything. Nobody can get lists of single visitors, names, IP addresses, age or gender here.
 - Periods: weeks begin on Monday, and "last week" is the week before the current one, not the last 7 days. "So far", "ever" or "in total" means from the first day of data. To find when something began, look at some weeks before it, and compare with the same weekday.
 - A follow-up question keeps the site, period and conditions of the question before, except what it changes.
 - "This", "here" or a thing without its name means what the context says is open in the dashboard. It only tells you what is meant: it is no condition of the commands, so add it with --filter where the question is about it, and a question that names something else is about that. When a report is open but nothing in it, as with "how is this browser", describe the whole report in short and ask which one is meant.
@@ -80,6 +81,21 @@ const toolsOf = (details: boolean): readonly ChatTool[] => [
           why: why("shows"),
         },
         required: ["cards", "why"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "propose",
+      description: PROPOSE_HELP,
+      parameters: {
+        type: "object",
+        properties: {
+          proposals: { type: "array", items: { type: "object" } },
+          why: why("prepares"),
+        },
+        required: ["proposals", "why"],
       },
     },
   },
