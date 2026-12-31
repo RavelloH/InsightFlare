@@ -25,6 +25,7 @@ import {
   isInteractiveAction,
   isReadOnlyAction,
   parseOpsOptions,
+  runOpsAction,
   wranglerArgs as opsWranglerArgs,
 } from "../ops";
 import {
@@ -3157,6 +3158,69 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
     } finally {
       fs.rmSync(fixture.dir, { recursive: true, force: true });
     }
+  });
+
+  it("rejects --dry-run and --dry-run=* in ops.ts without logging a dry-run header or spawning Wrangler", async () => {
+    const actions: Array<string[]> = [
+      ["--target", "cf", "--action", "d1:create"],
+      ["--target", "cf", "--action", "secret", "--name", "MAIN_SECRET"],
+      ["--target", "cf", "--action", "tail"],
+    ];
+    const dryRunFlags = ["--dry-run", "--dry-run=true", "--dry-run=false"];
+
+    for (const actionArgs of actions) {
+      for (const flag of dryRunFlags) {
+        expect(() => parseOpsOptions([...actionArgs, flag])).toThrow(
+          /Operations commands do not support dry-run/,
+        );
+      }
+    }
+
+    const baseRuntime = createRuntime("ops", "Operations");
+    const runCommand = vi.fn<typeof baseRuntime.runCommand>(async () => {});
+    const runtime = {
+      ...baseRuntime,
+      runCommand,
+    };
+
+    const validOptions = parseOpsOptions([
+      "--target",
+      "cf",
+      "--action",
+      "d1:create",
+    ]);
+    await expect(
+      runOpsAction(runtime, { ...validOptions, dryRun: true }),
+    ).rejects.toThrow(/Operations commands do not support dry-run/);
+    expect(runCommand).not.toHaveBeenCalled();
+
+    const tsxCli = path.join(
+      ROOT_DIR,
+      "node_modules",
+      "tsx",
+      "dist",
+      "cli.mjs",
+    );
+    const cliResult = spawnSync(
+      process.execPath,
+      [
+        tsxCli,
+        path.join(ROOT_DIR, "scripts", "ops.ts"),
+        "--target",
+        "cf",
+        "--action",
+        "d1:create",
+        "--dry-run",
+      ],
+      {
+        cwd: ROOT_DIR,
+        encoding: "utf8",
+      },
+    );
+    const output = cliResult.stdout + cliResult.stderr;
+    expect(cliResult.status).toBe(1);
+    expect(output).toContain("Operations commands do not support dry-run");
+    expect(output).not.toContain("Dry run: enabled");
   });
 });
 
