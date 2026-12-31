@@ -24,9 +24,16 @@ vi.mock("@insightflare/ui/auto-transition", () => ({
   AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 vi.mock("@insightflare/product-ui/charts", () => ({
-  MetricAreaChart: ({ points }: { points: { value: number }[] }) => (
-    <output>{points.map(({ value }) => value).join(" ")}</output>
+  createEventTrendChartSeries: (series: unknown) => series,
+  createEventTrendChartData: (data: unknown) => data,
+  EventTrendBarChart: ({ data }: { data: { totalEvents: number }[] }) => (
+    <output>{data.map(({ totalEvents }) => totalEvents).join(" ")}</output>
   ),
+}));
+let search = "";
+vi.mock("@/lib/dashboard/client/history", async (original) => ({
+  ...(await original<object>()),
+  useLiveSearchParams: () => new URLSearchParams(search),
 }));
 
 const messages = getMessages("en");
@@ -45,8 +52,9 @@ const tokens: AiUsageReport = {
   reserved: 60,
   providerExhausted: true,
   points: [
-    { day: "2026-12-28", amount: 100, requests: 1 },
-    { day: "2026-12-30", amount: 840, requests: 4 },
+    { day: "2026-12-28", feature: "conversation", amount: 100, requests: 1 },
+    { day: "2026-12-30", feature: "connection_test", amount: 40, requests: 1 },
+    { day: "2026-12-30", feature: "conversation", amount: 800, requests: 3 },
   ],
   entries: [
     {
@@ -65,7 +73,9 @@ const neurons: AiUsageReport = {
   used: 12,
   reserved: 0,
   providerExhausted: false,
-  points: [{ day: "2026-12-30", amount: 12, requests: 2 }],
+  points: [
+    { day: "2026-12-30", feature: "conversation", amount: 12, requests: 2 },
+  ],
   entries: [
     {
       ...entry,
@@ -114,6 +124,21 @@ const render = async () => {
   await settle();
 };
 const text = () => document.body.textContent!;
+const settings = () =>
+  ["ai-chat-provider-settings", "ai-settings"].filter((id) =>
+    document.getElementById(id),
+  );
+const press = async (label: string) => {
+  const tab = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="tab"]'),
+  ).find((item) => item.textContent === label)!;
+  await act(async () => {
+    tab.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+    );
+  });
+  await settle();
+};
 const asked = () =>
   vi
     .mocked(requestAdminService)
@@ -126,6 +151,7 @@ beforeEach(() => {
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   connected = true;
+  search = "";
   usage = (unit) => (unit === "tokens" ? tokens : neurons);
   vi.mocked(requestAdminService).mockReset();
   vi.mocked(requestAdminService).mockImplementation((async (
@@ -184,42 +210,49 @@ describe("AI services page", () => {
     // A deleted user keeps the usage, without a name.
     expect(text()).toContain("gone");
     expect(text()).toContain(t.features.conversation);
-    expect(document.querySelector("#ai-settings")).not.toBeNull();
-    expect(document.querySelector("#ai-chat-provider-settings")).not.toBeNull();
+    expect(settings()).toEqual(["ai-chat-provider-settings"]);
+    await press(t.requests);
+    expect(document.querySelector("output")!.textContent).toBe("1 0 4");
   });
 
-  it("starts with Workers AI until a service is connected", async () => {
+  it("puts the settings first until a service is connected", async () => {
+    const usageFirst = () =>
+      Boolean(
+        document
+          .querySelector("output")!
+          .compareDocumentPosition(
+            document.querySelector("#ai-chat-provider-settings")!,
+          ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    await render();
+    expect(usageFirst()).toBe(true);
     connected = false;
+    client.clear();
+    await act(async () => root.render(null));
+    await render();
+    expect(usageFirst()).toBe(false);
+  });
+
+  it("shows Workers AI on its own tab, whose unit is not mixed", async () => {
+    search = "service=workers-ai";
     await render();
     expect(asked()).toEqual([{ unit: "neurons", days: 30 }]);
     expect(text()).toContain("0.2% of 8,000 neurons");
+    expect(text()).toContain("6 neurons each");
     expect(text()).toContain(t.background);
-    expect(text()).toContain(AI_MODELS[0].label);
     expect(text()).toContain(t.features.report_summary);
     expect(text()).not.toContain(t.cached);
-  });
-
-  it("changes the service, whose units are not mixed", async () => {
-    await render();
-    const tab = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="tab"]'),
-    ).find((item) => item.textContent === "Workers AI")!;
-    await act(async () => {
-      tab.dispatchEvent(
-        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
-      );
-    });
-    await settle();
-    expect(asked().at(-1)).toEqual({ unit: "neurons", days: 30 });
-    expect(text()).toContain("6 neurons each");
-    expect(text()).not.toContain("188 tokens each");
+    expect(settings()).toEqual(["ai-settings"]);
+    await press(t.model);
+    expect(text()).toContain(AI_MODELS[0].label);
+    expect(text()).toContain("100%");
   });
 
   it("keeps the settings when usage is missing or cannot be read", async () => {
     usage = () => null;
     await render();
     expect(text()).not.toContain(t.today);
-    expect(document.querySelector("#ai-settings")).not.toBeNull();
+    expect(settings()).toEqual(["ai-chat-provider-settings"]);
 
     usage = () => {
       throw new Error("offline");
@@ -228,7 +261,7 @@ describe("AI services page", () => {
     await act(async () => root.render(null));
     await render();
     expect(text()).toContain(t.loadFailed);
-    expect(document.querySelector("#ai-settings")).not.toBeNull();
+    expect(settings()).toEqual(["ai-chat-provider-settings"]);
   });
 
   it("says so when nothing was used", async () => {

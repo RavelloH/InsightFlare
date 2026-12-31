@@ -528,6 +528,27 @@ export function DashboardShell({
           },
         ]
       : [];
+  const aiServicesBase = `/${locale}/app/manage/ai`;
+  const aiServiceSections: typeof integrationSections =
+    normalizeLocalePath(livePathname) === "/app/manage/ai"
+      ? [
+          {
+            key: "ai-conversations",
+            href: aiServicesBase,
+            label: messages.systemSettings.aiChat.title,
+            queryKey: "service",
+            queryValue: "conversations",
+            queryDefault: true,
+          },
+          {
+            key: "ai-workers",
+            href: aiServicesBase + "?service=workers-ai",
+            label: "Workers AI",
+            queryKey: "service",
+            queryValue: "workers-ai",
+          },
+        ]
+      : [];
   const siteNavigation = useMemo(
     () => groupSiteSections(analyticsSections, mainSiteSection || "overview"),
     [analyticsSections, mainSiteSection],
@@ -547,7 +568,9 @@ export function DashboardShell({
         ? requestObservationSections
         : systemPerformanceSections.length > 0
           ? systemPerformanceSections
-          : integrationSections;
+          : aiServiceSections.length > 0
+            ? aiServiceSections
+            : integrationSections;
   const importantInsight = useQuery({
     queryKey: insightKeys.important(activeSiteId ?? ""),
     queryFn: async ({ signal }) =>

@@ -6,6 +6,7 @@ import {
   AI_USAGE_MAX_DAYS,
   type AiUnit,
   type AiUsageEntry,
+  type AiUsagePoint,
   type AiUsageReport,
 } from "@/lib/ai/config";
 import { AI_CONVERSATION_FEATURE } from "@/lib/ai/conversations";
@@ -67,11 +68,8 @@ export function generateDemoAiUsage(
   }));
   const points = Array.from({ length: range }, (_, index) => {
     const day = today - (range - 1 - index);
-    const point = {
-      day: new Date(day * DAY_MS).toISOString().slice(0, 10),
-      amount: 0,
-      requests: 0,
-    };
+    const date = new Date(day * DAY_MS).toISOString().slice(0, 10);
+    const features = new Map<string, AiUsagePoint>();
     sources.forEach((source, i) => {
       const requests = (day * 7 + i * 5 + ((day * day) % 11)) % source.most;
       const inputTokens = requests * source.input;
@@ -88,16 +86,25 @@ export function generateDemoAiUsage(
       entry.cachedTokens += requests * source.cached;
       entry.outputTokens += outputTokens;
       entry.amount += amount;
+      const point = features.get(source.feature) ?? {
+        day: date,
+        feature: source.feature,
+        amount: 0,
+        requests: 0,
+      };
       point.requests += requests;
       point.amount += amount;
+      if (requests > 0) features.set(source.feature, point);
     });
-    return point;
-  });
-  const last = points.at(-1)!;
+    return [...features.values()];
+  }).flat();
+  const lastDay = new Date(today * DAY_MS).toISOString().slice(0, 10);
   return {
     days: range,
-    lastDay: last.day,
-    used: last.amount,
+    lastDay,
+    used: points
+      .filter(({ day }) => day === lastDay)
+      .reduce((sum, { amount }) => sum + amount, 0),
     reserved: 0,
     providerExhausted: false,
     points,

@@ -176,8 +176,13 @@ export class AiUsageLedger extends DurableObject<Env> {
         reserved: this.sum("reservations", lastDay, unit),
         providerExhausted: this.isExhausted(lastDay, unit),
         points: this.storage.sql
-          .exec<{ day: string; amount: number; requests: number }>(
-            "SELECT day, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day >= ? AND unit = ? GROUP BY day ORDER BY day",
+          .exec<{
+            day: string;
+            feature: string;
+            amount: number;
+            requests: number;
+          }>(
+            "SELECT day, feature, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day >= ? AND unit = ? GROUP BY day, feature ORDER BY day, feature",
             first,
             unit,
           )

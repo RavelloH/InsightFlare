@@ -68,6 +68,8 @@ export type AnalyticsNavKey =
   | "perf-errors"
   | "perf-samples"
   | "perf-do"
+  | "ai-conversations"
+  | "ai-workers"
   | "integration-mcp"
   | "integration-grants";
 export const VALID_ANALYTICS_SECTIONS = new Set([

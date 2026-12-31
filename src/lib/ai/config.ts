@@ -66,9 +66,10 @@ export interface AiUsageEntry {
 export const AI_USAGE_MAX_DAYS = 90;
 
 /** Neurons or tokens, depending on the account.
- * Settled usage of one UTC day. Days without a request are left out. */
+ * Settled usage of one feature on one UTC day. Days without a request are left out. */
 export interface AiUsagePoint {
   day: string;
+  feature: string;
   amount: number;
   requests: number;
 }

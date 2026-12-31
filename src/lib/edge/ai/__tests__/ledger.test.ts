@@ -77,7 +77,14 @@ describe("AI usage ledger", () => {
     expect(await ledger.history("neurons", 1)).toEqual({
       days: 1,
       lastDay: "2026-12-24",
-      points: [{ day: "2026-12-24", amount: 19.5, requests: 2 }],
+      points: [
+        {
+          day: "2026-12-24",
+          feature: "chart_explanation",
+          amount: 19.5,
+          requests: 2,
+        },
+      ],
       used: 19.5,
       reserved: 0,
       providerExhausted: false,
@@ -141,7 +148,14 @@ describe("AI usage ledger", () => {
       (await ledger.history("neurons", range)).points.map((point) => point.day);
     expect(await ledger.history("neurons", 1)).toMatchObject({
       lastDay: "2026-12-24",
-      points: [{ day: "2026-12-24", amount: 9, requests: 2 }],
+      points: [
+        {
+          day: "2026-12-24",
+          feature: "chart_explanation",
+          amount: 9,
+          requests: 2,
+        },
+      ],
       entries: [{ amount: 9, requests: 2 }],
     });
     // Days are added up for each user, feature and model.

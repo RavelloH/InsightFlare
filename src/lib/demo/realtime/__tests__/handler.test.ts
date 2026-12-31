@@ -1103,8 +1103,11 @@ describe("mock — handleDemoRequest", () => {
         ).data as AiUsageReport;
       for (const unit of ["neurons", "tokens"]) {
         const month = usage(unit, 30);
-        expect(month.points).toHaveLength(30);
-        expect(month.points.slice(-7)).toEqual(usage(unit, 7).points);
+        const { points: week } = usage(unit, 7);
+        expect(
+          new Set(month.points.map(({ day }) => day)).size,
+        ).toBeGreaterThan(20);
+        expect(month.points.slice(-week.length)).toEqual(week);
         const total = (list: readonly { amount: number }[]) =>
           list.reduce((sum, { amount }) => sum + amount, 0);
         expect(total(month.entries)).toBeCloseTo(total(month.points));

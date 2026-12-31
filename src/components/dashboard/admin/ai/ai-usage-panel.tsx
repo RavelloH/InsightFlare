@@ -1,28 +1,10 @@
-import { useMemo } from "react";
-import { MetricAreaChart } from "@insightflare/product-ui/charts";
+import { useCallback, useMemo } from "react";
 import { Button } from "@insightflare/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@insightflare/ui/card";
+import { Card, CardContent } from "@insightflare/ui/card";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
-import { Skeleton } from "@insightflare/ui/skeleton";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@insightflare/ui/table";
-import {
-  RiBarChart2Line,
-  RiCpuLine,
   RiDatabase2Line,
   RiFlashlightLine,
-  RiFunctionLine,
   RiQuestionAnswerLine,
   RiTimerFlashLine,
   RiUser3Line,
@@ -32,7 +14,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AI_BACKGROUND_USER_ID,
   type AiUnit,
-  type AiUsageEntry,
   type AiUsageReport,
 } from "@/lib/ai/config";
 import { numberFormat, percentFormat } from "@/lib/dashboard/format";
@@ -42,33 +23,13 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
-const DAY_MS = 86_400_000;
+import {
+  AiUsageBreakdownCard,
+  type UsageDimension,
+} from "./ai-usage-breakdown";
+import { AiUsageTrendCard } from "./ai-usage-trend";
+
 const NEAR_LIMIT = 0.8;
-
-interface Group {
-  key: string;
-  requests: number;
-  amount: number;
-}
-
-/** Largest first. */
-export function groupUsage(
-  entries: readonly AiUsageEntry[],
-  by: "userId" | "feature" | "model",
-): Group[] {
-  const groups = new Map<string, Group>();
-  for (const entry of entries) {
-    const group = groups.get(entry[by]) ?? {
-      key: entry[by],
-      requests: 0,
-      amount: 0,
-    };
-    group.requests += entry.requests;
-    group.amount += entry.amount;
-    groups.set(group.key, group);
-  }
-  return [...groups.values()].sort((a, b) => b.amount - a.amount);
-}
 
 export function AiUsagePanel({
   unit,
@@ -97,27 +58,37 @@ export function AiUsagePanel({
         signal,
       }),
     enabled: typeof window !== "undefined",
-    // Only between ranges: the other account counts something else.
+    // Only between ranges: the other service counts something else.
     placeholderData: (previous, last) =>
       last?.queryKey[3] === unit ? previous : undefined,
   });
+  const report = query.data;
+  const entries = report?.entries;
   const users = useQuery({
     queryKey: ["dashboard", "ai-usage-users", userId],
     queryFn: ({ signal }) =>
       requestAdminService<AccountUserData[]>("users", { signal }),
-    enabled: Boolean(query.data?.entries.length),
+    enabled: Boolean(entries?.length),
   });
-  const report = query.data;
-  const points = useMemo(() => {
-    if (!report) return [];
-    const used = new Map(report.points.map(({ day, amount }) => [day, amount]));
-    const last = Date.parse(report.lastDay);
-    return Array.from({ length: report.days }, (_, index) => {
-      const timestampMs = last - (report.days - 1 - index) * DAY_MS;
-      const day = new Date(timestampMs).toISOString().slice(0, 10);
-      return { timestampMs, value: used.get(day) ?? 0 };
-    });
-  }, [report]);
+  const nameOf = useCallback(
+    (dimension: UsageDimension, id: string) => {
+      if (dimension === "feature")
+        return (t.features as Record<string, string>)[id] ?? id;
+      if (dimension === "model")
+        return models.find((model) => model.id === id)?.label ?? id;
+      if (id === AI_BACKGROUND_USER_ID) return t.background;
+      const user = users.data?.find((item) => item.id === id);
+      return user ? user.name || user.username || user.email : id;
+    },
+    [models, t, users.data],
+  );
+  const sums = useMemo(() => {
+    const total = { amount: 0, requests: 0, inputTokens: 0, cachedTokens: 0 };
+    for (const entry of entries ?? [])
+      for (const key of Object.keys(total) as (keyof typeof total)[])
+        total[key] += entry[key];
+    return total;
+  }, [entries]);
 
   if (query.isError && !report)
     return (
@@ -140,38 +111,21 @@ export function AiUsagePanel({
     );
   if (report === null) return null;
 
-  const entries = report?.entries ?? [];
-  const sum = (key: "amount" | "requests" | "inputTokens" | "cachedTokens") =>
-    entries.reduce((total, entry) => total + entry[key], 0);
   const count = (value: number) => numberFormat(locale, Math.round(value));
   const percent = (value: number) => percentFormat(locale, value);
-  const total = sum("amount");
-  const requests = sum("requests");
-  const input = sum("inputTokens");
   const today = (report?.used ?? 0) + (report?.reserved ?? 0);
   const share = limit ? today / limit : null;
   const unitName = t.units[unit];
-  const userName = (id: string) => {
-    if (id === AI_BACKGROUND_USER_ID) return t.background;
-    const user = users.data?.find((item) => item.id === id);
-    return user ? user.name || user.username || user.email : id;
+  const activeUsers = new Set(entries?.map((entry) => entry.userId));
+  activeUsers.delete(AI_BACKGROUND_USER_ID);
+  const breakdown = {
+    entries,
+    // Changes with everything that the rows are made of.
+    version: `${unit}:${days}:${query.dataUpdatedAt}:${users.dataUpdatedAt}:${models.length}`,
+    nameOf,
+    locale,
+    messages,
   };
-  const features: Record<string, string> = t.features;
-  const breakdowns = [
-    { by: "userId", title: t.users, icon: RiUser3Line, name: userName },
-    {
-      by: "feature",
-      title: t.featuresTitle,
-      icon: RiFunctionLine,
-      name: (key: string) => features[key] ?? key,
-    },
-    {
-      by: "model",
-      title: t.models,
-      icon: RiCpuLine,
-      name: (key: string) => models.find(({ id }) => id === key)?.label ?? key,
-    },
-  ] as const;
 
   return (
     <div className="space-y-4">
@@ -207,9 +161,9 @@ export function AiUsagePanel({
             id: "total",
             label: t.total,
             icon: <RiFlashlightLine />,
-            value: count(total),
+            value: count(sums.amount),
             detail: formatI18nTemplate(t.perDay, {
-              amount: count(total / (report?.days ?? 1)),
+              amount: count(sums.amount / (report?.days ?? 1)),
               unit: unitName,
             }),
           },
@@ -217,9 +171,9 @@ export function AiUsagePanel({
             id: "requests",
             label: t.requests,
             icon: <RiQuestionAnswerLine />,
-            value: count(requests),
+            value: count(sums.requests),
             detail: formatI18nTemplate(t.perRequest, {
-              amount: requests ? count(total / requests) : "—",
+              amount: sums.requests ? count(sums.amount / sums.requests) : "—",
               unit: unitName,
             }),
           },
@@ -228,102 +182,42 @@ export function AiUsagePanel({
                 id: "cached",
                 label: t.cached,
                 icon: <RiDatabase2Line />,
-                value: input ? percent(sum("cachedTokens") / input) : "—",
-                detail: formatI18nTemplate(t.ofInput, { input: count(input) }),
+                value: sums.inputTokens
+                  ? percent(sums.cachedTokens / sums.inputTokens)
+                  : "—",
+                detail: formatI18nTemplate(t.ofInput, {
+                  input: count(sums.inputTokens),
+                }),
               }
             : {
                 id: "users",
                 label: t.activeUsers,
                 icon: <RiUser3Line />,
-                value: count(
-                  groupUsage(entries, "userId").filter(
-                    ({ key }) => key !== AI_BACKGROUND_USER_ID,
-                  ).length,
-                ),
+                value: count(activeUsers.size),
                 detail: t.withoutTasks,
               },
         ]}
       />
       {days > 1 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <RiBarChart2Line className="size-4" />
-              {t.trend}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="h-52">
-              {report ? (
-                <MetricAreaChart
-                  points={points}
-                  color="var(--color-chart-1)"
-                  locale={locale}
-                  // The limits start again at 00:00 UTC, so days are UTC days.
-                  timeZone="UTC"
-                  interval="day"
-                  label={unitName}
-                  formatValue={count}
-                  animationKey={`ai-usage-${unit}`}
-                  mark="bar"
-                  showAxes
-                />
-              ) : (
-                <Skeleton className="size-full" />
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <AiUsageTrendCard
+          report={report}
+          loading={query.isPending}
+          unitName={unitName}
+          nameOf={nameOf}
+          locale={locale}
+          messages={messages}
+        />
       ) : null}
-      <div className="grid gap-4 xl:grid-cols-3">
-        {breakdowns.map(({ by, title, icon: Icon, name }) => (
-          <Card key={by} className="min-w-0">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Icon className="size-4" />
-                {title}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {!report ? (
-                <Skeleton className="h-24 w-full" />
-              ) : entries.length === 0 ? (
-                <p className="border border-dashed p-6 text-center text-xs text-muted-foreground">
-                  {t.empty}
-                </p>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t.name}</TableHead>
-                      <TableHead className="text-right">{t.requests}</TableHead>
-                      <TableHead className="text-right">{t.usage}</TableHead>
-                      <TableHead className="text-right">{t.share}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {groupUsage(entries, by).map((group) => (
-                      <TableRow key={group.key}>
-                        <TableCell className="max-w-40 truncate font-medium">
-                          <bdi title={name(group.key)}>{name(group.key)}</bdi>
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {count(group.requests)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {count(group.amount)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums text-muted-foreground">
-                          {total ? percent(group.amount / total) : "—"}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        ))}
+      <div className="grid gap-4 xl:grid-cols-2">
+        <div className="min-w-0">
+          <AiUsageBreakdownCard {...breakdown} dimensions={["userId"]} />
+        </div>
+        <div className="min-w-0">
+          <AiUsageBreakdownCard
+            {...breakdown}
+            dimensions={["feature", "model"]}
+          />
+        </div>
       </div>
     </div>
   );

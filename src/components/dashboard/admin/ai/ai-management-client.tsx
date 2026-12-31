@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import {
   Select,
@@ -7,7 +8,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@insightflare/ui/tabs";
 import { useQuery } from "@tanstack/react-query";
 
 import { AiChatProviderSettingsClient } from "@/components/dashboard/system-settings/ai-chat-provider-settings-client";
@@ -16,7 +16,7 @@ import {
   aiConfigQueryOptions,
   chatProviderQueryOptions,
 } from "@/lib/ai/admin-queries";
-import type { AiUnit } from "@/lib/ai/config";
+import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
@@ -24,7 +24,8 @@ import { AiUsagePanel } from "./ai-usage-panel";
 
 const RANGES = ["1", "7", "30", "90"] as const;
 
-/** What AI costs, and the two services it can use. */
+/** Usage and settings of the service that the tab in the header names. Each
+ * counts in its own unit, so they cannot be added up. */
 export function AiManagementClient({
   locale,
   messages,
@@ -35,79 +36,76 @@ export function AiManagementClient({
   userId: string;
 }) {
   const t = messages.aiUsage;
+  const workersAi = useLiveSearchParams().get("service") === "workers-ai";
   const config = useQuery(aiConfigQueryOptions(userId)).data;
-  const provider = useQuery(chatProviderQueryOptions(userId));
-  const [chosen, setChosen] = useState<AiUnit | null>(null);
+  const provider = useQuery(chatProviderQueryOptions(userId)).data?.state;
   const [days, setDays] = useState<(typeof RANGES)[number]>("30");
-  // Each service counts in its own unit, so they cannot be added up.
-  const unit =
-    chosen ??
-    (provider.isPending
-      ? null
-      : provider.data?.state.provider
-        ? "tokens"
-        : "neurons");
   const ranges = {
     "1": messages.ranges.today,
     "7": messages.ranges.last7d,
     "30": messages.ranges.last30d,
     "90": messages.ranges.last90d,
   };
+  const usage = (
+    <AiUsagePanel
+      key="usage"
+      unit={workersAi ? "neurons" : "tokens"}
+      days={Number(days)}
+      limit={
+        (workersAi ? config?.dailyLimit : provider?.provider?.dailyLimit) ??
+        null
+      }
+      models={config?.models ?? []}
+      locale={locale}
+      messages={messages}
+      userId={userId}
+    />
+  );
+  const settings = workersAi ? (
+    <AiSettingsClient key="settings" messages={messages} userId={userId} />
+  ) : (
+    <AiChatProviderSettingsClient
+      key="settings"
+      messages={messages}
+      userId={userId}
+    />
+  );
+  // Connecting a service comes first where there is none yet.
+  const unconnected = !workersAi && provider?.provider === null;
+  const service = workersAi ? "workers-ai" : "conversations";
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeading
         title={t.title}
         subtitle={t.subtitle}
         actions={
-          <>
-            <Tabs
-              value={unit ?? ""}
-              onValueChange={(value) => setChosen(value as AiUnit)}
-            >
-              <TabsList aria-label={t.service}>
-                <TabsTrigger value="tokens" className="px-3">
-                  {messages.systemSettings.aiChat.title}
-                </TabsTrigger>
-                <TabsTrigger value="neurons" className="px-3">
-                  Workers AI
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-            <Select
-              value={days}
-              onValueChange={(value) => setDays(value as typeof days)}
-            >
-              <SelectTrigger aria-label={t.range} className="w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {RANGES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {ranges[value]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </>
+          <Select
+            value={days}
+            onValueChange={(value) => setDays(value as typeof days)}
+          >
+            <SelectTrigger aria-label={t.range} className="w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {RANGES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {ranges[value]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         }
       />
-      {unit ? (
-        <AiUsagePanel
-          unit={unit}
-          days={Number(days)}
-          limit={
-            (unit === "tokens"
-              ? provider.data?.state.provider?.dailyLimit
-              : config?.dailyLimit) ?? null
-          }
-          models={config?.models ?? []}
-          locale={locale}
-          messages={messages}
-          userId={userId}
-        />
-      ) : null}
-      <AiChatProviderSettingsClient messages={messages} userId={userId} />
-      <AiSettingsClient messages={messages} userId={userId} />
+      <AutoTransition
+        initial={false}
+        transitionKey={service}
+        duration={0.16}
+        type="fade"
+      >
+        <div key={service} className="space-y-4">
+          {unconnected ? [settings, usage] : [usage, settings]}
+        </div>
+      </AutoTransition>
     </div>
   );
 }
