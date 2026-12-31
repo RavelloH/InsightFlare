@@ -18,11 +18,9 @@ export async function expectCardText(
     : card;
   await expect(async () => {
     await card.scrollIntoViewIfNeeded({ timeout: 1_000 });
-    await expect(shown).toBeVisible({ timeout: 1_000 });
-    const lines = (await shown.innerText()).split("\n");
-    expect(
-      lines.map((line) => line.trim()),
-      cardId,
-    ).toContain(text);
+    const figure = shown.getByText(text, { exact: true }).first();
+    if (await figure.isVisible()) return;
+    const instead = await shown.allInnerTexts();
+    throw new Error(`${cardId} does not show ${text}, but: ${instead.join()}`);
   }).toPass({ timeout: 25_000 });
 }

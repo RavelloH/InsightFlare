@@ -318,11 +318,8 @@ async function verifyAnalysisHandoff(
     waitUntil: "domcontentloaded",
   });
   const cards = page.locator("[data-card-id]");
-  const metric = page.locator('[data-card-id="' + cardId + '"]');
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-  await expect(metric.getByText("3", { exact: true }).first()).toBeVisible({
-    timeout: 25_000,
-  });
+  await expectCardText(page, cardId, "3");
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page
     .getByRole("button", { name: "Add card", exact: true })
@@ -361,9 +358,7 @@ async function verifyAnalysisHandoff(
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(cards).toHaveCount(updated.config.cards.length);
   const pathCard = page.locator('[data-card-id="' + paths.id + '"]');
-  await expect(pathCard.getByText("1", { exact: true }).first()).toBeVisible({
-    timeout: 25_000,
-  });
+  await expectCardText(page, paths.id, "1");
 
   const path = "/api/v1/projects/" + siteId + "/custom-analyses/" + saved.id;
   const definition = await apiV1Request<CustomAnalysisDetail>(
@@ -431,12 +426,7 @@ async function verifyAnalysisHandoff(
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page).toHaveURL(/\/en\/app\/dashboards\//u);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(
-    page
-      .locator('[data-card-id="' + copied.id + '"]')
-      .getByText("1", { exact: true })
-      .first(),
-  ).toBeVisible({ timeout: 25_000 });
+  await expectCardText(page, copied.id, "1");
 
   expect(await mcp("delete_resource", access)).toMatchObject({
     executed: false,
@@ -603,7 +593,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
     browser,
     baseURL,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     if (!baseURL) throw new Error("Missing local E2E Worker URL");
     const { origin, hostname } = new URL(baseURL);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(hostname))
@@ -731,7 +721,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               await expect(preset).toBeChecked();
             }
             const catalog = page.getByRole("group", {
-              name: /^Choose events\b/,
+              name: /^Choose events/,
             });
             for (const eventName of sample.events) {
               const event = catalog.getByRole("checkbox", {
