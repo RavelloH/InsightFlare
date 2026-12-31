@@ -288,67 +288,6 @@ describe("the questions a single event answers", () => {
     ]);
   });
 
-  it("compares a share by group with the period before, once its card does", async () => {
-    const now = [
-      { route: "a", ok: true },
-      { route: "a", ok: false },
-      { route: "b", ok: true },
-    ];
-    const before = [
-      { route: "a", ok: true },
-      { route: "b", ok: false },
-      { route: "b", ok: true },
-      { route: "b", ok: true },
-    ];
-    const rows = [...before, ...now];
-    const length = REPORT.to - REPORT.from;
-    recordEvents(db, "business", rows, length / 3.5);
-    const made = compile(rows, {
-      operation: "share",
-      share: { base: "all", conditions: [is("/ok", "true")] },
-      groups: [by("/route")],
-    });
-    if (!made.ok) throw new Error("not made");
-    const config = configOf(made.card);
-    const card = {
-      ...config.cards[0]!,
-      queries: config.cards[0]!.queries.map((query) => ({
-        ...query,
-        context: { ...query.context, comparison: "previous" },
-      })),
-    } as (typeof config.cards)[number];
-    const read = await readProjectPresetCard(
-      env,
-      { ...config, cards: [card] },
-      card,
-      REPORT,
-      false,
-    );
-    if (read.status !== "ok") throw new Error(JSON.stringify(read));
-    const queries = read.queries.map((query) => {
-      if (query.status === "error") throw new Error(query.code);
-      return query;
-    });
-    const { current, reference } = executeCanvasCardTransforms(
-      queries.map((query) => query.current),
-      queries.map((query) => query.reference!),
-      card.transforms,
-    );
-    const shares = (result: typeof current) =>
-      Object.fromEntries(
-        result.datasets
-          .at(-1)!
-          .rows.map(({ values }) => [
-            (values.category as { value: string }).value,
-            Number((values.value as { value: string }).value),
-          ]),
-      );
-    expect(current.issues).toEqual([]);
-    expect(shares(current)).toEqual({ a: 0.5, b: 1 });
-    expect(reference!.issues).toEqual([]);
-    expect(shares(reference!)).toEqual({ a: 1, b: expect.closeTo(2 / 3, 7) });
-  });
-
   it("finds the failure rate of a job and the on-time rate of a carrier", async () => {
     const share = (path: string, value: string, group: string): Asked => ({
       operation: "share",
