@@ -428,7 +428,28 @@ describe("names kept through a card's steps", () => {
       expect(grouped(own)).toEqual(["Referrer host", "total"]);
   });
 
-  it("forgets the fields that a step leaves out", () => {
+  it.each([
+    [
+      "project",
+      { fields: [{ fieldId: "source" }, { fieldId: "sessions", as: "other" }] },
+      "Sessions",
+    ],
+    [
+      "unpivot",
+      {
+        keyFields: ["source"],
+        fields: ["sessions"],
+        nameField: "name",
+        valueField: "other",
+      },
+      "sessions",
+    ],
+    [
+      "pivot",
+      { rowFields: ["source"], columnField: "day", measures: ["sessions"] },
+      "sessions",
+    ],
+  ])("forgets the fields that %s leaves out", (kind, params, other) => {
     const align = {
       id: "j",
       kind: "align",
@@ -457,14 +478,9 @@ describe("names kept through a card's steps", () => {
       transforms: [
         {
           id: "p",
-          kind: "project",
+          kind,
           inputs: ["q1"],
-          params: {
-            fields: [
-              { fieldId: "source" },
-              { fieldId: "sessions", as: "other" },
-            ],
-          },
+          params,
         },
         align,
       ],
@@ -480,7 +496,7 @@ describe("names kept through a card's steps", () => {
         ],
         "en",
       )[0]!.columns.map(({ label }) => label),
-    ).toEqual(["Visitors", "Sessions"]);
+    ).toEqual(["Visitors", other]);
   });
 
   it("leaves a name written for a field as it is", () => {

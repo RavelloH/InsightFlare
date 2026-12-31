@@ -200,6 +200,14 @@ function columnNames(
             )
               take(input, fieldId, as);
           break;
+        case "pivot":
+        case "unpivot":
+          names.clear();
+          for (const key of step.kind === "pivot"
+            ? step.params.rowFields
+            : step.params.keyFields)
+            take(input, key, key);
+          break;
         // A calculated field is not the field it was made from.
         case "formula":
           for (const { fieldId } of step.params.outputs) names.delete(fieldId);
