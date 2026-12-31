@@ -53,16 +53,21 @@ export async function readGuidedAnalysisFields(
       ? field
       : { ...field, values: [], moreValues: false },
   );
-  // Those of the fields shown at first, then those of all of them.
+  // Those of the fields shown at first, then those of every further step.
+  const steps = Array.from(
+    { length: Math.max(1, Math.ceil(fields.length / GUIDED_FIELDS)) },
+    (_, index) => fields.slice(0, (index + 1) * GUIDED_FIELDS),
+  );
   const pairs = new Map(
-    [fields.slice(0, GUIDED_FIELDS), fields]
+    steps
       .flatMap((shown) => pairCandidates(eventKey, shown))
       .map(([first, second]) => [
         first.path + "\n" + second.path,
         [first.path, second.path] as const,
       ]),
   );
-  const fieldPairs = [...pairs.values()];
+  // One row of a result holds no more columns than these need.
+  const fieldPairs = [...pairs.values()].slice(0, 32);
   // A failed check only means that no field is known to repeat another.
   const same = fieldPairs.length
     ? (await read({ catalogMode: "field-twins", fieldPairs }))?.twins

@@ -162,7 +162,7 @@ FROM (
   FROM field_values
 )
 GROUP BY full_key, value_type
-ORDER BY events DESC, occurrences DESC, full_key, value_type
+ORDER BY events DESC, occurrences DESC, replace(replace(full_key, '"', ''), '[*]', '.*'), value_type
 LIMIT ${MAX_FIELDS + 1}`,
       bindings,
     ),
@@ -234,7 +234,8 @@ export async function queryEventFieldTwinsFromD1(
       ),
       ...pairs.map(
         ([first, second], index) =>
-          `count(DISTINCT ${column(first)} || char(1) || ${column(second)}) AS p${index}`,
+          // The length tells where the first one ends, whatever it holds.
+          `count(DISTINCT length(${column(first)}) || ' ' || ${column(first)} || ${column(second)}) AS p${index}`,
       ),
     ].join(", ")}
 FROM (

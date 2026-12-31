@@ -227,6 +227,52 @@ describe("reading an event for the generator", () => {
     });
   });
 
+  it("keeps two pairs apart that read the same end to end", async () => {
+    recordEvents(db, "joined", [
+      { planCode: "a", planName: "b\u0001c" },
+      { planCode: "a\u0001b", planName: "c" },
+      { planCode: "a", planName: "c" },
+    ]);
+    expect((await readFields("joined")).context.twins).toEqual([]);
+  });
+
+  it("checks what repeats among the fields of every further step", async () => {
+    const names = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => prefix + (10 + i));
+    recordEvents(
+      db,
+      "steps",
+      Array.from({ length: 6 }, (_, index) => ({
+        aAnchor: index % 2 ? "x" : "y",
+        ...Object.fromEntries(names("b", 39).map((name) => [name, "one"])),
+        cPlanCode: index < 2 ? "p1" : "p2",
+        cPlanName: index < 2 ? "Plan 1" : "Plan 2",
+        ...Object.fromEntries(names("d", 38).map((name) => [name, "one"])),
+        ...Object.fromEntries(
+          names("eLate", 8).map((name) => [name, index < 3 ? "u" : "v"]),
+        ),
+      })),
+    );
+    const { context } = await readFields("steps");
+    expect(context.twins).toContainEqual(["/cPlanCode", "/cPlanName"]);
+  });
+
+  it("lists the same fields as the catalog where there are too many", async () => {
+    recordEvents(db, "many", [
+      Object.fromEntries([
+        ...Array.from({ length: 200 }, (_, index) => [
+          "a" + String(index).padStart(3, "0"),
+          index,
+        ]),
+        ["z z", 1],
+      ]),
+    ]);
+    const { fields, open } = await readFields("many");
+    expect(open).toBe(true);
+    expect(fields).toHaveLength(200);
+    expect(fields.at(-1)!.path).toBe("/a199");
+  });
+
   it("knows the events whose records have visits", async () => {
     await expect(readFields("signup")).resolves.toMatchObject({
       context: { visitors: "all", sessions: "all", pages: true },
@@ -257,7 +303,7 @@ describe("reading an event for the generator", () => {
     await expect(readFields("plans")).resolves.toMatchObject({
       context: { twins: [["/code", "/plan"]] },
     });
-    refuse = (sql) => sql.includes("char(1)");
+    refuse = (sql) => sql.includes("count(DISTINCT length(");
     await expect(readFields("plans")).resolves.toMatchObject({
       fields: [{ path: "/code" }, { path: "/plan" }],
       context: { twins: [] },
