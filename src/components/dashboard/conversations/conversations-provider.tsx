@@ -68,6 +68,13 @@ export interface AskProblem {
   reason: AskRefusal | "failed";
 }
 
+/** Whose dashboards can take cards of an answer. */
+interface ConversationTeam {
+  readonly id: string;
+  readonly name: string;
+  readonly slug: string;
+}
+
 interface Conversations {
   locale: Locale;
   messages: AppMessages;
@@ -80,6 +87,7 @@ interface Conversations {
   /** What the user looks at now. */
   page: ConversationPage;
   siteName: (siteId: string) => string | undefined;
+  teams: readonly ConversationTeam[];
   hrefOf: (id: string | null) => string;
   panel: ConversationPanelState | null;
   setPanel: (panel: ConversationPanelState | null) => void;
@@ -174,6 +182,7 @@ export function ConversationsProvider({
   isAdmin,
   siteId,
   siteNames,
+  teams,
   children,
 }: {
   locale: Locale;
@@ -182,6 +191,7 @@ export function ConversationsProvider({
   isAdmin: boolean;
   siteId: string | null;
   siteNames: ReadonlyMap<string, string>;
+  teams: readonly ConversationTeam[];
   children: ReactNode;
 }) {
   const client = useQueryClient();
@@ -367,6 +377,7 @@ export function ConversationsProvider({
       connected,
       page,
       siteName,
+      teams,
       hrefOf,
       panel,
       setPanel,
@@ -391,6 +402,7 @@ export function ConversationsProvider({
       connected,
       page,
       siteName,
+      teams,
       hrefOf,
       panel,
       setPanel,

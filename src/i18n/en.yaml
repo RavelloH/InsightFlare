@@ -4792,8 +4792,12 @@ conversations:
     count: "Steps: {count}"
     query: "Query"
     code: "Code"
+    cards: "Cards"
     result: "Result"
     resultFailed: "Could not load the result."
+  cards:
+    add: "Add to a dashboard"
+    addAll: "Add all cards to a dashboard"
   states:
     stopped: "Stopped"
     paused: "The agent has worked for {count} rounds and is not done. Continue?"
@@ -4829,6 +4833,10 @@ conversations:
     sources: "Most visits to {site} come from **{name}**, with {value} sessions."
     pages: "The most viewed page of {site} is **{name}**, with {value} views."
     noData: "There is no data for {site} in this period."
+    titles:
+      compare: "Views per day"
+      sources: "Sessions by source"
+      pages: "Views by page"
     metric: "Metric"
     current: "This period"
     previous: "Period before"
@@ -5741,6 +5749,9 @@ customDashboards:
     conflict: "That dashboard was just changed. Please try again."
     confirm: "Add card"
     added: "Card added to {name}"
+    titleMany: "Add cards to dashboard"
+    confirmMany: "Add cards"
+    addedMany: "Cards added to {name}"
   presets:
     open: "Start from a preset"
     openHint: "Pick a ready-made card, then change anything you like."

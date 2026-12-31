@@ -948,6 +948,7 @@ export function DashboardShell({
         isAdmin={user.systemRole === "admin"}
         siteId={activeSiteId || null}
         siteNames={siteNames}
+        teams={teams}
       >
         <AppShellLayout
           sidebar={

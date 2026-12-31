@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { uniqueCategoryCells } from "@/components/dashboard/custom-dashboards/canvas-plot-layer";
-import { boundCanvasField } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetTable,
   datasetValue as value,
 } from "@/lib/analytics/dataset";
+import { boundCanvasField } from "@/lib/custom-dashboards/query/canvas-view-model";
 
 const table: DatasetTable = {
   kind: "table",

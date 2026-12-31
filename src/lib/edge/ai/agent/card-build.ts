@@ -471,14 +471,22 @@ export async function buildCard(
             .join(", ")})`,
       )
       .join(" ")}`;
+  /** Charts take the names of groups from their labels by themselves. */
+  const groupOf = (ref: ColumnRef): ColumnRef => {
+    const columns = columnsOf(ref.datasetId);
+    return columns.find(({ id }) => id === ref.fieldId)?.semanticType ===
+      "display-label" && columns.some(({ id }) => id === "category")
+      ? { ...ref, fieldId: "category" }
+      : ref;
+  };
   /** "views", or "q2.views" when several have it. */
   const refOf = (name: string): ColumnRef => {
     const [dataset = "", field] = name.split(".", 2);
     if (field !== undefined && ids.includes(dataset))
-      return { datasetId: dataset, fieldId: fieldOf(dataset, field) };
+      return groupOf({ datasetId: dataset, fieldId: fieldOf(dataset, field) });
     for (const datasetId of nearest)
       try {
-        return { datasetId, fieldId: fieldOf(datasetId, name) };
+        return groupOf({ datasetId, fieldId: fieldOf(datasetId, name) });
       } catch {
         // Perhaps another one has it.
       }
@@ -564,6 +572,16 @@ export async function buildCard(
     if (free)
       bindings[role] = [{ datasetId: free.datasetId, fieldId: free.column.id }];
   }
+  // Names such as paths have no room below a column.
+  const [group] = bindings.category ?? [];
+  if (
+    preset.id === "category-bar" &&
+    group &&
+    options.orientation === undefined &&
+    columnsOf(group.datasetId).find(({ id }) => id === group.fieldId)?.type ===
+      "string"
+  )
+    options.orientation = "horizontal";
   const styles = new Map<string, { ref: ColumnRef; style: object }>();
   const styleAs = (name: string, style: unknown) => {
     const ref = refOf(name);
@@ -579,6 +597,32 @@ export async function buildCard(
     isObject(input.styles) ? input.styles : {},
   ))
     styleAs(name, style);
+  // A calculated field has no name of its own to show.
+  const named = steps.flatMap(({ params }) => {
+    const { as, outputs = [] } = params as {
+      as?: string;
+      outputs?: { fieldId: string }[];
+    };
+    return [...(as ? [as] : []), ...outputs.map(({ fieldId }) => fieldId)];
+  });
+  const unnamed = Object.values(bindings)
+    .flat()
+    .filter(
+      (ref) =>
+        named.includes(ref.fieldId) &&
+        !(
+          styles.get(`${ref.datasetId}.${ref.fieldId}`)?.style as
+            { label?: string } | undefined
+        )?.label,
+    );
+  if (unnamed.length === 1)
+    styleAs(`${unnamed[0]!.datasetId}.${unnamed[0]!.fieldId}`, {
+      label: String(input.title).slice(0, 80),
+    });
+  else if (unnamed.length > 1)
+    notes.push(
+      `Give ${unnamed.map(({ fieldId }) => fieldId).join(", ")} a label with "styles": the chart shows these names.`,
+    );
   const card = parse({
     ...bound,
     bindings,

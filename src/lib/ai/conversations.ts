@@ -1,8 +1,8 @@
 import { z } from "zod";
 
+import type { TypedDataset } from "@/lib/analytics/dataset";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 
 import type { ChatFailure } from "./chat-provider";
 
@@ -88,8 +88,12 @@ export interface AnswerCard {
     timeZone: string;
     interval: "hour" | "day" | "week" | "month";
   };
-  siteIds: string[];
-  read: CanvasCardRead;
+  /** The ones it reads, by their names at that time. */
+  sites: { id: string; name: string }[];
+  /** What the chart is drawn from. */
+  datasets: readonly TypedDataset[];
+  /** The same of the period before. */
+  reference: readonly TypedDataset[];
 }
 
 export interface ConversationTurn {

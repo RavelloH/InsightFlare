@@ -4688,8 +4688,12 @@ conversations:
     count: "{count} 个步骤"
     query: "查询"
     code: "代码"
+    cards: "卡片"
     result: "结果"
     resultFailed: "读取结果失败。"
+  cards:
+    add: "添加到仪表盘"
+    addAll: "将全部卡片添加到仪表盘"
   states:
     stopped: "已停止"
     paused: "智能体已经进行了 {count} 轮，还没有完成。要继续吗？"
@@ -4725,6 +4729,10 @@ conversations:
     sources: "{site}的访问主要来自 **{name}**，共 {value} 次会话。"
     pages: "{site}浏览量最高的页面是 **{name}**，共 {value} 次浏览。"
     noData: "{site}在这段时间没有数据。"
+    titles:
+      compare: "每天的浏览量"
+      sources: "各来源的会话数"
+      pages: "各页面的浏览量"
     metric: "指标"
     current: "本时段"
     previous: "上一时段"
@@ -5618,6 +5626,9 @@ customDashboards:
     conflict: "该仪表盘刚刚被修改，请重试。"
     confirm: "添加卡片"
     added: "卡片已添加到“{name}”"
+    titleMany: "将卡片添加到仪表盘"
+    confirmMany: "添加卡片"
+    addedMany: "卡片已添加到“{name}”"
   presets:
     open: "从预设开始"
     openHint: "选一张现成的卡片，之后可以随意修改。"

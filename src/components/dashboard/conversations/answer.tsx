@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { lazy, memo, Suspense, useMemo, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -12,6 +12,7 @@ import {
 } from "@insightflare/ui/tooltip";
 import {
   RiCheckLine,
+  RiDashboardLine,
   RiErrorWarningLine,
   RiFileCopyLine,
   RiPencilLine,
@@ -19,12 +20,14 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { AnswerCards } from "@/components/dashboard/conversations/answer-cards";
 import {
   AnswerMarkdown,
   CodeBlock,
 } from "@/components/dashboard/conversations/answer-markdown";
 import { useConversations } from "@/components/dashboard/conversations/conversations-provider";
 import { formatDateSpan } from "@/components/dashboard/shell/dashboard-header-controls/range";
+import { answerParts, answerText } from "@/lib/ai/answer-parts";
 import { conversationKeys } from "@/lib/ai/conversation-client/cache";
 import {
   failureText,
@@ -40,6 +43,22 @@ import {
 } from "@/lib/ai/conversations";
 import { durationFormat, numberFormat } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+
+const SaveCardsDialog = lazy(() =>
+  import("@/components/dashboard/conversations/save-cards-dialog").then(
+    ({ SaveCardsDialog }) => ({ default: SaveCardsDialog }),
+  ),
+);
+
+/** Cards are easier to read over several lines. */
+const inputOf = ({ tool, input }: AnswerStep) => {
+  if (tool !== "cards") return input;
+  try {
+    return JSON.stringify(JSON.parse(input), null, 2);
+  } catch {
+    return input;
+  }
+};
 
 function StepResult({
   conversationId,
@@ -82,6 +101,8 @@ function Steps({
   const title = running
     ? current?.why.trim() || (turn.text ? copy.writing : copy.thinking)
     : formatI18nTemplate(copy.count, { count: steps.length });
+  const kind = ({ tool }: AnswerStep) =>
+    tool === "run_js" ? copy.code : tool === "cards" ? copy.cards : copy.query;
   const line = (
     <span
       role={running ? "status" : undefined}
@@ -125,15 +146,14 @@ function Steps({
                 <RiCheckLine aria-hidden className="mt-0.5 size-3.5 shrink-0" />
               )}
               <span className="min-w-0 break-words">
-                {step.why.trim() ||
-                  (step.tool === "run_js" ? copy.code : copy.query)}
+                {step.why.trim() || kind(step)}
               </span>
             </span>
           }
         >
           <div className="space-y-1.5">
-            <p>{step.tool === "run_js" ? copy.code : copy.query}</p>
-            <CodeBlock text={step.input} />
+            <p>{kind(step)}</p>
+            <CodeBlock text={inputOf(step)} />
           </div>
           {step.state === "running" ? null : (
             <div className="space-y-1.5">
@@ -266,7 +286,14 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
   const { locale, messages } = useConversations();
   const copy = messages.conversations;
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState<boolean>();
   const total = turn.inputTokens + turn.outputTokens;
+  const shown = useMemo(() => {
+    const ids = answerParts(turn.text).flatMap((part) =>
+      "cards" in part ? part.cards : [],
+    );
+    return turn.cards.filter(({ id }) => ids.includes(id));
+  }, [turn]);
   const count = (value: number) => numberFormat(locale, value);
   if (!turn.text && total === 0) return null;
   return (
@@ -279,7 +306,9 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
               aria-label={copied ? copy.copied : copy.copy}
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(turn.text);
+                  await navigator.clipboard.writeText(
+                    answerText(turn.text, turn.cards),
+                  );
                   setCopied(true);
                   setTimeout(() => setCopied(false), 2_000);
                 } catch {
@@ -302,6 +331,32 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
           </TooltipTrigger>
           <TooltipContent>{copied ? copy.copied : copy.copy}</TooltipContent>
         </Tooltip>
+      ) : null}
+      {shown.length > 1 ? (
+        <>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Clickable
+                className="-ms-1 size-6 hover:text-foreground"
+                aria-label={copy.cards.addAll}
+                onClick={() => setSaving(true)}
+              >
+                <RiDashboardLine className="size-3.5" />
+              </Clickable>
+            </TooltipTrigger>
+            <TooltipContent>{copy.cards.addAll}</TooltipContent>
+          </Tooltip>
+          {saving === undefined ? null : (
+            <Suspense>
+              <SaveCardsDialog
+                cards={shown}
+                name={turn.question}
+                open={saving}
+                onOpenChange={setSaving}
+              />
+            </Suspense>
+          )}
+        </>
       ) : null}
       {total > 0 ? (
         <Tooltip>
@@ -380,7 +435,13 @@ export const Turn = memo(function Turn({
         }
       />
       <Steps conversationId={conversationId} turn={turn} />
-      {turn.text ? <AnswerMarkdown text={turn.text} /> : null}
+      {answerParts(turn.text).map((part, index) =>
+        "text" in part ? (
+          <AnswerMarkdown key={index} text={part.text} />
+        ) : (
+          <AnswerCards key={index} ids={part.cards} turn={turn} />
+        ),
+      )}
       <AutoResizer initial={false} duration={0.2}>
         {note ? (
           <div

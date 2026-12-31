@@ -97,16 +97,14 @@ describe("cards", () => {
     expect(saved).toMatchObject({
       id: "c",
       size: "fat",
-      siteIds: [SITES[0]!.id],
+      sites: [{ id: SITES[0]!.id, name: "Shop" }],
+      reference: [],
       window: { timeZone: TIME_ZONE, interval: "day" },
-      read: { status: "ok" },
     });
     expect(text).toContain("Show it with [[card:c]].");
     expect(text).toContain("[r1] card c\nShop | 2026-12-21..2026-12-27");
     expect(text).toContain("Do not add up across rows: visitors.");
-    const views = saved.read.datasets[0]!.rows.map(
-      ({ values }) => values.views,
-    );
+    const views = saved.datasets[0]!.rows.map(({ values }) => values.views);
     expect(views).toHaveLength(7);
   });
 
@@ -224,7 +222,7 @@ describe("cards", () => {
     });
     expect(text).toContain("compared with 2026-12-1");
     expect(text).toContain("views | views_before | views_change");
-    expect(saved.read.referenceDatasets).toHaveLength(1);
+    expect(saved.reference).toHaveLength(1);
   });
 
   it("reads several sites", async () => {
@@ -232,7 +230,9 @@ describe("cards", () => {
       chart: "category-bar",
       data: { from: "traffic.views", by: "site" },
     });
-    expect(all.saved.siteIds).toEqual(SITES.slice(0, 2).map(({ id }) => id));
+    expect(all.saved.sites.map(({ id }) => id)).toEqual(
+      SITES.slice(0, 2).map(({ id }) => id),
+    );
     expect(all.text).toContain(`not in it: ${SITES[2]!.name}.`);
     expect(all.text).toMatch(/\nShop \| \d+/);
     const two = await card({
@@ -247,8 +247,8 @@ describe("cards", () => {
           chart: "metric",
           data: { from: "traffic.views", site: ["Blog"] },
         })
-      ).saved.siteIds,
-    ).toEqual([SITES[1]!.id]);
+      ).saved.sites,
+    ).toEqual([{ id: SITES[1]!.id, name: "Blog" }]);
   });
 
   it("calculates in steps and shows what came out", async () => {
@@ -550,6 +550,61 @@ describe("cards", () => {
     ],
   ])("explains what is wrong with %j", async (spec, message) => {
     expect(await refused(spec)).toContain(message);
+  });
+
+  it("refuses what the chart could not draw from the data", async () => {
+    const data = [
+      { from: "visits", by: ["browser", "os"], measures: ["sessions"] },
+    ];
+    expect(await refused({ chart: "treemap", data })).toContain(
+      "have to add up to a whole: use views or events",
+    );
+    const views = await card({
+      chart: "treemap",
+      data: [{ ...data[0], measures: ["views"] }],
+    });
+    expect(views.roles).toEqual({
+      hierarchy: "q1.browser q1.os",
+      weight: "q1.views",
+    });
+    await card({
+      chart: "donut",
+      data: [{ from: "traffic.sessions", by: "source.channel" }],
+    });
+  });
+
+  it("takes the groups of a report rather than their labels", async () => {
+    const { roles } = await card({
+      chart: "category-bar",
+      data: [{ from: "traffic.views", by: "page.path" }],
+      bind: { category: "label" },
+    });
+    expect(roles).toEqual({ category: "q1.category", value: "q1.value" });
+  });
+
+  it("names a calculated field", async () => {
+    const spec = {
+      title: "Views per session",
+      chart: "category-bar",
+      data: [
+        { from: "visits", by: ["country"], measures: ["views", "sessions"] },
+      ],
+    };
+    const formula = { formula: "views / sessions", as: "ratio" };
+    const one = await card({ ...spec, steps: [formula] });
+    expect(one.styles).toEqual({ ratio: { label: "Views per session" } });
+    const own = await card({
+      ...spec,
+      steps: [formula],
+      styles: { ratio: { label: "Depth" } },
+    });
+    expect(own.styles).toEqual({ ratio: { label: "Depth" } });
+    const two = await card({
+      ...spec,
+      steps: [formula, { formula: "sessions / views", as: "back" }],
+      bind: { value: ["ratio", "back"] },
+    });
+    expect(two.text).toContain('Give ratio, back a label with "styles"');
   });
 
   it("keeps the filter of the page to its own site", async () => {

@@ -4,6 +4,7 @@ import {
   createDemoConversations,
   type DemoConversationOptions,
 } from "@/lib/ai/conversation-client/demo-backend";
+import { readDemoCard } from "@/lib/ai/conversation-client/demo-cards";
 import type {
   ConversationActionResult,
   ConversationEvent,
@@ -23,6 +24,10 @@ vi.mock("@/lib/dashboard/client/data/overview", () => ({
 }));
 vi.mock("@/lib/dashboard/client/data/referrers", () => ({
   fetchReferrers: vi.fn(),
+}));
+
+vi.mock("@/lib/ai/conversation-client/demo-cards", () => ({
+  readDemoCard: vi.fn(),
 }));
 
 const messages = getMessages("en");
@@ -50,6 +55,7 @@ let saved: Map<string, string>;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
+  vi.mocked(readDemoCard).mockRejectedValue(new Error("offline"));
   saved = new Map();
   vi.stubGlobal("sessionStorage", {
     getItem: (key: string) => saved.get(key) ?? null,
@@ -161,6 +167,28 @@ describe("conversations of the demo", () => {
       );
     expect(await answerTo("Something else", null)).toContain(
       `- ${examples.pages}`,
+    );
+  });
+
+  it("shows a card with the answer", async () => {
+    vi.mocked(fetchReferrers).mockResolvedValue({
+      data: { items: [{ referrer: "a.example", sessions: 9 }] },
+    } as never);
+    const card = { id: "sources" };
+    vi.mocked(readDemoCard).mockResolvedValue(card as never);
+    const backend = createDemoConversations(() => options);
+    const { id } = created(
+      await backend.create({ question: examples.sources, page }),
+    );
+    await finish();
+    const [turn] = (await backend.detail(id))!.turns;
+    expect(turn!.cards).toEqual([card]);
+    expect(turn!.text).toMatch(/\[\[card:sources\]\]$/);
+    expect(readDemoCard).toHaveBeenCalledWith(
+      "sources",
+      { title: demo.titles.sources, measure: messages.common.sessions },
+      { id: "demo-site-002", name: "Shop" },
+      page,
     );
   });
 

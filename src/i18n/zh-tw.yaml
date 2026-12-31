@@ -4691,8 +4691,12 @@ conversations:
     count: "{count} 個步驟"
     query: "查詢"
     code: "程式碼"
+    cards: "卡片"
     result: "結果"
     resultFailed: "讀取結果失敗。"
+  cards:
+    add: "新增到儀表板"
+    addAll: "將全部卡片新增到儀表板"
   states:
     stopped: "已停止"
     paused: "智慧代理已經進行了 {count} 輪，還沒有完成。要繼續嗎？"
@@ -4728,6 +4732,10 @@ conversations:
     sources: "{site}的造訪主要來自 **{name}**，共 {value} 次工作階段。"
     pages: "{site}瀏覽量最高的頁面是 **{name}**，共 {value} 次瀏覽。"
     noData: "{site}在這段時間沒有資料。"
+    titles:
+      compare: "每天的瀏覽量"
+      sources: "各來源的工作階段數"
+      pages: "各頁面的瀏覽量"
     metric: "指標"
     current: "本時段"
     previous: "上一時段"
@@ -5621,6 +5629,9 @@ customDashboards:
     conflict: "該儀表板剛剛被修改，請重試。"
     confirm: "新增卡片"
     added: "卡片已新增到「{name}」"
+    titleMany: "將卡片新增到儀表板"
+    confirmMany: "新增卡片"
+    addedMany: "卡片已新增到「{name}」"
   presets:
     open: "從預設開始"
     openHint: "選一張現成的卡片，之後可以隨意修改。"

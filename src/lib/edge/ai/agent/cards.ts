@@ -1,7 +1,9 @@
 import type { AnswerCard } from "@/lib/ai/conversations";
 import type { ColumnRef, TypedDataset } from "@/lib/analytics/dataset";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
+import type { VisualIssue } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { visualizationDatasets } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { mergeCanvasFixed } from "@/lib/custom-dashboards/server/canvas-fixed";
 import {
   principalCanvasExploreExecutor,
@@ -35,7 +37,7 @@ import { type CliTable, type CliValue, printResult } from "./table";
 export const MAX_CARDS = 6;
 const MAX_CARD_ROWS = 12;
 /** A row of a Durable Object holds 2 MB. */
-const MAX_CARD_CHARS = 600_000;
+const MAX_CARD_CHARS = 400_000;
 const CARD_ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 
 export interface CardInput {
@@ -92,6 +94,11 @@ function tableOf(
     ),
   };
 }
+
+const issueText = ({ code, suggestion }: VisualIssue) =>
+  code === "FIELD_TYPE" && suggestion.includes("partition")
+    ? "Its parts have to add up to a whole: use views or events, for all the groups. Sessions and visitors do so only as traffic.sessions or traffic.visitors by one group. Or compare them, e.g. with category-bar or a table."
+    : suggestion;
 
 const siteIdsOf = (source: DataSource, sites: readonly AgentSite[]) =>
   source.type === "site"
@@ -305,7 +312,7 @@ export function createCards(input: CardInput) {
                 : ""),
           ].join(" | "),
           siteIds,
-          more: false,
+          more: Boolean(dataset.metadata.truncated),
           notes: inMs.length
             ? [`${inMs.join(", ")}: in ms, 60000 is a minute.`]
             : [],
@@ -341,11 +348,26 @@ export function createCards(input: CardInput) {
     ];
     if (data.status === "unavailable" || problems.length > 0)
       refuse(`Its data cannot be read. ${[...new Set(problems)].join("; ")}`);
+    // Some charts only show whether they can be drawn once the data is there.
+    const { issues } = buildCanvasViewModel(
+      built.card.visualization,
+      data.datasets,
+      data.referenceDatasets,
+      built.size,
+    );
+    if (issues.length > 0 && data.datasets.some(({ rows }) => rows.length > 0))
+      refuse(
+        `It cannot be drawn. ${[...new Set(issues.map(issueText))].join(" ")}`,
+      );
     const siteIds = [
       ...new Set(
         built.card.queries.flatMap(({ source }) => siteIdsOf(source, sites)),
       ),
     ];
+    const used = visualizationDatasets(
+      (built.card.visualization as { bindings?: Record<string, ColumnRef[]> })
+        .bindings,
+    );
     const saved: AnswerCard = {
       id,
       card: built.card,
@@ -356,8 +378,11 @@ export function createCards(input: CardInput) {
         timeZone: input.timeZone,
         interval: built.interval,
       },
-      siteIds,
-      read: data,
+      sites: sites
+        .filter((site) => siteIds.includes(site.id))
+        .map((site) => ({ id: site.id, name: site.name })),
+      datasets: data.datasets.filter((dataset) => used.has(dataset.id)),
+      reference: data.referenceDatasets.filter(({ id }) => used.has(id)),
     };
     const others = sites.filter(({ id }) => !siteIds.includes(id));
     if (

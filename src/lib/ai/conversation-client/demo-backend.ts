@@ -1,4 +1,5 @@
 import type {
+  AnswerCard,
   AnswerStep,
   ConversationActionResult,
   ConversationDetail,
@@ -66,7 +67,7 @@ async function answer(
   question: Question,
   page: ConversationPage,
   { messages, locale, siteName }: DemoConversationOptions,
-): Promise<{ output: string; text: string }> {
+): Promise<{ output: string; text: string; cards: AnswerCard[] }> {
   const copy = messages.conversations.demo;
   const siteId = page.siteId ?? DEMO_SITE;
   const site = siteName(siteId) ?? "Corporate Website";
@@ -84,6 +85,31 @@ async function answer(
   const nothing = {
     output: "",
     text: formatI18nTemplate(copy.noData, { site }),
+    cards: [],
+  };
+  /** The summary with its card, or with the rows when there is none. */
+  const show = async (
+    summary: string,
+    details: string,
+    labels: { title: string; measure: string },
+    after = "",
+  ) => {
+    try {
+      const { readDemoCard } = await import("./demo-cards");
+      const card = await readDemoCard(
+        question,
+        labels,
+        { id: siteId, name: site },
+        page,
+      );
+      return {
+        output: details,
+        text: `${summary}\n\n[[card:${question}]]${after}`,
+        cards: [card],
+      };
+    } catch {
+      return { output: details, text: `${summary}\n\n${details}`, cards: [] };
+    }
   };
 
   if (question === "compare") {
@@ -133,7 +159,12 @@ async function answer(
         change: change(data.views, previousData?.views),
       },
     );
-    return { output: details, text: `${summary}\n\n${details}` };
+    return show(
+      summary,
+      details,
+      { title: copy.titles.compare, measure: messages.common.views },
+      `\n\n${details}`,
+    );
   }
 
   const bySource = question === "sources";
@@ -162,7 +193,10 @@ async function answer(
     name: first.name,
     value: count(first.value),
   });
-  return { output: details, text: `${summary}\n\n${details}` };
+  return show(summary, details, {
+    title: copy.titles[question],
+    measure: bySource ? messages.common.sessions : messages.common.views,
+  });
 }
 
 /** Lives in this tab and never calls a model. */
@@ -233,6 +267,7 @@ export function createDemoConversations(
     const question = QUESTIONS.find((key) => copy.examples[key] === asked);
     await pause(THINK_MS);
     let text: string;
+    let cards: AnswerCard[] = [];
     if (question) {
       const step: AnswerStep = {
         id: `demo-${turnId}`,
@@ -246,7 +281,7 @@ export function createDemoConversations(
         answer(question, turn.page, { messages, ...rest }),
         pause(THINK_MS),
       ]);
-      text = result.text;
+      ({ text, cards } = result);
       const finish = (now: ConversationTurn) => {
         outputs.set(step.id, result.output || result.text);
         now.steps = [{ ...step, state: "done" }];
@@ -268,7 +303,7 @@ export function createDemoConversations(
       send({ type: "text", conversationId: id, turnId, at, text: piece });
       await pause(WRITE_MS);
     }
-    write((now) => void (now.status = "done"));
+    write((now) => void Object.assign(now, { status: "done", cards }));
   }
 
   const start = (id: string, turnId: number) => {
@@ -278,6 +313,7 @@ export function createDemoConversations(
       finishedAt: null,
       steps: [],
       text: "",
+      cards: [],
     });
     const running = run(id, turnId);
     const token = runs.get(turnId);
@@ -325,7 +361,8 @@ export function createDemoConversations(
     const turn: ConversationTurn = {
       id: ++turnIds,
       question,
-      page,
+      // The preset answers are about one site.
+      page: { ...page, siteId: page.siteId ?? DEMO_SITE },
       status: "running",
       failure: null,
       cut: false,

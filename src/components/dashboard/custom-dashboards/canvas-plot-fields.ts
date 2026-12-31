@@ -13,15 +13,6 @@ import {
   CANVAS_STATISTIC_DEFAULT_LABELS,
   canvasStatisticOutput,
 } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
-import { intlLocale } from "@/lib/dashboard/format";
-import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
-
-import {
-  chartReferenceLabels,
-  chartReferenceRows,
-} from "./canvas-chart-chrome";
-import { resolveCanvasColor } from "./canvas-palette";
-import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
@@ -31,7 +22,16 @@ import {
   durationValueHasUnit,
   formatCanvasFieldCell,
   sameCanvasDataset,
-} from "./canvas-view-model";
+} from "@/lib/custom-dashboards/query/canvas-view-model";
+import { intlLocale } from "@/lib/dashboard/format";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
+
+import {
+  chartReferenceLabels,
+  chartReferenceRows,
+} from "./canvas-chart-chrome";
+import { resolveCanvasColor } from "./canvas-palette";
+import type { CanvasPlotProps } from "./canvas-render";
 import { canvasValueContent, canvasValueText } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 

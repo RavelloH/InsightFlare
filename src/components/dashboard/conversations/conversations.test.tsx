@@ -8,9 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GlobalPerceptionSearch } from "@/components/dashboard/search/global-search";
 import type { ConversationListener } from "@/lib/ai/conversation-client/backend";
 import type {
+  AnswerCard,
   ConversationDetail,
   ConversationTurn,
 } from "@/lib/ai/conversations";
+import { getCardPreset } from "@/lib/custom-dashboards/presets/cards";
+import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import { getMessages } from "@/lib/i18n/messages";
 
 import { AnswerMarkdown } from "./answer-markdown";
@@ -164,6 +167,7 @@ const render = async (children: ReactNode = <Panel />) =>
               userId="u"
               isAdmin
               siteId={SITE}
+              teams={[]}
               siteNames={new Map([[SITE, "Shop"]])}
             >
               {children}
@@ -247,6 +251,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.restoreAllMocks();
   client.clear();
   host.remove();
 });
@@ -301,6 +306,75 @@ describe("a conversation in the panel", () => {
       expect.anything(),
     );
   });
+
+  it("shows the cards of an answer where it names them", async () => {
+    const metric = instantiateCardPreset(
+      getCardPreset("traffic-trend")!,
+      { source: { type: "site", siteId: SITE } },
+      { title: "" },
+    );
+    if (!metric.ok) throw new Error(JSON.stringify(metric.issues));
+    const answerCard = (id: string): AnswerCard => ({
+      id,
+      card: { ...metric.card, title: "Views this week" },
+      size: "fat",
+      window: { from: 0, to: 86_400_000, timeZone: "UTC", interval: "day" },
+      sites: [{ id: SITE, name: "Shop" }],
+      datasets: [],
+      reference: [],
+    });
+    const writing: ConversationTurn = {
+      ...turn,
+      text: "Up.\n\n[[card:a]]\n[[card:b]]",
+      steps: [
+        {
+          id: "s1",
+          tool: "cards",
+          why: "Draw it",
+          input: '[{"id":"a","title":"On its way","size":"cube"}]',
+          state: "running",
+        },
+      ],
+    };
+    backend.create.mockImplementation(async () => {
+      stored = { conversation, turns: [writing] };
+      return { ok: true, conversation, turn: writing };
+    });
+    await render();
+    await click(button("begin"));
+    expect(host.querySelectorAll("[data-answer-card]")).toHaveLength(2);
+    expect(host.textContent).toContain("On its way");
+
+    await act(async () =>
+      listener.onEvent({
+        type: "turn",
+        conversationId: "c1",
+        turn: {
+          ...done,
+          text: `${writing.text}\n[[card:gone]]`,
+          cards: ["a", "b", "unused"].map(answerCard),
+        },
+      }),
+    );
+    const add = `[aria-label="${copy.cards.add}"]`;
+    // The charts load with the first card.
+    const appears = (check: () => boolean) =>
+      vi.waitFor(
+        async () => {
+          await settle();
+          expect(check()).toBe(true);
+        },
+        { timeout: 20_000 },
+      );
+    await appears(() => host.querySelectorAll(add).length === 2);
+    expect(host.querySelectorAll("[data-answer-card]")).toHaveLength(2);
+    expect(host.textContent).toContain("Views this week");
+    expect(host.textContent).not.toContain("[[card");
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    await click(labelled(copy.cards.addAll));
+    const { titleMany } = messages.customDashboards.addCard;
+    await appears(() => document.body.textContent!.includes(titleMany));
+  }, 60_000);
 
   it("shows the last of two questions that are on their way", async () => {
     const answers: ((result: unknown) => void)[] = [];

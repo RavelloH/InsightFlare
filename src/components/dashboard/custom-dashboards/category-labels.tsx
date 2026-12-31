@@ -29,6 +29,11 @@ import type {
   CanvasValueDisplay,
   VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasShownValue,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { decodeUrlDisplayValue } from "@/lib/dashboard/url-display";
 import {
   resolveContinentLabel,
@@ -41,11 +46,6 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { cn } from "@/lib/utils";
 
-import {
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasShownValue,
-} from "./canvas-view-model";
 import { HoverHint } from "./hover-hint";
 
 export interface CategoryPresentation {

@@ -45,11 +45,11 @@ ${named("goal.").join(", ")} — "goal":"NAME"; by day
 funnel.steps — "funnel":"NAME", for the chart funnel; retention.cohorts — for the chart retention, by day or week
 ${named("event.").join(", ")} — event.count by day or event.name; realtime.active-visitors
 
-steps — each works on the one before it: ${STEP_FORMS}. join puts the fields of q2 beside those before, named q2_value. To calculate with an earlier time, as for what grew most, read it as a second entry of data with its own "range" and join it; "compare" only shows it. The chart is drawn from the last step. Charts of parts of a whole work out the shares themselves.
+steps — each works on the one before it: ${STEP_FORMS}. join puts the fields of q2 beside those before, named q2_value. To calculate with an earlier time, as for what grew most, read it as a second entry of data with its own "range" and join it; "compare" only shows it. The chart is drawn from the last step. Charts of parts of a whole (donut, treemap, ...) work out the shares themselves; their parts have to add up, as views and events do, or traffic.sessions by one group.
 
 bind — which field takes which role of the chart, e.g. {"time":"time","value":["views"],"series":"referrerHost"}; "q2.value" names the data. Left out, the fields are matched by their type.
 styles — by field: {"views":{"label":"…","format":"compact|full|percent|duration|decimal","axis":"right"}}. Give calculated fields a label in the language of the question.
-size — cube (small), fat (wide), tall, bigCube (large).
+size — cube (small, best in a row of 2 to 4 next to each other), fat (wide), tall, bigCube (large). category-bar reads best horizontal, unless it has few groups with short names.
 
 Charts with their roles (? can be left out, [] takes several) and {options}:
 ${charts}

@@ -4702,8 +4702,12 @@ conversations:
     count: "{count} 個のステップ"
     query: "クエリ"
     code: "コード"
+    cards: "カード"
     result: "結果"
     resultFailed: "結果を読み込めませんでした。"
+  cards:
+    add: "ダッシュボードに追加"
+    addAll: "すべてのカードをダッシュボードに追加"
   states:
     stopped: "停止しました"
     paused: "{count} 回のやり取りでも完了していません。続けますか？"
@@ -4739,6 +4743,10 @@ conversations:
     sources: "{site}への訪問は **{name}** からが最も多く、{value} セッションです。"
     pages: "{site}で最も見られているページは **{name}** で、{value} 回表示されました。"
     noData: "{site}のこの期間のデータはありません。"
+    titles:
+      compare: "1 日ごとの表示回数"
+      sources: "参照元別のセッション"
+      pages: "ページ別の表示回数"
     metric: "指標"
     current: "この期間"
     previous: "前の期間"
@@ -5635,6 +5643,9 @@ customDashboards:
     conflict: "そのダッシュボードは変更されたばかりです。もう一度お試しください。"
     confirm: "カードを追加"
     added: "カードを「{name}」に追加しました"
+    titleMany: "カードをダッシュボードに追加"
+    confirmMany: "カードを追加"
+    addedMany: "カードを「{name}」に追加しました"
   presets:
     open: "プリセットから始める"
     openHint: "出来上がったカードを選び、あとは自由に変更できます。"
