@@ -523,7 +523,10 @@ async function addMetric(
         .getByRole("button", { name: new RegExp(`^${name}: `, "u") })
         .nth(index)
         .click();
-      await page.getByRole("button", { name: option, exact: true }).click();
+      const item = page.getByRole("button", { name: option, exact: true });
+      await item.click();
+      // The list takes a moment to leave, and the next one may name the same.
+      await expect(item).toHaveCount(0);
     },
   });
   await expect(dialog.getByRole("status")).toHaveText(title);
