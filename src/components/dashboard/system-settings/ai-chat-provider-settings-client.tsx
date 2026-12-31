@@ -40,6 +40,7 @@ import {
 } from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import { chatProviderQueryOptions } from "@/lib/ai/admin-queries";
 import {
+  chatBackgroundDailyLimit,
   type ChatProviderResult,
   type ChatProviderUpdate,
   chatUserDailyLimit,
@@ -53,6 +54,9 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 interface Draft {
   enabled: boolean;
   shareDetails: boolean;
+  assist: boolean;
+  /** Empty for the default share. */
+  backgroundDailyLimit: string;
   baseUrl: string;
   model: string;
   /** Empty unless a new key was typed. The saved one is never sent back. */
@@ -66,6 +70,8 @@ function draftOf(provider: PublicChatProvider | null): Draft {
   return {
     enabled: provider?.enabled ?? true,
     shareDetails: provider?.shareDetails ?? false,
+    assist: provider?.assist ?? false,
+    backgroundDailyLimit: String(provider?.backgroundDailyLimit ?? ""),
     baseUrl: provider?.baseUrl ?? "",
     model: provider?.model ?? "",
     apiKey: "",
@@ -107,17 +113,35 @@ export function AiChatProviderSettingsClient({
   const userDailyLimit = limitOf(draft.userDailyLimit);
   const userLimitValid =
     draft.userDailyLimit.trim() === "" || userDailyLimit !== null;
+  const backgroundDailyLimit = limitOf(draft.backgroundDailyLimit);
+  const backgroundLimitValid =
+    draft.backgroundDailyLimit.trim() === "" || backgroundDailyLimit !== null;
   const differs = (key: keyof Draft) => draft[key] !== saved[key];
   const changed = (Object.keys(edits) as Array<keyof Draft>).some(differs);
   // These are tried before they are saved, which takes a few seconds.
   const reconnects =
-    !provider || differs("baseUrl") || differs("model") || differs("apiKey");
+    !provider ||
+    differs("baseUrl") ||
+    differs("model") ||
+    differs("apiKey") ||
+    (draft.assist && differs("assist"));
   const valid =
     dailyLimit !== null &&
     userLimitValid &&
+    backgroundLimitValid &&
     Boolean(draft.baseUrl.trim() && draft.model.trim()) &&
     Boolean(provider || draft.apiKey.trim());
   const showSavedKey = Boolean(provider) && edits.apiKey === undefined;
+
+  // What the dashboard offers follows the saved settings.
+  const refreshFeatures = () => {
+    for (const key of ["ai-chart-status", "ai-rule-status"])
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", key] });
+  };
+
+  // A limit typed into the hidden field is dropped with it.
+  const setAssist = (assist: boolean) =>
+    setEdits(({ backgroundDailyLimit: _, ...rest }) => ({ ...rest, assist }));
 
   async function save() {
     if (busy || !valid || !changed || dailyLimit === null) return;
@@ -129,6 +153,8 @@ export function AiChatProviderSettingsClient({
         ...(differs("shareDetails")
           ? { shareDetails: draft.shareDetails }
           : {}),
+        ...(differs("assist") ? { assist: draft.assist } : {}),
+        ...(differs("backgroundDailyLimit") ? { backgroundDailyLimit } : {}),
         ...(differs("baseUrl") ? { baseUrl: draft.baseUrl.trim() } : {}),
         ...(differs("model") ? { model: draft.model.trim() } : {}),
         ...(differs("apiKey") ? { apiKey: draft.apiKey.trim() } : {}),
@@ -161,6 +187,7 @@ export function AiChatProviderSettingsClient({
         return;
       }
       setEdits({});
+      refreshFeatures();
       toast.success(t.saved);
     } catch {
       toast.error(t.saveFailed);
@@ -183,6 +210,7 @@ export function AiChatProviderSettingsClient({
       setEdits({});
       setFailure(null);
       setDeleteOpen(false);
+      refreshFeatures();
       toast.success(t.deleted);
     } catch {
       toast.error(t.deleteFailed);
@@ -343,6 +371,58 @@ export function AiChatProviderSettingsClient({
                     onCheckedChange={(shareDetails) => edit({ shareDetails })}
                   />
                 </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="ai-chat-assist">{t.assist}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {t.assistHint}
+                    </p>
+                  </div>
+                  <Switch
+                    id="ai-chat-assist"
+                    checked={draft.assist}
+                    disabled={locked}
+                    onCheckedChange={setAssist}
+                  />
+                </div>
+                <Reveal
+                  id={String(draft.assist)}
+                  empty={!draft.assist}
+                  pull="-mt-5"
+                >
+                  {draft.assist ? (
+                    <div className="space-y-2 py-1">
+                      <Label htmlFor="ai-chat-background-limit">
+                        {t.backgroundDailyLimit}
+                      </Label>
+                      <Input
+                        id="ai-chat-background-limit"
+                        type="number"
+                        min={1}
+                        step={1}
+                        disabled={locked}
+                        aria-invalid={!backgroundLimitValid}
+                        placeholder={
+                          dailyLimit === null
+                            ? undefined
+                            : String(
+                                chatBackgroundDailyLimit({
+                                  dailyLimit,
+                                  backgroundDailyLimit: null,
+                                }),
+                              )
+                        }
+                        value={draft.backgroundDailyLimit}
+                        onChange={(event) =>
+                          edit({ backgroundDailyLimit: event.target.value })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {t.backgroundDailyLimitHint}
+                      </p>
+                    </div>
+                  ) : null}
+                </Reveal>
                 <Reveal
                   id={String(unreported)}
                   empty={!unreported}
@@ -409,7 +489,9 @@ export function AiChatProviderSettingsClient({
                               {t.title}
                             </AlertDialogTitle>
                             <AlertDialogDescription>
-                              {t.deleteConfirm}
+                              {provider.assist
+                                ? t.deleteConfirmAssist
+                                : t.deleteConfirm}
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>

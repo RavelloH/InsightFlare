@@ -29,6 +29,14 @@ export interface ChatProviderConfig {
    * values then go to the provider. Sites can write personal data into them.
    */
   shareDetails: boolean;
+  /**
+   * Whether chart explanations, rule filling and report summaries use this
+   * service instead of Workers AI. Independent of `enabled`, which is about
+   * conversations.
+   */
+  assist: boolean;
+  /** Tokens per UTC day for scheduled work. Null is a quarter of the daily limit. */
+  backgroundDailyLimit: number | null;
   testedAt: number;
   updatedAt: number;
 }
@@ -50,7 +58,8 @@ export type ChatFailure =
   | "too_long"
   | "not_streaming"
   | "no_tool_call"
-  | "wrong_answer";
+  | "wrong_answer"
+  | "assist_failed";
 
 export type PublicChatProvider = Pick<
   ChatProviderConfig,
@@ -62,6 +71,8 @@ export type PublicChatProvider = Pick<
   | "dailyLimit"
   | "userDailyLimit"
   | "shareDetails"
+  | "assist"
+  | "backgroundDailyLimit"
   | "testedAt"
 >;
 
@@ -85,12 +96,20 @@ export interface ChatProviderUpdate {
   dailyLimit?: number;
   userDailyLimit?: number | null;
   shareDetails?: boolean;
+  assist?: boolean;
+  backgroundDailyLimit?: number | null;
 }
 
 export function chatUserDailyLimit(
   config: Pick<ChatProviderConfig, "dailyLimit" | "userDailyLimit">,
 ): number {
   return config.userDailyLimit ?? Math.ceil(config.dailyLimit / 4);
+}
+
+export function chatBackgroundDailyLimit(
+  config: Pick<ChatProviderConfig, "dailyLimit" | "backgroundDailyLimit">,
+): number {
+  return config.backgroundDailyLimit ?? Math.ceil(config.dailyLimit / 4);
 }
 
 export function isChatTokenLimit(value: unknown): value is number {
@@ -133,6 +152,10 @@ export function normalizeChatProvider(
       ? raw.userDailyLimit
       : null,
     shareDetails: raw.shareDetails === true,
+    assist: raw.assist === true,
+    backgroundDailyLimit: isChatTokenLimit(raw.backgroundDailyLimit)
+      ? raw.backgroundDailyLimit
+      : null,
     testedAt: at(raw.testedAt),
     updatedAt: at(raw.updatedAt),
   };
@@ -144,6 +167,7 @@ export function publicChatProvider(
   if (!config) return null;
   const { enabled, baseUrl, model, apiKeyHint, reportsUsage } = config;
   const { dailyLimit, userDailyLimit, shareDetails, testedAt } = config;
+  const { assist, backgroundDailyLimit } = config;
   return {
     enabled,
     baseUrl,
@@ -153,6 +177,8 @@ export function publicChatProvider(
     dailyLimit,
     userDailyLimit,
     shareDetails,
+    assist,
+    backgroundDailyLimit,
     testedAt,
   };
 }
@@ -164,7 +190,7 @@ export function parseChatProviderUpdate(
     return { ok: false, message: "Invalid request body" };
   const body = raw as Record<string, unknown>;
   const input: ChatProviderUpdate = {};
-  for (const key of ["enabled", "shareDetails"] as const) {
+  for (const key of ["enabled", "shareDetails", "assist"] as const) {
     const value = body[key];
     if (value === undefined) continue;
     if (typeof value !== "boolean")
@@ -191,13 +217,15 @@ export function parseChatProviderUpdate(
       };
     input.dailyLimit = body.dailyLimit;
   }
-  if (body.userDailyLimit !== undefined) {
-    if (body.userDailyLimit !== null && !isChatTokenLimit(body.userDailyLimit))
+  for (const key of ["userDailyLimit", "backgroundDailyLimit"] as const) {
+    const value = body[key];
+    if (value === undefined) continue;
+    if (value !== null && !isChatTokenLimit(value))
       return {
         ok: false,
-        message: "userDailyLimit must be null or a whole number above 0",
+        message: `${key} must be null or a whole number above 0`,
       };
-    input.userDailyLimit = body.userDailyLimit;
+    input[key] = value;
   }
   if (Object.keys(input).length === 0)
     return { ok: false, message: "No setting to change" };

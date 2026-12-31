@@ -58,9 +58,12 @@ function limitOf(value: string): number | null {
 export function AiSettingsClient({
   messages,
   userId,
+  assisting = false,
 }: {
   messages: AppMessages;
   userId: string;
+  /** A connected model service does the tasks of these settings. */
+  assisting?: boolean;
 }) {
   const t = messages.systemSettings.ai;
   const queryClient = useQueryClient();
@@ -134,6 +137,14 @@ export function AiSettingsClient({
                     {t.bindingMissing}
                   </p>
                 )}
+                {assisting ? (
+                  <p
+                    role="status"
+                    className="border border-dashed p-3 text-xs text-muted-foreground"
+                  >
+                    {t.assisting}
+                  </p>
+                ) : null}
                 <div className="flex items-center justify-between gap-3">
                   <div className="space-y-1">
                     <Label htmlFor="ai-enabled">{t.enabled}</Label>
