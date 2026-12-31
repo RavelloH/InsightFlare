@@ -32,7 +32,10 @@ import {
   formatDerivedHourInstant,
 } from "@/lib/custom-dashboards/query/canvas-view-model";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
+import {
+  getRuntimeMessages,
+  loadRuntimeMessages,
+} from "@/lib/i18n/runtime-messages";
 
 const messages = {
   common: { noData: "Empty" },
@@ -927,6 +930,54 @@ describe("Canvas plot rendered coordinates", () => {
       messages,
     });
     expect(scene).toMatchObject({ orientation: "vertical", shown: [31, 31] });
+  });
+
+  it("gives the records without an event property a bar of their own", async () => {
+    await loadRuntimeMessages("en");
+    const names = (identity: string[]) => {
+      const data = source(
+        "groups",
+        [
+          {
+            ...col("cat", "string"),
+            dimensionIdentity: JSON.stringify(identity),
+          },
+          col("value", "integer", "measure"),
+        ],
+        [
+          { cat: "late", value: 3 },
+          { cat: null, value: 2 },
+          { cat: "", value: 1 },
+        ],
+      );
+      const visual = presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId: "category-bar",
+        presetVersion: 1,
+        bindings: {
+          category: [{ datasetId: "groups", fieldId: "cat" }],
+          value: [{ datasetId: "groups", fieldId: "value" }],
+        },
+      });
+      const scene = canvasBarsScene({
+        model: buildCanvasViewModel(visual, [data], [], "fat"),
+        size: "fat",
+        locale: "en",
+        messages,
+      });
+      if (scene?.kind !== "rows") throw new Error("expected category rows");
+      return scene.rows.map((row) => [row.label, ...Object.values(row.values)]);
+    };
+    expect(names(["property", "/reason", "string"])).toEqual([
+      ["late", 3],
+      ["Not set (null)", 2],
+      ["Not set (empty text)", 1],
+    ]);
+    // What a visit lacks was not for the event to fill in.
+    expect(names(["visit", "utmSource"])).toEqual([
+      ["late", 3],
+      ["", 1],
+    ]);
   });
 
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {

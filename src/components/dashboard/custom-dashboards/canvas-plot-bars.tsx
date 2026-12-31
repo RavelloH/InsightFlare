@@ -71,7 +71,7 @@ import {
   plotValueAxis,
 } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import { canvasValueContent } from "./category-labels";
+import { canvasOmittedText, canvasValueContent } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 
 export type {
@@ -279,7 +279,12 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     const fieldCat = within(measured[0]!, cat)!;
     const fieldSeries = series && within(measured[0]!, series);
     const catCell = canvasFieldValue(fieldCat, row);
-    if (catCell.kind !== "value") continue;
+    // Records that left an event property out have a bar of their own.
+    if (
+      catCell.kind !== "value" &&
+      !canvasOmittedText(fieldCat, catCell, props.locale)
+    )
+      continue;
     const groupKey = createDatasetKey([catCell]);
     let group = groups.get(groupKey);
     if (!group) {
