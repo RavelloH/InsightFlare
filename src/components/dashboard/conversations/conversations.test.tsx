@@ -353,15 +353,21 @@ describe("a conversation in the panel", () => {
     expect(host.querySelectorAll("[data-answer-card]")).toHaveLength(2);
     expect(host.textContent).toContain("On its way");
 
+    const finished: ConversationTurn = {
+      ...done,
+      text: `${writing.text}\n[[card:gone]]`,
+      cards: ["a", "b", "unused"].map(answerCard),
+    };
+    // Without a connection it is read again while the charts still load.
+    stored = {
+      conversation: { ...conversation, running: false },
+      turns: [finished],
+    };
     await act(async () =>
       listener.onEvent({
         type: "turn",
         conversationId: "c1",
-        turn: {
-          ...done,
-          text: `${writing.text}\n[[card:gone]]`,
-          cards: ["a", "b", "unused"].map(answerCard),
-        },
+        turn: finished,
       }),
     );
     const add = `[aria-label="${copy.cards.add}"]`;
