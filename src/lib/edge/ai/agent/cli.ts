@@ -423,8 +423,10 @@ export function createCli(input: CliInput) {
   ): Promise<CliTable> =>
     funnelTable(
       conditions,
-      await limited(() =>
-        readSteps(
+      await limited(() => {
+        // It may have waited for others.
+        signal.throwIfAborted();
+        return readSteps(
           env,
           siteId,
           time,
@@ -439,8 +441,8 @@ export function createCli(input: CliInput) {
             })),
           },
           filter ? { text: filter, details } : undefined,
-        ),
-      ),
+        );
+      }),
     );
 
   /** Everything the user can read, one query for each team. */

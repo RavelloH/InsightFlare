@@ -785,6 +785,10 @@ describe("cli", () => {
     [`funnel 'page.path eq "/"' 'geo.city eq "Hangzhou"'`, "not shared"],
     ["funnel 'page.path' 'nothing'", "does not work here"],
     [
+      `funnel 'page.path eq "/"' 'event.name eq "@purchsae"'`,
+      'no event "@purchsae"',
+    ],
+    [
       `funnel 'page.path eq "/"' 'page.path eq "/tee"' --by day`,
       "funnel takes no --by",
     ],

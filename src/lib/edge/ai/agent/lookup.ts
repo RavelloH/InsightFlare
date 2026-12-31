@@ -1,3 +1,5 @@
+import { SYSTEM_EVENTS } from "@insightflare/sdk-core/registry";
+
 import { createDatabaseRuntime } from "@/lib/db";
 import type { Env } from "@/lib/edge/types";
 
@@ -94,13 +96,23 @@ export function createLookup(
 
   /** A name that never occurred would read as a true zero. */
   const checkEventNames = async (siteId: string, condition: string) => {
-    const names = [...condition.matchAll(EVENT_CONDITION)].flatMap(
-      ([, field, , value]) =>
-        field === "name"
-          ? stringsOf(value!)
-          : stringsOf(value!)
-              .filter((key) => key.startsWith("custom:"))
-              .map((key) => key.slice("custom:".length)),
+    const conditions = [...condition.matchAll(EVENT_CONDITION)];
+    const system = SYSTEM_EVENTS.map(({ name }) => `system:${name}`);
+    const wrong = conditions
+      .flatMap(([, field, , value]) =>
+        field === "key" ? stringsOf(value!) : [],
+      )
+      .find((key) => key.startsWith("system:") && !system.includes(key));
+    if (wrong !== undefined)
+      throw new CliUsageError(
+        `There is no event "${wrong.slice("system:".length)}". Those with an @ are: ${SYSTEM_EVENTS.map(({ name }) => name).join(", ")}.`,
+      );
+    const names = conditions.flatMap(([, field, , value]) =>
+      field === "name"
+        ? stringsOf(value!)
+        : stringsOf(value!)
+            .filter((key) => key.startsWith("custom:"))
+            .map((key) => key.slice("custom:".length)),
     );
     if (names.length === 0) return;
     const read = async (which: string, ...bindings: string[]) =>
