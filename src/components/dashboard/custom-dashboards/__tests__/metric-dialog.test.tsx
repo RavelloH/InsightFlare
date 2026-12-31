@@ -318,8 +318,9 @@ describe("writing out a figure", () => {
         { kind: "time", interval: "day" },
       ],
     });
-    // The figure is by day already.
+    // The figure is by day and by route already.
     await expect(choose(copy.groupBy, "week")).rejects.toThrow("no week");
+    await expect(choose(copy.groupThen, "/route")).rejects.toThrow("no /route");
     await choose(copy.groupBy, "none");
     expect(metric().groups).toEqual([{ kind: "time", interval: "day" }]);
     await choose(copy.operation, "count");

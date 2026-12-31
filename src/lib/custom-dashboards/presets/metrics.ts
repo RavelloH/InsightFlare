@@ -304,6 +304,12 @@ export function unitsConverted(
   };
 }
 
+/** Whether a second split would say nothing beside the first one. */
+export const splitsAlike = (first: MetricGroup, second: MetricGroup) =>
+  first.kind === "field" && second.kind === "field"
+    ? first.path === second.path
+    : first.kind === second.kind;
+
 /** The unit a number's name and its neighbours speak of. */
 export function suggestedUnit(
   eventKey: string,
@@ -424,8 +430,8 @@ export function compileMetric({
       const problem = conditionProblem(fields, condition, part);
       if (problem) return refuse(problem);
     }
-  // A figure has one stretch of time, and a second would be dropped.
-  if (groups.filter(({ kind }) => kind === "time").length > 1)
+  // A figure has one stretch of time, and is split by anything else once.
+  if (groups.length === 2 && splitsAlike(groups[0]!, groups[1]!))
     return refuse({ code: "incomplete", part: "groups" });
   for (const group of groups)
     if (group.kind === "field") {
@@ -708,7 +714,13 @@ export function compileMetric({
     join("found", "sum");
     // A group without a match is at zero, not unknown.
     calculate("counted", "matched", "coalesce(found, 0)", "found");
-    calculate("share", "value", "matched / base", "matched", "base");
+    calculate(
+      "share",
+      "value",
+      "if(base != 0, matched / base, null)",
+      "matched",
+      "base",
+    );
   } else if (paired) {
     const [top, bottom] = parts as [MetricPart, MetricPart];
     const adds = (part: MetricPart) =>
@@ -782,7 +794,7 @@ export function compileMetric({
       calculate(
         "ratio",
         "value",
-        "(above - above % second) / second * 0.00000001",
+        "if(second != 0, (above - above % second) / second * 0.00000001, null)",
         "above",
         "second",
       );

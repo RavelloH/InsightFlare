@@ -231,6 +231,37 @@ describe("the questions a single event answers", () => {
     expect(await ratio("sum")).toBeCloseTo(50 / 2009.5, 7);
   });
 
+  it.each([
+    [
+      "share",
+      { share: { base: "all", conditions: [is("/status", "failed")] } },
+    ],
+    [
+      "ratio",
+      {
+        parts: [
+          { operation: "count", conditions: [is("/status", "failed")] },
+          { operation: "count" },
+        ],
+      },
+    ],
+    [
+      "ratio",
+      {
+        parts: [
+          { operation: "distinct", path: "/orderId" },
+          { operation: "count", conditions: [is("/status", "failed")] },
+        ],
+      },
+    ],
+  ] as const)("has no %s of no records at all", async (operation, asked) => {
+    // As in a quiet period: no status was ever this one.
+    const none = [is("/status", "expired")];
+    await expect(
+      figures(BUSINESS.payment, { operation, ...asked, conditions: none }),
+    ).resolves.toEqual({ "": "null" });
+  });
+
   it("divides one newest figure by another", async () => {
     await expect(
       figures(BUSINESS.quota, {
@@ -858,6 +889,12 @@ describe("what keeps a figure from being made", () => {
           { kind: "time", interval: "week" },
         ],
       },
+      { part: "groups" },
+    ],
+    [
+      "one field twice",
+      payment,
+      { operation: "count", groups: [by("/currency"), by("/currency")] },
       { part: "groups" },
     ],
     [

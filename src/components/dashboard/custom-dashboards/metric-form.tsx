@@ -36,6 +36,7 @@ import {
   needsField,
   needsNumber,
   readsLevel,
+  splitsAlike,
   suggestedUnit,
   typedPath,
   unitsConverted,
@@ -116,7 +117,8 @@ function FieldChoice({
   value,
   use,
   only,
-  first,
+  first = [],
+  taken = () => false,
   onChange,
   fields,
   onField,
@@ -128,6 +130,8 @@ function FieldChoice({
   only?: GuidedField["valueType"];
   /** Choices that stand before the fields. */
   first?: readonly { value: string; label: string }[];
+  /** Whether something is chosen elsewhere already. */
+  taken?: (value: string) => boolean;
   onChange: (value: string) => void;
 }) {
   const copy = messages.customAnalyses.metric;
@@ -138,7 +142,9 @@ function FieldChoice({
   } | null>(null);
   const typed = typing && typedPath(typing.text);
   const listed = fields
-    .filter(({ valueType }) => !only || valueType === only)
+    .filter(
+      ({ path, valueType }) => (!only || valueType === only) && !taken(path),
+    )
     .map(({ path }) => ({
       value: path,
       label: fieldName(path),
@@ -196,7 +202,7 @@ function FieldChoice({
       label={label}
       value={value}
       display={
-        first?.find((item) => item.value === value)?.label ??
+        first.find((item) => item.value === value)?.label ??
         (value ? fieldName(value) : copy.chooseField)
       }
       align="start"
@@ -211,7 +217,7 @@ function FieldChoice({
           setTyping({ text: "", type: use === "number" ? "number" : "string" }),
       }}
       groups={[
-        { key: "first", items: first ?? [] },
+        { key: "first", items: first.filter(({ value }) => !taken(value)) },
         {
           key: "usable",
           label: copy.usable,
@@ -768,14 +774,12 @@ export function MetricForm({
               label={label}
               value={groupValue(groups[index]) || "none"}
               use="value"
-              // Two stretches of time would not fit one figure.
-              first={
-                groups[1 - index]?.kind === "time"
-                  ? general.filter(
-                      ({ value }) => !TIMES.some((time) => time === value),
-                    )
-                  : general
-              }
+              first={general}
+              taken={(value) => {
+                const [group] = groupOf(value);
+                const other = groups[1 - index];
+                return Boolean(group && other && splitsAlike(group, other));
+              }}
               onChange={(value) => setGroup(index, value)}
             />
           ))}
