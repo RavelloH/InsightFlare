@@ -2722,7 +2722,7 @@ async function readCanvasCardQueries(
       (!live || live.has(step.id)) &&
       (step.kind === "window" ||
         step.kind === "gapFill" ||
-        (step.kind === "group" && step.params.time)),
+        step.kind === "group"),
   );
   /** Reads each query may add for its reference period. A comparison one read
    * answers may turn out too large, and is then read as two periods. */

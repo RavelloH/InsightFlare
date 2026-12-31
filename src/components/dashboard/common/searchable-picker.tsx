@@ -15,6 +15,8 @@ export interface SearchablePickerItem {
   readonly label: string;
   /** A short code in front of the label. */
   readonly code?: string;
+  /** Listed, but cannot be chosen. */
+  readonly disabled?: boolean;
 }
 
 export interface SearchablePickerGroup {
@@ -97,7 +99,11 @@ export function SearchablePicker({
       key={item.value}
       type="button"
       aria-pressed={value === item.value}
-      className={OPTION_CLASS}
+      disabled={item.disabled}
+      className={cn(
+        OPTION_CLASS,
+        item.disabled && "pointer-events-none opacity-50",
+      )}
       onClick={() => {
         setOpen(false);
         if (item.value !== value) onChange(item.value);

@@ -203,6 +203,7 @@ describe("private project analysis transport over migrated SQLite", () => {
             events: 1,
             values: [{ value: "basic", events: 1 }],
             moreValues: false,
+            distinct: 1,
           },
         ],
         context: {

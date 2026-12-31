@@ -467,6 +467,8 @@ export interface EventFieldSamples {
       readonly events: number;
     }[];
     readonly moreValues: boolean;
+    /** How many different values there are. */
+    readonly distinct: number;
   }[];
   readonly moreFields: boolean;
   readonly sources: readonly {

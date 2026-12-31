@@ -48,13 +48,18 @@ export const MEASURE_ROLES: readonly FieldRole[] = [
 export const SCALES = [1, 100, 1000, 1000000, 1048576] as const;
 /** Multiplied rather than divided by, which would turn a figure into a ratio. */
 const RESCALE: Readonly<Record<number, (value: string) => string>> = {
+  1024: (value) => `${value} * 0.0009765625`,
   100: (value) => `${value} * 0.01`,
   1000: (value) => `${value} * 0.001`,
   10000: (value) => `${value} * 0.0001`,
   1000000: (value) => `${value} * 0.000001`,
   // 1/1024 twice: exact decimals stop at 18 places.
   1048576: (value) => `round(${value} * 0.0009765625, 8) * 0.0009765625`,
+  1073741824: (value) =>
+    `round(round(${value} * 0.0009765625, 8) * 0.0009765625, 8) * 0.0009765625`,
 };
+/** How a recorded number is written divided by this, or null for as it is. */
+export const rescale = (by: number) => RESCALE[by] ?? null;
 
 export type CountUnit = "event" | "visitor" | "session";
 
@@ -72,8 +77,13 @@ export interface GuidedField {
     readonly events: number;
   }[];
   readonly moreValues: boolean;
+  /** How many different values there are, when that was counted. */
+  readonly distinct?: number;
   /** Recorded with more than one type, so it cannot be summarised. */
   readonly mixed?: boolean;
+  /** The records of a mixed field that hold a number, and that hold none. */
+  readonly numbers?: number;
+  readonly others?: number;
 }
 
 export interface FieldGuess {
@@ -231,7 +241,7 @@ export function environmentField(path: string) {
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 
-const namesCurrency = ({ path }: GuidedField) =>
+export const namesCurrency = ({ path }: GuidedField) =>
   has(words(path), "currency", "currencycode", "ccy") ||
   /币种|货币/.test(path) ||
   /currency(_?code)?$/i.test(path);
@@ -442,9 +452,14 @@ export interface GuidedFields {
 /** The fields shown at first, and with every further step. */
 export const GUIDED_FIELDS = 40;
 
+const numbersIn = ({ numbers, valueType, events }: GuidedField) =>
+  numbers ?? (valueType === "number" ? events : 0);
+const othersIn = ({ others, valueType, events }: GuidedField) =>
+  others ?? (valueType === "number" ? 0 : events);
+
 /** One entry per path: a path recorded with two types cannot be summarised. */
 export function eventFields(
-  read: readonly Omit<GuidedField, "mixed">[],
+  read: readonly Omit<GuidedField, "mixed" | "numbers" | "others">[],
 ): GuidedField[] {
   const byPath = new Map<string, GuidedField>();
   for (const field of read) {
@@ -453,7 +468,13 @@ export function eventFields(
     byPath.set(
       field.path,
       seen
-        ? { ...field, events: Math.max(field.events, seen.events), mixed: true }
+        ? {
+            ...field,
+            events: Math.max(field.events, seen.events),
+            mixed: true,
+            numbers: numbersIn(seen) + numbersIn(field),
+            others: othersIn(seen) + othersIn(field),
+          }
         : field,
     );
   }
@@ -470,6 +491,18 @@ export function failureReason(
   return issue?.code === "invalid_card" && /filter/i.test(issue.detail ?? "")
     ? "values"
     : "card";
+}
+
+/** The field that names the unit of a number, when it is plain. */
+export function unitFieldOf(
+  eventKey: string,
+  path: string,
+  fields: readonly GuidedField[],
+) {
+  const field = fields.find((entry) => entry.path === path);
+  return field
+    ? guessField(eventKey, { ...field, valueType: "number" }, fields).unitField
+    : undefined;
 }
 
 const MAX_PAIRS = 8;
@@ -645,7 +678,7 @@ export interface GuidedInput {
 const digitsOf = (code: string) => currencyExponent(code.trim().toUpperCase());
 
 /** Codes whose recorded minor units are divided alike. */
-function minorUnits(codes: readonly string[]) {
+export function minorUnits(codes: readonly string[]) {
   const parts = new Map<number | null, string[]>();
   for (const code of codes)
     parts.set(digitsOf(code), [...(parts.get(digitsOf(code)) ?? []), code]);
@@ -658,7 +691,7 @@ function minorUnits(codes: readonly string[]) {
 }
 
 /** The decimals that show every one of these currencies in full. */
-const decimalsOf = (codes: readonly string[]) =>
+export const decimalsOf = (codes: readonly string[]) =>
   codes.length ? Math.max(...codes.map((code) => digitsOf(code) ?? 2)) : 2;
 
 const keysOf = (path: string) =>
@@ -667,7 +700,7 @@ const keysOf = (path: string) =>
     .split("/")
     .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
 
-const matching = (field: GuidedField, values: readonly string[]) =>
+export const matching = (field: GuidedField, values: readonly string[]) =>
   field.valueType === "string"
     ? `(${payload(field.path)} in ${JSON.stringify(values)})`
     : `(${values.map((value) => `${payload(field.path)} eq ${value}`).join(" OR ")})`;

@@ -680,7 +680,10 @@ export function sampleAnalysisPreset(
   );
 }
 
-function validPropertyPath(path: string, valueType: Property["valueType"]) {
+export function validPropertyPath(
+  path: string,
+  valueType: Property["valueType"],
+) {
   return (
     EventFieldRefSchema.safeParse(propertyField(path, valueType)).success &&
     !path

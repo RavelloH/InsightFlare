@@ -187,6 +187,8 @@ export function readPresetCard(
   card: DashboardCardV2,
   size: CardSize,
   report = REPORT,
+  /** Whether the page's header compares with the period before. */
+  compared = true,
 ) {
   return readPrivateCanvasCardData(
     new Request("https://app.test/api/private/dashboards"),
@@ -215,6 +217,8 @@ export function readProjectPresetCard(
   config: DashboardConfigV2,
   card: DashboardCardV2,
   report = REPORT,
+  /** Whether the page's header compares with the period before. */
+  compared = true,
 ) {
   return readPrivateCanvasCardData(
     new Request("https://app.test/api/private/custom-analyses?siteId=site-a"),
@@ -227,7 +231,7 @@ export function readProjectPresetCard(
       card,
       visibleOnly: true,
       timeRange: fixtureRange(report),
-      reference: { mode: "previous" },
+      ...(compared ? { reference: { mode: "previous" as const } } : {}),
       nowMs: NOW,
     },
   );

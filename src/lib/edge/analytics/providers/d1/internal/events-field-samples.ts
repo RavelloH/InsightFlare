@@ -162,7 +162,7 @@ FROM (
   FROM field_values
 )
 GROUP BY full_key, value_type
-ORDER BY events DESC, occurrences DESC, replace(replace(full_key, '"', ''), '[*]', '.*'), value_type
+ORDER BY events DESC, occurrences DESC, replace(replace(replace(replace(full_key, '~', '~0'), '/', '~1'), '"', ''), '[*]', '.*'), value_type
 LIMIT ${MAX_FIELDS + 1}`,
       bindings,
     ),
@@ -191,6 +191,7 @@ GROUP BY ce.source`,
         occurrences: row.occurrences,
         values: top ?? [],
         moreValues: !top || row.kinds > top.length,
+        distinct: row.kinds,
       };
     })
     // The order in which the catalog lists fields.
@@ -201,12 +202,13 @@ GROUP BY ce.source`,
         (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
         a.valueTypeCode - b.valueTypeCode,
     )
-    .map(({ path, valueType, events, values, moreValues }) => ({
+    .map(({ path, valueType, events, values, moreValues, distinct }) => ({
       path,
       valueType,
       events,
       values,
       moreValues,
+      distinct,
     }));
   return { fields, moreFields: rows.length > MAX_FIELDS, sources };
 }
@@ -234,8 +236,8 @@ export async function queryEventFieldTwinsFromD1(
       ),
       ...pairs.map(
         ([first, second], index) =>
-          // The length tells where the first one ends, whatever it holds.
-          `count(DISTINCT length(${column(first)}) || ' ' || ${column(first)} || ${column(second)}) AS p${index}`,
+          // As digits, neither of them can hold what stands between.
+          `count(DISTINCT hex(${column(first)}) || ' ' || hex(${column(second)})) AS p${index}`,
       ),
     ].join(", ")}
 FROM (

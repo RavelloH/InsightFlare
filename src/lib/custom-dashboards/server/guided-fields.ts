@@ -12,6 +12,9 @@ import type { Env } from "@/lib/edge/types";
 
 import { eventCatalog } from "./custom-analysis-principal";
 
+/** One row of a result holds no more columns than these pairs need. */
+const PAIRS_AT_ONCE = 32;
+
 /**
  * What the generator asks about one event: its fields with their most frequent
  * values, and what its records carry besides them. Two reads whatever the
@@ -48,11 +51,15 @@ export async function readGuidedAnalysisFields(
   };
   const samples = (await read({ catalogMode: "field-samples" }))?.samples;
   if (!samples) return { ok: false, code: "data_unavailable" };
-  const fields = eventFields(samples.fields).map((field) =>
-    answerable(field) && !sensitiveField(eventKey, field.path)
-      ? field
-      : { ...field, values: [], moreValues: false },
-  );
+  const fields = eventFields(samples.fields).map((field) => {
+    const { distinct, ...counted } = field;
+    const hidden = { ...counted, values: [], moreValues: false };
+    // Neither the elements of a list nor two types make one set of values.
+    if (!answerable(field)) return hidden;
+    return sensitiveField(eventKey, field.path)
+      ? { ...hidden, distinct }
+      : field;
+  });
   // Those of the fields shown at first, then those of every further step.
   const steps = Array.from(
     { length: Math.max(1, Math.ceil(fields.length / GUIDED_FIELDS)) },
@@ -66,12 +73,25 @@ export async function readGuidedAnalysisFields(
         [first.path, second.path] as const,
       ]),
   );
-  // One row of a result holds no more columns than these need.
-  const fieldPairs = [...pairs.values()].slice(0, 32);
+  const fieldPairs = [...pairs.values()];
   // A failed check only means that no field is known to repeat another.
-  const same = fieldPairs.length
-    ? (await read({ catalogMode: "field-twins", fieldPairs }))?.twins
-    : undefined;
+  const same = (
+    await Promise.all(
+      Array.from(
+        { length: Math.ceil(fieldPairs.length / PAIRS_AT_ONCE) },
+        async (_, index) => {
+          const asked = fieldPairs.slice(
+            index * PAIRS_AT_ONCE,
+            (index + 1) * PAIRS_AT_ONCE,
+          );
+          const { twins } =
+            (await read({ catalogMode: "field-twins", fieldPairs: asked })) ??
+            {};
+          return asked.map((_, at) => twins?.[at] === true);
+        },
+      ),
+    )
+  ).flat();
   return {
     ok: true,
     data: {
@@ -82,7 +102,7 @@ export async function readGuidedAnalysisFields(
         pages:
           !samples.sources.length ||
           samples.sources.some(({ pages }) => pages > 0),
-        twins: fieldPairs.filter((_, index) => same?.[index]),
+        twins: fieldPairs.filter((_, index) => same[index]),
       },
       open: samples.moreFields,
     },

@@ -248,23 +248,24 @@ export function byCategory(
       });
 }
 
-/** Rows of two datasets with the same key, side by side. A left join keeps the
- * first one's rows, those without a value included. */
+/** Rows of two datasets with the same keys, side by side. A left join keeps the
+ * first one's rows, those without a value included. Without a key, both have
+ * one row. */
 export const align = (
   id: string,
   inputs: readonly [string, string],
-  key: string,
+  key: string | readonly string[],
   rightFields: Readonly<Record<string, string>>,
-  mode: "inner" | "left" = "inner",
+  mode: "inner" | "left" | "full" = "inner",
 ): RecipeStep => ({
   id,
   kind: "align",
   inputs,
   params: {
-    mode,
-    keys: [{ left: key, right: key }],
-    matchAbsent: mode === "left" ? "tagged" : "never",
-    broadcast: "none",
+    mode: key.length ? mode : "inner",
+    keys: [key].flat().map((name) => ({ left: name, right: name })),
+    matchAbsent: key.length && mode !== "inner" ? "tagged" : "never",
+    broadcast: key.length ? "none" : "right",
     rightFields: Object.entries(rightFields).map(([fieldId, as]) => ({
       fieldId,
       as,

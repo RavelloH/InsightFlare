@@ -1,0 +1,950 @@
+/** Cards for one figure that its reader wrote out: what is worked out, from
+ * which field, over which records, by what, and in which unit. */
+import { UNIT_DIMENSION } from "@/lib/analytics/dataset";
+import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
+import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+
+import {
+  type AnalysisCard,
+  eventQuery,
+  payload,
+  propertyField,
+  validPropertyPath,
+} from "./analyses";
+import {
+  choicesOf,
+  decimalsOf,
+  guessField,
+  type GuidedField,
+  matching,
+  minorUnits,
+  namesCurrency,
+  rescale,
+  unitFieldOf,
+} from "./guided";
+import {
+  align,
+  countOf,
+  eventTime,
+  formula,
+  percentile,
+  type RecipeStep,
+  reduce,
+} from "./recipes";
+import type { CardRecipe } from "./types";
+
+export const METRIC_OPERATIONS = [
+  "count",
+  "distinct",
+  "sum",
+  "avg",
+  "median",
+  "p90",
+  "p95",
+  "p99",
+  "max",
+  "min",
+  "latest",
+  "share",
+  "ratio",
+  "difference",
+] as const;
+export type MetricOperation = (typeof METRIC_OPERATIONS)[number];
+
+const QUANTILES: Partial<Record<MetricOperation, number>> = {
+  p90: 0.9,
+  p95: 0.95,
+  p99: 0.99,
+};
+/** Worked out from every value, so the values are read one by one. */
+const SAMPLED: readonly MetricOperation[] = ["median", "p90", "p95", "p99"];
+/** Reads numbers, and only those. */
+const NUMERIC: readonly MetricOperation[] = [
+  "sum",
+  "avg",
+  ...SAMPLED,
+  "max",
+  "min",
+  "latest",
+];
+export const needsNumber = (operation: MetricOperation) =>
+  NUMERIC.includes(operation);
+export const needsField = (operation: MetricOperation) =>
+  operation === "distinct" || needsNumber(operation);
+
+export const CONDITION_OPERATORS = [
+  "is",
+  "isNot",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "present",
+  "absent",
+] as const;
+export type ConditionOperator = (typeof CONDITION_OPERATORS)[number];
+
+export interface MetricCondition {
+  readonly path: string;
+  readonly operator: ConditionOperator;
+  /** One for a comparison, any number for "is" and "isNot". */
+  readonly values: readonly string[];
+}
+
+export type MetricGroup =
+  | { readonly kind: "field"; readonly path: string }
+  | { readonly kind: "time"; readonly interval: "day" | "week" | "month" }
+  | { readonly kind: "page" }
+  | { readonly kind: "source" };
+
+export type MetricUnit =
+  | { readonly kind: "none" }
+  /** Recorded as 0 to 100, or as 0 to 1. */
+  | { readonly kind: "percent"; readonly recorded: "percent" | "ratio" }
+  | { readonly kind: "duration"; readonly recorded: "ms" | "s" | "min" }
+  | {
+      readonly kind: "bytes";
+      readonly shown: "B" | "KiB" | "MiB" | "GiB";
+    }
+  | {
+      readonly kind: "currency";
+      /** The field that names the currency, or else the one code. */
+      readonly path?: string;
+      readonly code?: string;
+      /** Recorded in cents, fils or the like. Unset until somebody said so,
+       * because nothing in the records tells 1999 from 19.99. */
+      readonly minor?: boolean;
+    }
+  | {
+      readonly kind: "custom";
+      readonly name: string;
+      readonly divideBy: number;
+    }
+  /** Totals in several units, brought to one with the factors given. */
+  | {
+      readonly kind: "convert";
+      readonly name: string;
+      /** The field that names the unit of each record. */
+      readonly path: string;
+      readonly factors: Readonly<Record<string, string>>;
+    };
+
+/** One side of a ratio or a difference. */
+export interface MetricPart {
+  readonly operation: "count" | "distinct" | "sum" | "latest";
+  readonly path?: string;
+  /** Besides those of the whole figure. */
+  readonly conditions?: readonly MetricCondition[];
+}
+
+export interface Metric {
+  readonly operation: MetricOperation;
+  readonly path?: string;
+  /** The records whose share is taken, and of which others. */
+  readonly share?: {
+    readonly conditions: readonly MetricCondition[];
+    readonly base: "all" | "answered";
+  };
+  /** Of a ratio or a difference: the first one, and what it is divided by or
+   * what is taken off it. */
+  readonly parts?: readonly [MetricPart, MetricPart];
+  readonly conditions: readonly MetricCondition[];
+  /** At most two. */
+  readonly groups: readonly MetricGroup[];
+  readonly unit: MetricUnit;
+}
+
+export type MetricProblem =
+  /** Something is not filled in yet. */
+  | { readonly code: "incomplete"; readonly part: MetricPartName }
+  | {
+      readonly code:
+        | "unknownField"
+        | "listField"
+        | "groupField"
+        | "mixedField"
+        | "notNumber"
+        | "mixedUnits"
+        | "tooManySamples"
+        | "tooManyGroups";
+      readonly path: string;
+      readonly count?: number;
+    }
+  /** The filters are longer than a query takes. */
+  | { readonly code: "tooLong" };
+export type MetricPartName =
+  "field" | "share" | "parts" | "conditions" | "groups" | "object" | "unit";
+
+export interface MetricLabels {
+  readonly title: string;
+  /** Says that a figure is in no known unit. */
+  readonly raw: (title: string) => string;
+  readonly share: string;
+  readonly matched: string;
+  readonly base: string;
+}
+
+export type MetricCard =
+  | {
+      readonly ok: true;
+      readonly card: Extract<AnalysisCard, { recipe: unknown }>;
+    }
+  | { readonly ok: false; readonly problem: MetricProblem };
+
+/** The groups that one card reads, and that one query may have. */
+export const MAX_ROWS = 400;
+const MAX_GROUPS = 1000;
+export const MAX_SAMPLES = 20_000;
+const FILTER_LENGTH = 65_536;
+const NUMBER = /^-?\d+(\.\d+)?$/;
+
+/** What a field cannot be used for a figure for, or null when it can. */
+export function fieldProblem(
+  fields: readonly GuidedField[],
+  path: string,
+  use: "number" | "value",
+): Extract<MetricProblem, { path: string }>["code"] | null {
+  const field = fields.find((entry) => entry.path === path);
+  // A filter on a list matches nothing, and says nothing about it.
+  if (
+    path.split("/").includes("*") ||
+    field?.valueType === "array" ||
+    fields.some((entry) => entry.path.startsWith(path + "/*"))
+  )
+    return "listField";
+  if (
+    field?.valueType === "object" ||
+    fields.some((entry) => entry.path.startsWith(path + "/"))
+  )
+    return "groupField";
+  if (!field || !validPropertyPath(path, "string")) return "unknownField";
+  if (use === "number")
+    return field.valueType === "number" || field.numbers ? null : "notNumber";
+  return field.mixed ? "mixedField" : null;
+}
+
+const literal = (field: GuidedField, value: string) =>
+  field.valueType === "string" ? JSON.stringify(value) : value;
+
+const SYMBOLS = { gt: "gt", gte: "gte", lt: "lt", lte: "lte" } as const;
+
+function conditionProblem(
+  fields: readonly GuidedField[],
+  { path, operator, values }: MetricCondition,
+  part: MetricPartName,
+): MetricProblem | null {
+  if (!path) return { code: "incomplete", part };
+  const compares = operator in SYMBOLS;
+  const code = fieldProblem(fields, path, compares ? "number" : "value");
+  if (code) return { code, path };
+  if (operator === "present" || operator === "absent") return null;
+  const field = fields.find((entry) => entry.path === path)!;
+  const complete =
+    values.length > 0 &&
+    (!compares || values.length === 1) &&
+    (field.valueType === "string" && !compares
+      ? true
+      : values.every((value) =>
+          field.valueType === "boolean"
+            ? value === "true" || value === "false"
+            : NUMBER.test(value),
+        ));
+  return complete ? null : { code: "incomplete", part };
+}
+
+function conditionFilter(
+  fields: readonly GuidedField[],
+  { path, operator, values }: MetricCondition,
+) {
+  const field = fields.find((entry) => entry.path === path)!;
+  switch (operator) {
+    case "present":
+      return `${payload(path)} notNull`;
+    // Left out and null read alike: nothing was filled in.
+    case "absent":
+      return `NOT ${payload(path)} notNull`;
+    case "is":
+      return matching(field, values);
+    // A record without the field is not one of these values either.
+    case "isNot":
+      return `NOT ${matching(field, values)}`;
+    default:
+      return `${payload(path)} ${SYMBOLS[operator]} ${literal(
+        { ...field, valueType: "number" },
+        values[0]!,
+      )}`;
+  }
+}
+
+/** How many different values are left of a field, as far as that is known. */
+function kindsOf(field: GuidedField, conditions: readonly MetricCondition[]) {
+  const chosen = conditions
+    .filter(({ path, operator }) => path === field.path && operator === "is")
+    .map(({ values }) => values.length);
+  return Math.min(field.distinct ?? 1, ...chosen);
+}
+
+/** The unit a number's name and its neighbours speak of. */
+export function suggestedUnit(
+  eventKey: string,
+  path: string,
+  fields: readonly GuidedField[],
+): MetricUnit {
+  const field = fields.find((entry) => entry.path === path);
+  if (!field) return { kind: "none" };
+  const guess = guessField(eventKey, { ...field, valueType: "number" }, fields);
+  const named = fields.find((entry) => entry.path === guess.unitField);
+  if (named && namesCurrency(named))
+    return {
+      kind: "currency",
+      path: named.path,
+      ...(guess.scale === 100 ? { minor: true } : {}),
+    };
+  switch (guess.unit) {
+    case "ms":
+    case "s":
+      return { kind: "duration", recorded: guess.unit };
+    case "B":
+      return { kind: "bytes", shown: "MiB" };
+    case "%":
+      return { kind: "percent", recorded: "percent" };
+    default:
+      return { kind: "none" };
+  }
+}
+
+const LEVEL_WORDS =
+  /(^|[^a-z])(balance|remaining|stock|inventory|temperature|temp|humidity|score|rating|percent|pct|rate|ratio|level|limit|age|speed)([^a-z]|$)/;
+const LEVEL_TEXT =
+  /余额|餘額|剩余|剩餘|库存|庫存|温度|溫度|得分|评分|評分|分数|分數/;
+
+/** Whether a number says how much there was, so that a total means little. */
+export function readsLevel(path: string) {
+  return (
+    LEVEL_WORDS.test(path.replace(/([a-z])([A-Z])/g, "$1/$2").toLowerCase()) ||
+    LEVEL_TEXT.test(path)
+  );
+}
+
+/** A path as it is typed, "items[0].sku" too, or null when it is none. */
+export function typedPath(text: string) {
+  const typed = text.trim();
+  const path = typed.startsWith("/")
+    ? typed
+    : "/" +
+      typed
+        .replace(/\[(\d+)\]/g, ".$1")
+        .split(".")
+        .map((part) => part.replaceAll("~", "~0").replaceAll("/", "~1"))
+        .join("/");
+  return !path.includes("*") && validPropertyPath(path, "string") ? path : null;
+}
+
+/** One card with one figure per group. */
+export function compileMetric({
+  siteId,
+  eventKey,
+  fields,
+  metric,
+  labels,
+}: {
+  readonly siteId: string;
+  readonly eventKey: string;
+  readonly fields: readonly GuidedField[];
+  readonly metric: Metric;
+  readonly labels: MetricLabels;
+}): MetricCard {
+  const { operation, conditions, groups, unit } = metric;
+  const source = { type: "site" as const, siteId };
+  const keys = [eventKey];
+  const refuse = (problem: MetricProblem): MetricCard => ({
+    ok: false,
+    problem,
+  });
+  const fieldAt = (path: string) =>
+    fields.find((field) => field.path === path)!;
+
+  const paired = operation === "ratio" || operation === "difference";
+  const parts: readonly MetricPart[] = paired ? (metric.parts ?? []) : [];
+  if (paired && !parts.length)
+    return refuse({ code: "incomplete", part: "parts" });
+  if (operation === "share" && !metric.share?.conditions.length)
+    return refuse({ code: "incomplete", part: "share" });
+  if (needsField(operation) && !metric.path)
+    return refuse({ code: "incomplete", part: "field" });
+  if (parts.some((part) => part.operation !== "count" && !part.path))
+    return refuse({ code: "incomplete", part: "parts" });
+
+  const numbers = [
+    ...(needsNumber(operation) ? [metric.path!] : []),
+    ...parts.flatMap((part) =>
+      part.operation === "sum" || part.operation === "latest" ? part.path! : [],
+    ),
+  ];
+  const counted = [
+    ...(operation === "distinct" ? [metric.path!] : []),
+    ...parts.flatMap((part) =>
+      part.operation === "distinct" ? part.path! : [],
+    ),
+  ];
+  for (const [paths, use] of [
+    [numbers, "number"],
+    [counted, "value"],
+  ] as const)
+    for (const path of paths) {
+      const code = fieldProblem(fields, path, use);
+      if (code) return refuse({ code, path });
+    }
+  for (const [list, part] of [
+    [conditions, "conditions"],
+    [operation === "share" ? metric.share!.conditions : [], "share"],
+    [parts.flatMap((part) => part.conditions ?? []), "parts"],
+  ] as const)
+    for (const condition of list) {
+      const problem = conditionProblem(fields, condition, part);
+      if (problem) return refuse(problem);
+    }
+  for (const group of groups)
+    if (group.kind === "field") {
+      if (!group.path) return refuse({ code: "incomplete", part: "groups" });
+      const code = fieldProblem(fields, group.path, "value");
+      if (code) return refuse({ code, path: group.path });
+    }
+
+  // Amounts in different units are never combined into one figure.
+  const unitPaths = new Set(
+    numbers.flatMap((path) => unitFieldOf(eventKey, path, fields) ?? []),
+  );
+  const convert = unit.kind === "convert" && numbers.length ? unit : undefined;
+  if (convert) {
+    const factors = Object.values(convert.factors);
+    if (
+      operation !== "sum" ||
+      !convert.path ||
+      !factors.length ||
+      !factors.every((factor) => NUMBER.test(factor)) ||
+      choicesOf(fieldAt(convert.path)).some((code) => !convert.factors[code])
+    )
+      return refuse({ code: "incomplete", part: "unit" });
+  }
+  if (
+    unit.kind === "currency" &&
+    numbers.length &&
+    operation !== "ratio" &&
+    (unit.minor === undefined || (!unit.path && !unit.code?.trim()))
+  )
+    return refuse({ code: "incomplete", part: "unit" });
+  const unitBy =
+    (unit.kind === "currency" || convert) && "path" in unit && numbers.length
+      ? unit.path
+      : undefined;
+  if (unitBy) {
+    const code = fieldProblem(fields, unitBy, "value");
+    if (code) return refuse({ code, path: unitBy });
+    unitPaths.add(unitBy);
+  }
+  const only = (path: string) => {
+    const field = fieldAt(path);
+    const chosen = conditions.find(
+      (condition) =>
+        condition.path === path &&
+        condition.operator === "is" &&
+        condition.values.length === 1,
+    )?.values[0];
+    const choices = choicesOf(field);
+    return (
+      chosen ??
+      (!field.moreValues && choices.length === 1 ? choices[0] : undefined)
+    );
+  };
+  const shown = [...groups];
+  if (
+    unitBy &&
+    !convert &&
+    only(unitBy) === undefined &&
+    !shown.some((group) => group.kind === "field" && group.path === unitBy) &&
+    shown.length < 2
+  )
+    shown.push({ kind: "field", path: unitBy });
+  // Converted totals are read by unit, and added up after.
+  const by: readonly MetricGroup[] = convert
+    ? [...shown, { kind: "field", path: convert.path }]
+    : shown;
+  for (const path of unitPaths)
+    if (
+      only(path) === undefined &&
+      !by.some((group) => group.kind === "field" && group.path === path)
+    )
+      return refuse({ code: "mixedUnits", path });
+  if (
+    (operation === "latest" ||
+      parts.some((part) => part.operation === "latest")) &&
+    !by.some(({ kind }) => kind === "field")
+  )
+    return refuse({ code: "incomplete", part: "object" });
+
+  // One query holds a thousand groups, and what is worked out from its rows
+  // needs all of them.
+  const worked =
+    operation === "share" ||
+    paired ||
+    Boolean(convert) ||
+    (unit.kind === "currency" && Boolean(unit.minor && unitBy));
+  const sizes = by.flatMap((group) =>
+    group.kind === "field"
+      ? [{ path: group.path, count: kindsOf(fieldAt(group.path), conditions) }]
+      : [],
+  );
+  const rows = sizes.reduce((total, { count }) => total * count, 1);
+  const widest = sizes.sort((a, b) => b.count - a.count)[0];
+  if (widest && rows > (worked ? MAX_ROWS : MAX_GROUPS))
+    return refuse({ code: "tooManyGroups", ...widest });
+  if (
+    SAMPLED.includes(operation) &&
+    !conditions.length &&
+    fieldAt(metric.path!).events > MAX_SAMPLES
+  )
+    return refuse({
+      code: "tooManySamples",
+      path: metric.path!,
+      count: fieldAt(metric.path!).events,
+    });
+
+  const names = by.map((group, index) =>
+    group.kind === "time"
+      ? "time"
+      : group.kind === "field" && group.path === unitBy
+        ? UNIT_DIMENSION
+        : index
+          ? "series"
+          : "category",
+  );
+  const interval = by.find((group) => group.kind === "time");
+  const typed = (path: string) =>
+    propertyField(path, fieldAt(path).valueType as "string");
+  const shape = {
+    ...(by.length
+      ? {
+          dimensions: Object.fromEntries(
+            by.map((group, index) => [
+              names[index]!,
+              group.kind === "time"
+                ? eventTime
+                : group.kind === "page"
+                  ? { kind: "visit", field: "pathname" }
+                  : group.kind === "source"
+                    ? { kind: "event", field: "source" }
+                    : typed(group.path),
+            ]),
+          ),
+        }
+      : {}),
+    ...(interval?.kind === "time" ? { interval: interval.interval } : {}),
+  };
+
+  const single = unitBy && !convert ? only(unitBy) : undefined;
+  const filters = (list: readonly MetricCondition[]) =>
+    list.map((condition) => conditionFilter(fields, condition));
+  const scope = [
+    ...filters(conditions),
+    // One text among the numbers would fail the whole read.
+    ...numbers.flatMap((path) =>
+      fieldAt(path).mixed ? `${payload(path)} gte -1e15` : [],
+    ),
+    // One unit is filtered to, so a later one cannot slip into the figures.
+    ...(single === undefined ? [] : [matching(fieldAt(unitBy!), [single])]),
+    ...(convert
+      ? [matching(fieldAt(convert.path), Object.keys(convert.factors))]
+      : []),
+  ];
+  const queries: ReturnType<typeof eventQuery>[] = [];
+  const read = (
+    id: string,
+    figures: Readonly<Record<string, MetricPart["operation"] | object>>,
+    extra: readonly string[] = [],
+    top?: string,
+  ) => {
+    const filterDsl = [...new Set([...scope, ...extra])].join(" AND ");
+    const entries = Object.entries(figures) as [
+      string,
+      { operation: string },
+    ][];
+    const samples = ["last", "median", "percentile"];
+    const pick = (statistic: boolean) =>
+      Object.fromEntries(
+        entries.filter(
+          ([, { operation }]) => samples.includes(operation) === statistic,
+        ),
+      );
+    const statistics = pick(true);
+    queries.push(
+      eventQuery(id, source, keys, {
+        ...shape,
+        ...(filterDsl ? { context: { filterDsl } } : {}),
+        measures: pick(false),
+        ...(Object.keys(statistics).length ? { statistics } : {}),
+        ...(top && by.length && !interval ? { top } : {}),
+      }),
+    );
+  };
+  const figure = (part: MetricPart) =>
+    part.operation === "count"
+      ? countOf("event")
+      : part.operation === "distinct"
+        ? reduce("count_distinct", typed(part.path!))
+        : reduce(
+            part.operation === "latest" ? "last" : "sum",
+            propertyField(part.path!, "number"),
+          );
+
+  const transforms: RecipeStep[] = [];
+  let dataset = "figures";
+  let value = "value";
+  const calculate = (
+    id: string,
+    as: string,
+    expression: string,
+    ...variables: string[]
+  ) => {
+    transforms.push(formula(id, dataset, as, expression, variables));
+    dataset = id;
+  };
+  const summarize = (
+    id: string,
+    by: readonly string[],
+    measures: readonly object[],
+  ) => {
+    transforms.push({
+      id,
+      kind: "group",
+      inputs: [dataset],
+      params: { keys: by, measures },
+    });
+    dataset = id;
+  };
+
+  /** Puts a read's figure, named like it, beside the groups so far. */
+  const join = (id: string, operator: "sum" | "max") => {
+    // Refuses groups that were cut off, which would read as zero.
+    if (names.length)
+      transforms.push({
+        id: `all-${id}`,
+        kind: "group",
+        inputs: [id],
+        params: {
+          keys: names,
+          measures: [{ fieldId: id, as: id, operator }],
+        },
+      });
+    transforms.push(
+      align(
+        `with-${id}`,
+        [dataset, names.length ? `all-${id}` : id],
+        names,
+        { [id]: id },
+        "left",
+      ),
+    );
+    dataset = `with-${id}`;
+  };
+
+  if (operation === "share") {
+    const { conditions: wanted, base } = metric.share!;
+    const known =
+      base === "answered"
+        ? wanted.map(({ path }) => `${payload(path)} notNull`)
+        : [];
+    read("figures", { base: countOf("event") }, known);
+    read("found", { found: countOf("event") }, [...known, ...filters(wanted)]);
+    join("found", "sum");
+    // A group without a match is at zero, not unknown.
+    calculate("counted", "matched", "coalesce(found, 0)", "found");
+    calculate("share", "value", "matched / base", "matched", "base");
+  } else if (paired) {
+    const [top, bottom] = parts as [MetricPart, MetricPart];
+    const adds = (part: MetricPart) =>
+      part.operation === "count" || part.operation === "sum";
+    const narrowed = [top, bottom].map((part) => part.conditions?.length ?? 0);
+    if (narrowed[0] || narrowed[1]) {
+      // Each stands beside every group there is, so that one that only the
+      // other has is not lost. A figure of all records has them all itself.
+      const sides = [
+        ["first", top],
+        ["second", bottom],
+      ] as const;
+      const own = narrowed.indexOf(0);
+      if (own < 0) read("figures", { records: countOf("event") });
+      else read("figures", { [sides[own]![0]]: figure(sides[own]![1]) });
+      for (const [index, [as, part]] of sides.entries()) {
+        if (index === own) continue;
+        read(as, { [as]: figure(part) }, filters(part.conditions!));
+        join(as, adds(part) ? "sum" : "max");
+      }
+    } else read("figures", { first: figure(top), second: figure(bottom) });
+    // What no record matched adds up to nothing; a latest value is unknown.
+    const orZero = (part: MetricPart, name: string) =>
+      part.operation === "latest" ? name : `coalesce(${name}, 0)`;
+    if (operation === "difference")
+      calculate(
+        "difference",
+        "value",
+        `${orZero(top, "first")} - ${orZero(bottom, "second")}`,
+        "first",
+        "second",
+      );
+    else if (
+      adds(top) &&
+      adds(bottom) &&
+      // A single figure set beside another one no longer counts as a total.
+      (names.length || !(narrowed[0] || narrowed[1]))
+    ) {
+      // Added up first and divided after, never a mean of ratios.
+      summarize("divided", names, [
+        {
+          fieldId: "first",
+          as: "ratio",
+          operator: "ratioOfSums",
+          denominatorFieldId: "second",
+        },
+        { fieldId: "second", as: "whole", operator: "sum" },
+      ]);
+      calculate(
+        "ratio",
+        "value",
+        "if(whole != 0, coalesce(ratio, 0), ratio)",
+        "ratio",
+        "whole",
+      );
+    } else {
+      // Decimals only divide where they come out even, so what is left over
+      // after eight digits is taken off first.
+      calculate(
+        "above",
+        "above",
+        `${orZero(top, "first")} * 100000000`,
+        "first",
+      );
+      calculate(
+        "ratio",
+        "value",
+        "(above - above % second) / second * 0.00000001",
+        "above",
+        "second",
+      );
+    }
+  } else {
+    const field = metric.path ? propertyField(metric.path, "number") : null;
+    const quantile = QUANTILES[operation];
+    read(
+      "figures",
+      {
+        value:
+          operation === "count" ||
+          operation === "distinct" ||
+          operation === "latest"
+            ? figure({ operation, path: metric.path })
+            : quantile
+              ? percentile(field!, quantile)
+              : reduce(operation, field!),
+      },
+      [],
+      convert ? undefined : "value",
+    );
+  }
+
+  const codes =
+    unit.kind !== "currency"
+      ? []
+      : unit.path
+        ? single === undefined
+          ? choicesOf(fieldAt(unit.path))
+          : [single]
+        : [unit.code ?? ""].filter(Boolean);
+  // A ratio of two amounts in one currency has no unit left.
+  const amount =
+    unit.kind === "currency" && numbers.length > 0 && operation !== "ratio";
+  // A yen is its own minor unit and a dinar has a thousand.
+  const divided = amount && unit.minor ? minorUnits(codes) : [];
+  const scale = (expression: ((value: string) => string) | null) => {
+    if (!expression) return;
+    calculate("scaled", "shown", expression("value"), "value");
+    value = "shown";
+  };
+  if (convert) {
+    const units = Object.entries(convert.factors);
+    summarize(
+      "by-unit",
+      names.filter((name) => name !== UNIT_DIMENSION),
+      units.map(([code], index) => ({
+        fieldId: "value",
+        as: `unit${index}`,
+        operator: "sum",
+        where: {
+          mode: "all",
+          predicates: [
+            { fieldId: UNIT_DIMENSION, operator: "eq", value: code },
+          ],
+        },
+      })),
+    );
+    calculate(
+      "converted",
+      "shown",
+      units
+        .map(([, factor], index) => `coalesce(unit${index}, 0) * ${factor}`)
+        .join(" + "),
+      ...units.map((_, index) => `unit${index}`),
+    );
+    value = "shown";
+  } else if (divided.length > 1) {
+    // Each row is one currency, so only one of the parts holds a figure.
+    const unitName = names.includes(UNIT_DIMENSION)
+      ? UNIT_DIMENSION
+      : names[
+          by.findIndex(
+            (group) => group.kind === "field" && group.path === unitBy,
+          )
+        ]!;
+    const parts = [...divided].sort((a, b) => a.codes.length - b.codes.length);
+    const usual = parts.pop()!;
+    const codeIs = (operator: "eq" | "ne", list: readonly string[]) =>
+      list.map((code) => ({ fieldId: unitName, operator, value: code }));
+    summarize("by-digits", names, [
+      ...parts.map((part, index) => ({
+        fieldId: "value",
+        as: `part${index}`,
+        operator: "max",
+        where: { mode: "any", predicates: codeIs("eq", part.codes) },
+      })),
+      {
+        fieldId: "value",
+        as: "usual",
+        operator: "max",
+        where: {
+          mode: "all",
+          predicates: codeIs(
+            "ne",
+            parts.flatMap((part) => part.codes),
+          ),
+        },
+      },
+    ]);
+    const major = (name: string, factor: number) =>
+      rescale(factor)?.(name) ?? name;
+    calculate(
+      "scaled",
+      "shown",
+      `coalesce(${[
+        ...parts.map(({ factor }, index) => major(`part${index}`, factor)),
+        major("usual", usual.factor),
+      ].join(", ")})`,
+      ...parts.map((_, index) => `part${index}`),
+      "usual",
+    );
+    value = "shown";
+  } else if (amount) scale(rescale(divided[0]?.factor ?? 1));
+  else if (numbers.length && operation !== "ratio") scale(scaling(unit));
+
+  if (
+    queries.some(
+      ({ context }) =>
+        String((context as { filterDsl?: string }).filterDsl ?? "").length >
+        FILTER_LENGTH,
+    )
+  )
+    return refuse({ code: "tooLong" });
+
+  const percent = { format: "percent", decimals: 1 } as const;
+  const style =
+    operation === "share" ||
+    (unit.kind === "percent" &&
+      (operation === "ratio" || unit.recorded === "ratio"))
+      ? percent
+      : unit.kind === "duration" && numbers.length && operation !== "ratio"
+        ? ({ format: "duration" } as const)
+        : amount
+          ? ({ format: "decimal", decimals: decimalsOf(codes) } as const)
+          : operation === "ratio" || value === "shown"
+            ? ({ format: "decimal", decimals: 2 } as const)
+            : null;
+  const styles = style ? [{ field: value, style }] : [];
+  const title =
+    divided.length === 1 && divided[0]!.raw
+      ? labels.raw(labels.title)
+      : labels.title;
+  const card = (
+    size: CardSize,
+    recipe: Omit<CardRecipe, "queries" | "transforms">,
+  ): MetricCard => ({
+    ok: true,
+    card: {
+      id: "metric",
+      title: title.slice(0, DASHBOARD_LIMITS.titleLength),
+      size,
+      recipe: {
+        ...recipe,
+        queries,
+        ...(transforms.length ? { transforms } : {}),
+      },
+    },
+  });
+  const named = names.slice(0, shown.length).filter((name) => name !== "time");
+  if (interval)
+    return card(named.length ? "bigCube" : "fat", {
+      // Only what adds up is drawn as bars.
+      chart: operation === "count" || operation === "sum" ? "time-bar" : "line",
+      bind: {
+        time: ["time"],
+        value: [value],
+        ...(named.length ? { series: named } : {}),
+      },
+      styles,
+    });
+  if (named.length)
+    return card(named.length > 1 || rows > 5 ? "bigCube" : "fat", {
+      chart: "category-bar",
+      bind: {
+        category: [named[0]!],
+        value: [value],
+        ...(named[1] ? { series: [named[1]] } : {}),
+      },
+      options: { orientation: "horizontal", displayLimit: 10 },
+      styles,
+    });
+  // The records a share is taken from stand beside it.
+  if (operation === "share")
+    return card("fat", {
+      chart: "metric-list",
+      bind: { values: [value, "matched", "base"] },
+      styles: [
+        { field: value, style: { ...percent, label: labels.share } },
+        { field: "matched", style: { label: labels.matched } },
+        { field: "base", style: { label: labels.base } },
+      ],
+    });
+  return card("cube", {
+    chart: "metric",
+    bind: { value: [value] },
+    options: { trend: "off" },
+    styles,
+  });
+}
+
+/** What a recorded number is multiplied by to be shown, if by anything. */
+function scaling(unit: MetricUnit) {
+  switch (unit.kind) {
+    // Durations are written out from milliseconds.
+    case "duration": {
+      const factor = { ms: 1, s: 1000, min: 60_000 }[unit.recorded];
+      return factor === 1 ? null : (value: string) => `${value} * ${factor}`;
+    }
+    case "bytes":
+      return rescale(
+        { B: 1, KiB: 1024, MiB: 1_048_576, GiB: 1_073_741_824 }[unit.shown],
+      );
+    case "custom":
+      return rescale(unit.divideBy);
+    default:
+      return null;
+  }
+}
