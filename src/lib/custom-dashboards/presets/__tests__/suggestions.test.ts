@@ -30,6 +30,7 @@ import {
   renamed,
   shownRows,
   tally,
+  times,
 } from "./business-events";
 import { openPresetDatabase } from "./real-data";
 
@@ -354,5 +355,77 @@ describe("what only the owner knows", () => {
       })[0]!.metrics.map(({ operation }) => operation);
     expect(operations("all")).toEqual(["count", "visitors", "count"]);
     expect(operations("some")).toEqual(["count", "count"]);
+  });
+
+  it("asks for the scale of a price, and reads its average", async () => {
+    const rows = [
+      { price: 1999, currency: "USD" },
+      { price: 2999, currency: "USD" },
+      { price: 500, currency: "JPY" },
+    ];
+    const [question] = questionsOf(suggestFor(rows));
+    expect(question).toMatchObject({ kind: "minor", path: "/price" });
+    const { by } = build(rows, { [question!.id]: ["minor"] });
+    await expect(by("Average price")).resolves.toEqual({
+      USD: near(24.99),
+      JPY: 500,
+    });
+    // One with decimals is in no cents.
+    expect(
+      questionsOf(suggestFor([...rows, { price: 0.5, currency: "USD" }])),
+    ).toEqual([]);
+  });
+
+  it("keeps a name whose twin is only a number", () => {
+    const rows = times(12, (index) => ({
+      product: { id: (index % 2) + 1, name: ["Alpha", "Beta"][index % 2] },
+    }));
+    const ids = suggestMetrics({
+      eventKey: "custom:business",
+      fields: fieldsOf(rows),
+      context: {
+        ...context,
+        records: rows.length,
+        twins: [["/product/id", "/product/name"]],
+      },
+      answers: {},
+    }).map(({ id }) => id);
+    expect(ids).toContain("by:/product/name");
+  });
+
+  it("follows each way of money in each currency over time", async () => {
+    const rows = times(12, (index) => ({
+      amount: index + 0.5,
+      currency: ["USD", "EUR"][index % 2],
+      direction: ["in", "out"][index % 3 ? 0 : 1],
+    }));
+    const { titles, rows: read } = build(rows);
+    const daily = titles.filter((title) =>
+      title.startsWith("Total amount by Day"),
+    );
+    expect(daily).toEqual([
+      "Total amount by Day, only direction = in",
+      "Total amount by Day, only direction = out",
+    ]);
+    for (const [index, title] of daily.entries()) {
+      const way = ["in", "out"][index];
+      const found: Record<string, number> = {};
+      for (const row of await read(title))
+        found[String(row.unit)] =
+          (found[String(row.unit)] ?? 0) + Number(row.shown ?? row.value ?? 0);
+      expect(found).toEqual(
+        Object.fromEntries(
+          Object.entries(
+            tally(
+              rows.filter(({ direction }) => direction === way),
+              ({ currency }) => currency,
+            ),
+          ).map(([code, list]) => [
+            code,
+            list.reduce((sum, { amount }) => sum + amount, 0),
+          ]),
+        ),
+      );
+    }
   });
 });

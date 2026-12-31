@@ -185,8 +185,16 @@ export function suggestMetrics({
       !privateField(eventKey, field) &&
       !environmentField(field.path),
   );
-  // A field that only renames another one says nothing new.
-  const renamed = redundantFields(usable, context.twins);
+  const fieldAt = (path: string) =>
+    fields.find((field) => field.path === path)!;
+  // A field that only renames another one says nothing new. One that cannot
+  // take its place, as a number of a product and its name, is kept.
+  const kindOf = (path: string) =>
+    `${fieldAt(path)?.valueType} ${isObject(path)}`;
+  const renamed = redundantFields(
+    usable,
+    context.twins.filter(([first, second]) => kindOf(first) === kindOf(second)),
+  );
   const answer = (question: Question) => answers[question.id] ?? [];
   const none: MetricUnit = { kind: "none" };
 
@@ -213,9 +221,7 @@ export function suggestMetrics({
           {
             path: question.path,
             operator: "isNot",
-            values: yesValues(
-              fields.find(({ path }) => path === question.path)!,
-            )!,
+            values: yesValues(fieldAt(question.path))!,
           },
         ]
       : [],
@@ -286,6 +292,18 @@ export function suggestMetrics({
   const texts = usable.filter(
     ({ path, valueType }) => valueType === "string" && !isObject(path),
   );
+  const example = (field: GuidedField) =>
+    Number(field.values.find(({ value }) => Number(value) !== 0)?.value ?? 0);
+  /** Whether amounts are in cents: never where one has decimals. */
+  const minorOf = (field: GuidedField): Question | undefined =>
+    field.values.every(({ value }) => Number.isInteger(Number(value)))
+      ? {
+          id: `minor:${field.path}`,
+          kind: "minor",
+          path: field.path,
+          example: example(field),
+        }
+      : undefined;
   /** How a number is written and split, so that no two units are added up. */
   const unitOf = (field: GuidedField, groups: readonly MetricGroup[] = []) => {
     const hints = unitHints(field.path, fields);
@@ -317,8 +335,19 @@ export function suggestMetrics({
         : unit.kind === "currency"
           ? undefined
           : hints.unitField;
+    const minor =
+      unit.kind === "currency" && unit.minor === undefined
+        ? minorOf(field)
+        : undefined;
+    const cents = minor && answer(minor)[0];
     return {
-      unit,
+      unit:
+        unit.kind === "currency" && unit.minor === undefined
+          ? {
+              ...unit,
+              minor: minor ? (cents ? cents === "minor" : undefined) : false,
+            }
+          : unit,
       groups: by
         ? [
             { kind: "field" as const, path: by },
@@ -327,7 +356,7 @@ export function suggestMetrics({
             ),
           ].slice(0, 2)
         : groups,
-      questions: question ? [question] : [],
+      questions: [...(question ? [question] : []), ...(minor ? [minor] : [])],
     };
   };
 
@@ -421,8 +450,6 @@ export function suggestMetrics({
     count: object.events,
     distinct: object.distinct!,
   };
-  const example = (field: GuidedField) =>
-    Number(field.values.find(({ value }) => Number(value) !== 0)?.value ?? 0);
   const readable = fields.filter(
     (field) =>
       usable.includes(field) ||
@@ -439,6 +466,32 @@ export function suggestMetrics({
   const byWay: readonly MetricGroup[] = ways
     ? [{ kind: "field", path: ways.path }]
     : [];
+  /** A total a day at a time. Beside the days there is room for one split, so
+   * one of units and of ways makes a card for each way. */
+  const overTime = (total: Metric): Metric[] => {
+    const units = total.groups.filter(
+      (group) => group.kind === "field" && group.path !== ways?.path,
+    );
+    const currency =
+      total.unit.kind === "currency" &&
+      total.unit.path &&
+      fieldAt(total.unit.path);
+    if (
+      units.length === total.groups.length ||
+      (!units.length && !(currency && choicesOf(currency).length > 1))
+    )
+      return [daily(total)];
+    return choicesOf(ways!).map((value) =>
+      daily({
+        ...total,
+        groups: units,
+        conditions: [
+          { path: ways!.path, operator: "is", values: [value] },
+          ...total.conditions,
+        ],
+      }),
+    );
+  };
   const numbers = readable.filter(
     (field) =>
       (field.valueType === "number" || field.mixed) &&
@@ -458,42 +511,17 @@ export function suggestMetrics({
     money.find(({ path }) => !named(path, ["cents", "cent", "fee"])) ??
     money[0];
   if (amount) {
-    const { unit, groups, questions } = unitOf(amount, byWay);
-    const whole = amount.values.every(({ value }) =>
-      Number.isInteger(Number(value)),
-    );
-    const minor: Question | undefined =
-      unit.kind === "currency" && unit.minor === undefined && whole
-        ? {
-            id: `minor:${amount.path}`,
-            kind: "minor",
-            path: amount.path,
-            example: example(amount),
-          }
-        : undefined;
+    const { questions, ...written } = unitOf(amount, byWay);
     const total = make({
       operation: "sum",
       path: amount.path,
       conditions: outcome ? [reached(outcome)] : [],
-      groups,
-      unit:
-        unit.kind === "currency"
-          ? {
-              ...unit,
-              minor:
-                unit.minor ??
-                (minor
-                  ? answer(minor).length
-                    ? answer(minor)[0] === "minor"
-                    : undefined
-                  : false),
-            }
-          : unit,
+      ...written,
     });
     suggest(
       `sum:${amount.path}`,
-      [total, daily(total)],
-      [...(outcome ? [outcome] : []), ...questions, ...(minor ? [minor] : [])],
+      [total, ...overTime(total)],
+      [...(outcome ? [outcome] : []), ...questions],
       repeated,
     );
   }
@@ -501,8 +529,10 @@ export function suggestMetrics({
   const duration = numbers.find(({ path }) => isDuration(path));
   if (duration) {
     const unit = suggestedUnit(duration.path, fields);
+    // A field that says the unit of each record keeps them apart.
+    const { unitField } = unitHints(duration.path, fields);
     const asked: Question | undefined =
-      unit.kind === "none"
+      unit.kind === "none" && !unitField
         ? {
             id: `duration:${duration.path}`,
             kind: "duration",
@@ -514,13 +544,14 @@ export function suggestMetrics({
     const p95 = make({
       operation: "p95",
       path: duration.path,
+      groups: unitField ? [{ kind: "field", path: unitField }] : [],
       unit: recorded
         ? { kind: "duration", recorded: recorded as "ms" | "s" | "min" }
         : unit,
     });
     suggest(
       `p95:${duration.path}`,
-      [p95, main ? { ...p95, groups: byMain } : daily(p95)],
+      [p95, main ? { ...p95, groups: [...p95.groups, ...byMain] } : daily(p95)],
       asked ? [asked] : [],
     );
   }
@@ -532,7 +563,12 @@ export function suggestMetrics({
   if (added) {
     const { questions, ...written } = unitOf(added, byWay);
     const total = make({ operation: "sum", path: added.path, ...written });
-    suggest(`sum:${added.path}`, [total, daily(total)], questions, repeated);
+    suggest(
+      `sum:${added.path}`,
+      [total, ...overTime(total)],
+      questions,
+      repeated,
+    );
   }
   // Nothing says that another number adds up, and its average always holds.
   const levels = left

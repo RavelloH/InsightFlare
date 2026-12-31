@@ -617,6 +617,14 @@ export function compileMetric({
         ]
       : []),
   ];
+  // Records without a number have no part in a figure of numbers. Those that
+  // hold another value cannot be counted beside how many there are of it.
+  const countedBy =
+    !paired && numbers[0]
+      ? reduce("count_present", propertyField(numbers[0], "number"))
+      : operation === "distinct"
+        ? null
+        : countOf("event");
   const queries: ReturnType<typeof eventQuery>[] = [];
   const read = (
     id: string,
@@ -643,7 +651,7 @@ export function compileMetric({
         ...(filterDsl ? { context: { filterDsl } } : {}),
         measures: {
           ...pick(false),
-          ...(countsRecords ? { [RECORDS]: countOf("event") } : {}),
+          ...(countsRecords && countedBy ? { [RECORDS]: countedBy } : {}),
         },
         ...(Object.keys(statistics).length ? { statistics } : {}),
         ...(top && by.length && !interval ? { top } : {}),

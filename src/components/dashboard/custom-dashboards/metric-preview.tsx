@@ -55,14 +55,15 @@ export function MetricPreview({
   };
   const { data } = useCanvasCardData({ ...drawn, enabled: true });
   const [query, ...others] = data?.queries ?? [];
-  // A figure of two reads names its records itself.
-  const records =
+  // A figure of two reads names its records itself, and some have no number.
+  const counts =
     query && !others.length && query.status !== "error"
-      ? query.current.rows.reduce((sum, { values }) => {
-          const cell = values[RECORDS];
-          return cell?.kind === "value" ? sum + Number(cell.value) : sum;
-        }, 0)
-      : null;
+      ? query.current.rows.flatMap(({ values }) => values[RECORDS] ?? [])
+      : [];
+  const records = counts.reduce(
+    (sum, cell) => (cell.kind === "value" ? sum + Number(cell.value) : sum),
+    0,
+  );
   return (
     <div className="space-y-1">
       <div className="h-52 border">
@@ -73,7 +74,7 @@ export function MetricPreview({
           messages={messages}
         />
       </div>
-      {records !== null && (
+      {counts.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {formatI18nTemplate(messages.customAnalyses.metric.readFrom, {
             count: records.toLocaleString(locale),
