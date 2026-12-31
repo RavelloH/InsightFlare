@@ -518,10 +518,12 @@ async function addMetric(
       await expect(item).toHaveCount(0);
     },
   });
-  await expect(dialog.getByRole("status")).toHaveText(title);
+  // The card above it has a status of its own while it is read.
+  const said = dialog.getByRole("status").last();
+  await expect(said).toHaveText(title);
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog.getByRole("status")).toHaveText(title);
+  await expect(said).toHaveText(title);
   await expect
     .poll(() =>
       dialog.evaluate((element) =>
@@ -818,7 +820,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
                 page,
                 async ({ dialog, choose, pick }) => {
                   await choose("Work out", "Median");
-                  await expect(dialog.getByRole("status")).toHaveText(
+                  await expect(dialog.getByRole("status").last()).toHaveText(
                     "Choose a field.",
                   );
                   await pick("Field", "amount");
