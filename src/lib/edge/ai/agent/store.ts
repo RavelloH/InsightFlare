@@ -503,6 +503,11 @@ export class ConversationStore {
     const calls = new Map<string, number>();
     const lines = new Map<string, number>();
     let inRow = 0;
+    // A card or a result that was missing can be there now.
+    const worked = () => {
+      inRow = 0;
+      calls.clear();
+    };
     // What asks for one more try may have it.
     const add = (to: Map<string, number>, key: string, text: string) =>
       to.set(key, (to.get(key) ?? 0) + (/once more/i.test(text) ? 1 : 2));
@@ -515,14 +520,14 @@ export class ConversationStore {
         continue;
       const { content } = message;
       if (!failed) {
-        inRow = 0;
+        worked();
         continue;
       }
       for (const [, line, text] of content.matchAll(/^\$ (.*)\n(Error: .*)/gm))
-        add(lines, line!, text!);
+        if (!line!.startsWith("show ")) add(lines, line!, text!);
       // Some commands of a call can work when others do not.
       if (/^\[r\d+\]/m.test(content)) {
-        inRow = 0;
+        worked();
         continue;
       }
       inRow++;

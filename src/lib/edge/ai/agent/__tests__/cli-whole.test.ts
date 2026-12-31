@@ -89,6 +89,13 @@ describe("conditions about whole sessions and visitors", () => {
     ).toMatchObject({ sessions: expect.any(Number) as number });
   });
 
+  it("find no conditions inside of values", async () => {
+    const { failed } = await cli.exec(
+      `traffic --filter 'page.title neq "$.name eq " and page.path neq "x event.name eq "'`,
+    );
+    expect(failed).toBe(0);
+  });
+
   it("know orders, and refuse what does not exist or is not shared", async () => {
     const orders = await read(
       'SESSION { EVENT { $.name eq "@purchase" } exists } exists',
@@ -165,6 +172,17 @@ describe("names and steps", () => {
     const plain = await cli.rows("attribution add");
     expect(plain.length).toBeGreaterThan(0);
     expect(await cli.rows(`attribution 'event.name eq "add"'`)).toEqual(plain);
+    expect(await cli.rows(`attribution 'event.key eq "custom:add"'`)).toEqual(
+      plain,
+    );
+    expect(await cli.rows(`attribution 'event.name eq "@purchase"'`)).toEqual(
+      await cli.rows("attribution purchase"),
+    );
+    // An event that is called like an order or a goal is still an event.
+    for (const name of ["purchase", "Added"])
+      expect(
+        (await cli.exec(`attribution 'event.name eq "${name}"'`)).text,
+      ).toContain(`No event "${name}"`);
   });
 
   it("follows visitors over their sessions within a time", async () => {
@@ -201,6 +219,12 @@ describe("the same dates of another month", () => {
       "2026-02-01..2026-02-28 (28 days)",
     );
     expect(before("2026-03-31")).toBe("2026-02-28..2026-02-28 (1 day)");
+    expect(before("2026-03-30")).toBe("2026-02-28..2026-02-28 (1 day)");
+    expect(before("2026-02-28")).toBe("2026-01-28..2026-01-28 (1 day)");
+    expect(before("2025-02-28", "year")).toBe("2024-02-28..2024-02-28 (1 day)");
+    expect(before("2025-02-01..2025-02-28", "year")).toBe(
+      "2024-02-01..2024-02-29 (29 days)",
+    );
     expect(before("2026-11-10..2026-11-12", "year")).toBe(
       "2025-11-10..2025-11-12 (3 days)",
     );

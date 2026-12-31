@@ -1113,7 +1113,12 @@ export async function readCommand(
       ? { kind: "purchase" }
       : goal
         ? { kind: "goal", goalId: goal.id }
-        : { kind: "event", eventKey: `custom:${subject}` };
+        : {
+            kind: "event",
+            eventKey: subject.startsWith("custom:")
+              ? subject
+              : `custom:${subject}`,
+          };
     if (JOURNEY_BY.includes(by ?? "")) return readJourneys(conversion);
     const column = by ?? "channel";
     interface Credited {

@@ -59,14 +59,14 @@ export async function runTool(
       text: `Error: this was not run, as the last ${inRow} calls failed. ${STOP}`,
       failed: true,
     };
-  if (calls.has(callKey(call)))
-    return {
-      text: `Error: this was not run, as exactly the same failed before. Change it, or answer with what you have.`,
-      failed: true,
-    };
-  const result = await runOnce(call, context, part);
+  const result = calls.has(callKey(call))
+    ? {
+        text: "Error: this was not run, as exactly the same failed before. Change it, or answer with what you have.",
+        failed: true,
+      }
+    : await runOnce(call, context, part);
   return result.failed &&
-    result.next === undefined &&
+    !("next" in result && result.next !== undefined) &&
     inRow + 1 >= MANY_FAILURES &&
     !/^\[r\d+\]/m.test(result.text)
     ? {

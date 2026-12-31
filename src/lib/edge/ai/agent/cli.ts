@@ -666,11 +666,17 @@ export function createCli(input: CliInput) {
     /** An event may be given as a condition, which would count as its name. */
     const conversionOf = (name: string) => {
       if (/^@?purchase$/.test(name) || saved(name, "goal")) return name;
-      const event = /^event\.(?:name|key)\s+eq\s+("(?:[^"\\]|\\.)*")$/i.exec(
-        name.trim(),
-      )?.[1];
-      if (event)
-        return (JSON.parse(event) as string).replace(/^(?:custom|system):/, "");
+      const event =
+        /^event\.(?:(?<key>key)|name)\s+eq\s+(?<name>"(?:[^"\\]|\\.)*")$/i.exec(
+          name.trim(),
+        )?.groups;
+      if (event) {
+        const { key, name: value } = event;
+        const text = JSON.parse(value!) as string;
+        if (key) return text.replace(/^system:/, "");
+        // Not an order or a goal that is called the same.
+        return text.startsWith("@") ? text : `custom:${text}`;
+      }
       if (/["{[(]/.test(name))
         throw new CliUsageError(
           "attribution takes purchase, the name of an event or of a saved goal, and no other condition. Use --filter for a part of the visits.",
@@ -700,7 +706,9 @@ export function createCli(input: CliInput) {
                 names[0] &&
                 !/^@?purchase$/.test(names[0]) &&
                 !saved(names[0], "goal")
-              ? [`event.name eq ${JSON.stringify(names[0])}`]
+              ? [
+                  `event.${names[0].startsWith("custom:") ? "key" : "name"} eq ${JSON.stringify(names[0])}`,
+                ]
               : []),
         ].join(" "),
       );

@@ -7,8 +7,9 @@ import type { AgentSite } from "./access";
 import type { SavedDefinition } from "./cli-read";
 import { CliUsageError } from "./ranges";
 
+/** Also matches other values, so that nothing is found inside of them. */
 const EVENT_CONDITION =
-  /(\bevent\.|\$\.)(name|key)\s+(eq|neq|in|notIn)\s+("(?:[^"\\]|\\.)*"|\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\])/g;
+  /"(?:[^"\\]|\\.)*"|(\bevent\.|\$\.)(name|key)\s+(eq|neq|in|notIn)\s+("(?:[^"\\]|\\.)*"|\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\])/g;
 const stringsOf = (text: string) =>
   [...text.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(([quoted]) => {
     try {
@@ -31,7 +32,14 @@ const withExists = (condition: string) =>
 export const withSystemEvents = (condition: string) =>
   withExists(condition).replace(
     EVENT_CONDITION,
-    (whole, owner: string, field: string, operator: string, value: string) => {
+    (
+      whole,
+      owner: string | undefined,
+      field: string,
+      operator: string,
+      value: string,
+    ) => {
+      if (owner === undefined) return whole;
       const names = stringsOf(value);
       if (field === "key" || !names.some((name) => name.startsWith("@")))
         return whole;
@@ -105,7 +113,9 @@ export function createLookup(
 
   /** A name that never occurred would read as a true zero. */
   const checkEventNames = async (siteId: string, condition: string) => {
-    const conditions = [...condition.matchAll(EVENT_CONDITION)];
+    const conditions = [...condition.matchAll(EVENT_CONDITION)].filter(
+      ([, owner]) => owner !== undefined,
+    );
     const system = SYSTEM_EVENTS.map(({ name }) => `system:${name}`);
     const wrong = conditions
       .flatMap(([, , field, , value]) =>

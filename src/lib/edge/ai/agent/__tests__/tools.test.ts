@@ -81,6 +81,9 @@ describe("runTool", () => {
     expect(await after(0, ['run_js {"code":"1","why":""}'])).toContain(
       "exactly the same failed before",
     );
+    expect(await after(3, ['run_js {"code":"1","why":""}'])).toContain(
+      "4 calls in a row failed",
+    );
     expect(runJs).toHaveBeenCalledTimes(2);
   });
 });

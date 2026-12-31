@@ -343,6 +343,27 @@ describe("ConversationAgent", () => {
     expect((await turnsOf(id))[0]).toMatchObject({ status: "done" });
   });
 
+  it("tries again when what was missing is there", async () => {
+    const add = (): [string, object] => [
+      "run_js",
+      { code: "r1.rows.length", why: "Count" },
+    ];
+    askChat
+      .mockResolvedValueOnce(calls(add()))
+      .mockResolvedValueOnce(
+        calls(["cli", { commands: "traffic", why: "Views" }]),
+      )
+      .mockResolvedValueOnce(calls(add()))
+      .mockResolvedValueOnce(says("Done."));
+    const { id } = await ask("Count them");
+    await settle();
+    expect((await turnsOf(id))[0]!.steps.map(({ state }) => state)).toEqual([
+      "failed",
+      "done",
+      "done",
+    ]);
+  });
+
   it("stops and keeps what there is", async () => {
     askChat.mockResolvedValueOnce(TRAFFIC);
     askChat.mockImplementationOnce(async (_env, _connection, request) => {

@@ -71,7 +71,16 @@ export class Ranges {
   datesBefore(range: CliRange, unit: "month" | "year"): CliRange {
     const months = unit === "month" ? 1 : 12;
     const from = this.monthsBefore(range.from, months);
-    const to = this.monthsBefore(range.to, months);
+    const midnight = (at: number) => startOfZonedDay(at, this.timeZone) === at;
+    const first = (at: number) => startOfZonedMonth(at, this.timeZone) === at;
+    // The end is the midnight after the last day, whose date counts, except
+    // for whole months.
+    const to =
+      range.to !== this.now &&
+      midnight(range.to) &&
+      !(first(range.from) && first(range.to))
+        ? this.shift(this.monthsBefore(this.shift(range.to, -1), months), 1)
+        : this.monthsBefore(range.to, months);
     if (to > range.from)
       throw new CliUsageError(
         `The range is longer than a ${unit}. Give the dates to compare with, e.g. --compare 2026-10-01..2026-11-30.`,
