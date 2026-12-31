@@ -127,18 +127,18 @@ export function Composer({
     // The other ranges move on with the clock.
     range === "custom" && [now.from, now.to],
   ]);
-  const [left, setLeft] = useState({ subject, parts: "" });
-  if (left.subject !== subject) setLeft({ subject, parts: "" });
+  const [left, setLeft] = useState({ subject, parts: "", at: 0 });
+  if (left.subject !== subject) setLeft({ subject, parts: "", at: 0 });
   const without = left.subject === subject ? left.parts : "";
   const leaveOut = (part: "site" | "filter" | "time") =>
-    setLeft({ subject, parts: `${without} ${part}` });
+    setLeft({ subject, parts: `${without} ${part}`, at: Date.now() });
   const page: ConversationPage = {
     ...all,
     ...(without.includes("site") ? { siteId: null, filter: null } : {}),
     ...(without.includes("filter") ? { filter: null } : {}),
   };
   if (without.includes("time")) {
-    const usual = resolveTimeWindow(DEFAULT_RANGE_PRESET, now.to, {
+    const usual = resolveTimeWindow(DEFAULT_RANGE_PRESET, left.at, {
       timeZone: now.timeZone,
     });
     page.from = usual.from;

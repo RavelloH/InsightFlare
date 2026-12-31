@@ -103,12 +103,17 @@ export class Ranges {
   }
 
   /** What the user looks at, or the end of it when that is too long. */
-  ofPage(from: number, to: number): CliRange {
+  ofPage(from: number, end: number): CliRange {
+    const to = Math.min(end, this.now);
+    if (from >= to)
+      throw new CliUsageError(
+        `The page shows a range in the future. Give a --range. Today is ${this.dayOf(this.now)}.`,
+      );
     const first = this.shift(
       startOfZonedDay(to - 1, this.timeZone),
       1 - MAX_DAYS,
     );
-    return this.make(Math.max(from, first), to);
+    return this.make(Math.max(from, first), end);
   }
 
   read(text: string): CliRange {
@@ -145,22 +150,25 @@ export class Ranges {
 
   /** As many days just before. A day that is not over is compared up to the same hour. */
   previous(range: CliRange): CliRange {
-    // The last 24 hours touch two days, but the 24 hours before begin one earlier.
+    const midnight = startOfZonedDay(range.from, this.timeZone) === range.from;
+    const length = range.to - range.from;
+    // The last 24 hours follow the 24 hours before, also when a clock changes.
+    const rolling = !midnight && length > DAY_MS - HOUR_MS && length <= DAY_MS;
+    // Hours around midnight touch two days, but the same hours came a day before.
     const away =
       range.days > 1 && this.shift(range.to, 1 - range.days) <= range.from
         ? range.days - 1
         : range.days;
-    const from = this.shift(range.from, -away);
-    const to = this.shift(range.to, -away);
+    const from = rolling ? range.from - length : this.shift(range.from, -away);
+    const to = rolling ? range.from : this.shift(range.to, -away);
     const open = range.to === this.now;
     return {
       from,
       to,
       days: range.days,
-      label:
-        startOfZonedDay(from, this.timeZone) === from
-          ? `${this.dayOf(from)}..${this.dayOf(to - 1)}${open ? ", up to the same hour" : ""}`
-          : `${this.timeOf(from)}..${this.timeOf(to)}`,
+      label: midnight
+        ? `${this.dayOf(from)}..${this.dayOf(to - 1)}${open ? ", up to the same hour" : ""}`
+        : `${this.timeOf(from)}..${this.timeOf(to)}`,
     };
   }
 }

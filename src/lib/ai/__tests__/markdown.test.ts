@@ -76,6 +76,10 @@ describe("blocks of an answer", () => {
       { type: "code", text: "a | b" },
       { type: "paragraph", children: ["end"] },
     ]);
+    expect(parseMarkdown("```\na\n``` b\nc\n````\nend")).toEqual([
+      { type: "code", text: "a\n``` b\nc" },
+      { type: "paragraph", children: ["end"] },
+    ]);
     // While the answer is still written.
     expect(parseMarkdown("```\nselect")).toEqual([
       { type: "code", text: "select" },

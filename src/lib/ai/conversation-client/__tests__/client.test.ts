@@ -195,7 +195,7 @@ describe("the cache of conversations", () => {
     expect(client.getQueryData(conversationKeys.list("u"))).toMatchObject({
       conversations: [conversation],
     });
-    cache.accept({ ok: true, conversation, turn: turn(2) }, 1);
+    cache.accept({ ok: true, conversation, turn: turn(2) }, { replaced: 1 });
     expect(known()!.turns.map(({ id }) => id)).toEqual([2]);
     expect(invalidate).not.toHaveBeenCalled();
     // An event may already have brought something newer.
@@ -230,12 +230,36 @@ describe("the cache of conversations", () => {
       [{ queryKey: listKey }],
     ]);
     // Renamed while it still ran.
-    cache.accept({ ok: true, conversation: { ...old, title: "New" } });
+    cache.accept(
+      { ok: true, conversation: { ...old, title: "New" } },
+      { renamed: true },
+    );
+    expect(known()!.conversation).toEqual({ ...finished, title: "New" });
+    // And read before that, which only answers now.
+    cache.accept({ ok: true, conversation: old });
     const renamed = { ...finished, title: "New", unread: false };
     expect(known()!.conversation).toEqual(renamed);
     expect(client.getQueryData(listKey)).toMatchObject({
       conversations: [renamed],
     });
+  });
+
+  it("does not bring back what was deleted in the meantime", () => {
+    const listKey = conversationKeys.list("u");
+    client.setQueryData(listKey, { available: true, conversations: [] });
+    client.setQueryData(key, detail(turn(1)));
+    const result = { ok: true as const, conversation: summary("a") };
+    for (const conversationId of ["a", null]) {
+      const since = cache.deletions;
+      cache.apply({ type: "deleted", conversationId });
+      expect(cache.accept({ ...result, turn: turn(2) }, { since })).toBe(false);
+      expect(known()).toBeNull();
+      expect(client.getQueryData(listKey)).toMatchObject({ conversations: [] });
+    }
+    const since = cache.deletions;
+    cache.apply({ type: "deleted", conversationId: "b" });
+    expect(cache.accept({ ...result, turn: turn(2) }, { since })).toBe(true);
+    expect(known()!.turns).toHaveLength(1);
   });
 
   it("reads again when a question was asked during a read", async () => {

@@ -286,6 +286,7 @@ export function ConversationsProvider({
       const question = input.question.trim().slice(0, MAX_QUESTION_LENGTH);
       setAsking({ ...input, question });
       setProblem(null);
+      const since = cache.deletions;
       try {
         const result = await (id === null
           ? backend.create({ question, page })
@@ -296,8 +297,8 @@ export function ConversationsProvider({
               ...(replaces === undefined ? {} : { replaces }),
             }));
         if (result.ok) {
-          cache.accept(result, replaces);
-          if (id !== null || !isLast()) return;
+          const kept = cache.accept(result, { replaced: replaces, since });
+          if (!kept || id !== null || !isLast()) return;
           const { opened, panel } = latest.current;
           const next = result.conversation.id;
           if (opened === null) router.replace(hrefOf(next), { scroll: false });
@@ -335,8 +336,9 @@ export function ConversationsProvider({
 
   const act = useCallback(
     async (id: string, action: ConversationAction) => {
+      const since = cache.deletions;
       const result = await backend.act(id, action);
-      cache.accept(result);
+      cache.accept(result, { since, renamed: action.action === "rename" });
       return result;
     },
     [backend, cache],

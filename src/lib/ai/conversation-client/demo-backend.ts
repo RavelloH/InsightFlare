@@ -245,10 +245,12 @@ export function createDemoConversations(
         answer(question, turn.page, { messages, ...rest }),
         pause(THINK_MS),
       ]);
-      outputs.set(step.id, result.output || result.text);
       text = result.text;
-      if (!write((now) => void (now.steps = [{ ...step, state: "done" }])))
-        return;
+      const finish = (now: ConversationTurn) => {
+        outputs.set(step.id, result.output || result.text);
+        now.steps = [{ ...step, state: "done" }];
+      };
+      if (!write(finish)) return;
       await pause(THINK_MS);
     } else
       text = `${copy.demo.unknown}\n\n${QUESTIONS.map(

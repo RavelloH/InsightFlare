@@ -98,7 +98,8 @@ export function parseMarkdown(source: string, depth = 0): Block[] {
     if (fence) {
       const code: string[] = [];
       for (i++; i < rest.length; i++) {
-        if (rest[i]!.trim().startsWith(fence)) {
+        const end = rest[i]!.trim();
+        if (end.startsWith(fence) && !end.split(fence[0]!).some(Boolean)) {
           i++;
           break;
         }

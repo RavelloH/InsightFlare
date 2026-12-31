@@ -279,6 +279,21 @@ describe("cli", () => {
       from: NOW - 2 * DAY,
       to: NOW - DAY,
     });
+    // A clock change makes one of the days shorter or longer.
+    for (const now of ["2026-03-08T19:00:00Z", "2026-11-01T19:00:00Z"]) {
+      const at = Date.parse(now);
+      const york = new Ranges(at, "America/New_York");
+      expect(york.previous(york.make(at - DAY, at))).toMatchObject({
+        from: at - 2 * DAY,
+        to: at - DAY,
+      });
+    }
+    // The hours of a night have the night before.
+    const night = ranges.make(TODAY - DAY / 12, TODAY + DAY / 12);
+    expect(ranges.previous(night)).toMatchObject({
+      from: night.from - DAY,
+      to: night.to - DAY,
+    });
     // The days of the dashboard begin at midnight.
     const days = ranges.make(TODAY - 7 * DAY, NOW);
     expect(ranges.previous(days)).toMatchObject({
@@ -294,6 +309,11 @@ describe("cli", () => {
       days: 366,
     });
     expect(ranges.ofPage(TODAY - DAY, NOW).from).toBe(TODAY - DAY);
+    expect(ranges.ofPage(TODAY - DAY, NOW + 900 * DAY)).toMatchObject({
+      from: TODAY - DAY,
+      to: NOW,
+    });
+    expect(() => ranges.ofPage(NOW + DAY, NOW + 2 * DAY)).toThrow("future");
   });
 
   it("gives columns of the same name different ones", () => {

@@ -73,11 +73,18 @@ export class ConversationCache {
   /** Events during a read, which its result may not contain. */
   private readonly reads = new Map<string, Set<ConversationEvent[]>>();
   private readonly listReads = new Set<ConversationEvent[]>();
+  /** Null for all there were. */
+  private readonly deleted: (string | null)[] = [];
 
   constructor(
     private readonly client: QueryClient,
     private readonly userId: string,
   ) {}
+
+  /** How many deletions there were, to tell those during an action. */
+  get deletions(): number {
+    return this.deleted.length;
+  }
 
   async readList(
     fetch: () => Promise<ConversationList>,
@@ -127,6 +134,7 @@ export class ConversationCache {
     );
     if (event.type === "deleted") {
       const { conversationId } = event;
+      this.deleted.push(conversationId);
       for (const [id, waiting] of this.reads)
         if (conversationId === null || conversationId === id)
           for (const events of waiting) events.push(event);
@@ -155,13 +163,33 @@ export class ConversationCache {
     else void client.invalidateQueries({ queryKey }, { cancelRefetch: false });
   }
 
-  /** The result of an action, which arrives before or after its events. */
-  accept(result: ConversationActionResult, replaced?: number): void {
-    if (!result.ok) return;
+  /**
+   * The result of an action, which arrives before or after its events. False
+   * when the conversation may have been deleted in the meantime.
+   */
+  accept(
+    result: ConversationActionResult,
+    {
+      replaced,
+      renamed,
+      since = this.deletions,
+    }: { replaced?: number; renamed?: boolean; since?: number } = {},
+  ): boolean {
+    if (!result.ok) return true;
     const { client, userId } = this;
     const { conversation, turn } = result;
     const listKey = conversationKeys.list(userId);
     const queryKey = conversationKeys.detail(userId, conversation.id);
+    if (
+      this.deleted
+        .slice(since)
+        .some((id) => id === null || id === conversation.id)
+    ) {
+      // Only the server knows which of the two came first.
+      for (const key of [queryKey, listKey])
+        void client.invalidateQueries({ queryKey: key });
+      return false;
+    }
     let known = false;
     if (turn) {
       client.setQueryData<ConversationDetail | null>(queryKey, (detail) => {
@@ -178,14 +206,15 @@ export class ConversationCache {
             list && applyToList(list, { type: "conversation", conversation }),
         );
     } else {
-      // It was renamed or read. Whether it still runs is for the events.
+      // It was renamed or read. The rest may have changed since.
       const { id, title, unread } = conversation;
+      const change = renamed ? { title } : { unread };
       client.setQueryData<ConversationDetail | null>(
         queryKey,
         (detail) =>
           detail && {
             ...detail,
-            conversation: { ...detail.conversation, title, unread },
+            conversation: { ...detail.conversation, ...change },
           },
       );
       client.setQueryData<ConversationList>(
@@ -194,7 +223,7 @@ export class ConversationCache {
           list && {
             ...list,
             conversations: list.conversations.map((item) =>
-              item.id === id ? { ...item, title, unread } : item,
+              item.id === id ? { ...item, ...change } : item,
             ),
           },
       );
@@ -204,6 +233,7 @@ export class ConversationCache {
     for (const key of [queryKey, listKey])
       if (known || client.isFetching({ queryKey: key }) > 0)
         void client.invalidateQueries({ queryKey: key });
+    return true;
   }
 
   /** After a new connection, since nothing is sent twice. */
