@@ -1,3 +1,4 @@
+import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import {
   type EventTargetInput,
@@ -34,6 +35,10 @@ import {
   EVENT_VISITOR_ID_SQL,
   eventValueCountSql,
 } from "./core-sources";
+import {
+  SMART_INDEX_HITS,
+  smartIndexEventRecordSource,
+} from "./payload-index-query";
 import type { ScopedDatasetSql } from "./scoped-dataset";
 import { scopedDatasetFor } from "./scoped-dataset";
 // Event-record lists only need this projection for their output, filters, and
@@ -252,15 +257,18 @@ function eventRecordsSql(
   sourceColumns: string,
   eventName?: EventTargetInput,
   scopedDataset?: ScopedDatasetSql | null,
+  smartIndexCte?: string,
 ): string {
   return `
 WITH
+${smartIndexCte ? smartIndexCte + "," : ""}
 ${
   scopedDataset
     ? scopedDataset.ctes
     : `${buildVisitSourceCte()},
 ${buildEventAnalyticsSourceCte({
-  eventName,
+  eventName: smartIndexCte ? undefined : eventName,
+  ...(smartIndexCte ? { eventHitsRelation: SMART_INDEX_HITS } : {}),
   selectColumns: sourceColumns,
 })}`
 }
@@ -317,50 +325,70 @@ export async function queryEventRecordPageFromD1(
     search?: string;
     eventName?: EventTargetInput;
     cursor?: EventRecordCursor | null;
+    allowSmartIndex?: boolean;
   },
 ): Promise<EventRecordPage> {
   const eventName =
     typeof options.eventName === "object"
       ? options.eventName
       : options.eventName?.trim() || undefined;
-  const scopedDataset = scopedDatasetFor(siteId, window, filters);
-  const filter = buildEventFilterSql(
-    scopedDataset ? EMPTY_FILTER_DOCUMENT : filters,
-    "es",
-    {
-      search: options.search,
-    },
-  );
-  const eventNameClause =
-    scopedDataset && eventName
-      ? `${filter.clause ? " AND" : "WHERE"} es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
-      : "";
-  const cursor = options.cursor
-    ? eventRecordCursorFilter(options.cursor, options.sort)
-    : { clause: "", bindings: [] };
-  const rows = await queryD1All<EventRecordCursorRow>(
-    env,
-    eventRecordsSql(
-      `${filter.clause}${eventNameClause}`,
-      cursor.clause,
-      options.sort,
-      eventRecordSourceColumns(filters),
-      eventName,
-      scopedDataset,
-    ),
-    [
-      ...(scopedDataset
-        ? scopedDataset.bindings.map((binding) => binding.value)
-        : [
-            ...visitSourceBindings(siteId, window),
-            ...eventSourceBindings(siteId, window, eventName),
-          ]),
-      ...filter.bindings,
-      ...(scopedDataset && eventName ? [eventTargetName(eventName)] : []),
-      ...cursor.bindings,
-      options.limit + 1,
-    ],
-  );
+  const indexed = options.allowSmartIndex
+    ? await smartIndexEventRecordSource(env, siteId, window, filters, eventName)
+    : null;
+  const statement = (smartIndex: typeof indexed) => {
+    const scopedDataset =
+      smartIndex && !smartIndex.narrows
+        ? null
+        : scopedDatasetFor(siteId, window, filters, undefined, {
+            eventHitsRelation: smartIndex ? SMART_INDEX_HITS : undefined,
+          });
+    const filter = buildEventFilterSql(
+      scopedDataset || smartIndex ? EMPTY_FILTER_DOCUMENT : filters,
+      "es",
+      {
+        search: options.search,
+      },
+    );
+    const eventNameClause =
+      scopedDataset && eventName
+        ? `${filter.clause ? " AND" : "WHERE"} es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
+        : "";
+    const cursor = options.cursor
+      ? eventRecordCursorFilter(options.cursor, options.sort)
+      : { clause: "", bindings: [] };
+    return {
+      sql: eventRecordsSql(
+        `${filter.clause}${eventNameClause}`,
+        cursor.clause,
+        options.sort,
+        eventRecordSourceColumns(filters),
+        eventName,
+        scopedDataset,
+        smartIndex?.sql,
+      ),
+      bindings: [
+        ...(smartIndex?.bindings ?? []),
+        ...(scopedDataset
+          ? scopedDataset.bindings.map((binding) => binding.value)
+          : [
+              ...visitSourceBindings(siteId, window),
+              ...eventSourceBindings(
+                siteId,
+                window,
+                smartIndex ? undefined : eventName,
+              ),
+            ]),
+        ...filter.bindings,
+        ...(scopedDataset && eventName ? [eventTargetName(eventName)] : []),
+        ...cursor.bindings,
+        options.limit + 1,
+      ],
+    };
+  };
+  let { sql, bindings } = statement(indexed);
+  if (indexed && bindings.length > D1_MAX_BOUND_PARAMETERS)
+    ({ sql, bindings } = statement(null));
+  const rows = await queryD1All<EventRecordCursorRow>(env, sql, bindings);
   const hasMore = rows.length > options.limit;
   const pageRows = hasMore ? rows.slice(0, options.limit) : rows;
   const lastRow = pageRows.at(-1);

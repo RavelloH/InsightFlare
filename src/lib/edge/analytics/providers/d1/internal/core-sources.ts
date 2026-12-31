@@ -221,6 +221,8 @@ export function buildEventAnalyticsSourceCte(options?: {
   cteName?: string;
   selectColumns?: string;
   visitTarget?: "session" | "visitor";
+  /** Internal relation of distinct, already authorized Event primary keys. */
+  eventHitsRelation?: string;
   /**
    * Exclude system (negative id) events. Only for consumers that address
    * ordinary names (e.g. `event.name` filter suggestions); generic event
@@ -315,13 +317,15 @@ target_event_names AS MATERIALIZED (
     options?.visitTarget === "session"
       ? EVENT_SESSION_ID_SQL
       : EVENT_VISITOR_ID_SQL;
+  const hits = options?.eventHitsRelation;
   return `
 ${eventNameSource}
 ${cteName} AS (
   SELECT ${selectColumns}
-  FROM ${EVENT_RELATION_SQL}
+  FROM ${hits ? `${hits} hits CROSS JOIN ` : ""}${EVENT_RELATION_SQL}
   WHERE ${eventNamePredicate} ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
+    ${hits ? "AND ce.event_pk = hits.event_pk" : ""}
     ${options?.visitTarget ? `AND ${targetIdentity} = ?` : ""}
 )`;
 }
@@ -341,6 +345,12 @@ export function buildEventFilteredSourceCte(
     ordinaryOnly?: boolean;
     /** The only events that the caller keeps. */
     eventTargets?: readonly EventTargetInput[];
+    /** Preselected events of a scoped dataset, ahead of its own CTEs. */
+    eventHits?: {
+      relation: string;
+      sql: string;
+      bindings: readonly (string | number)[];
+    };
   },
 ): {
   cte: string;
@@ -355,6 +365,7 @@ export function buildEventFilteredSourceCte(
       window,
       inlineVisitEvidence: options?.inlineVisitEvidence,
       eventTargets: options?.eventTargets,
+      eventHitsRelation: options?.eventHits?.relation,
     });
     const eventNameClause = eventName
       ? `WHERE es.event_system = ${eventTargetIsSystem(eventName) ? 1 : 0} AND TRIM(COALESCE(es.event_name, '')) = ?`
@@ -364,6 +375,7 @@ export function buildEventFilteredSourceCte(
     return {
       cte: `
 WITH
+${options?.eventHits ? `${options.eventHits.sql},` : ""}
 ${dataset.ctes},
 filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
   SELECT ${options?.summaryProjection ? "event_name, event_system, pathname, title, hostname, session_id, visitor_id" : "*"}
@@ -371,6 +383,7 @@ filtered_events ${options?.materialize ? "AS MATERIALIZED" : "AS"} (
   ${eventNameClause}
 )`,
       bindings: [
+        ...(options?.eventHits?.bindings ?? []),
         ...dataset.bindings.map((binding) => binding.value),
         ...(eventName ? [eventTargetName(eventName)] : []),
       ],

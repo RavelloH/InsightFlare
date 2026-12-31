@@ -38,6 +38,7 @@ import { Route as LocaleAppDashboardsDashboardIdRouteImport } from './routes/$lo
 import { Route as LocaleAppDashboardsNewRouteImport } from './routes/$locale.app.dashboards.new'
 import { Route as LocaleAppManageRequestObservationRouteImport } from './routes/$locale.app.manage.request-observation'
 import { Route as LocaleAppManageScheduledTasksRouteImport } from './routes/$locale.app.manage.scheduled-tasks'
+import { Route as LocaleAppManageSmartIndexRouteImport } from './routes/$locale.app.manage.smart-index'
 import { Route as LocaleAppManageSystemPerformanceRouteImport } from './routes/$locale.app.manage.system-performance'
 import { Route as LocaleAppManageSystemSettingsRouteImport } from './routes/$locale.app.manage.system-settings'
 import { Route as LocaleAppManageTeamsRouteImport } from './routes/$locale.app.manage.teams'
@@ -237,6 +238,12 @@ const LocaleAppManageScheduledTasksRoute =
   LocaleAppManageScheduledTasksRouteImport.update({
     id: '/manage/scheduled-tasks',
     path: '/manage/scheduled-tasks',
+    getParentRoute: () => LocaleAppRoute,
+  } as any)
+const LocaleAppManageSmartIndexRoute =
+  LocaleAppManageSmartIndexRouteImport.update({
+    id: '/manage/smart-index',
+    path: '/manage/smart-index',
     getParentRoute: () => LocaleAppRoute,
   } as any)
 const LocaleAppManageSystemPerformanceRoute =
@@ -526,6 +533,7 @@ export interface FileRoutesByFullPath {
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
+  '/$locale/app/manage/smart-index': typeof LocaleAppManageSmartIndexRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
   '/$locale/app/manage/system-settings': typeof LocaleAppManageSystemSettingsRoute
   '/$locale/app/manage/teams': typeof LocaleAppManageTeamsRoute
@@ -596,6 +604,7 @@ export interface FileRoutesByTo {
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
+  '/$locale/app/manage/smart-index': typeof LocaleAppManageSmartIndexRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
   '/$locale/app/manage/system-settings': typeof LocaleAppManageSystemSettingsRoute
   '/$locale/app/manage/teams': typeof LocaleAppManageTeamsRoute
@@ -672,6 +681,7 @@ export interface FileRoutesById {
   '/$locale/app/dashboards/new': typeof LocaleAppDashboardsNewRoute
   '/$locale/app/manage/request-observation': typeof LocaleAppManageRequestObservationRoute
   '/$locale/app/manage/scheduled-tasks': typeof LocaleAppManageScheduledTasksRoute
+  '/$locale/app/manage/smart-index': typeof LocaleAppManageSmartIndexRoute
   '/$locale/app/manage/system-performance': typeof LocaleAppManageSystemPerformanceRoute
   '/$locale/app/manage/system-settings': typeof LocaleAppManageSystemSettingsRoute
   '/$locale/app/manage/teams': typeof LocaleAppManageTeamsRoute
@@ -749,6 +759,7 @@ export interface FileRouteTypes {
     | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
+    | '/$locale/app/manage/smart-index'
     | '/$locale/app/manage/system-performance'
     | '/$locale/app/manage/system-settings'
     | '/$locale/app/manage/teams'
@@ -819,6 +830,7 @@ export interface FileRouteTypes {
     | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
+    | '/$locale/app/manage/smart-index'
     | '/$locale/app/manage/system-performance'
     | '/$locale/app/manage/system-settings'
     | '/$locale/app/manage/teams'
@@ -894,6 +906,7 @@ export interface FileRouteTypes {
     | '/$locale/app/dashboards/new'
     | '/$locale/app/manage/request-observation'
     | '/$locale/app/manage/scheduled-tasks'
+    | '/$locale/app/manage/smart-index'
     | '/$locale/app/manage/system-performance'
     | '/$locale/app/manage/system-settings'
     | '/$locale/app/manage/teams'
@@ -1149,6 +1162,13 @@ declare module '@tanstack/react-router' {
       path: '/manage/scheduled-tasks'
       fullPath: '/$locale/app/manage/scheduled-tasks'
       preLoaderRoute: typeof LocaleAppManageScheduledTasksRouteImport
+      parentRoute: typeof LocaleAppRoute
+    }
+    '/$locale/app/manage/smart-index': {
+      id: '/$locale/app/manage/smart-index'
+      path: '/manage/smart-index'
+      fullPath: '/$locale/app/manage/smart-index'
+      preLoaderRoute: typeof LocaleAppManageSmartIndexRouteImport
       parentRoute: typeof LocaleAppRoute
     }
     '/$locale/app/manage/system-performance': {
@@ -1590,6 +1610,7 @@ interface LocaleAppRouteChildren {
   LocaleAppDashboardsNewRoute: typeof LocaleAppDashboardsNewRoute
   LocaleAppManageRequestObservationRoute: typeof LocaleAppManageRequestObservationRoute
   LocaleAppManageScheduledTasksRoute: typeof LocaleAppManageScheduledTasksRoute
+  LocaleAppManageSmartIndexRoute: typeof LocaleAppManageSmartIndexRoute
   LocaleAppManageSystemPerformanceRoute: typeof LocaleAppManageSystemPerformanceRoute
   LocaleAppManageSystemSettingsRoute: typeof LocaleAppManageSystemSettingsRoute
   LocaleAppManageTeamsRoute: typeof LocaleAppManageTeamsRoute
@@ -1608,6 +1629,7 @@ const LocaleAppRouteChildren: LocaleAppRouteChildren = {
   LocaleAppManageRequestObservationRoute:
     LocaleAppManageRequestObservationRoute,
   LocaleAppManageScheduledTasksRoute: LocaleAppManageScheduledTasksRoute,
+  LocaleAppManageSmartIndexRoute: LocaleAppManageSmartIndexRoute,
   LocaleAppManageSystemPerformanceRoute: LocaleAppManageSystemPerformanceRoute,
   LocaleAppManageSystemSettingsRoute: LocaleAppManageSystemSettingsRoute,
   LocaleAppManageTeamsRoute: LocaleAppManageTeamsRoute,

@@ -3714,7 +3714,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await press("Add calculation");
     await choose("Calculation", "Group and summarize");
     await choose("Input data", "Step 2");
-    await choose("Summarize as", "Average");
+    await choose("Summarize as", "Average (equal-weight per row)");
     await choose("Field 1", /views/i);
     await fill("Result field name", "perHour");
     await press("Add");
