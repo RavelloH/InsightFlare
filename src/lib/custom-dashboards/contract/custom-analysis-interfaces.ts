@@ -27,17 +27,15 @@ export const customAnalysisDraftReadSchema = previewCanvasCardSchema.extend({
   cardIds: customAnalysisCardIds,
 });
 
+const eventKey = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (key) => EventTargetInputSchema.safeParse(eventTargetFromKey(key)).success,
+  );
 const eventKeys = z
-  .array(
-    z
-      .string()
-      .min(1)
-      .max(255)
-      .refine(
-        (key) =>
-          EventTargetInputSchema.safeParse(eventTargetFromKey(key)).success,
-      ),
-  )
+  .array(eventKey)
   .max(ANALYSIS_PRESET_LIMITS.eventTargets)
   .refine((keys) => new Set(keys).size === keys.length, "Duplicate event keys");
 export const prepareCustomAnalysisSchema = z.discriminatedUnion("kind", [
@@ -58,6 +56,11 @@ export const prepareCustomAnalysisSchema = z.discriminatedUnion("kind", [
     timeRange: AnalyticsTimeRangeInputDtoSchema.optional(),
   }),
 ]);
+
+export const guidedFieldsSchema = z.strictObject({
+  eventKey,
+  timeRange: AnalyticsTimeRangeInputDtoSchema,
+});
 
 export const generationCatalogSchema = z.array(
   z.strictObject({

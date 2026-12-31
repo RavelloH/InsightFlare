@@ -11,9 +11,7 @@ import {
   generateGuidedAnalysis,
   guessField,
   type GuidedField,
-  guidedProbes,
   needsSumScope,
-  oneToOne,
   pairCandidates,
   redundantFields,
   resolved,
@@ -261,77 +259,6 @@ describe("guided event analysis", () => {
     expect(JSON.stringify(cards)).not.toContain('"visitors"');
     expect(JSON.stringify(cards[1])).toContain('"/link"');
     expect(JSON.stringify(build("")[1])).not.toContain('"/link"');
-  });
-
-  it("reads which fields really repeat and what records carry", async () => {
-    const { db, env } = openPresetDatabase();
-    const insert = db.prepare(`INSERT INTO events(
-      site_pk, event_name_id, event_id, occurred_at, received_at, source,
-      properties_json, node_count, payload_bytes
-    ) VALUES (1, 12, ?, ?, ?, 'server', ?, 8, ?)`);
-    // Plans and regions share their counts without going together.
-    const rows = [
-      ["pro", "cn", "p"],
-      ["pro", "cn", "p"],
-      ["pro", "us", "p"],
-      ["free", "cn", "f"],
-      ["free", "us", "f"],
-      ["team", "us", "t"],
-    ];
-    rows.forEach(([plan, region, code], index) => {
-      const payload = JSON.stringify({ plan, region, code });
-      const at = REPORT.to - 1_000 - index;
-      insert.run(`probe-${index}`, at, at, payload, payload.length);
-    });
-    const counted = (path: string, values: readonly [string, number][]) => ({
-      ...field(path, "string"),
-      values: values.map(([value, events]) => ({ value, events })),
-    });
-    const entries = [
-      counted("/plan", [
-        ["pro", 3],
-        ["free", 2],
-        ["team", 1],
-      ]),
-      counted("/region", [
-        ["cn", 3],
-        ["us", 3],
-      ]),
-      counted("/code", [
-        ["p", 3],
-        ["f", 2],
-        ["t", 1],
-      ]),
-      counted("/other", [
-        ["a", 3],
-        ["b", 3],
-      ]),
-    ];
-    const pairs = pairCandidates(eventKey, entries);
-    const probes = guidedProbes("site-a", eventKey, pairs);
-    if (!probes.ok) throw new Error(JSON.stringify(probes.issues));
-    const [sources, , ...paired] = await Promise.all(
-      probes.config.cards.map(async (card) => {
-        const read = await readProjectPresetCard(env, probes.config, card);
-        expect(read, card.title).toMatchObject({ status: "ok" });
-        const query = read.queries[0]!;
-        if (query.status === "error") throw new Error(card.title);
-        return query.current.rows.map(({ values }) =>
-          Object.fromEntries(
-            Object.entries(values).map(([id, cell]) => [
-              id,
-              cell.kind === "value" ? String(cell.value) : null,
-            ]),
-          ),
-        );
-      }),
-    );
-    expect(coverage(sources!, "visitors")).toBe("none");
-    expect(
-      pairs
-        .filter((_, index) => oneToOne(paired[index]!))
-        .map((pair) => pair.map(({ path }) => path)),
-    ).toEqual([["/plan", "/code"]]);
   });
 
   it("asks or hides rather than assume", async () => {

@@ -226,6 +226,31 @@ export function resolveAnalysisCatalogTime(
     : createQueryTime(start, end, range.timeZone, nowMs);
 }
 
+/** The field reads this authority may make, or null without payload access. */
+export function eventCatalog(env: Env, authority: QueryContext | null) {
+  if (
+    !authority ||
+    authority.subject.kind !== "site" ||
+    authority.policy.audience === "public-share" ||
+    !authority.policy.allowedDetails.has("event.payload") ||
+    !authority.policy.allowedFilters.has("event.payload")
+  )
+    return null;
+  return {
+    context: {
+      ...authority,
+      policy: {
+        ...authority.policy,
+        allowedOperations: new Set(["event-fields"] as const),
+      },
+    },
+    runtime: createEdgeSiteAnalyticsRuntime({
+      env,
+      siteId: authority.subject.siteId,
+    }),
+  };
+}
+
 export async function readAnalysisGenerationCatalog(
   env: Env,
   authority: QueryContext | null,
@@ -243,26 +268,10 @@ export async function readAnalysisGenerationCatalog(
     fields,
   });
   signal.throwIfAborted();
-  if (
-    !authority ||
-    authority.subject.kind !== "site" ||
-    authority.policy.audience === "public-share" ||
-    !authority.policy.allowedDetails.has("event.payload") ||
-    !authority.policy.allowedFilters.has("event.payload")
-  )
+  const catalog = eventCatalog(env, authority);
+  if (!catalog)
     return eventKeys.map((key) => outcome(key, "permission_denied"));
-
-  const context = {
-    ...authority,
-    policy: {
-      ...authority.policy,
-      allowedOperations: new Set(["event-fields"] as const),
-    },
-  };
-  const runtime = createEdgeSiteAnalyticsRuntime({
-    env,
-    siteId: authority.subject.siteId,
-  });
+  const { context, runtime } = catalog;
   const deadlineMs = Date.now() + 5_000;
   return Promise.all(
     eventKeys.map(async (eventKey) => {

@@ -21,13 +21,11 @@ import {
   RiHashtag,
   RiMagicLine,
 } from "@remixicon/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { useHydrated } from "@/hooks/use-hydrated";
 import {
   analysisHref,
-  GUIDED_FIELDS,
-  type GuidedFields,
   readCustomAnalysisCatalog,
   readCustomAnalysisDraft,
   readGuidedFields,
@@ -50,6 +48,7 @@ import {
   type FieldAnswer,
   generateGuidedAnalysis,
   guessField,
+  GUIDED_FIELDS,
   keptAnswer,
   needsSumScope,
   redundantFields,
@@ -219,7 +218,6 @@ function AnalysisDraftForm({
   const [splitBy, setSplitBy] = useState<string>();
   const [sumScopes, setSumScopes] = useState<Record<string, SumScope>>({});
   const [fieldLimits, setFieldLimits] = useState<Record<string, number>>({});
-  const queryClient = useQueryClient();
   const [presetSearch, setPresetSearch] = useState("");
   const preset = ANALYSIS_PRESETS.find((entry) => entry.id === presetId)!;
   const labels: Readonly<Record<string, string>> = copy.presetNames;
@@ -276,20 +274,16 @@ function AnalysisDraftForm({
   const needsFields =
     mode === "preset" && preset.params.some(({ kind }) => kind === "property");
   const eventKeyChosen = mode === "generate" ? (eventKeys[0] ?? "") : "";
-  const guidedKey = [
-    "analysis-guided-fields",
-    viewer,
-    site.id,
-    eventKeyChosen,
-    ...range,
-  ];
-  const listed = fieldLimits[eventKeyChosen] ?? GUIDED_FIELDS;
-  const listedBefore = [...guidedKey, listed - GUIDED_FIELDS];
   const guidedFields = useQuery({
-    queryKey: [...guidedKey, listed],
-    queryFn: ({ signal }) => {
-      const before = queryClient.getQueryState<GuidedFields>(listedBefore);
-      return readGuidedFields(
+    queryKey: [
+      "analysis-guided-fields",
+      viewer,
+      site.id,
+      eventKeyChosen,
+      ...range,
+    ],
+    queryFn: ({ signal }) =>
+      readGuidedFields(
         site.id,
         eventKeyChosen,
         {
@@ -297,18 +291,7 @@ function AnalysisDraftForm({
           from: Math.max(window.from, window.to - 30 * 86_400_000),
         },
         signal,
-        listed,
-        // Only while they are as fresh as a read of their own would be.
-        before && before.dataUpdatedAt > Date.now() - 60_000
-          ? before.data?.fields
-          : [],
-      );
-    },
-    // The fields already answered stay while further ones load.
-    placeholderData: (previous, query) =>
-      query?.queryKey.slice(0, -1).join() === guidedKey.join()
-        ? previous
-        : undefined,
+      ),
     enabled: Boolean(eventKeyChosen),
     staleTime: 60_000,
   });
@@ -330,14 +313,10 @@ function AnalysisDraftForm({
   const fieldAnswers = Object.fromEntries(
     fields.data?.map(({ entry, fields }) => [entry.eventKey, fields]) ?? [],
   );
-  // When further fields cannot be read, those already listed stay.
-  const guidedRead =
-    guidedFields.data ??
-    (guidedFields.isError
-      ? queryClient.getQueryData<GuidedFields>(listedBefore)
-      : undefined);
-  const guided = guidedRead?.fields;
-  const context = guidedRead?.context;
+  const listed = fieldLimits[eventKeyChosen] ?? GUIDED_FIELDS;
+  const guided = guidedFields.data?.fields.slice(0, listed);
+  const hidden = (guidedFields.data?.fields.length ?? 0) - listed;
+  const context = guidedFields.data?.context;
   const answers: Record<string, FieldAnswer> = {};
   for (const field of guided ?? []) {
     if (!answerable(field)) continue;
@@ -732,43 +711,34 @@ function AnalysisDraftForm({
                       }))
                     }
                   />
-                  {(guidedRead!.more > 0 || guidedRead!.open) && (
+                  {(hidden > 0 || guidedFields.data!.open) && (
                     <div className="flex flex-wrap items-center gap-3">
                       <p
                         role="status"
                         className="text-xs text-muted-foreground"
                       >
-                        {guidedFields.isError
-                          ? copy.catalog.unavailable
-                          : guidedRead!.more > 0
-                            ? formatI18nTemplate(
-                                guidedRead!.open
-                                  ? copy.guided.moreFieldsOpen
-                                  : copy.guided.moreFields,
-                                { count: guidedRead!.more },
-                              )
-                            : copy.guided.fieldsBeyond}
+                        {hidden > 0
+                          ? formatI18nTemplate(
+                              guidedFields.data!.open
+                                ? copy.guided.moreFieldsOpen
+                                : copy.guided.moreFields,
+                              { count: hidden },
+                            )
+                          : copy.guided.fieldsBeyond}
                       </p>
-                      {guidedRead!.more > 0 && (
+                      {hidden > 0 && (
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          disabled={guidedFields.isFetching}
                           onClick={() =>
-                            guidedFields.isError
-                              ? void guidedFields.refetch()
-                              : setFieldLimits((current) => ({
-                                  ...current,
-                                  [eventKeyChosen]: listed + GUIDED_FIELDS,
-                                }))
+                            setFieldLimits((current) => ({
+                              ...current,
+                              [eventKeyChosen]: listed + GUIDED_FIELDS,
+                            }))
                           }
                         >
-                          {guidedFields.isPlaceholderData
-                            ? messages.common.loading
-                            : guidedFields.isError
-                              ? messages.customDashboards.presets.retry
-                              : copy.guided.loadFields}
+                          {copy.guided.loadFields}
                         </Button>
                       )}
                     </div>
@@ -840,11 +810,24 @@ function AnalysisDraftForm({
                   </div>
                 </section>
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  {guidedFields.isError
-                    ? copy.catalog.unavailable
-                    : messages.common.loading}
-                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {guidedFields.isError
+                      ? copy.catalog.unavailable
+                      : messages.common.loading}
+                  </p>
+                  {guidedFields.isError && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={guidedFields.isFetching}
+                      onClick={() => void guidedFields.refetch()}
+                    >
+                      {messages.customDashboards.presets.retry}
+                    </Button>
+                  )}
+                </div>
               )}
             </AutoTransition>
           </AutoResizer>

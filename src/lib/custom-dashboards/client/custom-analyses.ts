@@ -14,16 +14,12 @@ import type {
   CustomAnalysisList,
   updateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis";
-import type {
-  GuidedContext,
-  GuidedField,
-} from "@/lib/custom-dashboards/presets/guided";
+import type { GuidedFields } from "@/lib/custom-dashboards/presets/guided";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { readAnalysisGenerationCatalog } from "@/lib/custom-dashboards/server/custom-analysis-principal";
 import type { OfficialAnalysisStatus } from "@/lib/custom-dashboards/server/official-analysis-status";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { Locale } from "@/lib/i18n/config";
 
 const BASE = "/api/private/custom-analyses";
@@ -221,6 +217,15 @@ export function archiveCustomAnalysis(
   );
 }
 
+function absoluteRange(window: TimeWindow) {
+  return {
+    kind: "absolute",
+    from: new Date(window.from).toISOString(),
+    to: new Date(window.to).toISOString(),
+    timeZone: window.timeZone,
+  };
+}
+
 export async function readCustomAnalysisCatalog(
   siteId: string,
   eventKeys: readonly string[],
@@ -271,149 +276,36 @@ export async function readCustomAnalysisCatalog(
     body: JSON.stringify({
       kind: "events",
       eventKeys,
-      timeRange: {
-        kind: "absolute",
-        from: new Date(window.from).toISOString(),
-        to: new Date(window.to).toISOString(),
-        timeZone: window.timeZone,
-      },
+      timeRange: absoluteRange(window),
     }),
   });
   return data;
 }
 
-/** The fields whose values are read at first, and with every further step. */
-export const GUIDED_FIELDS = 40;
-/** The most fields one catalog read lists. */
-const CATALOG_FIELDS = 200;
-
-export interface GuidedFields {
-  readonly fields: GuidedField[];
-  readonly context: GuidedContext;
-  /** Fields of the event that are not among them yet. */
-  readonly more: number;
-  /** Whether there are more than the catalog lists, so `more` is a minimum. */
-  readonly open: boolean;
-}
-
 /**
  * One event's fields with their most frequent values, and what its records
  * carry besides them. A failed read fails the whole, never reads as empty.
- * Fields already read are taken from `known`.
  */
 export async function readGuidedFields(
   siteId: string,
   eventKey: string,
   window: TimeWindow,
   signal: AbortSignal,
-  limit = GUIDED_FIELDS,
-  known: readonly GuidedField[] = [],
 ): Promise<GuidedFields> {
-  const [events, guided] = await Promise.all([
-    import("@/lib/dashboard/client/data/events"),
-    import("@/lib/custom-dashboards/presets/guided"),
-  ]);
-  const { sensitiveField, answerable } = guided;
-  const { data } = await events.fetchEventTypeFields(
-    siteId,
-    window,
-    undefined,
-    undefined,
-    { eventKey, signal, limit: CATALOG_FIELDS, strict: true },
-  );
-  const byPath = new Map<string, GuidedField>();
-  for (const { path, valueType, events: count } of data.items) {
-    if (valueType === "null") continue;
-    const seen = byPath.get(path);
-    byPath.set(path, {
-      path,
-      valueType,
-      events: Math.max(count, seen?.events ?? 0),
-      values: [],
-      moreValues: false,
-      mixed: seen && (seen.mixed || seen.valueType !== valueType),
-    });
+  if (import.meta.env.VITE_DEMO_MODE === "1") {
+    const { readDemoGuidedFields } =
+      await import("@/lib/custom-dashboards/demo/guided-fields");
+    return readDemoGuidedFields(siteId, eventKey, window, signal);
   }
-  const parsed = parseEventKey(eventKey);
-  const listed = [...byPath.values()];
-  const fields = await Promise.all(
-    listed.slice(0, limit).map(async (field) => {
-      const read = known.find(
-        ({ path, valueType, mixed = false }) =>
-          path === field.path &&
-          valueType === field.valueType &&
-          mixed === Boolean(field.mixed),
-      );
-      if (read) return read;
-      if (!answerable(field) || sensitiveField(eventKey, field.path))
-        return field;
-      const values = await events.fetchEventTypeFieldValues(
-        siteId,
-        window,
-        parsed?.system ? eventKey : parsed?.name,
-        field.path,
-        field.valueType,
-        undefined,
-        { limit: 20, signal, strict: true },
-      );
-      return {
-        ...field,
-        values: values.data.items,
-        moreValues: values.data.pagination.hasMore,
-      };
-    }),
-  );
-  const pairs = guided.pairCandidates(eventKey, fields);
-  const probes = guided.guidedProbes(siteId, eventKey, pairs);
-  if (!probes.ok) throw new CustomAnalysisRequestError(400, "invalid_request");
-  const selection: CanvasCardSelection = {
-    timeRange: {
-      kind: "absolute",
-      from: new Date(window.from).toISOString(),
-      to: new Date(window.to).toISOString(),
-      timeZone: window.timeZone,
+  const { data } = await request<{ data: GuidedFields }>(
+    path(siteId, "/fields"),
+    {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ eventKey, timeRange: absoluteRange(window) }),
     },
-    interval: "day",
-    comparison: "off",
-  };
-  const [sources, pages, ...paired] = await Promise.all(
-    probes.config.cards.map(async (card) => {
-      const read = await readCustomAnalysisDraft(
-        siteId,
-        card.id,
-        selection,
-        probes.config,
-        signal,
-      );
-      const query = read.queries[0];
-      if (read.status !== "ok" || !query || query.status === "error")
-        throw new CustomAnalysisRequestError(502, "request_failed");
-      return query.current.rows.map(({ values }) =>
-        Object.fromEntries(
-          Object.entries(values).map(([id, cell]) => [
-            id,
-            cell.kind === "value" && cell.value !== ""
-              ? String(cell.value)
-              : null,
-          ]),
-        ),
-      );
-    }),
   );
-  const context: GuidedContext = {
-    visitors: guided.coverage(sources!, "visitors"),
-    sessions: guided.coverage(sources!, "sessions"),
-    pages: !pages!.length || pages!.some((row) => row.page !== null),
-    twins: pairs.flatMap(([first, second], index) =>
-      guided.oneToOne(paired[index]!) ? [[first.path, second.path]] : [],
-    ),
-  };
-  return {
-    fields,
-    context,
-    more: listed.length - fields.length,
-    open: data.pagination.hasMore,
-  };
+  return data;
 }
 
 export async function readCustomAnalysisDraft(

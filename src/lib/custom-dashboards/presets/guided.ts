@@ -431,6 +431,35 @@ export interface GuidedContext {
   readonly twins: readonly (readonly [string, string])[];
 }
 
+/** One event as the generator asks about it. */
+export interface GuidedFields {
+  readonly fields: readonly GuidedField[];
+  readonly context: GuidedContext;
+  /** Whether the event has more fields than one read lists. */
+  readonly open: boolean;
+}
+
+/** The fields shown at first, and with every further step. */
+export const GUIDED_FIELDS = 40;
+
+/** One entry per path: a path recorded with two types cannot be summarised. */
+export function eventFields(
+  read: readonly Omit<GuidedField, "mixed">[],
+): GuidedField[] {
+  const byPath = new Map<string, GuidedField>();
+  for (const field of read) {
+    if (field.valueType === "null") continue;
+    const seen = byPath.get(field.path);
+    byPath.set(
+      field.path,
+      seen
+        ? { ...field, events: Math.max(field.events, seen.events), mixed: true }
+        : field,
+    );
+  }
+  return [...byPath.values()];
+}
+
 /** Why cards could not be built, told apart as far as the owner can act. */
 export function failureReason(
   issues: Extract<AnalysisPresetResult, { ok: false }>["issues"],
@@ -442,9 +471,6 @@ export function failureReason(
     ? "values"
     : "card";
 }
-
-/** One row of a probe: its groups and figures by name. */
-export type ProbeRow = Readonly<Record<string, string | null>>;
 
 const MAX_PAIRS = 8;
 
@@ -477,82 +503,13 @@ export function pairCandidates(
     .slice(0, MAX_PAIRS);
 }
 
-/** Whether each value of one field always comes with the same one of the other. */
-export function oneToOne(rows: readonly ProbeRow[]) {
-  const distinct = (key: string) => new Set(rows.map((row) => row[key])).size;
-  return (
-    rows.length > 0 &&
-    distinct("first") === rows.length &&
-    distinct("second") === rows.length
-  );
-}
-
 export function coverage(
-  sources: readonly ProbeRow[],
+  sources: readonly Partial<Record<"visitors" | "sessions", unknown>>[],
   key: "visitors" | "sessions",
 ): Coverage {
   const carrying = sources.filter((row) => Number(row[key]) > 0).length;
   if (!sources.length || carrying === sources.length) return "all";
   return carrying ? "some" : "none";
-}
-
-/** The reads that show what an event carries and which fields repeat. */
-export function guidedProbes(
-  siteId: string,
-  eventKey: string,
-  pairs: ReturnType<typeof pairCandidates>,
-) {
-  const source = { type: "site" as const, siteId };
-  const probe = (
-    id: string,
-    dimensions: Record<string, object>,
-    measures: Record<string, ReturnType<typeof countOf>>,
-  ): AnalysisCard => ({
-    id,
-    title: id,
-    size: "fat",
-    recipe: {
-      chart: "category-bar",
-      queries: [
-        eventQuery("rows", source, [eventKey], {
-          dimensions,
-          measures,
-          top: Object.keys(measures)[0]!,
-        }),
-      ],
-      bind: {
-        category: [Object.keys(dimensions)[0]!],
-        ...(Object.keys(dimensions)[1]
-          ? { series: [Object.keys(dimensions)[1]!] }
-          : {}),
-        value: ["events"],
-      },
-    },
-  });
-  const events = { events: countOf("event") };
-  return assembleAnalysis(
-    source,
-    [
-      probe(
-        "sources",
-        { source: { kind: "event", field: "source" } },
-        {
-          ...events,
-          visitors: countOf("visitor"),
-          sessions: countOf("session"),
-        },
-      ),
-      probe("pages", { page: { kind: "visit", field: "pathname" } }, events),
-      ...pairs.map(([first, second], index) =>
-        probe(
-          `pair-${index}`,
-          { first: grouped(first), second: grouped(second) },
-          events,
-        ),
-      ),
-    ],
-    undefined,
-  );
 }
 
 const LABEL_WORDS = ["id", "key", "code", "name", "label", "title"];
@@ -591,18 +548,21 @@ export function redundantFields(
   answers: Readonly<Record<string, FieldAnswer>>,
   twins: GuidedContext["twins"] = [],
 ) {
-  const fieldAt = (path: string) =>
-    fields.find((field) => field.path === path)!;
+  const fieldAt = (path: string) => fields.find((field) => field.path === path);
   const length = (path: string) =>
-    fieldAt(path).values.reduce(
+    fieldAt(path)!.values.reduce(
       (sum, { value }) => sum + String(value).length,
       0,
     );
   const dropped = new Map<string, string>();
   for (const pair of twins) {
-    if (pair.some((path) => answers[path]?.role !== "category")) continue;
+    // A pair may name a field that is not shown yet.
+    if (
+      pair.some((path) => !fieldAt(path) || answers[path]?.role !== "category")
+    )
+      continue;
     // Few values can pair up by chance, and merging would hide a field.
-    if (!renames(fieldAt(pair[0]), fieldAt(pair[1]))) continue;
+    if (!renames(fieldAt(pair[0])!, fieldAt(pair[1])!)) continue;
     // The shorter values read better.
     const [kept, other] = [...pair]
       .map((path) => dropped.get(path) ?? path)

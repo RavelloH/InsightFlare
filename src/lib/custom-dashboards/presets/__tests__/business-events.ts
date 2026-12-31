@@ -125,7 +125,7 @@ export function fieldsOf(rows: readonly BusinessRow[]): GuidedField[] {
   return [...seen].map(([path, counts]) => {
     const values = [...counts]
       .map(([value, events]) => ({ value: value as string, events }))
-      .sort((a, b) => b.events - a.events);
+      .sort((a, b) => b.events - a.events || (a.value < b.value ? -1 : 1));
     const types = new Set(values.map(({ value }) => typeof value));
     return {
       path,
