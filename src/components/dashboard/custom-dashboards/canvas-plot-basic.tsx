@@ -39,6 +39,7 @@ import {
   canvasRawNumericLabel,
   canvasScalar,
   canvasShownValue,
+  canvasUnitText,
   durationValueHasUnit,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
@@ -235,11 +236,9 @@ function MetricPlot(props: CanvasPlotProps) {
       ) : null;
     const fieldDescription = [
       canvasFieldOverride(lead, model.visual)?.label ?? lead.column.label,
-      lead.column.unit &&
-      !durationValueHasUnit(lead, model.visual) &&
-      !["decimal", "ratio", "count"].includes(lead.column.unit)
-        ? lead.column.unit
-        : null,
+      durationValueHasUnit(lead, model.visual)
+        ? null
+        : canvasUnitText(lead.column.unit),
     ]
       .filter((part): part is string => Boolean(part))
       .join(" · ");

@@ -12,6 +12,7 @@ import {
   canvasFieldOverride,
   canvasFieldValue,
   canvasInterval,
+  canvasUnitText,
   completeReferenceRoles,
   sameCanvasDataset,
 } from "@/lib/custom-dashboards/query/canvas-view-model";
@@ -560,8 +561,8 @@ export function canvasDistributionScene(
           : evenBins || !xInterval
             ? y.column.label
             : // Uneven bins plot count per unit of width, so say so.
-              xInterval.column.unit
-              ? `${y.column.label} / ${xInterval.column.unit}`
+              canvasUnitText(xInterval.column.unit)
+              ? `${y.column.label} / ${canvasUnitText(xInterval.column.unit)}`
               : props.messages.customDashboards.canvas.render.perWidth.replace(
                   "{value}",
                   y.column.label,

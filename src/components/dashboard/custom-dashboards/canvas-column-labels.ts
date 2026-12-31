@@ -7,6 +7,7 @@ import {
   type DashboardCardV2,
   type DashboardQueryV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { fixedDatasetColumns } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
 import { CANVAS_STATISTIC_DEFAULT_LABELS } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
 import type { Locale } from "@/lib/i18n/config";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -96,7 +97,7 @@ export function exploreColumnLabels(
  */
 function fixedColumnLabels(
   query: Exclude<DashboardQueryV2, { kind: "explore" }>,
-  dataset: TypedDataset,
+  datasets: readonly TypedDataset[],
   locale: Locale,
 ): Readonly<Record<string, string>> {
   const messages = getRuntimeMessages(locale);
@@ -106,17 +107,108 @@ function fixedColumnLabels(
   const dimensions = messages.customDashboards.dimensions as Readonly<
     Record<string, string>
   >;
+  // A card may carry only what a step made of this query's rows.
+  const columns =
+    datasets.find(({ id }) => id === query.id)?.columns ??
+    (query.shape === "table"
+      ? []
+      : fixedDatasetColumns(query.definitionId, query.shape, {
+          dimension:
+            typeof query.semanticParams.dimension === "string"
+              ? query.semanticParams.dimension
+              : undefined,
+        }));
   const labels: Record<string, string> = {};
-  for (const column of dataset.columns) {
+  for (const column of columns) {
     if (column.id === "value")
       labels.value =
-        query.label || canvasMeasureName(query, messages, [dataset]);
+        query.label || canvasMeasureName(query, messages, datasets);
     else if (column.role === "measure" && column.aggregation)
       labels[column.id] = definitions[column.aggregation] ?? column.aggregation;
     else if (column.role === "dimension" && column.dimensionIdentity)
-      labels[column.id] = dimensions[column.dimensionIdentity] ?? column.label;
+      labels[column.id] =
+        dimensions[column.dimensionIdentity] ??
+        canvasValueLabel(column.id, locale);
   }
   return labels;
+}
+
+interface ColumnName {
+  readonly label: string;
+  /** The field's id in its query, which stays its label when a step renames it. */
+  readonly stored: string;
+}
+type ColumnNames = ReadonlyMap<string, ColumnName>;
+
+/** The default names of a dataset's fields, followed through the steps. */
+function columnNames(
+  card: DashboardCardV2,
+  datasets: readonly TypedDataset[],
+  locale: Locale,
+): (datasetId: string) => ColumnNames {
+  const known = new Map<string, ColumnNames>();
+  const read = (datasetId: string): ColumnNames => {
+    const found = known.get(datasetId);
+    if (found) return found;
+    // Held while its inputs are read, so that a cycle ends.
+    known.set(datasetId, new Map());
+    const names = new Map<string, ColumnName>();
+    const query = card.queries.find(({ id }) => id === datasetId);
+    if (query) {
+      const labels =
+        query.kind === "explore"
+          ? exploreColumnLabels(query, locale)
+          : fixedColumnLabels(query, datasets, locale);
+      for (const [id, label] of Object.entries(labels))
+        names.set(id, { label, stored: id });
+    }
+    const step = card.transforms.find(({ id }) => id === datasetId);
+    if (step) {
+      const input = read(step.inputs[0]!);
+      const take = (from: ColumnNames, id: string, as: string) => {
+        const name = from.get(id);
+        if (name) names.set(as, name);
+        else names.delete(as);
+      };
+      for (const [id, name] of input) names.set(id, name);
+      switch (step.kind) {
+        case "align": {
+          const right = read(step.inputs[1]!);
+          for (const { fieldId, as } of step.params.rightFields ??
+            [...right.keys()].map((id) => ({ fieldId: id, as: id })))
+            take(right, fieldId, as);
+          break;
+        }
+        case "project":
+          for (const { fieldId, as = fieldId, label } of step.params.fields)
+            if (label) names.delete(as);
+            else take(input, fieldId, as);
+          break;
+        case "group":
+          for (const { as, fieldId } of step.params.measures)
+            // Two figures of one field go by their own names.
+            if (
+              fieldId &&
+              step.params.measures.filter((item) => item.fieldId === fieldId)
+                .length === 1
+            )
+              take(input, fieldId, as);
+            else names.delete(as);
+          break;
+        // A calculated field is not the field it was made from.
+        case "formula":
+          for (const { fieldId } of step.params.outputs) names.delete(fieldId);
+          break;
+        case "window":
+        case "normalize":
+          names.delete(step.params.as);
+          break;
+      }
+    }
+    known.set(datasetId, names);
+    return names;
+  };
+  return read;
 }
 
 /**
@@ -129,13 +221,7 @@ export function relabelCanvasDatasets(
   datasets: readonly TypedDataset[],
   locale: Locale,
 ): readonly TypedDataset[] {
-  const defaults = new Map<string, Readonly<Record<string, string>>>(
-    card.queries.flatMap((query) =>
-      query.kind === "explore"
-        ? [[query.id, exploreColumnLabels(query, locale)] as const]
-        : [],
-    ),
-  );
+  const defaults = columnNames(card, datasets, locale);
   const named = new Map<string, string>(
     card.visualization.overrides.flatMap(({ ref, style }) =>
       style.label
@@ -143,39 +229,22 @@ export function relabelCanvasDatasets(
         : [],
     ),
   );
-  const fixed = new Map(
-    card.queries.flatMap((query) =>
-      query.kind === "explore" ? [] : [[query.id, query] as const],
-    ),
-  );
-  // Filters and windows preserve the input fields. Carry their localized
-  // names through to the output, leaving new columns to their own labels.
-  for (const step of card.transforms) {
-    if (step.kind !== "filter" && step.kind !== "window") continue;
-    const source = step.inputs[0]!;
-    const input = defaults.get(source);
-    if (input) defaults.set(step.id, input);
-    const query = fixed.get(source);
-    if (query) fixed.set(step.id, query);
-  }
-  if (!defaults.size && !named.size && !fixed.size) return datasets;
   let changed = false;
   const next = datasets.map((dataset): TypedDataset => {
-    const query = fixed.get(dataset.id);
-    const own =
-      defaults.get(dataset.id) ??
-      (query ? fixedColumnLabels(query, dataset, locale) : undefined);
+    const own = defaults(dataset.id);
     let touched = false;
     const columns = dataset.columns.map((column): DatasetColumn => {
       const set = named.get(`${dataset.id}\u0000${column.id}`);
+      const name = own.get(column.id);
       // A column still under its stored default takes the readable name.
       const unnamed =
         column.label === column.id ||
+        column.label === name?.stored ||
         (column.semanticType === "distribution-bin" &&
           Object.values<string>(CANVAS_STATISTIC_DEFAULT_LABELS).includes(
             column.label,
           ));
-      const fallback = unnamed ? own?.[column.id] : undefined;
+      const fallback = unnamed ? name?.label : undefined;
       const label = set ?? fallback ?? column.label;
       if (label === column.label) return column;
       touched = true;

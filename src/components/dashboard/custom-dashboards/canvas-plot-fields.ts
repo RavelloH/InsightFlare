@@ -19,6 +19,7 @@ import {
   canvasNumber,
   canvasPreviousShareWhole,
   canvasShareWhole,
+  canvasUnitText,
   durationValueHasUnit,
   formatCanvasFieldCell,
   sameCanvasDataset,
@@ -298,8 +299,7 @@ export function tickText(
   }).format(value);
 }
 export function unit(field: CanvasBoundField | undefined) {
-  const own = field?.column.unit;
-  return own && own !== "count" ? own : field?.column.label;
+  return canvasUnitText(field?.column.unit ?? null) ?? field?.column.label;
 }
 
 export function axisUnit(
@@ -329,7 +329,7 @@ export function axisName(
     getRuntimeMessages(props.locale).customDashboards.canvas.statistics[output],
   ];
   return generic.includes(column.label)
-    ? column.unit || undefined
+    ? canvasUnitText(column.unit)
     : column.label;
 }
 

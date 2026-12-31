@@ -23,6 +23,7 @@ import {
   canvasFieldValue,
   canvasPreviousShareWhole,
   canvasShareWhole,
+  canvasUnitText,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
@@ -863,7 +864,7 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
     // Several measures share the axis, so it names no single one.
     unitName: single
       ? axisUnit(value, props.model.visual)
-      : (value.column.unit ?? undefined),
+      : canvasUnitText(value.column.unit),
     primary: PRIMARY,
     shareColor: SHARE,
     comparison: COMPARISON,

@@ -8,6 +8,7 @@ import {
 import { uniqueSiteNames } from "@/components/dashboard/custom-dashboards/source-catalog";
 import { type DatasetTable, datasetValue } from "@/lib/analytics/dataset";
 import { dashboardCardV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import { canvasRawNumericLabel } from "@/lib/custom-dashboards/query/canvas-view-model";
 
 const column = (id: string, label = id) => ({
   id,
@@ -311,4 +312,116 @@ describe("Session and Visitor column names", () => {
       s: "Median · Views",
     });
   });
+});
+
+describe("names kept through a card's steps", () => {
+  const visits = (id: string) => ({
+    id,
+    kind: "explore",
+    source: { type: "site", siteId: "s" },
+    context: { filterMode: "inherit" },
+    definition: {
+      source: "visit",
+      grain: "visit",
+      dimensions: [
+        { id: "source", field: { kind: "visit", field: "referrerHost" } },
+      ],
+      measures: [{ id: "sessions", operation: "metric", metric: "sessions" }],
+    },
+  });
+  const report = {
+    id: "r",
+    kind: "fixed",
+    source: { type: "site", siteId: "s" },
+    context: { filterMode: "inherit" },
+    shape: "time-series",
+    definitionId: "traffic.views",
+  };
+  const sorted = (id: string, input: string, fieldId: string) => ({
+    id,
+    kind: "sort",
+    inputs: [input],
+    params: { order: [{ fieldId, direction: "desc", absent: "last" }] },
+  });
+  const steps = dashboardCardV2Schema.parse({
+    ...card,
+    queries: [visits("q1"), visits("q2"), report],
+    transforms: [
+      sorted("s1", "q1", "sessions"),
+      {
+        id: "j",
+        kind: "align",
+        inputs: ["s1", "q2"],
+        params: {
+          mode: "inner",
+          keys: [{ left: "source", right: "source" }],
+          matchAbsent: "never",
+          broadcast: "none",
+          rightFields: [{ fieldId: "sessions", as: "q2_sessions" }],
+        },
+      },
+      sorted("s2", "r", "value"),
+    ],
+  });
+  // As the server stores them: a field's label is its id in its query.
+  const data = [
+    dataset("s1", "source", "sessions"),
+    {
+      ...dataset("j"),
+      columns: [column("sessions"), column("q2_sessions", "sessions")],
+    },
+    dataset("s2", "time", "value"),
+  ];
+
+  it.each([
+    ["en", "Sessions", "Referrer host", "Time", "Views"],
+    ["zh", "会话数", "来源主机", "时间", "浏览量"],
+  ] as const)("%s", (locale, sessions, source, time, views) => {
+    expect(
+      relabelCanvasDatasets(steps, data, locale).map(({ columns }) =>
+        columns.map(({ label }) => label),
+      ),
+    ).toEqual([
+      [source, sessions],
+      [sessions, sessions],
+      [time, views],
+    ]);
+  });
+
+  it("leaves a name written for a field as it is", () => {
+    const named = dashboardCardV2Schema.parse({
+      ...steps,
+      visualization: {
+        ...card.visualization,
+        overrides: [
+          {
+            ref: { datasetId: "s1", fieldId: "sessions" },
+            style: { label: "sessions" },
+          },
+        ],
+      },
+    });
+    expect(relabelCanvasDatasets(named, data, "zh")[0]!.columns[1]!.label).toBe(
+      "sessions",
+    );
+  });
+
+  it.each(["en", "zh"] as const)(
+    "writes a count without its unit word (%s)",
+    (locale) => {
+      const [read] = relabelCanvasDatasets(steps, data, locale);
+      const field = {
+        ref: { datasetId: "s1", fieldId: "sessions" },
+        column: { ...read!.columns[1]!, unit: "count" },
+        dataset: read!,
+      };
+      expect(canvasRawNumericLabel(datasetValue(1345), field)).toBe("1345");
+      expect(
+        canvasRawNumericLabel(datasetValue(1345), {
+          ...field,
+          column: { ...field.column, unit: "ms" },
+        }),
+      ).toBe("1345 ms");
+    },
+  );
 });
