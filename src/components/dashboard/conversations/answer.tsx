@@ -1,5 +1,4 @@
 import { lazy, memo, Suspense, useMemo, useState } from "react";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Clickable } from "@insightflare/ui/clickable";
@@ -20,6 +19,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { Fitting } from "@/components/dashboard/common/fitting";
 import { AnswerCards } from "@/components/dashboard/conversations/answer-cards";
 import {
   AnswerMarkdown,
@@ -27,6 +27,10 @@ import {
 } from "@/components/dashboard/conversations/answer-markdown";
 import { useConversations } from "@/components/dashboard/conversations/conversations-provider";
 import { useConversationSites } from "@/components/dashboard/conversations/question-page";
+import {
+  Reveal,
+  Row,
+} from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import { formatDateSpan } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { answerParts, answerText } from "@/lib/ai/answer-parts";
 import { conversationKeys } from "@/lib/ai/conversation-client/cache";
@@ -44,6 +48,7 @@ import {
 } from "@/lib/ai/conversations";
 import { durationFormat, numberFormat } from "@/lib/dashboard/format";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import { cn } from "@/lib/utils";
 
 const SaveCardsDialog = lazy(() =>
   import("@/components/dashboard/conversations/save-cards-dialog").then(
@@ -78,14 +83,26 @@ function StepResult({
       backend.output(conversationId, turnId, step.id, signal),
     staleTime: Number.POSITIVE_INFINITY,
   });
-  return output.data !== undefined ? (
-    <CodeBlock text={output.data} />
-  ) : output.isError ? (
-    <p role="alert">{copy.steps.resultFailed}</p>
-  ) : (
-    <Spinner />
+  const state =
+    output.data !== undefined ? "done" : output.isError ? "failed" : "loading";
+  return (
+    <AutoTransition initial={false} transitionKey={state} duration={0.15}>
+      {output.data !== undefined ? (
+        <CodeBlock text={output.data} />
+      ) : output.isError ? (
+        <p role="alert">{copy.steps.resultFailed}</p>
+      ) : (
+        <Spinner />
+      )}
+    </AutoTransition>
   );
 }
+
+const STEP_ICONS = {
+  done: <RiCheckLine aria-hidden className="size-3.5" />,
+  failed: <RiErrorWarningLine aria-hidden className="size-3.5" />,
+  running: <Spinner className="size-3.5" />,
+};
 
 /** What the agent looked up, and why. */
 function Steps({
@@ -93,7 +110,7 @@ function Steps({
   turn,
 }: {
   conversationId: string;
-  turn: ConversationTurn;
+  turn: Pick<ConversationTurn, "id" | "steps" | "status" | "text">;
 }) {
   const { steps: copy } = useConversations().messages.conversations;
   const { steps, status } = turn;
@@ -104,71 +121,83 @@ function Steps({
     : formatI18nTemplate(copy.count, { count: steps.length });
   const kind = ({ tool }: AnswerStep) =>
     tool === "run_js" ? copy.code : tool === "cards" ? copy.cards : copy.query;
-  const line = (
-    <span
-      role={running ? "status" : undefined}
-      className="flex min-w-0 items-center gap-2 text-muted-foreground"
-    >
-      {running ? <Spinner className="size-3.5 shrink-0" /> : null}
-      <AutoTransition
-        initial={false}
-        transitionKey={title}
-        duration={0.15}
-        className="min-w-0 break-words"
-      >
-        {title}
-      </AutoTransition>
-    </span>
-  );
-  if (steps.length === 0)
-    return running ? <div className="py-1.5 text-xs">{line}</div> : null;
+  const some = steps.length > 0;
   return (
-    <Disclosure
-      border={false}
-      title={line}
-      triggerClassName="min-h-8 w-fit max-w-full gap-1 py-1.5"
-      contentClassName="space-y-0 border-s border-border ps-3 pb-1"
+    <AutoTransition
+      initial={false}
+      transitionKey={some || running ? "steps" : "none"}
+      duration={0.15}
     >
-      {steps.map((step) => (
+      {some || running ? (
         <Disclosure
-          key={step.id}
           border={false}
-          triggerClassName="min-h-8 w-fit max-w-full gap-1 py-1.5"
+          // There is nothing to open before the first step.
+          disabled={!some}
           title={
-            <span className="flex items-start gap-2 font-normal">
-              {step.state === "running" ? (
-                <Spinner className="mt-0.5 size-3.5 shrink-0" />
-              ) : step.state === "failed" ? (
-                <RiErrorWarningLine
-                  aria-hidden
-                  className="mt-0.5 size-3.5 shrink-0"
-                />
-              ) : (
-                <RiCheckLine aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-              )}
-              <span className="min-w-0 break-words">
-                {step.why.trim() || kind(step)}
-              </span>
+            <span
+              role={running ? "status" : undefined}
+              className="flex min-w-0 items-center text-muted-foreground"
+            >
+              <Fitting id={running ? "running" : "done"}>
+                {running ? <Spinner className="me-2 size-3.5" /> : null}
+              </Fitting>
+              <Fitting
+                id={title}
+                className="max-w-[calc(100cqi-3rem)] truncate"
+              >
+                {title}
+              </Fitting>
             </span>
           }
-        >
-          <div className="space-y-1.5">
-            <p>{kind(step)}</p>
-            <CodeBlock text={inputOf(step)} />
-          </div>
-          {step.state === "running" ? null : (
-            <div className="space-y-1.5">
-              <p>{copy.result}</p>
-              <StepResult
-                conversationId={conversationId}
-                turnId={turn.id}
-                step={step}
-              />
-            </div>
+          triggerClassName={cn(
+            "min-h-8 w-fit max-w-full gap-1 py-1.5",
+            !some &&
+              "disabled:cursor-default disabled:opacity-100 [&>svg]:opacity-0",
           )}
+          contentClassName="space-y-0 border-s border-border ps-3 pb-1"
+        >
+          {steps.map((step) => (
+            <Row key={step.id} id={step.id}>
+              <Disclosure
+                border={false}
+                triggerClassName="min-h-8 w-fit max-w-full gap-1 py-1.5"
+                title={
+                  <span className="flex items-start gap-2 font-normal">
+                    <AutoTransition
+                      initial={false}
+                      transitionKey={step.state}
+                      duration={0.12}
+                      type="scale"
+                      className="mt-0.5 shrink-0"
+                    >
+                      {STEP_ICONS[step.state]}
+                    </AutoTransition>
+                    <span className="min-w-0 break-words">
+                      {step.why.trim() || kind(step)}
+                    </span>
+                  </span>
+                }
+              >
+                <div className="space-y-1.5">
+                  <p>{kind(step)}</p>
+                  <CodeBlock text={inputOf(step)} />
+                </div>
+                {step.state === "running" ? null : (
+                  <Row id="result" className="space-y-1.5">
+                    <p>{copy.result}</p>
+                    <StepResult
+                      conversationId={conversationId}
+                      turnId={turn.id}
+                      step={step}
+                    />
+                  </Row>
+                )}
+              </Disclosure>
+            </Row>
+          ))}
         </Disclosure>
-      ))}
-    </Disclosure>
+      ) : null}
+    </AutoTransition>
   );
 }
 
@@ -207,14 +236,15 @@ function Question({
     setEditing(null);
     onAsk?.(editing);
   };
-  if (editing !== null && onAsk)
-    return (
+  const edited = onAsk ? editing : null;
+  const form =
+    edited === null ? null : (
       <div className="space-y-2">
         <textarea
           autoFocus
           aria-label={copy.question}
           className="field-sizing-content max-h-60 min-h-16 w-full resize-none border border-input bg-background px-3 py-2 text-base outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 md:text-sm"
-          value={editing}
+          value={edited}
           maxLength={MAX_QUESTION_LENGTH}
           onChange={(event) => setEditing(event.target.value)}
           onKeyDown={(event) => {
@@ -243,7 +273,7 @@ function Question({
           <Button
             type="button"
             size="sm"
-            disabled={!editing.trim()}
+            disabled={!edited.trim()}
             onClick={submit}
           >
             {copy.askAgain}
@@ -251,7 +281,7 @@ function Question({
         </div>
       </div>
     );
-  return (
+  const shown = (
     <div className="group/question flex flex-col items-end gap-1.5">
       {context ? (
         <p
@@ -282,6 +312,11 @@ function Question({
       </div>
     </div>
   );
+  return (
+    <Reveal id={form ? "edit" : "read"} className="py-px">
+      {form ?? shown}
+    </Reveal>
+  );
 }
 
 function AnswerFooter({ turn }: { turn: ConversationTurn }) {
@@ -297,14 +332,13 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
     return turn.cards.filter(({ id }) => ids.includes(id));
   }, [turn]);
   const count = (value: number) => numberFormat(locale, value);
-  if (!turn.text && total === 0) return null;
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
       {turn.text ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <Clickable
-              className="-ms-1.5 size-6 hover:text-foreground"
+              className="-ms-1 size-6 hover:text-foreground"
               aria-label={copied ? copy.copied : copy.copy}
               onClick={async () => {
                 try {
@@ -385,18 +419,16 @@ export function PendingTurn({
   context,
   ...turn
 }: Pick<ConversationTurn, "question" | "page"> & { context: string | null }) {
-  const { steps } = useConversations().messages.conversations;
   return (
-    <article className="space-y-3">
-      <Question turn={turn} context={context} />
-      <div
-        role="status"
-        className="flex items-center gap-2 py-1.5 text-xs text-muted-foreground"
-      >
-        <Spinner className="size-3.5" />
-        {steps.thinking}
-      </div>
-    </article>
+    <Row id="pending">
+      <article className="@container space-y-3">
+        <Question turn={turn} context={context} />
+        <Steps
+          conversationId=""
+          turn={{ id: 0, steps: [], status: "running", text: "" }}
+        />
+      </article>
+    </Row>
   );
 }
 
@@ -427,8 +459,9 @@ export const Turn = memo(function Turn({
           : turn.cut
             ? copy.states.cut
             : null;
+  const footer = !running && (turn.text || turn.inputTokens > 0);
   return (
-    <article className="space-y-3">
+    <article className="@container space-y-3">
       <Question
         turn={turn}
         context={context}
@@ -444,7 +477,12 @@ export const Turn = memo(function Turn({
           <AnswerCards key={index} ids={part.cards} turn={turn} />
         ),
       )}
-      <AutoResizer initial={false} duration={0.2}>
+      <Reveal
+        id={`${running}:${note ?? ""}`}
+        empty={!note && !footer}
+        pull="-mt-3"
+        className="space-y-3"
+      >
         {note ? (
           <div
             role={status === "failed" ? "alert" : "status"}
@@ -463,8 +501,8 @@ export const Turn = memo(function Turn({
             ) : null}
           </div>
         ) : null}
-      </AutoResizer>
-      {running ? null : <AnswerFooter turn={turn} />}
+        {footer ? <AnswerFooter turn={turn} /> : null}
+      </Reveal>
     </article>
   );
 });

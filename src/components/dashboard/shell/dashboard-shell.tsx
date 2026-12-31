@@ -1146,6 +1146,11 @@ export function DashboardShell({
                                 >
                                   <Link
                                     href={`/${locale}/app/conversations`}
+                                    // The page changes only what it shows.
+                                    data-skip-page-transition={
+                                      routeState.activeRootSectionKey ===
+                                      "conversations"
+                                    }
                                     aria-current={
                                       routeState.activeRootSectionKey ===
                                       "conversations"

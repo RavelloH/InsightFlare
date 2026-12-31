@@ -33,6 +33,11 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { Fitting } from "@/components/dashboard/common/fitting";
+import {
+  Reveal,
+  Row,
+} from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import { chatProviderQueryOptions } from "@/lib/ai/admin-queries";
 import {
   type ChatProviderResult,
@@ -182,6 +187,14 @@ export function AiChatProviderSettingsClient({
   }
 
   const view = state ? "ready" : query.isError ? "error" : "loading";
+  const unreported = provider !== null && !provider.reportsUsage;
+  const saveLabel = reconnects
+    ? busy === "save"
+      ? t.testing
+      : t.testAndSave
+    : busy === "save"
+      ? messages.systemSettings.saving
+      : messages.systemSettings.save;
   const locked = busy !== null || !state?.bindingAvailable;
   return (
     <Card id="ai-chat-provider-settings">
@@ -309,25 +322,37 @@ export function AiChatProviderSettingsClient({
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">{t.limitHint}</p>
-                {provider && !provider.reportsUsage ? (
-                  <p role="status" className="text-xs text-warning-text">
-                    {t.usageNotReported}
-                  </p>
-                ) : null}
-                {failure ? (
-                  <div role="alert" className="space-y-1 text-xs">
-                    <p className="text-danger-text">
-                      {t.failures[failure.reason]}
+                <Reveal
+                  id={String(unreported)}
+                  empty={!unreported}
+                  pull="-mt-5"
+                >
+                  {unreported ? (
+                    <p role="status" className="text-xs text-warning-text">
+                      {t.usageNotReported}
                     </p>
-                    {failure.detail ? (
-                      <p className="break-words text-muted-foreground">
-                        {formatI18nTemplate(t.failureDetail, {
-                          detail: failure.detail,
-                        })}
+                  ) : null}
+                </Reveal>
+                <Reveal
+                  id={failure ? `${failure.reason}:${failure.detail}` : ""}
+                  empty={!failure}
+                  pull="-mt-5"
+                >
+                  {failure ? (
+                    <div role="alert" className="space-y-1 text-xs">
+                      <p className="text-danger-text">
+                        {t.failures[failure.reason]}
                       </p>
-                    ) : null}
-                  </div>
-                ) : null}
+                      {failure.detail ? (
+                        <p className="break-words text-muted-foreground">
+                          {formatI18nTemplate(t.failureDetail, {
+                            detail: failure.detail,
+                          })}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </Reveal>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
@@ -336,66 +361,62 @@ export function AiChatProviderSettingsClient({
                     onClick={() => void save()}
                   >
                     {busy === "save" ? <Spinner /> : <RiSave3Line />}
-                    {reconnects
-                      ? busy === "save"
-                        ? t.testing
-                        : t.testAndSave
-                      : busy === "save"
-                        ? messages.systemSettings.saving
-                        : messages.systemSettings.save}
+                    <Fitting id={saveLabel}>{saveLabel}</Fitting>
                   </Button>
                   {provider ? (
-                    <AlertDialog
-                      open={deleteOpen}
-                      onOpenChange={(open) => {
-                        if (!busy) setDeleteOpen(open);
-                      }}
-                    >
-                      <AlertDialogTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          className="gap-2"
-                          disabled={busy !== null}
-                        >
-                          <RiDeleteBinLine />
-                          {messages.systemSettings.delete}
-                        </Button>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent size="sm">
-                        <AlertDialogHeader>
-                          <AlertDialogTitle icon={RiDeleteBinLine}>
-                            {t.title}
-                          </AlertDialogTitle>
-                          <AlertDialogDescription>
-                            {t.deleteConfirm}
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel disabled={busy !== null}>
-                            <RiCloseLine className="size-4" />
-                            <span>{messages.systemSettings.cancel}</span>
-                          </AlertDialogCancel>
-                          <AlertDialogAction
+                    <Row id="delete">
+                      <AlertDialog
+                        open={deleteOpen}
+                        onOpenChange={(open) => {
+                          if (!busy) setDeleteOpen(open);
+                        }}
+                      >
+                        <AlertDialogTrigger asChild>
+                          <Button
+                            type="button"
                             variant="destructive"
+                            className="gap-2"
                             disabled={busy !== null}
-                            onClick={(event) => {
-                              event.preventDefault();
-                              void remove();
-                            }}
                           >
-                            {busy === "delete" ? (
-                              <Spinner />
-                            ) : (
-                              <RiDeleteBinLine className="size-4" />
-                            )}
-                            {busy === "delete"
-                              ? messages.systemSettings.deleting
-                              : messages.systemSettings.delete}
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
+                            <RiDeleteBinLine />
+                            {messages.systemSettings.delete}
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent size="sm">
+                          <AlertDialogHeader>
+                            <AlertDialogTitle icon={RiDeleteBinLine}>
+                              {t.title}
+                            </AlertDialogTitle>
+                            <AlertDialogDescription>
+                              {t.deleteConfirm}
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel disabled={busy !== null}>
+                              <RiCloseLine className="size-4" />
+                              <span>{messages.systemSettings.cancel}</span>
+                            </AlertDialogCancel>
+                            <AlertDialogAction
+                              variant="destructive"
+                              disabled={busy !== null}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                void remove();
+                              }}
+                            >
+                              {busy === "delete" ? (
+                                <Spinner />
+                              ) : (
+                                <RiDeleteBinLine className="size-4" />
+                              )}
+                              {busy === "delete"
+                                ? messages.systemSettings.deleting
+                                : messages.systemSettings.delete}
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    </Row>
                   ) : null}
                 </div>
               </div>

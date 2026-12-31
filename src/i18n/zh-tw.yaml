@@ -4737,10 +4737,17 @@ conversations:
     unknown: "展示站只能回答這些預設問題："
     summaryGroups: "造訪的來源、使用的裝置，以及瀏覽量最高的頁面："
     why:
-      summary: "讀取主要指標及其構成"
+      summary: "讀取本時段與上一時段的主要指標"
+      groups: "查看走勢，以及管道、裝置和頁面的構成"
+      days: "查看變化發生在什麼時候"
       compare: "對比本時段與上一時段的瀏覽量"
       sources: "查詢各來源的造訪"
       pages: "查詢各頁面的瀏覽量"
+    whyCards:
+      summary: "把指標、走勢和構成做成卡片"
+      compare: "畫出兩個時段的瀏覽量走勢"
+      sources: "把各來源畫成對比圖"
+      pages: "把各頁面畫成對比圖"
     compare: "{site}在這段時間有 **{views}** 次瀏覽，與上一時段相比{change}。"
     compareUnknown: "{site}在這段時間有 **{views}** 次瀏覽，上一時段沒有可對比的資料。"
     sources: "{site}的造訪主要來自 **{name}**，共 {value} 次工作階段。"
@@ -4749,7 +4756,7 @@ conversations:
     titles:
       channels: "各管道的工作階段占比"
       devices: "各裝置的工作階段占比"
-      compare: "每天的瀏覽量"
+      compare: "瀏覽量走勢"
       sources: "各來源的工作階段數"
       pages: "各頁面的瀏覽量"
     metric: "指標"

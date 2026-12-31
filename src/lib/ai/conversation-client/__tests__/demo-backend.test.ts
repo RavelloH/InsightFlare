@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { answerParts } from "@/lib/ai/answer-parts";
+import { answerParts, cardSketches } from "@/lib/ai/answer-parts";
 import {
   createDemoConversations,
   type DemoConversationOptions,
 } from "@/lib/ai/conversation-client/demo-backend";
+import type * as demoCards from "@/lib/ai/conversation-client/demo-cards";
 import { readDemoCard } from "@/lib/ai/conversation-client/demo-cards";
 import type {
   ConversationActionResult,
@@ -27,7 +28,8 @@ vi.mock("@/lib/dashboard/client/data/referrers", () => ({
   fetchReferrers: vi.fn(),
 }));
 
-vi.mock("@/lib/ai/conversation-client/demo-cards", () => ({
+vi.mock("@/lib/ai/conversation-client/demo-cards", async (original) => ({
+  ...(await original<typeof demoCards>()),
   readDemoCard: vi.fn(),
 }));
 
@@ -68,6 +70,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const blankCard = (id: string) =>
+  ({ id, datasets: [], reference: [], window: { timeZone: "UTC" } }) as never;
 const finish = () => vi.advanceTimersByTimeAsync(60_000);
 const created = (result: ConversationActionResult) => {
   if (!result.ok || !result.turn) throw new Error("refused");
@@ -115,7 +119,7 @@ describe("conversations of the demo", () => {
       numeric: [false, true, true],
     });
     expect(await backend.output(id, turnId, turns[0]!.steps[0]!.id)).toContain(
-      "| Bounce Rate | 25.0% | 25.0% |",
+      "sessions | sessions_before | bounce_rate | bounce_rate_before\n1100 | 1000 | 40 | 40 | 60 | 60 | 0.25 | 0.25",
     );
     expect(vi.mocked(fetchOverview).mock.calls[0]![2]!.root).not.toBeNull();
 
@@ -175,8 +179,8 @@ describe("conversations of the demo", () => {
     vi.mocked(fetchReferrers).mockResolvedValue({
       data: { items: [{ referrer: "a.example", sessions: 9 }] },
     } as never);
-    const card = { id: "sources" };
-    vi.mocked(readDemoCard).mockResolvedValue(card as never);
+    const card = blankCard("sources");
+    vi.mocked(readDemoCard).mockResolvedValue(card);
     const backend = createDemoConversations(() => options);
     const { id } = created(
       await backend.create({ question: examples.sources, page }),
@@ -198,13 +202,42 @@ describe("conversations of the demo", () => {
       data: metrics(1_100),
       previousData: metrics(1_000),
     } as never);
-    vi.mocked(readDemoCard).mockImplementation(async (id) => ({ id }) as never);
+    vi.mocked(readDemoCard).mockImplementation(async (id) => blankCard(id));
     const backend = createDemoConversations(() => options);
     const { id } = created(
       await backend.create({ question: examples.summary, page }),
     );
+    // One step after the other, like an agent that reads what it found.
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      await vi.advanceTimersByTimeAsync(100);
+      const { steps } = (await backend.detail(id))!.turns[0]!;
+      seen.add(steps.map(({ tool, state }) => `${tool} ${state}`).join());
+    }
+    expect([...seen]).toEqual([
+      "",
+      "cli running",
+      "cli done",
+      "cli done,cli running",
+      "cli done,cli done",
+      "cli done,cli done,cards running",
+      "cli done,cli done,cards done",
+    ]);
     await finish();
     const [turn] = (await backend.detail(id))!.turns;
+    expect(turn!.steps.map(({ why }) => why)).toEqual([
+      demo.why.summary,
+      demo.why.groups,
+      demo.whyCards.summary,
+    ]);
+    expect(await backend.output(id, turn!.id, turn!.steps[2]!.id)).toContain(
+      "Card views is ready.",
+    );
+    // Their places are known before the answer is complete.
+    expect(cardSketches(turn!.steps).get("compare")).toEqual({
+      title: demo.titles.compare,
+      size: "fat",
+    });
     const rows = answerParts(turn!.text).flatMap((part) =>
       "cards" in part ? [part.cards] : [],
     );

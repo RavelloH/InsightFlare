@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Clickable } from "@insightflare/ui/clickable";
 import {
@@ -19,6 +19,7 @@ import {
   RiStopFill,
 } from "@remixicon/react";
 
+import { Fitting } from "@/components/dashboard/common/fitting";
 import { SearchablePicker } from "@/components/dashboard/common/searchable-picker";
 import { usePageLabel } from "@/components/dashboard/conversations/answer";
 import {
@@ -30,6 +31,7 @@ import {
   type QuestionPage,
   useConversationSites,
 } from "@/components/dashboard/conversations/question-page";
+import { Reveal } from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
 import { useDashboardTimeQuery } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
@@ -76,18 +78,20 @@ function useDraft(key: string) {
 
 const part =
   "h-6 max-w-full min-w-0 gap-1 border border-border px-1.5 text-xs font-normal text-muted-foreground";
+const partText = "max-w-[min(14rem,40cqi)] truncate";
 
 function SitePart({ page, choose }: Pick<QuestionPage, "page" | "choose">) {
   const copy = useConversations().messages.conversations.context;
   const { teams, sites, nameOf } = useConversationSites();
+  const display = page.siteId
+    ? (nameOf(page.siteId) ?? copy.previousSite)
+    : copy.allSites;
   return (
     <SearchablePicker
       icon={<RiGlobalLine aria-hidden className="size-3 shrink-0" />}
       label={copy.site}
       value={page.siteId ?? ""}
-      display={
-        page.siteId ? (nameOf(page.siteId) ?? copy.previousSite) : copy.allSites
-      }
+      display={display}
       emptyOption={copy.allSites}
       groups={teams.map(({ id, name }) => ({
         key: id,
@@ -104,7 +108,11 @@ function SitePart({ page, choose }: Pick<QuestionPage, "page" | "choose">) {
       className={part}
       align="start"
       onChange={(value) => choose({ siteId: value || null })}
-    />
+    >
+      <Fitting id={display} className={partText}>
+        {display}
+      </Fitting>
+    </SearchablePicker>
   );
 }
 
@@ -113,6 +121,7 @@ function TimePart({ page, range, choose }: QuestionPage) {
   const copy = messages.conversations.context;
   const label = usePageLabel()(page).time;
   const now = useDashboardTimeQuery().range;
+  const display = range === "custom" ? label : rangeLabel(messages, range);
   return (
     <ResponsiveDropdownMenu>
       <ResponsiveDropdownMenuTrigger asChild>
@@ -124,9 +133,9 @@ function TimePart({ page, range, choose }: QuestionPage) {
           className={part}
         >
           <RiCalendarLine aria-hidden className="size-3 shrink-0" />
-          <span className="min-w-0 truncate">
-            {range === "custom" ? label : rangeLabel(messages, range)}
-          </span>
+          <Fitting id={display} className={partText}>
+            {display}
+          </Fitting>
           <RiArrowDownSLine aria-hidden className="size-3.5 shrink-0" />
         </Button>
       </ResponsiveDropdownMenuTrigger>
@@ -152,21 +161,24 @@ function TimePart({ page, range, choose }: QuestionPage) {
 
 function FilterPart({ page, choose }: Pick<QuestionPage, "page" | "choose">) {
   const copy = useConversations().messages.conversations.context;
-  if (!page.filter) return null;
   return (
-    <span className={cn("inline-flex items-center", part)}>
-      <RiFilter3Line aria-hidden className="size-3 shrink-0" />
-      <span className="truncate" title={page.filter}>
-        {page.filter}
-      </span>
-      <Clickable
-        className="size-4 shrink-0 hover:text-foreground"
-        aria-label={formatI18nTemplate(copy.remove, { name: page.filter })}
-        onClick={() => choose({ withoutFilter: true })}
-      >
-        <RiCloseLine className="size-3" />
-      </Clickable>
-    </span>
+    <Fitting id={page.filter ?? ""}>
+      {page.filter ? (
+        <span className={cn("inline-flex items-center", part)}>
+          <RiFilter3Line aria-hidden className="size-3 shrink-0" />
+          <span className={partText} title={page.filter}>
+            {page.filter}
+          </span>
+          <Clickable
+            className="size-4 shrink-0 hover:text-foreground"
+            aria-label={formatI18nTemplate(copy.remove, { name: page.filter })}
+            onClick={() => choose({ withoutFilter: true })}
+          >
+            <RiCloseLine className="size-3" />
+          </Clickable>
+        </span>
+      ) : null}
+    </Fitting>
   );
 }
 
@@ -223,25 +235,25 @@ export function Composer({
       input.current?.focus({ preventScroll: true });
   }, [autoFocus]);
 
-  if (list.data?.available === false)
-    return (
-      <p className="border-t py-3 text-xs text-muted-foreground">
-        {copy.notAvailable}{" "}
-        {isAdmin ? (
-          <Link
-            href={`/${locale}/app/manage/ai`}
-            className="text-foreground underline underline-offset-2"
-          >
-            {copy.openSettings}
-          </Link>
-        ) : (
-          copy.askAdmin
-        )}
-      </p>
-    );
-  return (
-    <div className="space-y-2 pb-3">
-      <AutoResizer initial={false} duration={0.2}>
+  const available = list.data?.available !== false;
+  const unavailable = available ? null : (
+    <p className="border-t py-3 text-xs text-muted-foreground">
+      {copy.notAvailable}{" "}
+      {isAdmin ? (
+        <Link
+          href={`/${locale}/app/manage/ai`}
+          className="text-foreground underline underline-offset-2"
+        >
+          {copy.openSettings}
+        </Link>
+      ) : (
+        copy.askAdmin
+      )}
+    </p>
+  );
+  const form = (
+    <div className="@container space-y-2 pb-3">
+      <Reveal id={problem?.reason ?? ""} empty={!problem} pull="mb-0">
         {problem ? (
           <p role="alert" className="py-1 text-xs text-danger-text">
             {problem.reason === "failed"
@@ -251,7 +263,7 @@ export function Composer({
                 })}
           </p>
         ) : null}
-      </AutoResizer>
+      </Reveal>
       <div className="border border-input bg-background focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50">
         <textarea
           ref={input}
@@ -286,34 +298,51 @@ export function Composer({
             <TimePart {...about} />
             <FilterPart {...about} />
           </div>
-          {running ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              aria-label={copy.stop}
-              title={copy.stop}
-              onClick={onStop}
-            >
-              <RiStopFill />
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="icon-sm"
-              aria-label={copy.send}
-              title={copy.send}
-              disabled={busy || !text.trim()}
-              onClick={submit}
-            >
-              <RiArrowUpLine />
-            </Button>
-          )}
+          <AutoTransition
+            initial={false}
+            transitionKey={running ? "stop" : "send"}
+            duration={0.1}
+            type="scale"
+            className="shrink-0"
+          >
+            {running ? (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="outline"
+                aria-label={copy.stop}
+                title={copy.stop}
+                onClick={onStop}
+              >
+                <RiStopFill />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="icon-sm"
+                aria-label={copy.send}
+                title={copy.send}
+                disabled={busy || !text.trim()}
+                onClick={submit}
+              >
+                <RiArrowUpLine />
+              </Button>
+            )}
+          </AutoTransition>
         </div>
       </div>
       <p className="text-center text-xs text-balance text-muted-foreground">
         {isDemo ? copy.demo.notice : copy.notice}
       </p>
     </div>
+  );
+  return (
+    <AutoTransition
+      initial={false}
+      transitionKey={available ? "form" : "unavailable"}
+      duration={0.15}
+    >
+      {unavailable ?? form}
+    </AutoTransition>
   );
 }

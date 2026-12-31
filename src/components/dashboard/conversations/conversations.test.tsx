@@ -1,4 +1,4 @@
-import { act, type ReactNode } from "react";
+import { act, Fragment, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
@@ -15,6 +15,7 @@ import type {
 import { getCardPreset } from "@/lib/custom-dashboards/presets/cards";
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import { getMessages } from "@/lib/i18n/messages";
+import { registerPageTransitionHandler } from "@/lib/page-transition";
 
 import { AnswerMarkdown } from "./answer-markdown";
 import ConversationPanel from "./conversation-panel";
@@ -90,7 +91,20 @@ vi.mock("@/components/dashboard/shell/dashboard-query-provider", () => {
 });
 // Exit animations never finish without a real layout.
 vi.mock("@insightflare/ui/auto-transition", () => ({
-  AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
+  AutoTransition: ({
+    as,
+    transitionKey,
+    children,
+  }: {
+    as?: string;
+    transitionKey?: string | number;
+    children: ReactNode;
+  }) =>
+    as === "li" ? (
+      <li>{children}</li>
+    ) : (
+      <Fragment key={transitionKey}>{children}</Fragment>
+    ),
 }));
 
 const messages = getMessages("en");
@@ -561,10 +575,45 @@ describe("the page of conversations", () => {
     backend.create.mockResolvedValue({ ok: true, conversation, turn });
     await at("/en/app/conversations");
     await settle();
+    stored = { conversation, turns: [turn] };
     await click(button(copy.examples.pages));
     expect(router.replace).toHaveBeenCalledWith("/en/app/conversations/c1", {
       scroll: false,
     });
+    // It stays in its place while the address follows, and after.
+    const place = () => field().closest("[data-scrollbar-axis]");
+    const before = place();
+    expect(before).not.toBeNull();
+    expect(document.querySelectorAll("article")).toHaveLength(1);
+    await at("/en/app/conversations/c1");
+    await settle();
+    expect(place()).toBe(before);
+    await at("/en/app/conversations");
+    await settle();
+    expect(document.querySelector("article")).toBeNull();
+    const next = place();
+    expect(next).not.toBe(before);
+    // Coming back to it is a change like any other.
+    await at("/en/app/conversations/c1");
+    await settle();
+    expect(place()).not.toBe(next);
+  });
+
+  it("opens from the panel like any other page", async () => {
+    const navigate = vi.fn();
+    const stop = registerPageTransitionHandler(navigate);
+    sessionStorage.setItem(
+      "insightflare-conversation-panel:u",
+      JSON.stringify({ id: "c1", collapsed: false }),
+    );
+    stored = { conversation, turns: [done] };
+    await render();
+    await settle();
+    await click(labelled(copy.openPage));
+    stop();
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ href: "/en/app/conversations/c1" }),
+    );
   });
 
   it("names what a question was about only when that changes", async () => {

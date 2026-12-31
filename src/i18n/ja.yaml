@@ -4748,10 +4748,17 @@ conversations:
     unknown: "デモで回答できるのは、次の定型の質問だけです："
     summaryGroups: "訪問の流入元、使用されたデバイス、表示回数の多いページ："
     why:
-      summary: "主な指標とその内訳を確認"
+      summary: "この期間と前の期間の主な指標を確認"
+      groups: "推移と、チャネル・デバイス・ページの内訳を調査"
+      days: "いつ変化があったかを調査"
       compare: "前の期間とアクセスを比較"
       sources: "参照元ごとの訪問を調査"
       pages: "ページごとの表示回数を調査"
+    whyCards:
+      summary: "指標・推移・内訳をカードにまとめる"
+      compare: "両期間の表示回数の推移をグラフ化"
+      sources: "参照元を比較できるグラフを作成"
+      pages: "ページを比較できるグラフを作成"
     compare: "{site}のこの期間の表示回数は **{views}** 回で、前の期間と比べて{change}です。"
     compareUnknown: "{site}のこの期間の表示回数は **{views}** 回です。前の期間には比較できるデータがありません。"
     sources: "{site}への訪問は **{name}** からが最も多く、{value} セッションです。"
@@ -4760,7 +4767,7 @@ conversations:
     titles:
       channels: "チャネル別のセッション"
       devices: "デバイス別のセッション"
-      compare: "1 日ごとの表示回数"
+      compare: "表示回数の推移"
       sources: "参照元別のセッション"
       pages: "ページ別の表示回数"
     metric: "指標"

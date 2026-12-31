@@ -29,6 +29,8 @@ export interface SearchablePickerProps {
   readonly label: string;
   readonly value: string;
   readonly display: string;
+  /** Shows it in another way than as plain text. */
+  readonly children?: ReactNode;
   /** In front of what is chosen. */
   readonly icon?: ReactNode;
   readonly groups: readonly SearchablePickerGroup[];
@@ -64,6 +66,7 @@ export function SearchablePicker({
   label,
   value,
   display,
+  children,
   icon,
   groups,
   searchPlaceholder,
@@ -129,7 +132,7 @@ export function SearchablePicker({
           className={cn("justify-between font-normal", className)}
         >
           {icon}
-          <span className="min-w-0 truncate">{display}</span>
+          {children ?? <span className="min-w-0 truncate">{display}</span>}
           <RiArrowDownSLine
             data-icon="inline-end"
             className="shrink-0 text-muted-foreground"

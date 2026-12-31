@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { readDemoCard } from "@/lib/ai/conversation-client/demo-cards";
+import {
+  type DemoCard,
+  demoCardInput,
+  readDemoCard,
+} from "@/lib/ai/conversation-client/demo-cards";
 import type * as api from "@/lib/custom-dashboards/client/api";
 import {
   listDashboards,
   readCanvasCard,
 } from "@/lib/custom-dashboards/client/api";
 import { checkCanvasCard } from "@/lib/custom-dashboards/presets/instantiate";
+import { buildCard } from "@/lib/edge/ai/agent/card-build";
+import type { CardLookup } from "@/lib/edge/ai/agent/card-query";
 
 vi.mock("@/lib/custom-dashboards/client/api", async (original) => ({
   ...(await original<typeof api>()),
@@ -54,7 +60,7 @@ describe("cards of the preset answers", () => {
         id,
         size,
         card: { title: "Trend", visualization: { presetId: chart } },
-        window: { from: 0, to: 86_400_000, timeZone: "UTC", interval: "day" },
+        window: { from: 0, to: 86_400_000, timeZone: "UTC", interval: "hour" },
         sites: [site],
         datasets: [{ id: "q" }],
         reference: [{ id: "before" }],
@@ -67,6 +73,35 @@ describe("cards of the preset answers", () => {
       expect(checkCanvasCard(card.card, size)).toEqual([]);
     },
   );
+
+  it("asks for them in a way that the agent could", async () => {
+    const ids: DemoCard[] = [
+      "views",
+      "compare",
+      "channels",
+      "devices",
+      "pages",
+      "sources",
+    ];
+    const specs = JSON.parse(
+      demoCardInput(
+        Object.fromEntries(ids.map((id) => [id, ["Trend", "V"]])),
+        "hour",
+      ),
+    ) as { id: string; chart: string; size: string }[];
+    expect(specs.map(({ id }) => id)).toEqual(ids);
+    const lookup = {
+      source: () => ({ type: "site", siteId: site.id }),
+      filter: async () => "",
+      range: () => ({ from: page.from, to: page.to }),
+    } as unknown as CardLookup;
+    for (const spec of specs) {
+      const { card, size, notes } = await buildCard({ ...spec }, lookup);
+      expect({ size, notes }).toEqual({ size: spec.size, notes: [] });
+      expect(checkCanvasCard(card, size)).toEqual([]);
+      expect(JSON.stringify(card.visualization)).toContain('"label":"V"');
+    }
+  });
 
   it("needs a dashboard to read from", async () => {
     vi.mocked(listDashboards).mockResolvedValue({ items: [] } as never);

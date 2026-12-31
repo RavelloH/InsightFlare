@@ -1,16 +1,20 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 
+import {
+  Growing,
+  Row,
+} from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import { type CardSketch, cardSketches } from "@/lib/ai/answer-parts";
 import type { AnswerCard, ConversationTurn } from "@/lib/ai/conversations";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { cn } from "@/lib/utils";
 
 /** The panel is on every page, so the charts load with the first card. */
+const loadCardView = () => import("./answer-card-view");
 const AnswerCardView = lazy(() =>
-  import("./answer-card-view").then(({ AnswerCardView }) => ({
-    default: AnswerCardView,
-  })),
+  loadCardView().then(({ AnswerCardView }) => ({ default: AnswerCardView })),
 );
 
 /** Two columns in the panel and four on the page. A wide card fills the row. */
@@ -34,6 +38,11 @@ const cubeCell = (cubes: number) =>
 
 /** The place of a card that is still on its way. */
 function CardFrame({ title }: { title: string }) {
+  useEffect(() => {
+    loadCardView().catch(() => {
+      // It is loaded again with the card.
+    });
+  }, []);
   return (
     <div className="flex size-full flex-col border border-foreground/10 bg-card">
       <p className="truncate px-4 pt-2.5 text-xs text-muted-foreground">
@@ -67,7 +76,7 @@ export function AnswerCards({
   if (cells.length === 0) return null;
   const cubes = cells.filter(({ size }) => size === "cube").length;
   return (
-    <div className="@container">
+    <Growing className="@container">
       <div className="grid grid-flow-row-dense grid-cols-2 gap-3 @xl:grid-cols-4">
         {cells.map(({ id, card, size, title }) => (
           <div
@@ -78,20 +87,29 @@ export function AnswerCards({
               size === "cube" ? cubeCell(cubes) : CELLS[size],
             )}
           >
-            {card ? (
-              <Suspense fallback={<CardFrame title={card.card.title} />}>
-                <AnswerCardView
-                  item={card satisfies AnswerCard}
-                  // Alone it has the whole row, with room for a legend.
-                  wide={size === "cube" && cubes === 1}
-                />
-              </Suspense>
-            ) : (
-              <CardFrame title={title} />
-            )}
+            <Row id="cell" className="h-full">
+              <AutoTransition
+                initial={false}
+                transitionKey={card ? "card" : "frame"}
+                duration={0.18}
+                className="h-full"
+              >
+                {card ? (
+                  <Suspense fallback={<CardFrame title={card.card.title} />}>
+                    <AnswerCardView
+                      item={card satisfies AnswerCard}
+                      // Alone it has the whole row, with room for a legend.
+                      wide={size === "cube" && cubes === 1}
+                    />
+                  </Suspense>
+                ) : (
+                  <CardFrame title={title} />
+                )}
+              </AutoTransition>
+            </Row>
           </div>
         ))}
       </div>
-    </div>
+    </Growing>
   );
 }

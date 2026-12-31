@@ -5,6 +5,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Clickable } from "@insightflare/ui/clickable";
 import { Drawer, DrawerContent, DrawerTitle } from "@insightflare/ui/drawer";
 import {
@@ -43,9 +45,11 @@ import {
   useConversation,
   useConversationList,
   useConversations,
+  useShownConversation,
 } from "@/components/dashboard/conversations/conversations-provider";
 import { clampPanelHeight } from "@/components/dashboard/conversations/panel-height";
 import { runningStep } from "@/lib/ai/conversation-client/text";
+import { navigateWithTransition } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
@@ -102,6 +106,7 @@ function PanelTitle({ panel }: { panel: ConversationPanelState }) {
         conversations.find(({ id }) => id === panel.id));
   const title = conversation?.title ?? (panel.id ? copy.title : copy.new);
   const step = runningStep(detail.data?.turns.at(-1));
+  const doing = conversation?.running ? step?.why.trim() || copy.running : "";
 
   if (panel.collapsed)
     return (
@@ -112,15 +117,21 @@ function PanelTitle({ panel }: { panel: ConversationPanelState }) {
         onClick={() => setPanel({ ...panel, collapsed: false })}
       >
         <ConversationStatus conversation={conversation} />
-        <span className="min-w-0 truncate">
+        <AutoTransition
+          as="span"
+          initial={false}
+          transitionKey={`${title}:${doing}`}
+          duration={0.15}
+          className="min-w-0 truncate"
+        >
           <span className="font-medium">{title}</span>
-          {conversation?.running ? (
+          {doing ? (
             <span className="text-muted-foreground">
               {" · "}
-              {step?.why.trim() || copy.running}
+              {doing}
             </span>
           ) : null}
-        </span>
+        </AutoTransition>
       </button>
     );
   return (
@@ -130,7 +141,15 @@ function PanelTitle({ panel }: { panel: ConversationPanelState }) {
           type="button"
           className="flex h-8 min-w-0 flex-1 items-center gap-1 text-start text-sm font-medium outline-none hover:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring/60"
         >
-          <span className="min-w-0 truncate">{title}</span>
+          <AutoTransition
+            as="span"
+            initial={false}
+            transitionKey={title}
+            duration={0.15}
+            className="min-w-0 truncate"
+          >
+            {title}
+          </AutoTransition>
           <RiArrowDownSLine
             aria-hidden
             className="size-4 shrink-0 text-muted-foreground"
@@ -161,7 +180,9 @@ function PanelTitle({ panel }: { panel: ConversationPanelState }) {
           </ResponsiveDropdownMenuItem>
         ))}
         <ResponsiveDropdownMenuSeparator />
-        <ResponsiveDropdownMenuItem onSelect={() => router.push(hrefOf(null))}>
+        <ResponsiveDropdownMenuItem
+          onSelect={() => navigateWithTransition(router, hrefOf(null))}
+        >
           <RiChatHistoryLine />
           {copy.all}
         </ResponsiveDropdownMenuItem>
@@ -185,55 +206,71 @@ function PanelHeader({
   return (
     <header
       className={cn(
-        "flex h-10 shrink-0 items-center gap-1 ps-4 pe-2",
-        !panel.collapsed && "border-b",
+        "flex h-10 shrink-0 items-center gap-1 border-b ps-4 pe-2 transition-colors duration-200",
+        panel.collapsed && "border-transparent",
       )}
     >
-      <PanelTitle panel={panel} />
-      {panel.collapsed ? (
-        <PanelAction
-          icon={RiArrowUpSLine}
-          label={copy.expand}
-          onClick={() => setPanel({ ...panel, collapsed: false })}
-        />
-      ) : (
-        <>
-          {panel.id !== null && conversation ? (
-            <ConversationMenu conversation={conversation} />
-          ) : null}
+      <AutoTransition
+        initial={false}
+        transitionKey={panel.collapsed ? "folded" : "open"}
+        duration={0.12}
+        className="flex h-full min-w-0 flex-1 items-center gap-1"
+      >
+        <PanelTitle panel={panel} />
+        {panel.collapsed ? (
           <PanelAction
-            icon={RiExpandDiagonalLine}
-            label={copy.openPage}
-            onClick={() => router.push(hrefOf(panel.id))}
+            icon={RiArrowUpSLine}
+            label={copy.expand}
+            onClick={() => setPanel({ ...panel, collapsed: false })}
           />
-          <PanelAction
-            icon={RiSubtractLine}
-            label={copy.collapse}
-            onClick={() => setPanel({ ...panel, collapsed: true })}
-          />
-        </>
-      )}
+        ) : (
+          <>
+            {panel.id !== null && conversation ? (
+              <ConversationMenu conversation={conversation} />
+            ) : null}
+            <PanelAction
+              icon={RiExpandDiagonalLine}
+              label={copy.openPage}
+              onClick={() => navigateWithTransition(router, hrefOf(panel.id))}
+            />
+            <PanelAction
+              icon={RiSubtractLine}
+              label={copy.collapse}
+              onClick={() => setPanel({ ...panel, collapsed: true })}
+            />
+          </>
+        )}
+      </AutoTransition>
       <PanelAction icon={RiCloseLine} label={copy.close} onClick={onClose} />
     </header>
   );
 }
 
 function PanelBody({
-  panel: { id, restored },
+  panel: { id, restored, collapsed },
 }: {
   panel: ConversationPanelState;
 }) {
+  const shown = useShownConversation(id);
   return (
-    <OverlayScrollbar
-      key={id ?? ""}
-      axis="vertical"
-      className="min-h-0 flex-1"
-      viewportClassName="h-full min-h-0"
-      contentClassName="flex min-h-full flex-col px-4 pt-4"
-      options={VERTICAL_SCROLLBAR_OPTIONS}
+    <AutoTransition
+      initial={false}
+      transitionKey={collapsed ? "folded" : shown}
+      duration={0.15}
+      className="flex min-h-0 flex-1 flex-col"
     >
-      <ConversationView id={id} autoFocus={!restored} />
-    </OverlayScrollbar>
+      {collapsed ? null : (
+        <OverlayScrollbar
+          axis="vertical"
+          className="min-h-0 flex-1"
+          viewportClassName="h-full min-h-0"
+          contentClassName="flex min-h-full flex-col px-4 pt-4"
+          options={VERTICAL_SCROLLBAR_OPTIONS}
+        >
+          <ConversationView id={id} autoFocus={!restored} />
+        </OverlayScrollbar>
+      )}
+    </AutoTransition>
   );
 }
 
@@ -327,25 +364,27 @@ function DockedPanel({
         onClose();
       }}
     >
-      {panel.collapsed ? null : (
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label={copy.resize}
-          aria-valuenow={height ?? undefined}
-          tabIndex={0}
-          className="group/grip flex h-3 shrink-0 cursor-ns-resize touch-none items-center justify-center outline-none"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onKeyDown={onKeyDown}
-        >
-          <span className="h-0.5 w-9 bg-foreground/20 transition-colors group-hover/grip:bg-foreground/50 group-focus-visible/grip:bg-ring" />
-        </div>
-      )}
+      <AutoResizer initial={false} duration={0.2} className="shrink-0">
+        {panel.collapsed ? null : (
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={copy.resize}
+            aria-valuenow={height ?? undefined}
+            tabIndex={0}
+            className="group/grip flex h-3 shrink-0 cursor-ns-resize touch-none items-center justify-center outline-none"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onKeyDown={onKeyDown}
+          >
+            <span className="h-0.5 w-9 bg-foreground/20 transition-colors group-hover/grip:bg-foreground/50 group-focus-visible/grip:bg-ring" />
+          </div>
+        )}
+      </AutoResizer>
       <PanelHeader panel={panel} onClose={onClose} />
-      {panel.collapsed ? null : <PanelBody panel={panel} />}
+      <PanelBody panel={panel} />
     </motion.section>
   );
 }

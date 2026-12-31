@@ -111,6 +111,9 @@ interface Conversations {
   takeAlong: () => void;
   choice: QuestionChoice | null;
   setChoice: (choice: QuestionChoice) => void;
+  /** The new conversation of a question, until the page or the panel has gone
+   * on to it. */
+  begun: string | null;
   /** A question on its way to the server. */
   asking: AskInput | null;
   problem: AskProblem | null;
@@ -160,6 +163,19 @@ export function useConversation(id: string | null) {
     refetchInterval: ({ state }) =>
       !connected && state.data?.conversation.running ? POLL_MS : false,
   });
+}
+
+/** Changes when another conversation is shown, and not when the one on the
+ * screen gets its id. */
+export function useShownConversation(id: string | null): number {
+  const { begun } = useConversations();
+  const [shown, setShown] = useState({ id, key: 0 });
+  if (shown.id !== id)
+    setShown({
+      id,
+      key: shown.id === null && id === begun ? shown.key : shown.key + 1,
+    });
+  return shown.key;
 }
 
 /** Lasts as long as the tab, since some links load the page again. */
@@ -235,6 +251,7 @@ export function ConversationsProvider({
   );
   const [panel, setPanel] = usePanelState(userId);
   const [asking, setAsking] = useState<AskInput | null>(null);
+  const [begun, setBegun] = useState<string | null>(null);
   const [problem, setProblem] = useState<AskProblem | null>(null);
   const [choice, setChoice] = useState<QuestionChoice | null>(null);
   const [connected, setConnected] = useState(false);
@@ -291,6 +308,8 @@ export function ConversationsProvider({
     [root],
   );
 
+  useEffect(() => setBegun(null), [opened, panel?.id]);
+
   // Leaving the page takes the conversation to the panel when there is more to
   // see of it.
   const followed = useRef(false);
@@ -341,9 +360,13 @@ export function ConversationsProvider({
           const { opened, panel } = latest.current;
           const next = result.conversation.id;
           setChoice((now) => (now?.id === null ? { ...now, id: next } : now));
-          if (opened === null) router.replace(hrefOf(next), { scroll: false });
-          else if (opened === undefined && panel?.id === null)
+          if (opened === null) {
+            setBegun(next);
+            router.replace(hrefOf(next), { scroll: false });
+          } else if (opened === undefined && panel?.id === null) {
+            setBegun(next);
             setPanel({ ...panel, id: next });
+          }
           return;
         }
         refuse(result.reason);
@@ -415,6 +438,7 @@ export function ConversationsProvider({
       takeAlong,
       choice,
       setChoice,
+      begun,
       asking,
       problem,
       clearProblem,
@@ -441,6 +465,7 @@ export function ConversationsProvider({
       opened,
       takeAlong,
       choice,
+      begun,
       asking,
       problem,
       clearProblem,

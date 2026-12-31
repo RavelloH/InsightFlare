@@ -4838,10 +4838,17 @@ conversations:
     unknown: "The demo only answers these preset questions:"
     summaryGroups: "Where the visits came from, the devices they used, and the pages with the most views:"
     why:
-      summary: "Read the main figures and what they are made of"
+      summary: "Read the main figures of this period and the one before"
+      groups: "Look at the trend, channels, devices and pages behind them"
+      days: "See when it changed"
       compare: "Compare traffic with the period before"
       sources: "Look up visits by source"
       pages: "Look up views by page"
+    whyCards:
+      summary: "Put the figures, the trend and the breakdowns on cards"
+      compare: "Draw the views of both periods over time"
+      sources: "Draw the sources side by side"
+      pages: "Draw the pages side by side"
     compare: "{site} had **{views}** views in this period, {change} compared with the period before."
     compareUnknown: "{site} had **{views}** views in this period. There is nothing to compare with in the period before."
     sources: "Most visits to {site} come from **{name}**, with {value} sessions."
@@ -4850,7 +4857,7 @@ conversations:
     titles:
       channels: "Sessions by channel"
       devices: "Sessions by device"
-      compare: "Views per day"
+      compare: "Views over time"
       sources: "Sessions by source"
       pages: "Views by page"
     metric: "Metric"

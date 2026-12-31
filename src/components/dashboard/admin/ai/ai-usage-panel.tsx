@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from "react";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Card, CardContent } from "@insightflare/ui/card";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
@@ -11,6 +12,7 @@ import {
 } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { Reveal } from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import {
   AI_BACKGROUND_USER_ID,
   type AiUnit,
@@ -90,26 +92,25 @@ export function AiUsagePanel({
     return total;
   }, [entries]);
 
-  if (query.isError && !report)
-    return (
-      <Card>
-        <CardContent
-          role="alert"
-          className="flex h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+  const failed = query.isError && !report;
+  const failure = failed ? (
+    <Card>
+      <CardContent
+        role="alert"
+        className="flex h-40 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+      >
+        {t.loadFailed}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void query.refetch()}
         >
-          {t.loadFailed}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void query.refetch()}
-          >
-            {messages.notificationCenter.refresh}
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  if (report === null) return null;
+          {messages.notificationCenter.refresh}
+        </Button>
+      </CardContent>
+    </Card>
+  ) : null;
 
   const count = (value: number) => numberFormat(locale, Math.round(value));
   const percent = (value: number) => percentFormat(locale, value);
@@ -127,16 +128,20 @@ export function AiUsagePanel({
     messages,
   };
 
-  return (
+  const exhausted = report?.providerExhausted === true;
+  const trend = days > 1;
+  const content = (
     <div className="space-y-4">
-      {report?.providerExhausted ? (
-        <p
-          role="status"
-          className="border border-dashed p-3 text-xs text-warning-text"
-        >
-          {t.providerExhausted}
-        </p>
-      ) : null}
+      <Reveal id={String(exhausted)} empty={!exhausted} pull="mb-0">
+        {exhausted ? (
+          <p
+            role="status"
+            className="border border-dashed p-3 text-xs text-warning-text"
+          >
+            {t.providerExhausted}
+          </p>
+        ) : null}
+      </Reveal>
       <MetricSummaryGrid
         columns={4}
         loading={!report}
@@ -198,16 +203,18 @@ export function AiUsagePanel({
               },
         ]}
       />
-      {days > 1 ? (
-        <AiUsageTrendCard
-          report={report}
-          loading={query.isPending}
-          unitName={unitName}
-          nameOf={nameOf}
-          locale={locale}
-          messages={messages}
-        />
-      ) : null}
+      <Reveal id={String(trend)} empty={!trend} pull="-mt-4" className="py-px">
+        {trend ? (
+          <AiUsageTrendCard
+            report={report ?? undefined}
+            loading={query.isPending}
+            unitName={unitName}
+            nameOf={nameOf}
+            locale={locale}
+            messages={messages}
+          />
+        ) : null}
+      </Reveal>
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="min-w-0">
           <AiUsageBreakdownCard {...breakdown} dimensions={["userId"]} />
@@ -220,5 +227,14 @@ export function AiUsagePanel({
         </div>
       </div>
     </div>
+  );
+  return (
+    <AutoTransition
+      initial={false}
+      transitionKey={failed ? "failed" : report === null ? "none" : "report"}
+      duration={0.16}
+    >
+      {failed ? failure : report === null ? null : content}
+    </AutoTransition>
   );
 }

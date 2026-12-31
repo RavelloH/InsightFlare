@@ -1,4 +1,5 @@
 import { type ComponentProps, useState } from "react";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Clickable } from "@insightflare/ui/clickable";
 import { Input } from "@insightflare/ui/input";
@@ -37,8 +38,13 @@ import {
   useConversation,
   useConversationList,
   useConversations,
+  useShownConversation,
 } from "@/components/dashboard/conversations/conversations-provider";
 import { useConversationSites } from "@/components/dashboard/conversations/question-page";
+import {
+  Growing,
+  Reveal,
+} from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { groupConversations } from "@/lib/ai/conversation-client/text";
 import {
@@ -52,6 +58,9 @@ import { cn } from "@/lib/utils";
 
 /** Fewer are found faster by looking. */
 const SEARCH_FROM = 8;
+/** One side takes the place of the other on narrow screens. */
+const LISTED =
+  "max-md:animate-in max-md:fade-in-0 max-md:duration-200 motion-reduce:animate-none";
 const iconAction =
   "flex size-8 shrink-0 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/60";
 
@@ -108,45 +117,66 @@ function NewConversation({
   );
 }
 
-function ConversationList({
+function ConversationList(props: {
+  current: string | null;
+  onOpen: () => void;
+}) {
+  const { messages } = useConversations();
+  const copy = messages.conversations;
+  const list = useConversationList();
+  const conversations = list.data?.conversations;
+  const view = conversations
+    ? conversations.length > 0
+      ? "list"
+      : "none"
+    : list.isError
+      ? "error"
+      : "loading";
+  return (
+    <Reveal id={view}>
+      {conversations?.length ? (
+        <Conversations {...props} conversations={conversations} />
+      ) : view === "none" ? (
+        <p className="px-4 py-2 text-xs text-muted-foreground">{copy.none}</p>
+      ) : view === "error" ? (
+        <div className="space-y-2 px-4 py-2 text-xs text-muted-foreground">
+          <p role="alert">{copy.loadFailed}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void list.refetch()}
+          >
+            {copy.retry}
+          </Button>
+        </div>
+      ) : (
+        <div
+          className="space-y-2 px-4 py-2"
+          aria-label={messages.common.loading}
+        >
+          {[0, 1, 2].map((index) => (
+            <Skeleton key={index} className="h-11 w-full" />
+          ))}
+        </div>
+      )}
+    </Reveal>
+  );
+}
+
+function Conversations({
+  conversations,
   current,
   onOpen,
 }: {
+  conversations: readonly ConversationSummary[];
   current: string | null;
   onOpen: () => void;
 }) {
   const { locale, messages, hrefOf, page } = useConversations();
   const copy = messages.conversations;
-  const list = useConversationList();
   const { nameOf } = useConversationSites();
   const [search, setSearch] = useState("");
-  const conversations = list.data?.conversations;
-  if (list.isError && !conversations)
-    return (
-      <div className="space-y-2 px-4 py-2 text-xs text-muted-foreground">
-        <p role="alert">{copy.loadFailed}</p>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => void list.refetch()}
-        >
-          {copy.retry}
-        </Button>
-      </div>
-    );
-  if (!conversations)
-    return (
-      <div className="space-y-2 px-4 py-2" aria-label={messages.common.loading}>
-        {[0, 1, 2].map((index) => (
-          <Skeleton key={index} className="h-11 w-full" />
-        ))}
-      </div>
-    );
-  if (conversations.length === 0)
-    return (
-      <p className="px-4 py-2 text-xs text-muted-foreground">{copy.none}</p>
-    );
   const term = search.trim().toLowerCase();
   const siteOf = ({ siteId }: ConversationSummary) =>
     siteId === null ? copy.context.allSites : (nameOf(siteId) ?? "");
@@ -168,7 +198,7 @@ function ConversationList({
   const time = format({ hour: "2-digit", minute: "2-digit" });
   const day = format({ month: "short", day: "numeric" });
   return (
-    <div className="space-y-3">
+    <Growing className="space-y-3">
       {conversations.length > SEARCH_FROM ? (
         <div className="relative px-4 pt-1">
           <RiSearchLine
@@ -197,8 +227,11 @@ function ConversationList({
           </h2>
           <ul>
             {items.map((item) => (
-              <li
+              <AutoTransition
+                as="li"
                 key={item.id}
+                transitionKey={item.id}
+                duration={0.18}
                 className={cn(
                   "group/item flex items-center gap-1 border-s-2 border-transparent pe-2 transition-colors hover:bg-muted/60",
                   item.id === current && "border-primary bg-muted",
@@ -236,19 +269,23 @@ function ConversationList({
                   <ConversationStatus conversation={item} />
                 </Link>
                 <ConversationMenu conversation={item} />
-              </li>
+              </AutoTransition>
             ))}
           </ul>
         </section>
       ))}
-    </div>
+    </Growing>
   );
 }
 
 /** All conversations beside the one that the address names. Fills the shell,
  * so that each side scrolls by itself. */
-export function ConversationsPage({ id }: { id: string | null }) {
-  const { messages } = useConversations();
+export function ConversationsPage({ id: named }: { id: string | null }) {
+  const { messages, opened, begun } = useConversations();
+  // The address follows a moment later. While another page opens, it already
+  // names that one.
+  const id = opened === undefined ? named : (opened ?? begun);
+  const shown = useShownConversation(id);
   const copy = messages.conversations;
   const list = useConversationList();
   const detail = useConversation(id);
@@ -271,6 +308,7 @@ export function ConversationsPage({ id }: { id: string | null }) {
           aria-label={copy.all}
           className={cn(
             "w-full shrink-0 flex-col md:flex md:w-64 md:border-e lg:w-72",
+            LISTED,
             listed ? "flex" : "hidden",
           )}
         >
@@ -326,6 +364,7 @@ export function ConversationsPage({ id }: { id: string | null }) {
           aria-label={title}
           className={cn(
             "min-w-0 flex-1 flex-col",
+            LISTED,
             listed ? "hidden md:flex" : "flex",
           )}
         >
@@ -336,8 +375,15 @@ export function ConversationsPage({ id }: { id: string | null }) {
               className="me-1 md:hidden"
               onClick={() => setListed(true)}
             />
-            <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-              {title}
+            <h2 className="min-w-0 flex-1 text-sm font-medium">
+              <AutoTransition
+                initial={false}
+                transitionKey={title}
+                duration={0.15}
+                className="truncate"
+              >
+                {title}
+              </AutoTransition>
             </h2>
             {conversation ? (
               <ConversationMenu conversation={conversation} />
@@ -349,16 +395,26 @@ export function ConversationsPage({ id }: { id: string | null }) {
               />
             )}
           </div>
-          <OverlayScrollbar
-            key={id ?? ""}
-            axis="vertical"
-            className="min-h-0 flex-1"
-            viewportClassName="h-full min-h-0"
-            contentClassName="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pt-6 md:px-6"
-            options={VERTICAL_SCROLLBAR_OPTIONS}
+          <AutoTransition
+            initial={false}
+            transitionKey={shown}
+            duration={0.15}
+            className="flex min-h-0 flex-1 flex-col"
           >
-            <ConversationView id={id} autoFocus covered={listed && isMobile} />
-          </OverlayScrollbar>
+            <OverlayScrollbar
+              axis="vertical"
+              className="min-h-0 flex-1"
+              viewportClassName="h-full min-h-0"
+              contentClassName="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 pt-6 md:px-6"
+              options={VERTICAL_SCROLLBAR_OPTIONS}
+            >
+              <ConversationView
+                id={id}
+                autoFocus
+                covered={listed && isMobile}
+              />
+            </OverlayScrollbar>
+          </AutoTransition>
         </section>
       </div>
       <DeleteConversationDialog open={deleting} onOpenChange={setDeleting} />

@@ -29,11 +29,21 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import type { ConversationBackend, ConversationListener } from "./backend";
-import type { DemoCard } from "./demo-cards";
+import type { DemoCard, DemoCardLabels } from "./demo-cards";
+import {
+  demoCardTables,
+  demoInterval,
+  demoPrinter,
+  type DemoStep,
+} from "./demo-steps";
 
 const DEMO_SITE = "demo-site-001";
 const ROWS = 5;
-const THINK_MS = 700;
+/** About as long as a model thinks, and as its steps take. */
+const THINK_MS = 1_200;
+const NEXT_MS = 700;
+const COMMAND_MS = 450;
+const CARD_MS = 250;
 const WRITE_MS = 60;
 const LETTERS = 6;
 /** The number goes up when the shape of what is kept changes. */
@@ -41,12 +51,12 @@ const STORAGE_KEY = "insightflare-demo-conversations:2";
 
 const QUESTIONS = ["summary", "compare", "sources", "pages"] as const;
 type Question = (typeof QUESTIONS)[number];
-const COMMANDS: Record<Question, string> = {
-  summary: "traffic --compare prev",
-  compare: "traffic --compare prev",
-  sources: `traffic --by source --limit ${ROWS}`,
-  pages: `traffic --by page --limit ${ROWS}`,
-};
+
+interface DemoAnswer {
+  steps: DemoStep[];
+  text: string;
+  cards: AnswerCard[];
+}
 
 export interface DemoConversationOptions {
   readonly messages: AppMessages;
@@ -72,7 +82,7 @@ async function answer(
   question: Question,
   page: ConversationPage,
   { messages, locale, siteName }: DemoConversationOptions,
-): Promise<{ output: string; text: string; cards: AnswerCard[] }> {
+): Promise<DemoAnswer> {
   const copy = messages.conversations.demo;
   const siteId = page.siteId ?? DEMO_SITE;
   const site = siteName(siteId) ?? "Corporate Website";
@@ -87,20 +97,56 @@ async function answer(
     ? parseFilterDsl(page.filter, analyticsFilterRegistry)
     : undefined;
   const count = (value: number) => numberFormat(locale, value);
-  const nothing = {
-    output: "",
+  const why = copy.why;
+  const interval = demoInterval(page);
+  const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: page.timeZone });
+  const print = demoPrinter(
+    [
+      site,
+      `${dayOf.format(page.from)}..${dayOf.format(page.to - 1)}`,
+      page.filter ? `filter: ${page.filter}` : "no filter",
+    ].join(" | "),
+  );
+  const nothing = (command: string): DemoAnswer => ({
+    steps: [
+      {
+        tool: "cli",
+        why: why[question],
+        input: command,
+        output: print(command, { columns: ["(no data)"], rows: [] }),
+      },
+    ],
     text: formatI18nTemplate(copy.noData, { site }),
     cards: [],
-  };
+  });
   /** The text with its cards, or with the rows when there are none. */
   const show = async (
+    first: { command: string; output: string },
     summary: string,
     details: string,
-    labels: Partial<Record<DemoCard, [title: string, measure: string]>>,
-    layout = (Object.keys(labels) as DemoCard[]).map(markOf).join("\n"),
-  ) => {
+    labels: DemoCardLabels,
+    {
+      more,
+      layout = (Object.keys(labels) as DemoCard[]).map(markOf).join("\n"),
+    }: {
+      /** Commands whose results are those of cards. */
+      more?: {
+        why: string;
+        commands: [DemoCard, string, [by: string, value: string]][];
+      };
+      layout?: string;
+    } = {},
+  ): Promise<DemoAnswer> => {
+    const steps: DemoStep[] = [
+      {
+        tool: "cli",
+        why: why[question],
+        input: first.command,
+        output: first.output,
+      },
+    ];
     try {
-      const { readDemoCard } = await import("./demo-cards");
+      const { demoCardInput, readDemoCard } = await import("./demo-cards");
       const cards = await Promise.all(
         Object.entries(labels).map(([id, [title, measure]]) =>
           readDemoCard(
@@ -111,9 +157,38 @@ async function answer(
           ),
         ),
       );
-      return { output: details, text: `${summary}\n\n${layout}`, cards };
+      if (more)
+        steps.push({
+          tool: "cli",
+          why: more.why,
+          input: more.commands.map(([, command]) => command).join("\n"),
+          output: more.commands
+            .flatMap(([id, command, names]) =>
+              demoCardTables(
+                cards.find((card) => card.id === id)!,
+                names,
+              ).map((table) => print(command, table)),
+            )
+            .join("\n\n"),
+        });
+      steps.push({
+        tool: "cards",
+        why: copy.whyCards[question],
+        input: demoCardInput(labels, interval),
+        output: cards
+          .map((card) =>
+            [
+              `Card ${card.id} is ready. Show it with [[card:${card.id}]].`,
+              ...demoCardTables(card).map((table) =>
+                print(`card ${card.id}`, table),
+              ),
+            ].join("\n"),
+          )
+          .join("\n\n"),
+      });
+      return { steps, text: `${summary}\n\n${layout}`, cards };
     } catch {
-      return { output: details, text: `${summary}\n\n${details}`, cards: [] };
+      return { steps, text: `${summary}\n\n${details}`, cards: [] };
     }
   };
 
@@ -124,7 +199,8 @@ async function answer(
       filters,
       { includeChange: true },
     );
-    if (data.views === 0) return nothing;
+    const command = "traffic --compare prev";
+    if (data.views === 0) return nothing(command);
     const change = (now: number, before: number | undefined) =>
       before
         ? new Intl.NumberFormat(intlLocale(locale), {
@@ -156,6 +232,25 @@ async function answer(
         ],
       ],
     );
+    const measures = [
+      ["views", "views"],
+      ["visitors", "visitors"],
+      ["sessions", "sessions"],
+      ["bounceRate", "bounce_rate"],
+    ] as const;
+    const shorter = (value = 0) => Math.round(value * 10_000) / 10_000;
+    const first = {
+      command,
+      output: print(command, {
+        columns: measures.flatMap(([, name]) => [name, `${name}_before`]),
+        rows: [
+          measures.flatMap(([key]) => [
+            shorter(data[key]),
+            previousData ? shorter(previousData[key]) : "-",
+          ]),
+        ],
+      }),
+    };
     const summary = formatI18nTemplate(
       previousData?.views ? copy.compare : copy.compareUnknown,
       {
@@ -168,12 +263,26 @@ async function answer(
     const { titles } = copy;
     if (question === "compare")
       return show(
+        first,
         summary,
         details,
         { compare: [titles.compare, views] },
-        `${markOf("compare")}\n\n${details}`,
+        {
+          more: {
+            why: why.days,
+            commands: [
+              [
+                "compare",
+                `traffic --by ${interval} --compare prev`,
+                [interval, "views"],
+              ],
+            ],
+          },
+          layout: `${markOf("compare")}\n\n${details}`,
+        },
       );
     return show(
+      first,
       summary,
       details,
       {
@@ -186,15 +295,30 @@ async function answer(
         devices: [titles.devices, sessions],
         pages: [titles.pages, views],
       },
-      [
-        (["views", "visitors", "sessions", "bounceRate"] as const)
-          .map(markOf)
-          .join("\n"),
-        markOf("compare"),
-        copy.summaryGroups,
-        [markOf("channels"), markOf("devices")].join("\n"),
-        markOf("pages"),
-      ].join("\n\n"),
+      {
+        more: {
+          why: why.groups,
+          commands: [
+            [
+              "compare",
+              `traffic --by ${interval} --compare prev`,
+              [interval, "views"],
+            ],
+            ["channels", "traffic --by channel", ["channel", "sessions"]],
+            ["devices", "traffic --by device", ["device", "sessions"]],
+            ["pages", "traffic --by page", ["page", "views"]],
+          ],
+        },
+        layout: [
+          (["views", "visitors", "sessions", "bounceRate"] as const)
+            .map(markOf)
+            .join("\n"),
+          markOf("compare"),
+          copy.summaryGroups,
+          [markOf("channels"), markOf("devices")].join("\n"),
+          markOf("pages"),
+        ].join("\n\n"),
+      },
     );
   }
 
@@ -212,7 +336,8 @@ async function answer(
       []);
   const rows = items.slice(0, ROWS);
   const [first] = rows;
-  if (!first) return nothing;
+  const command = `traffic --by ${bySource ? "source" : "page"} --limit ${ROWS}`;
+  if (!first) return nothing(command);
   const details = table(
     bySource
       ? [messages.common.referrer, messages.common.sessions]
@@ -224,7 +349,11 @@ async function answer(
     name: first.name,
     value: count(first.value),
   });
-  return show(summary, details, {
+  const output = print(command, {
+    columns: bySource ? ["source", "sessions"] : ["page", "views"],
+    rows: rows.map(({ name, value }) => [name, value]),
+  });
+  return show({ command, output }, summary, details, {
     [question]: [
       copy.titles[question],
       bySource ? messages.common.sessions : messages.common.views,
@@ -298,33 +427,43 @@ export function createDemoConversations(
     const turn = turnOf(id, turnId)!;
     const asked = turn.question.trim();
     const question = QUESTIONS.find((key) => copy.examples[key] === asked);
-    await pause(THINK_MS);
     let text: string;
     let cards: AnswerCard[] = [];
     if (question) {
-      const step: AnswerStep = {
-        id: `demo-${turnId}`,
-        tool: "cli",
-        why: copy.demo.why[question],
-        input: COMMANDS[question],
-        state: "running",
-      };
-      if (!write((now) => void (now.steps = [step]))) return;
       const [result] = await Promise.all([
         answer(question, turn.page, { messages, ...rest }),
         pause(THINK_MS),
       ]);
       ({ text, cards } = result);
-      const finish = (now: ConversationTurn) => {
-        outputs.set(step.id, result.output || result.text);
-        now.steps = [{ ...step, state: "done" }];
-      };
-      if (!write(finish)) return;
+      const steps: AnswerStep[] = [];
+      for (const [index, { output, ...given }] of result.steps.entries()) {
+        const step: AnswerStep = {
+          ...given,
+          id: `demo-${turnId}-${index}`,
+          state: "running",
+        };
+        if (!write((now) => void (now.steps = [...steps, step]))) return;
+        await pause(
+          NEXT_MS +
+            (step.tool === "cards"
+              ? cards.length * CARD_MS
+              : step.input.split("\n").length * COMMAND_MS),
+        );
+        steps.push({ ...step, state: "done" });
+        const finish = (now: ConversationTurn) => {
+          outputs.set(step.id, output);
+          now.steps = [...steps];
+        };
+        if (!write(finish)) return;
+        // It reads the result before it goes on.
+        await pause(NEXT_MS);
+      }
+    } else {
       await pause(THINK_MS);
-    } else
       text = `${copy.demo.unknown}\n\n${QUESTIONS.map(
         (key) => `- ${copy.examples[key]}`,
       ).join("\n")}`;
+    }
 
     const letters = [...text];
     for (let i = 0; i < letters.length; i += LETTERS) {

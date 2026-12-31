@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Spinner } from "@insightflare/ui/spinner";
 import {
@@ -31,6 +32,7 @@ import {
   useConversations,
 } from "@/components/dashboard/conversations/conversations-provider";
 import { useQuestionPage } from "@/components/dashboard/conversations/question-page";
+import { Reveal } from "@/components/dashboard/custom-dashboards/canvas-editor-motion";
 import {
   type ConversationAction,
   type ConversationPage,
@@ -82,34 +84,41 @@ function Welcome({
         </p>
       </div>
       <div className="w-full">{children}</div>
-      {available ? (
-        <div
-          role="group"
-          aria-label={copy.examples.title}
-          className={cn(
-            "grid w-full gap-2",
-            examples.length === 4
-              ? "@lg:grid-cols-2 @2xl:grid-cols-4"
-              : "@lg:grid-cols-3",
-          )}
+      <div className="w-full">
+        <Reveal
+          id={available ? examples.map(({ key }) => key).join() : ""}
+          className="py-px"
         >
-          {examples.map(({ key, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              className="flex cursor-pointer items-center gap-3 border border-border p-3 text-start text-xs leading-relaxed transition-colors outline-none hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 @lg:flex-col @lg:items-start"
-              disabled={disabled}
-              onClick={() => onAsk(copy.examples[key])}
+          {available ? (
+            <div
+              role="group"
+              aria-label={copy.examples.title}
+              className={cn(
+                "grid w-full gap-2",
+                examples.length === 4
+                  ? "@lg:grid-cols-2 @2xl:grid-cols-4"
+                  : "@lg:grid-cols-3",
+              )}
             >
-              <Icon
-                aria-hidden
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              {copy.examples[key]}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {examples.map(({ key, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="flex cursor-pointer items-center gap-3 border border-border p-3 text-start text-xs leading-relaxed transition-colors outline-none hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 @lg:flex-col @lg:items-start"
+                  disabled={disabled}
+                  onClick={() => onAsk(copy.examples[key])}
+                >
+                  <Icon
+                    aria-hidden
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  {copy.examples[key]}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </Reveal>
+      </div>
     </div>
   );
 }
@@ -253,35 +262,6 @@ export function ConversationView({
     [follow, run],
   );
 
-  if (id !== null && detail === null)
-    return (
-      <p
-        role="status"
-        className="flex flex-1 items-center justify-center py-12 text-center text-sm text-muted-foreground"
-      >
-        {copy.gone}
-      </p>
-    );
-  if (id !== null && !detail)
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-sm text-muted-foreground">
-        {query.isError ? (
-          <>
-            <p role="alert">{copy.loadFailed}</p>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void query.refetch()}
-            >
-              {copy.retry}
-            </Button>
-          </>
-        ) : (
-          <Spinner aria-label={messages.common.loading} />
-        )}
-      </div>
-    );
   const composer = (
     <Composer
       key={id ?? ""}
@@ -293,55 +273,104 @@ export function ConversationView({
       onStop={() => void run({ action: "stop", turnId: last?.id ?? 0 })}
     />
   );
-  if (contexts.length === 0)
-    return (
-      <div ref={root} className="flex min-w-0 flex-1 flex-col">
-        <Welcome
-          siteId={about.page.siteId}
-          disabled={asking !== null}
-          onAsk={(question) => send(question, about.page)}
-        >
-          {composer}
-        </Welcome>
-      </div>
-    );
+  const view =
+    id !== null && detail === null
+      ? "gone"
+      : id !== null && !detail
+        ? query.isError
+          ? "error"
+          : "loading"
+        : contexts.length === 0
+          ? "welcome"
+          : "turns";
   return (
     <div ref={root} className="flex min-w-0 flex-1 flex-col">
-      <div className="flex-1 space-y-8 pb-6">
-        {turns.map((turn, index) => (
-          <Turn
-            key={turn.id}
-            conversationId={id!}
-            turn={turn}
-            context={contexts[index] ?? null}
-            onAsk={turn === last && !pending ? askAgain : undefined}
-            onContinue={turn === last && !pending ? goOn : undefined}
-          />
-        ))}
-        {pending ? (
-          <PendingTurn
-            question={pending.question}
-            page={pending.page}
-            context={contexts.at(-1) ?? null}
-          />
-        ) : null}
-      </div>
-      <div className="sticky bottom-0 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-background before:to-transparent">
-        {away ? (
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="outline"
-            className="absolute bottom-full left-1/2 mb-2 -translate-x-1/2 bg-background text-muted-foreground"
-            aria-label={copy.toEnd}
-            title={copy.toEnd}
-            onClick={goToEnd}
+      <AutoTransition
+        initial={false}
+        transitionKey={view}
+        duration={0.15}
+        className="flex min-w-0 flex-1 flex-col"
+      >
+        {view === "gone" ? (
+          <p
+            role="status"
+            className="flex flex-1 items-center justify-center py-12 text-center text-sm text-muted-foreground"
           >
-            <RiArrowDownLine />
-          </Button>
-        ) : null}
-        {composer}
-      </div>
+            {copy.gone}
+          </p>
+        ) : view === "error" || view === "loading" ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-sm text-muted-foreground">
+            {view === "error" ? (
+              <>
+                <p role="alert">{copy.loadFailed}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void query.refetch()}
+                >
+                  {copy.retry}
+                </Button>
+              </>
+            ) : (
+              <Spinner aria-label={messages.common.loading} />
+            )}
+          </div>
+        ) : view === "welcome" ? (
+          <Welcome
+            siteId={about.page.siteId}
+            disabled={asking !== null}
+            onAsk={(question) => send(question, about.page)}
+          >
+            {composer}
+          </Welcome>
+        ) : (
+          <>
+            <div className="flex-1 space-y-8 pb-6">
+              {turns.map((turn, index) => (
+                <Turn
+                  key={turn.id}
+                  conversationId={id!}
+                  turn={turn}
+                  context={contexts[index] ?? null}
+                  onAsk={turn === last && !pending ? askAgain : undefined}
+                  onContinue={turn === last && !pending ? goOn : undefined}
+                />
+              ))}
+              {pending ? (
+                <PendingTurn
+                  question={pending.question}
+                  page={pending.page}
+                  context={contexts.at(-1) ?? null}
+                />
+              ) : null}
+            </div>
+            <div className="sticky bottom-0 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-background before:to-transparent">
+              <AutoTransition
+                initial={false}
+                transitionKey={away ? "away" : "end"}
+                duration={0.15}
+                className="absolute bottom-full left-1/2 -translate-x-1/2 pb-2"
+              >
+                {away ? (
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="outline"
+                    className="bg-background text-muted-foreground"
+                    aria-label={copy.toEnd}
+                    title={copy.toEnd}
+                    onClick={goToEnd}
+                  >
+                    <RiArrowDownLine />
+                  </Button>
+                ) : null}
+              </AutoTransition>
+              {composer}
+            </div>
+          </>
+        )}
+      </AutoTransition>
     </div>
   );
 }

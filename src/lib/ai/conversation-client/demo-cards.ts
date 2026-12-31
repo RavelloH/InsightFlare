@@ -15,8 +15,18 @@ import {
 } from "@/lib/custom-dashboards/presets/dashboards";
 import { explore, fixed } from "@/lib/custom-dashboards/presets/recipes";
 
+import { demoInterval } from "./demo-steps";
+
 const value = { datasetId: "q", fieldId: "value" };
 const figure = (definition: string) => ({
+  spec: {
+    data: [
+      { id: "all", from: definition },
+      { id: "days", from: definition, by: "day" },
+    ],
+    bind: { value: "all.value", trend: "days.value" },
+    compare: true,
+  },
   chart: "metric",
   size: "cube" as const,
   queries: (source: DataSource) => [
@@ -32,6 +42,7 @@ const figure = (definition: string) => ({
   options: { trend: "sparkline" },
 });
 const groups = (definition: string, dimension: string) => ({
+  spec: { data: [{ from: definition, by: dimension }] },
   queries: (source: DataSource) => [
     fixed("q", source, definition, "category-series", {
       semanticParams: { dimension },
@@ -62,6 +73,16 @@ const CARDS = {
   pages: { ...bars, ...groups("traffic.views", "page.path") },
   sources: {
     ...bars,
+    spec: {
+      data: [
+        {
+          from: "visits",
+          by: ["referrerHost"],
+          measures: ["sessions"],
+          sort: "-sessions",
+        },
+      ],
+    },
     queries: (source: DataSource) => [
       explore("q", source, "visit", {
         dimensions: { category: { kind: "visit", field: "referrerHost" } },
@@ -73,6 +94,7 @@ const CARDS = {
   compare: {
     chart: "line",
     size: "fat" as const,
+    spec: { data: [{ from: "traffic.views", by: "day" }], compare: true },
     queries: (source: DataSource) => [
       fixed("q", source, "traffic.views", "time-series", {
         context: { comparison: "previous" },
@@ -110,6 +132,36 @@ function cardOf(
   });
 }
 
+export type DemoCardLabels = Partial<
+  Record<DemoCard, [title: string, measure: string]>
+>;
+
+/** The cards as the agent would ask for them. */
+export const demoCardInput = (
+  labels: DemoCardLabels,
+  interval: "hour" | "day",
+): string =>
+  JSON.stringify(
+    Object.entries(labels).map(([id, [title, label]]) => {
+      const { chart, size, spec } = CARDS[id as DemoCard];
+      const field = id === "sources" ? "sessions" : "value";
+      const data = spec.data.map((entry) =>
+        "by" in entry && entry.by === "day"
+          ? { ...entry, by: interval }
+          : entry,
+      );
+      return {
+        id,
+        title,
+        chart,
+        ...spec,
+        data,
+        styles: { [field]: { label } },
+        size,
+      };
+    }),
+  );
+
 /** Reads a card of a preset answer like a draft on a dashboard of the demo. */
 export async function readDemoCard(
   id: DemoCard,
@@ -118,6 +170,7 @@ export async function readDemoCard(
   page: ConversationPage,
 ): Promise<AnswerCard> {
   const { size } = CARDS[id];
+  const interval = demoInterval(page);
   const card = cardOf(id, title, measure, { type: "site", siteId: site.id });
   const blank = instantiateDashboardPreset(
     DASHBOARD_PRESETS[0]!,
@@ -138,7 +191,7 @@ export async function readDemoCard(
         to: new Date(page.to).toISOString(),
         timeZone: page.timeZone,
       },
-      interval: "day",
+      interval,
       filterDsl: page.filter ?? "",
       scopePreference: "auto",
       comparison: "off",
@@ -154,7 +207,7 @@ export async function readDemoCard(
       from: page.from,
       to: page.to,
       timeZone: page.timeZone,
-      interval: "day",
+      interval,
     },
     sites: [site],
     datasets: data.datasets,

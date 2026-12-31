@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { DateRange } from "react-day-picker";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Calendar } from "@insightflare/ui/calendar";
 import {
@@ -265,7 +266,15 @@ export function GlobalPerceptionSearch({
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <RiSearchLine aria-hidden="true" />
-          <span className="truncate">{triggerLabel}</span>
+          <AutoTransition
+            as="span"
+            initial={false}
+            transitionKey={triggerLabel}
+            duration={0.15}
+            className="truncate"
+          >
+            {triggerLabel}
+          </AutoTransition>
         </span>
         <span aria-hidden="true" className="text-[10px] tracking-wide">
           {shortcut}

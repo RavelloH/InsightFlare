@@ -92,23 +92,29 @@ export function AnswerCardView({
     window.from,
     window.to - 1,
   );
-  const shown: ComponentProps<typeof CanvasRender> = {
-    visual: card.visualization,
-    datasets,
-    reference,
-    seriesLabels,
-    title: card.title,
-    size:
-      wide &&
-      card.visualization.mode === "preset" &&
-      getCanvasPreset(card.visualization.presetId)?.allowedSizes.includes("fat")
-        ? "fat"
-        : item.size,
-    locale,
-    messages,
-  };
-  return (
-    <div className="group/card h-full">
+  const shown = useMemo(
+    (): ComponentProps<typeof CanvasRender> => ({
+      visual: card.visualization,
+      datasets,
+      reference,
+      seriesLabels,
+      title: card.title,
+      size:
+        wide &&
+        card.visualization.mode === "preset" &&
+        getCanvasPreset(card.visualization.presetId)?.allowedSizes.includes(
+          "fat",
+        )
+          ? "fat"
+          : item.size,
+      locale,
+      messages,
+    }),
+    [card, datasets, item, locale, messages, reference, seriesLabels, wide],
+  );
+  // Charts are slow to draw again whenever something else changes.
+  const drawn = useMemo(
+    () => (
       <CardChromeProvider
         value={{
           icon: canvasHeaderIcon(card),
@@ -131,6 +137,12 @@ export function AnswerCardView({
       >
         <CanvasRender {...shown} note={`${about} · ${time}`} />
       </CardChromeProvider>
+    ),
+    [about, card, messages, shown, time],
+  );
+  return (
+    <div className="group/card h-full">
+      {drawn}
       <ResponsiveDialog open={expanded} onOpenChange={setExpanded}>
         <ResponsiveDialogContent
           // Charts measure themselves while a zoom still runs.

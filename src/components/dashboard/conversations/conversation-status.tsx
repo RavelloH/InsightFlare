@@ -1,3 +1,4 @@
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 
 import {
@@ -13,23 +14,35 @@ export function ConversationStatus({
   conversation: Pick<ConversationSummary, "running" | "unread"> | undefined;
 }) {
   const copy = useConversations().messages.conversations;
-  if (conversation?.running)
-    return (
-      <Spinner
-        aria-label={copy.running}
-        className="size-3.5 shrink-0 text-muted-foreground"
-      />
-    );
-  if (conversation?.unread)
-    return (
-      <span
-        role="img"
-        aria-label={copy.unread}
-        title={copy.unread}
-        className="size-2 shrink-0 bg-primary"
-      />
-    );
-  return null;
+  const state = conversation?.running
+    ? "running"
+    : conversation?.unread
+      ? "unread"
+      : "none";
+  return (
+    <AutoTransition
+      as="span"
+      initial={false}
+      transitionKey={state}
+      duration={0.15}
+      type="scale"
+      className="flex shrink-0 empty:hidden"
+    >
+      {state === "running" ? (
+        <Spinner
+          aria-label={copy.running}
+          className="size-3.5 text-muted-foreground"
+        />
+      ) : state === "unread" ? (
+        <span
+          role="img"
+          aria-label={copy.unread}
+          title={copy.unread}
+          className="size-2 bg-primary"
+        />
+      ) : null}
+    </AutoTransition>
+  );
 }
 
 /** The same for all of them together. */
