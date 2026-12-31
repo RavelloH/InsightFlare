@@ -596,7 +596,7 @@ export class ConversationAgent extends DurableObject<Env> {
           card: (id) => this.store.card(row.conversation_id, turnId, id),
           saveProposal: (proposal) => this.store.saveProposal(turnId, proposal),
         },
-        { from: before?.next ?? 0, count },
+        { from: before?.next ?? 0, count, before: before?.text },
       );
       if (signal.aborted) return;
       const text = before ? `${before.text}\n\n${result.text}` : result.text;

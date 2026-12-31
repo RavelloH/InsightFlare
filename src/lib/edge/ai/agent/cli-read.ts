@@ -1115,9 +1115,7 @@ export async function readCommand(
         ? { kind: "goal", goalId: goal.id }
         : {
             kind: "event",
-            eventKey: subject.startsWith("custom:")
-              ? subject
-              : `custom:${subject}`,
+            eventKey: subject,
           };
     if (JOURNEY_BY.includes(by ?? "")) return readJourneys(conversion);
     const column = by ?? "channel";

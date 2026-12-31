@@ -109,6 +109,9 @@ describe("conditions about whole sessions and visitors", () => {
     expect(
       await said('EVENT { $.payload("/product") eq "tee" } exists'),
     ).toContain("not shared");
+    const unknown = await said('country eq "US"');
+    expect(unknown).toContain("geo.country");
+    expect(unknown).not.toContain("discover");
     // The help of MCP is not there for this assistant.
     const wrong = await said("count(VISIT) gte 2");
     expect(wrong).toContain("Error:");
@@ -178,6 +181,9 @@ describe("names and steps", () => {
     expect(await cli.rows(`attribution 'event.name eq "@purchase"'`)).toEqual(
       await cli.rows("attribution purchase"),
     );
+    expect((await cli.exec("attribution custom:add")).text).toContain(
+      'No event "custom:add"',
+    );
     // An event that is called like an order or a goal is still an event.
     for (const name of ["purchase", "Added"])
       expect(
@@ -228,6 +234,14 @@ describe("the same dates of another month", () => {
     expect(before("2026-11-10..2026-11-12", "year")).toBe(
       "2025-11-10..2025-11-12 (3 days)",
     );
+  });
+
+  it("refuses hours that the shorter month does not have", () => {
+    const noon = Date.parse("2026-03-31T12:00:00+08:00");
+    const march = new Ranges(noon, TIME_ZONE);
+    expect(() =>
+      march.datesBefore(march.make(noon - DAY, noon), "month"),
+    ).toThrow("no such dates");
   });
 
   it("ends at the same hour while the month goes on", () => {

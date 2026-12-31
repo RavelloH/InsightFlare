@@ -81,6 +81,10 @@ export class Ranges {
       !(first(range.from) && first(range.to))
         ? this.shift(this.monthsBefore(this.shift(range.to, -1), months), 1)
         : this.monthsBefore(range.to, months);
+    if (from >= to)
+      throw new CliUsageError(
+        `The ${unit} before has no such dates. Give the dates to compare with, e.g. --compare 2026-02-27..2026-02-28.`,
+      );
     if (to > range.from)
       throw new CliUsageError(
         `The range is longer than a ${unit}. Give the dates to compare with, e.g. --compare 2026-10-01..2026-11-30.`,

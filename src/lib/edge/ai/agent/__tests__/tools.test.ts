@@ -24,6 +24,7 @@ describe("runTool", () => {
   const run = (
     signal = new AbortController().signal,
     failures: Failures = { calls: new Set(), lines: new Set(), inRow: 0 },
+    before?: string,
   ) =>
     runTool(
       {
@@ -52,6 +53,7 @@ describe("runTool", () => {
         card: vi.fn(),
         saveProposal: vi.fn(),
       },
+      { from: 0, count: 1, before },
     );
 
   it("tells the model when a tool breaks, but not after a stop", async () => {
@@ -61,6 +63,18 @@ describe("runTool", () => {
     expect(failed.text).toContain("could not be read now");
     expect(failed.text).not.toContain("secret");
     await expect(run(AbortSignal.abort())).rejects.toThrow("secret detail");
+  });
+
+  it("sees what an earlier part of the call returned", async () => {
+    vi.mocked(runJs).mockReset();
+    vi.mocked(runJs).mockResolvedValue({ text: "Error: x", failed: true });
+    const failures = {
+      calls: new Set<string>(),
+      lines: new Set<string>(),
+      inRow: 3,
+    };
+    const { text } = await run(undefined, failures, "[r1] traffic");
+    expect(text).toBe("Error: x");
   });
 
   it("comes to an end when nothing works", async () => {

@@ -681,7 +681,7 @@ export function createCli(input: CliInput) {
         throw new CliUsageError(
           "attribution takes purchase, the name of an event or of a saved goal, and no other condition. Use --filter for a part of the visits.",
         );
-      return name;
+      return `custom:${name}`;
     };
     const names =
       command === "attribution"
@@ -881,12 +881,13 @@ export function createCli(input: CliInput) {
       ? ` ${JSON.stringify(
           issues.map(({ path, reason, ...others }) => {
             const { suggestion, ...rest } = others as { suggestion?: string };
+            const own = suggestion && ownWords(suggestion);
             return {
               // Paths of the query behind the command mean nothing here.
               ...(path[0] === "filter" ? {} : { at: path.at(-1) }),
               reason,
               ...rest,
-              ...(suggestion && ownWords(suggestion) ? { suggestion } : {}),
+              ...(own ? { suggestion: own } : {}),
             };
           }),
         )}`

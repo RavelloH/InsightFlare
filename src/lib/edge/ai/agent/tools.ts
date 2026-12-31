@@ -47,11 +47,19 @@ export interface ToolContext {
   saveProposal: (proposal: Omit<AnswerProposal, "created">) => void;
 }
 
+/** Of many commands only some may run at a time. */
+interface ToolPart {
+  from: number;
+  count: number;
+  /** What the ones before returned. */
+  before?: string;
+}
+
 /** Runs a call, unless it cannot be expected to work any more. */
 export async function runTool(
   call: ChatToolCall,
   context: ToolContext,
-  part?: { from: number; count: number },
+  part?: ToolPart,
 ): Promise<{ text: string; failed: boolean; next?: number }> {
   const { calls, inRow } = context.failures;
   if (inRow >= MAX_FAILURES)
@@ -68,7 +76,7 @@ export async function runTool(
   return result.failed &&
     !("next" in result && result.next !== undefined) &&
     inRow + 1 >= MANY_FAILURES &&
-    !/^\[r\d+\]/m.test(result.text)
+    !/^\[r\d+\]/m.test(`${part?.before ?? ""}\n${result.text}`)
     ? {
         ...result,
         text: `${result.text}\n\n${inRow + 1} calls in a row failed. ${STOP}`,
@@ -83,7 +91,7 @@ export async function runTool(
 async function runOnce(
   call: ChatToolCall,
   context: ToolContext,
-  part?: { from: number; count: number },
+  part?: ToolPart,
 ): Promise<{ text: string; failed: boolean; next?: number }> {
   const { name } = call.function;
   if (!isAgentTool(name))
