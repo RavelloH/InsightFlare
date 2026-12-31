@@ -11,6 +11,7 @@ import {
   identify,
   now,
   onInput,
+  pruneForms,
   since,
   type FormIdentity,
 } from "./forms";
@@ -105,6 +106,7 @@ function touched(event: Event): FieldUse | undefined {
   settle();
   const field = event.target as HTMLInputElement;
   const form = field.matches("input,select,textarea") && formOf(field);
+  pruneForms(filled, finish, form);
   if (!form) return;
   if (!watchForm(form)) markPasswords(form);
   if (field.type == PW) addPassword(field);
@@ -162,14 +164,15 @@ const clearInput = onInput(FEATURE, (event, field) => {
   return use.visit_;
 });
 
-function finish(form: HTMLFormElement) {
-  stop();
-  paused = undefined;
-  clearInput();
+function finish(form: HTMLFormElement, prune?: unknown) {
+  if (!prune) clearInput();
   watchForm(form, 1);
   const fields = filled.get(form);
   filled.delete(form);
-  fields?.forEach((use, field) =>
+  fields?.forEach((use, field) => {
+    if (use == active) stop();
+    if (use == last) last = undefined;
+    if (use == paused) paused = undefined;
     record(
       FEATURE,
       "#form_field",
@@ -183,15 +186,15 @@ function finish(form: HTMLFormElement) {
         refocusCount: Math.min(1000, use.refocused_),
       },
       use.visit_,
-    ),
-  );
+    );
+  });
 }
 
 listen("submit", FEATURE, (event) => {
   if (event.isTrusted) finish(event.target as HTMLFormElement);
 });
 onLeave(() => {
-  [...filled.keys()].forEach(finish);
+  filled.forEach((_, form) => finish(form));
   watchForm();
 });
 S.modes_.push((mode) => {

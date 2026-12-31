@@ -8,6 +8,7 @@ import {
   identify,
   now,
   onInput,
+  pruneForms,
   SEARCH,
   since,
   type FormIdentity,
@@ -30,8 +31,13 @@ interface Use {
   last_?: string;
 }
 const forms = new Map<HTMLFormElement, Use>();
-const watchForm = formWatcher((records) => records.length, ["role", "type"]);
+const watchForm = formWatcher(
+  (records) => records.length && (clearInput(), 1),
+  ["role", "type"],
+);
 const isOpen = (use?: Use | null) => use?.started_ != null && !use.sent_;
+const abandon = (use: Use) =>
+  isOpen(use) && send(use, "abandon", { lastField: use.last_ });
 const reset = () => {
   forms.clear();
   watchForm();
@@ -40,6 +46,15 @@ const reset = () => {
 
 function useOf(element: Element) {
   const form = formOf(element);
+  pruneForms(
+    forms,
+    (item, use) => {
+      watchForm(item, 1);
+      forms.delete(item);
+      abandon(use);
+    },
+    form,
+  );
   if (!form) return;
   let use = forms.get(form);
   if (!use)
@@ -148,8 +163,7 @@ listen("invalid", FEATURE, (event) => {
 onLeave(() => {
   const left = [...forms.values()];
   reset();
-  for (const use of left)
-    if (isOpen(use)) send(use, "abandon", { lastField: use.last_ });
+  left.forEach(abandon);
 });
 S.modes_.push((mode) => mode != "active" && reset());
 

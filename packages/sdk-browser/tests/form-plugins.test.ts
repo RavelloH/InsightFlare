@@ -501,6 +501,127 @@ describe("using a form", () => {
     lifecycle.route("/next");
     expect(disconnectSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("caches rejected search, private, and non-form inputs and invalidates on attribute, type, and form mutations", async () => {
+    const page = use(
+      [
+        '<form id="search-role" role="search"><input name="q1"></form>',
+        '<form id="search-input"><input type="search" name="q2"></form>',
+        '<form id="priv" data-insightflare-private><input name="secret"></form>',
+        '<form id="adopted"></form>',
+        '<input id="loose" name="standalone">',
+        '<div id="editable" contenteditable="true"></div>',
+      ].join(""),
+    );
+    const q1 = page.doc.querySelector('input[name="q1"]') as HTMLInputElement;
+    const q2 = page.doc.querySelector('input[name="q2"]') as HTMLInputElement;
+    const secret = page.doc.querySelector(
+      'input[name="secret"]',
+    ) as HTMLInputElement;
+    const loose = page.doc.querySelector("#loose") as HTMLInputElement;
+    const editable = page.doc.querySelector("#editable")!;
+
+    // Prime negative cache entries.
+    for (const el of [q1, q2, secret, loose]) page.fire(el, "input");
+
+    const closestSpy = vi.spyOn(page.win.Element.prototype, "closest");
+    const qsSpy = vi.spyOn(page.win.Element.prototype, "querySelector");
+    for (let i = 0; i < 20; i++) {
+      page.fire(q1, "input");
+      page.fire(q2, "input");
+      page.fire(secret, "input");
+      page.fire(loose, "input");
+    }
+    expect(closestSpy).not.toHaveBeenCalled();
+    expect(qsSpy).not.toHaveBeenCalled();
+
+    // Non-control elements (target.form === undefined) remain uncached.
+    page.fire(editable, "input");
+    page.fire(editable, "input");
+    expect(closestSpy).toHaveBeenCalled();
+
+    closestSpy.mockRestore();
+    qsSpy.mockRestore();
+
+    // Dynamic attribute, type, and form reassociation mutations invalidate negative entries.
+    page.doc.querySelector("#search-role")!.removeAttribute("role");
+    page.fire(q1, "input");
+
+    q2.type = "text";
+    page.fire(q2, "input");
+
+    page.doc
+      .querySelector("#priv")!
+      .removeAttribute("data-insightflare-private");
+    page.fire(secret, "input");
+
+    page.doc.querySelector("#adopted")!.appendChild(loose);
+    page.fire(loose, "input");
+
+    expect((await page.named("#form_start", true)).map((p) => p.form)).toEqual([
+      "search-role",
+      "search-input",
+      "priv",
+      "adopted",
+    ]);
+  });
+
+  it("prunes detached modal forms and observers without breaking in-flight beginFormAttempt", async () => {
+    const page = use("");
+    const disconnectSpy = vi.spyOn(
+      page.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+
+    // 50 removed modal forms on a single SPA route must disconnect observers as they are pruned.
+    for (let i = 0; i < 50; i++) {
+      const form = page.doc.createElement("form");
+      form.id = `modal-${i}`;
+      const input = page.doc.createElement("input");
+      input.name = "company";
+      form.appendChild(input);
+      page.doc.body.appendChild(form);
+      page.fire(input, "input");
+      form.remove();
+    }
+    expect(disconnectSpy.mock.calls.length).toBeGreaterThanOrEqual(49);
+
+    // Submitted detached form pruned by a later form must not emit abandon and must keep beginFormAttempt working.
+    const asyncPage = use("");
+    const asyncForm = asyncPage.doc.createElement("form");
+    asyncForm.id = "async-modal";
+    const asyncInput = asyncPage.doc.createElement("input");
+    asyncInput.name = "company";
+    asyncForm.appendChild(asyncInput);
+    asyncPage.doc.body.appendChild(asyncForm);
+
+    asyncPage.fire(asyncInput, "input");
+    asyncPage.fire(asyncForm, "submit");
+    const finish = asyncPage.api().beginFormAttempt(asyncForm);
+    asyncForm.remove();
+
+    const nextForm = asyncPage.doc.createElement("form");
+    nextForm.id = "next-modal";
+    const nextInput = asyncPage.doc.createElement("input");
+    nextInput.name = "company";
+    nextForm.appendChild(nextInput);
+    asyncPage.doc.body.appendChild(nextForm);
+    asyncPage.fire(nextInput, "input");
+
+    expect(finish("success")).toBe(true);
+    asyncPage.pagehide();
+
+    expect(
+      (await asyncPage.named("#form_submit", true)).map((p) => [
+        p.form,
+        p.outcome,
+      ]),
+    ).toEqual([
+      ["async-modal", "attempt"],
+      ["async-modal", "success"],
+      ["next-modal", "abandon"],
+    ]);
+  });
 });
 
 describe("fields", () => {
@@ -916,6 +1037,132 @@ describe("fields", () => {
       ["/start", "abandon", "company"],
       ["/step-2", "abandon", "company"],
       ["/step-3", "abandon", "size"],
+    ]);
+  });
+
+  it("caches rejected email, tel, sensitive, excluded, private, and non-form inputs and respects dynamic mutations", async () => {
+    const page = visit(
+      ["pageview", "spa", "formField"],
+      [
+        '<form id="f">',
+        '<input type="email" name="contact">',
+        '<input type="tel" name="phone">',
+        '<input name="cardNumber">',
+        '<input name="skipped">',
+        '<input name="hidden_priv" data-insightflare-private>',
+        '<input type="password" name="pw">',
+        "</form>",
+        '<input id="loose" name="standalone">',
+      ].join(""),
+      { config: { formField: { excludeFields: ["skipped"] } } },
+    );
+    const email = page.doc.querySelector(
+      'input[name="contact"]',
+    ) as HTMLInputElement;
+    const tel = page.doc.querySelector(
+      'input[name="phone"]',
+    ) as HTMLInputElement;
+    const sensitive = page.doc.querySelector(
+      'input[name="cardNumber"]',
+    ) as HTMLInputElement;
+    const skipped = page.doc.querySelector(
+      'input[name="skipped"]',
+    ) as HTMLInputElement;
+    const priv = page.doc.querySelector(
+      'input[name="hidden_priv"]',
+    ) as HTMLInputElement;
+    const pw = page.doc.querySelector('input[name="pw"]') as HTMLInputElement;
+    const loose = page.doc.querySelector("#loose") as HTMLInputElement;
+
+    const all = [email, tel, sensitive, skipped, priv, pw, loose];
+    for (const el of all) page.fire(el, "input");
+
+    const closestSpy = vi.spyOn(page.win.Element.prototype, "closest");
+    const qsSpy = vi.spyOn(page.win.Element.prototype, "querySelector");
+    const qsaSpy = vi.spyOn(page.win.Element.prototype, "querySelectorAll");
+    const matchesSpy = vi.spyOn(page.win.Element.prototype, "matches");
+    for (let i = 0; i < 20; i++) {
+      for (const el of all) page.fire(el, "input");
+    }
+    expect(closestSpy).not.toHaveBeenCalled();
+    expect(qsSpy).not.toHaveBeenCalled();
+    expect(qsaSpy).not.toHaveBeenCalled();
+    expect(matchesSpy).not.toHaveBeenCalled();
+    closestSpy.mockRestore();
+    qsSpy.mockRestore();
+    qsaSpy.mockRestore();
+    matchesSpy.mockRestore();
+
+    // Mutating email -> text and removing data-insightflare-private invalidates cache and tracks.
+    email.type = "text";
+    page.fire(email, "input");
+    priv.removeAttribute("data-insightflare-private");
+    page.fire(priv, "input");
+
+    // Mutating password -> text invalidates cache key but remains blocked by passwords WeakSet.
+    pw.type = "text";
+    page.fire(pw, "input");
+
+    page.fire("form", "submit");
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "contact",
+      "hidden_priv",
+    ]);
+  });
+
+  it("prunes detached modal forms and excluded-only observers without disturbing an active connected form", async () => {
+    const page = visit(
+      ["pageview", "spa", "formField"],
+      '<form id="main"><input name="company"></form>',
+    );
+    const mainInput = page.doc.querySelector(
+      '#main input[name="company"]',
+    ) as HTMLInputElement;
+    page.fire(mainInput, "focusin");
+    page.wait(100);
+
+    const disconnectSpy = vi.spyOn(
+      page.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+
+    // Mount and remove 50 modal forms (mixing tracked and password-only forms).
+    for (let i = 0; i < 50; i++) {
+      const form = page.doc.createElement("form");
+      form.id = `modal-${i}`;
+      const input = page.doc.createElement("input");
+      if (i % 2 === 0) {
+        input.name = "modal_field";
+        form.appendChild(input);
+        page.doc.body.appendChild(form);
+        page.fire(input, "input");
+      } else {
+        input.type = "password";
+        input.name = "secret";
+        form.appendChild(input);
+        page.doc.body.appendChild(form);
+        page.fire(input, "focusin");
+      }
+      form.remove();
+    }
+    expect(disconnectSpy.mock.calls.length).toBeGreaterThanOrEqual(49);
+
+    // Connected form remains intact and flushes cleanly on submit.
+    page.fire(mainInput, "focusin");
+    page.wait(200);
+    page.fire("#main", "submit");
+    const mainRecords = (await page.named("#form_field", true)).filter(
+      (p) => p.form === "main",
+    );
+    expect(mainRecords).toEqual([
+      {
+        form: "main",
+        field: "company",
+        type: "text",
+        changed: false,
+        focusMs: 300,
+        refocusCount: 1,
+      },
     ]);
   });
 });

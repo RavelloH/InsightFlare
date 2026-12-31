@@ -57,6 +57,15 @@ export const since = (start?: number) =>
     ? undefined
     : Math.min(86400000, Math.max(0, Math.round(now() - start)));
 
+export const pruneForms = <T>(
+  map: Map<HTMLFormElement, T>,
+  onDrop: (form: HTMLFormElement, value: T) => void,
+  keep?: HTMLFormElement | false | null,
+) =>
+  map.forEach(
+    (value, form) => form != keep && !form.isConnected && onDrop(form, value),
+  );
+
 /** Per-form MutationObserver registry shared by form plugins. */
 export function formWatcher(
   onRecords: (records: MutationRecord[]) => unknown,
@@ -64,7 +73,7 @@ export function formWatcher(
   attributeOldValue?: boolean,
 ) {
   const map = new Map<HTMLFormElement, MutationObserver>();
-  const watch = (form?: HTMLFormElement, mode?: 0 | 1) => {
+  const watch = (form?: HTMLFormElement, mode?: unknown) => {
     if (!form) {
       map.forEach((_, item) => watch(item, 1));
       return;
@@ -75,6 +84,7 @@ export function formWatcher(
         ? void (observer.disconnect(), map.delete(form))
         : 1;
     if (mode == null) {
+      pruneForms(map, watch);
       map.set(
         form,
         (observer = new MutationObserver((records) => {
@@ -92,6 +102,13 @@ export function formWatcher(
   return watch;
 }
 
+const attrState = (element: HTMLElement | null) =>
+  element && [
+    element.getAttribute("role"),
+    "insightflareIgnore" in element.dataset,
+    "insightflarePrivate" in element.dataset,
+  ];
+
 /** Trusted input/change listener with identity-aware fast path shared by form plugins. */
 export function onInput(
   feature: string,
@@ -102,7 +119,10 @@ export function onInput(
   ) => Visit | null | undefined,
   single?: boolean,
 ) {
-  let seen = new WeakMap<Element, [HTMLFormElement, string, Visit | null]>();
+  let seen = new WeakMap<
+    Element,
+    [HTMLFormElement | null, string, Visit | null]
+  >();
   const clear = () => {
     seen = new WeakMap();
   };
@@ -112,22 +132,25 @@ export function onInput(
       const target = event.target as HTMLInputElement;
       const form = target.form;
       const key =
-        form &&
-        [
-          target.type,
-          target.dataset.insightflareName,
-          target.id,
-          target.name,
-        ].join("\0");
+        form !== undefined
+          ? [
+              target.type,
+              target.dataset.insightflareName,
+              target.id,
+              target.name,
+              attrState(target),
+              attrState(form),
+            ].join("\0")
+          : undefined;
       const entry = seen.get(target);
-      if (entry && entry[0] == form && entry[1] == key) {
+      if (entry && entry[0] === form && entry[1] == key) {
         settle();
         if (seen.get(target) == entry && entry[2] == S.visit_) return;
       }
       const visit = handler(event, target, form);
-      if (visit !== undefined && form) {
-        if (single) clear();
-        seen.set(target, [form, key as string, visit]);
+      if (key) {
+        if (single && visit !== undefined) clear();
+        seen.set(target, [form, key, visit ?? S.visit_ ?? null]);
       }
     });
   return clear;
