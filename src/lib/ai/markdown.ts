@@ -17,7 +17,7 @@ export type Block =
 const MAX_DEPTH = 6;
 /** Longer spans are not marks, and looking for their end would take long. */
 const INLINE =
-  /\\([\\`*_~[\]()|#>-])|(`+)([^`]{1,1000}?)\2(?!`)|\*\*(?=\S)([^\n]{1,1000}?\S)\*\*(?!\*)|~~(?=\S)([^\n]{1,1000}?)~~|\*(?=[^\s*])([^*\n]{1,1000}?)\*|(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]{1,1000}?)_(?![\p{L}\p{N}_])|\[([^\]\n]{1,300})\]\(([^()\s]{1,1000})\)/gu;
+  /\\([\\`*_~[\]()|#>-])|(?<!`)(`+)([^`]{1,1000}?)\2(?!`)|\*\*(?=\S)([^\n]{0,1000}?\S)\*\*(?!\*)|~~(?=\S)([^\n]{1,1000}?)~~|\*(?=[^\s*])([^*\n]{1,1000}?)\*|(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]{1,1000}?)_(?![\p{L}\p{N}_])|\[([^\]\n]{1,300})\]\(([^()\s]{1,1000})\)/gu;
 
 export function parseInline(text: string, depth = 0): Inline[] {
   const nodes: Inline[] = [];
@@ -49,7 +49,7 @@ export function parseInline(text: string, depth = 0): Inline[] {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( *)(?:([-*+])|(\d{1,9})[.)])\s+/;
@@ -112,7 +112,12 @@ export function parseMarkdown(source: string, depth = 0): Block[] {
       blocks.push({
         type: "heading",
         level: heading[1]!.length,
-        children: parseInline(heading[2]!),
+        children: parseInline(
+          heading[2]!
+            .trimEnd()
+            .replace(/(?:^|\s)#+$/, "")
+            .trimEnd(),
+        ),
       });
       i++;
       continue;
@@ -174,7 +179,7 @@ export function parseMarkdown(source: string, depth = 0): Block[] {
       const rows: string[][] = [];
       for (i += 2; i < rest.length; i++) {
         const text = rest[i]!;
-        if (!text.includes("|")) break;
+        if (!text.includes("|") || startsBlock(text)) break;
         const cells = cellsOf(text);
         rows.push(head.map((_, index) => cells[index] ?? ""));
       }

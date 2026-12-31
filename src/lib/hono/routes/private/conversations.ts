@@ -25,6 +25,7 @@ import {
 import { conversationsOf } from "@/lib/edge/ai/agent/stub";
 import { requireSession } from "@/lib/edge/auth/session-auth";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
+import { checkOriginOrReferer } from "@/lib/hono/middleware/public-api-gate";
 import type { AppEnv } from "@/lib/hono/types";
 import { readJsonBody } from "@/lib/hono/utils/json-body";
 
@@ -110,6 +111,9 @@ privateConversationRoutes.all("/", async (c) => {
 privateConversationRoutes.get("/socket", async (c) => {
   const opened = await open(c);
   if (opened instanceof Response) return opened;
+  // Browsers let other sites open sockets, with the cookies of the user.
+  if (!checkOriginOrReferer(opened?.request ?? c.req.raw))
+    return new Response("Forbidden", { status: 403 });
   if (!opened) return new Response("Service unavailable", { status: 503 });
   const session = await requireSession(opened.request, c.env);
   const remaining = Number(session?.exp) * 1000 - appNow();

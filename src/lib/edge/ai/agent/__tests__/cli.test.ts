@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { queriesOf, splitWords } from "@/lib/edge/ai/agent/cli";
 import { fillTimes } from "@/lib/edge/ai/agent/cli-read";
 import { Ranges } from "@/lib/edge/ai/agent/ranges";
+import { distinctColumns } from "@/lib/edge/ai/agent/table";
 import type { Env } from "@/lib/edge/types";
 
 import {
@@ -255,17 +256,51 @@ describe("cli", () => {
           { name: "hour", key: true },
           { name: "views", add: true },
         ],
-        rows: [
-          ["2026-11-01 01:00", 3],
-          ["2026-11-01 01:00", 4],
-        ],
+        // Nothing happened in the first of the two.
+        rows: [[ranges.hourOf(Date.parse("2026-11-01T06:00:00Z")), 4]],
       },
       "hour",
       day,
       ranges,
     );
     expect(rows).toHaveLength(25);
-    expect(rows.slice(0, 4).map(([, views]) => views)).toEqual([0, 3, 4, 0]);
+    expect(rows.slice(0, 4)).toEqual([
+      ["2026-11-01 00:00", 0],
+      ["2026-11-01 01:00", 0],
+      ["2026-11-01 01:00 (again)", 4],
+      ["2026-11-01 02:00", 0],
+    ]);
+  });
+
+  it("compares the last 24 hours with the 24 hours before", () => {
+    const ranges = new Ranges(NOW, "Asia/Shanghai");
+    const day = ranges.make(NOW - DAY, NOW);
+    expect(ranges.previous(day)).toMatchObject({
+      from: NOW - 2 * DAY,
+      to: NOW - DAY,
+    });
+    // The days of the dashboard begin at midnight.
+    const days = ranges.make(TODAY - 7 * DAY, NOW);
+    expect(ranges.previous(days)).toMatchObject({
+      from: TODAY - 15 * DAY,
+      to: NOW - 8 * DAY,
+    });
+  });
+
+  it("reads the end of a page that shows more than a year", () => {
+    const ranges = new Ranges(NOW, "Asia/Shanghai");
+    expect(ranges.ofPage(TODAY - 395 * DAY, NOW)).toMatchObject({
+      from: TODAY - 365 * DAY,
+      days: 366,
+    });
+    expect(ranges.ofPage(TODAY - DAY, NOW).from).toBe(TODAY - DAY);
+  });
+
+  it("gives columns of the same name different ones", () => {
+    const names = ["day", "a", "a_before", "a_before", "day"];
+    expect(
+      distinctColumns(names.map((name) => ({ name }))).map(({ name }) => name),
+    ).toEqual(["day", "a", "a_before", "a_before_2", "day_2"]);
   });
 
   it("shows what appeared and what disappeared", async () => {
@@ -497,6 +532,34 @@ describe("cli", () => {
     expect(
       sum(await cli.rows("attribution Added"), "conversions"),
     ).toBeGreaterThan(0);
+  });
+
+  it("shows orders that belong to no visit, and counts what it leaves out", async () => {
+    const { db, env } = createWorld();
+    const cli = openCli(env);
+    const [before] = await cli.rows("revenue");
+    const at = TODAY - DAY;
+    db.prepare(
+      `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source, properties_json, node_count, payload_bytes)
+        VALUES(1, 'alone', -1, ?, ?, 'server', '{"orderId":"alone","amountMinor":5000,"currency":"USD"}', 4, 60)`,
+    ).run(at, at);
+    const none = (await cli.rows("revenue --by country")).at(-1)!;
+    expect(none).toMatchObject({ country: "(none)", revenue: 50, orders: 1 });
+    const credit = await cli.rows("attribution purchase --by source");
+    expect(credit.at(-1)).toMatchObject({
+      source: "(not attributed)",
+      conversions: 1,
+      revenue: 50,
+    });
+    const { text } = await cli.exec("revenue --by country --limit 1");
+    const [, orders] = /Not listed: \d+ more with (\d+) orders/.exec(text)!;
+    const listed = cli.results.get(cli.results.ids().at(-1)!)!.rows;
+    expect(
+      listed.reduce((sum, row) => sum + Number(row[3]), 0) + Number(orders),
+    ).toBe(Number(before!.orders) + 1);
+    expect(
+      (await cli.exec("attribution purchase --by country --limit 1")).text,
+    ).toContain("Not listed: ");
   });
 
   it("reads speed, retention and paths", async () => {

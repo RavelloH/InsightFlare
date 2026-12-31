@@ -301,6 +301,29 @@ describe("a conversation in the panel", () => {
     );
   });
 
+  it("shows the last of two questions that are on their way", async () => {
+    const answers: ((result: unknown) => void)[] = [];
+    backend.create.mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    const saved = () =>
+      JSON.parse(sessionStorage.getItem("insightflare-conversation-panel:u")!);
+    await render();
+    await click(button("begin"));
+    await click(button("begin"));
+    answers[0]!({ ok: true, conversation, turn });
+    await settle();
+    expect(saved().id).toBeNull();
+    expect(host.textContent).toContain(copy.steps.thinking);
+    answers[1]!({
+      ok: true,
+      conversation: { ...conversation, id: "c2" },
+      turn: { ...turn, id: 2 },
+    });
+    await settle();
+    expect(saved().id).toBe("c2");
+  });
+
   it("gives a refused question back", async () => {
     backend.create.mockResolvedValue({ ok: false, reason: "too_many" });
     await render();

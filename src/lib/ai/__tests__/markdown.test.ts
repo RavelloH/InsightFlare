@@ -28,6 +28,14 @@ describe("inline marks of an answer", () => {
     ]);
   });
 
+  it("reads a single character", () => {
+    expect(parseInline("**1** `a`")).toEqual([
+      { type: "strong", children: ["1"] },
+      " ",
+      { type: "code", text: "a" },
+    ]);
+  });
+
   it("leaves everything else as it was written", () => {
     for (const text of [
       "2 * 3 * 4",
@@ -44,6 +52,7 @@ describe("inline marks of an answer", () => {
     const deep = "**".repeat(3_000);
     const began = performance.now();
     parseInline(`${deep}a${deep}`);
+    parseInline(`x ${"`".repeat(100_000)}`);
     parseMarkdown("> ".repeat(500) + "a");
     parseMarkdown("- ".repeat(500) + "a");
     expect(performance.now() - began).toBeLessThan(2_000);
@@ -117,6 +126,13 @@ describe("blocks of an answer", () => {
       numeric: [false, false],
       rows: [[["1"], ["x"]]],
     });
+    expect(
+      parseMarkdown("a | b\n--- | ---\n1 | x\n## C# | F#\n### Now ###"),
+    ).toMatchObject([
+      { type: "table", rows: [[["1"], ["x"]]] },
+      { type: "heading", level: 2, children: ["C# | F#"] },
+      { type: "heading", level: 3, children: ["Now"] },
+    ]);
     // The line below has another number of columns.
     expect(parseMarkdown("a | b\n---")[0]).toMatchObject({
       type: "paragraph",

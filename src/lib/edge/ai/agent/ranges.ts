@@ -6,7 +6,8 @@ import {
   zonedTimeToUtcMs,
 } from "@/lib/analytics/time-zone";
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 const MAX_DAYS = 366;
 
 /** A mistake in a command that the model can correct from the message. */
@@ -40,6 +41,12 @@ export class Ranges {
   timeOf(at: number): string {
     const { hour, minute } = zonedParts(at, this.timeZone);
     return `${this.dayOf(at)} ${two(hour)}:${two(minute)}`;
+  }
+
+  /** Tells the hour that a clock change repeats from the one before it. */
+  hourOf(at: number): string {
+    const text = this.timeOf(at);
+    return this.timeOf(at - HOUR_MS) === text ? `${text} (again)` : text;
   }
 
   /** The same time of day, some calendar days away. */
@@ -95,6 +102,15 @@ export class Ranges {
     };
   }
 
+  /** What the user looks at, or the end of it when that is too long. */
+  ofPage(from: number, to: number): CliRange {
+    const first = this.shift(
+      startOfZonedDay(to - 1, this.timeZone),
+      1 - MAX_DAYS,
+    );
+    return this.make(Math.max(from, first), to);
+  }
+
   read(text: string): CliRange {
     const { now, timeZone } = this;
     const today = startOfZonedDay(now, timeZone);
@@ -129,14 +145,22 @@ export class Ranges {
 
   /** As many days just before. A day that is not over is compared up to the same hour. */
   previous(range: CliRange): CliRange {
-    const from = this.shift(range.from, -range.days);
-    const to = this.shift(range.to, -range.days);
+    // The last 24 hours touch two days, but the 24 hours before begin one earlier.
+    const away =
+      range.days > 1 && this.shift(range.to, 1 - range.days) <= range.from
+        ? range.days - 1
+        : range.days;
+    const from = this.shift(range.from, -away);
+    const to = this.shift(range.to, -away);
     const open = range.to === this.now;
     return {
       from,
       to,
       days: range.days,
-      label: `${this.dayOf(from)}..${this.dayOf(to - 1)}${open ? ", up to the same hour" : ""}`,
+      label:
+        startOfZonedDay(from, this.timeZone) === from
+          ? `${this.dayOf(from)}..${this.dayOf(to - 1)}${open ? ", up to the same hour" : ""}`
+          : `${this.timeOf(from)}..${this.timeOf(to)}`,
     };
   }
 }

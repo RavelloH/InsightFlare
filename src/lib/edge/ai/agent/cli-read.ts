@@ -152,7 +152,7 @@ export async function readCommand(
     key: true,
   });
   const at = (ms: number) =>
-    by === "hour" ? ranges.timeOf(ms) : ranges.dayOf(ms);
+    by === "hour" ? ranges.hourOf(ms) : ranges.dayOf(ms);
 
   /** The largest values of a breakdown that filters can select. */
   const largest = async (field: string): Promise<string[]> => {
@@ -180,7 +180,10 @@ export async function readCommand(
     const named = values.filter(
       (value): value is string => typeof value === "string" && value !== "",
     );
-    if (named.length > size) note(`Only the ${size} largest by ${field}.`);
+    if (named.length > size) {
+      cut();
+      note(`Only the ${size} largest by ${field}.`);
+    }
     if (named.length < values.length && field === "source")
       note(
         "Direct visits have no source and are not listed; use --by channel for them.",
@@ -744,22 +747,33 @@ export async function readCommand(
         ),
       };
     }
+    interface Amounts {
+      netMinor: string;
+      orders: number;
+    }
     const data = await query<{
       currencies: Array<
         Currency & {
-          items: Array<{
-            value: string | null;
-            netMinor: string;
-            orders: number;
-            visitors: number | null;
-          }>;
+          items: Array<Amounts & { value: string; visitors: number | null }>;
+          other: (Amounts & { values: number }) | null;
+          unknown: Amounts | null;
         }
       >;
     }>("revenue", "breakdown", { dimension: REVENUE_BY[by], limit });
+    for (const { currency: name, exponent, other } of data.currencies)
+      if (other) {
+        cut();
+        note(
+          `Not listed: ${other.values} more with ${other.orders} orders and ${money(other.netMinor, exponent)} ${name}.`,
+        );
+      }
     return {
       columns: [key(), currency, ...revenue, { name: "visitors" }],
       rows: data.currencies.flatMap((c) =>
-        c.items.map((x) => [
+        [
+          ...c.items,
+          ...(c.unknown ? [{ ...c.unknown, value: "", visitors: null }] : []),
+        ].map((x) => [
           x.value || "(none)",
           c.currency,
           money(x.netMinor, c.exponent),
@@ -785,14 +799,16 @@ export async function readCommand(
         ? { kind: "goal", goalId: goal.id }
         : { kind: "event", eventKey: `custom:${subject}` };
     const column = by ?? "channel";
+    interface Credited {
+      credits: Record<string, { conversions: number; netMinor?: string }>;
+    }
     const { groups } = await query<{
       groups: Array<{
         currency?: string;
         exponent?: number;
-        items: Array<{
-          value: string | null;
-          credits: Record<string, { conversions: number; netMinor?: string }>;
-        }>;
+        items: Array<Credited & { value: string }>;
+        other: (Credited & { values: number }) | null;
+        unattributed: Credited | null;
       }>;
     }>("attribution", "report", {
       conversion,
@@ -803,6 +819,16 @@ export async function readCommand(
     const paid =
       conversion.kind === "purchase" ||
       groups.some(({ exponent }) => exponent !== undefined);
+    for (const { other } of groups)
+      if (other) {
+        cut();
+        const [credit] = Object.values(other.credits);
+        note(
+          `Not listed: ${other.values} more with ${round(credit?.conversions ?? 0, 2)} conversions.`,
+        );
+      }
+    if (groups.some(({ unattributed }) => unattributed))
+      note("(not attributed) holds conversions without a known visit before.");
     return {
       columns: [
         key(column),
@@ -810,8 +836,13 @@ export async function readCommand(
         { name: "conversions", add: true },
         ...(paid ? [{ name: "revenue", add: true }] : []),
       ],
-      rows: groups.flatMap(({ currency, exponent, items }) =>
-        items.map((x) => {
+      rows: groups.flatMap(({ currency, exponent, items, unattributed }) =>
+        [
+          ...items,
+          ...(unattributed
+            ? [{ ...unattributed, value: "(not attributed)" }]
+            : []),
+        ].map((x) => {
           const [credit] = Object.values(x.credits);
           return [
             x.value || "(none)",
@@ -834,13 +865,21 @@ export async function readCommand(
         bucket: number;
         size: number;
         periods: Array<{ index: number; rate: number }>;
-        observation: { partialPeriods: number[] };
+        observation: {
+          completePeriods: { from: number; through: number } | null;
+          partialPeriods: number[];
+        };
       }>;
     }>("retention", undefined, { granularity: unit });
-    const later = Array.from(
-      { length: Math.max(1, ...cohorts.map((c) => c.periods.length)) - 1 },
-      (_, i) => i + 1,
+    const last = Math.max(
+      0,
+      ...cohorts.flatMap(({ periods, observation }) => [
+        ...periods.map(({ index }) => index),
+        ...observation.partialPeriods,
+        observation.completePeriods?.through ?? 0,
+      ]),
     );
+    const later = Array.from({ length: last }, (_, i) => i + 1);
     note(
       `after_N is the share that came back in the Nth ${unit} after the first. * marks a ${unit} that is not over. A visitor is new at the first visit inside the range, so the first rows also hold visitors who came before it; begin the range some weeks early.`,
     );
@@ -854,10 +893,14 @@ export async function readCommand(
         ranges.dayOf(c.bucket),
         c.size,
         ...later.map((n) => {
-          const period = c.periods.find(({ index }) => index === n);
-          if (!period) return null;
-          const rate = round(period.rate);
-          return c.observation.partialPeriods.includes(n) ? `${rate}*` : rate;
+          // Only periods with visits are listed. The others that were seen
+          // had none, and the rest is still to come.
+          const { completePeriods: seen, partialPeriods } = c.observation;
+          const rate = round(
+            c.periods.find(({ index }) => index === n)?.rate ?? 0,
+          );
+          if (partialPeriods.includes(n)) return `${rate}*`;
+          return seen && n >= seen.from && n <= seen.through ? rate : null;
         }),
       ]),
     };
@@ -969,9 +1012,7 @@ export function fillTimes(
   range: CliRange,
   ranges: Ranges,
 ): CliTable {
-  const rows = new Map<CliValue, CliValue[][]>();
-  for (const row of table.rows)
-    rows.set(row[0]!, [...(rows.get(row[0]!) ?? []), row]);
+  const rows = new Map(table.rows.map((row) => [row[0]!, row]));
   const empty = table.columns
     .slice(1)
     .map(({ name }) => (/rate|^avg_|^p\d\d$/.test(name) ? null : 0));
@@ -987,8 +1028,8 @@ export function fillTimes(
     ...table,
     rows: buckets.map(({ startMs }) => {
       const label =
-        interval === "day" ? ranges.dayOf(startMs) : ranges.timeOf(startMs);
-      return rows.get(label)?.shift() ?? [label, ...empty];
+        interval === "day" ? ranges.dayOf(startMs) : ranges.hourOf(startMs);
+      return rows.get(label) ?? [label, ...empty];
     }),
   };
 }

@@ -72,11 +72,24 @@ export function applyToDetail(
 export class ConversationCache {
   /** Events during a read, which its result may not contain. */
   private readonly reads = new Map<string, Set<ConversationEvent[]>>();
+  private readonly listReads = new Set<ConversationEvent[]>();
 
   constructor(
     private readonly client: QueryClient,
     private readonly userId: string,
   ) {}
+
+  async readList(
+    fetch: () => Promise<ConversationList>,
+  ): Promise<ConversationList> {
+    const events: ConversationEvent[] = [];
+    this.listReads.add(events);
+    try {
+      return events.reduce(applyToList, await fetch());
+    } finally {
+      this.listReads.delete(events);
+    }
+  }
 
   async read(
     id: string,
@@ -107,6 +120,7 @@ export class ConversationCache {
 
   apply(event: ConversationEvent): void {
     const { client, userId } = this;
+    for (const events of this.listReads) events.push(event);
     client.setQueryData<ConversationList>(
       conversationKeys.list(userId),
       (list) => list && applyToList(list, event),
@@ -144,31 +158,52 @@ export class ConversationCache {
   /** The result of an action, which arrives before or after its events. */
   accept(result: ConversationActionResult, replaced?: number): void {
     if (!result.ok) return;
+    const { client, userId } = this;
     const { conversation, turn } = result;
-    const queryKey = conversationKeys.detail(this.userId, conversation.id);
+    const listKey = conversationKeys.list(userId);
+    const queryKey = conversationKeys.detail(userId, conversation.id);
+    let known = false;
     if (turn) {
-      let known = false;
-      this.client.setQueryData<ConversationDetail | null>(
+      client.setQueryData<ConversationDetail | null>(queryKey, (detail) => {
+        const turns = (detail?.turns ?? []).filter(({ id }) => id !== replaced);
+        known = turns.some(({ id }) => id === turn.id);
+        return detail && known
+          ? { ...detail, turns }
+          : { conversation, turns: [...turns, turn] };
+      });
+      if (!known)
+        client.setQueryData<ConversationList>(
+          listKey,
+          (list) =>
+            list && applyToList(list, { type: "conversation", conversation }),
+        );
+    } else {
+      // It was renamed or read. Whether it still runs is for the events.
+      const { id, title, unread } = conversation;
+      client.setQueryData<ConversationDetail | null>(
         queryKey,
-        (detail) => {
-          const turns = (detail?.turns ?? []).filter(
-            ({ id }) => id !== replaced,
-          );
-          known = turns.some(({ id }) => id === turn.id);
-          return {
-            conversation,
-            turns: known ? turns : [...turns, turn],
-          };
-        },
+        (detail) =>
+          detail && {
+            ...detail,
+            conversation: { ...detail.conversation, title, unread },
+          },
       );
-      // Which of the two is newer cannot be told.
-      if (known) void this.client.invalidateQueries({ queryKey });
+      client.setQueryData<ConversationList>(
+        listKey,
+        (list) =>
+          list && {
+            ...list,
+            conversations: list.conversations.map((item) =>
+              item.id === id ? { ...item, title, unread } : item,
+            ),
+          },
+      );
     }
-    this.client.setQueryData<ConversationList>(
-      conversationKeys.list(this.userId),
-      (list) =>
-        list && applyToList(list, { type: "conversation", conversation }),
-    );
+    // Which of the two is newer cannot be told, and a read that already runs
+    // may have been answered before the action.
+    for (const key of [queryKey, listKey])
+      if (known || client.isFetching({ queryKey: key }) > 0)
+        void client.invalidateQueries({ queryKey: key });
   }
 
   /** After a new connection, since nothing is sent twice. */

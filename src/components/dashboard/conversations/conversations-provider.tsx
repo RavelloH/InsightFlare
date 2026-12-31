@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
 import {
   useDashboardQuery,
@@ -96,6 +97,8 @@ interface Conversations {
     id: string,
     action: ConversationAction,
   ) => Promise<ConversationActionResult>;
+  /** Null deletes all of them. What shows a deleted one moves on. */
+  remove: (id: string | null) => Promise<void>;
   /** Begins a conversation in the panel, or on its page when that is open. */
   begin: (question: string | null) => void;
   /** Keeps the connection while a conversation is on the screen. */
@@ -111,10 +114,10 @@ export function useConversations(): Conversations {
 }
 
 export function useConversationList(enabled = true) {
-  const { backend, userId, connected } = useConversations();
+  const { backend, cache, userId, connected } = useConversations();
   return useQuery({
     queryKey: conversationKeys.list(userId),
-    queryFn: ({ signal }) => backend.list(signal),
+    queryFn: ({ signal }) => cache.readList(() => backend.list(signal)),
     enabled: enabled && typeof window !== "undefined",
     staleTime: 60_000,
     refetchInterval: ({ state }) =>
@@ -211,7 +214,7 @@ export function ConversationsProvider({
   // Shows what others have read, and reads nothing for itself.
   const list = useQuery<ConversationList>({
     queryKey: conversationKeys.list(userId),
-    queryFn: ({ signal }) => backend.list(signal),
+    queryFn: ({ signal }) => cache.readList(() => backend.list(signal)),
     enabled: false,
   });
   const running = list.data?.conversations.filter((item) => item.running);
@@ -269,8 +272,16 @@ export function ConversationsProvider({
     );
   }, [opened, panel, running, setPanel]);
 
+  // The search can ask while another question is still on its way.
+  const lastRequest = useRef(0);
   const ask = useCallback(
     async (input: AskInput) => {
+      const request = ++lastRequest.current;
+      const isLast = () => request === lastRequest.current;
+      const refuse = (reason: AskProblem["reason"]) => {
+        if (isLast()) setProblem({ id, question, reason });
+        else toast.error(messages.conversations.failed);
+      };
       const { id, replaces, page } = input;
       const question = input.question.trim().slice(0, MAX_QUESTION_LENGTH);
       setAsking({ ...input, question });
@@ -286,7 +297,7 @@ export function ConversationsProvider({
             }));
         if (result.ok) {
           cache.accept(result, replaces);
-          if (id !== null) return;
+          if (id !== null || !isLast()) return;
           const { opened, panel } = latest.current;
           const next = result.conversation.id;
           if (opened === null) router.replace(hrefOf(next), { scroll: false });
@@ -294,19 +305,32 @@ export function ConversationsProvider({
             setPanel({ ...panel, id: next });
           return;
         }
-        setProblem({ id, question, reason: result.reason });
+        refuse(result.reason);
         // Someone else changed it, in another tab or on another device.
         if (id !== null)
           void client.invalidateQueries({
             queryKey: conversationKeys.detail(userId, id),
           });
       } catch {
-        setProblem({ id, question, reason: "failed" });
+        refuse("failed");
       } finally {
-        setAsking(null);
+        if (isLast()) setAsking(null);
       }
     },
-    [backend, cache, client, hrefOf, router, setPanel, userId],
+    [backend, cache, client, hrefOf, messages, router, setPanel, userId],
+  );
+
+  const remove = useCallback(
+    async (id: string | null) => {
+      await backend.remove(id);
+      cache.apply({ type: "deleted", conversationId: id });
+      const { opened, panel } = latest.current;
+      const gone = (other: string | null | undefined) =>
+        Boolean(other) && (id === null || other === id);
+      if (gone(opened)) router.replace(hrefOf(null), { scroll: false });
+      if (panel && gone(panel.id)) setPanel({ ...panel, id: null });
+    },
+    [backend, cache, hrefOf, router, setPanel],
   );
 
   const act = useCallback(
@@ -351,6 +375,7 @@ export function ConversationsProvider({
       clearProblem,
       ask,
       act,
+      remove,
       begin,
       watch,
     }),
@@ -374,6 +399,7 @@ export function ConversationsProvider({
       clearProblem,
       ask,
       act,
+      remove,
       begin,
       watch,
     ],

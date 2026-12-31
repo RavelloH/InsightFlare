@@ -208,6 +208,29 @@ describe("conversations of the demo", () => {
     ).toMatchObject({ conversation: { title: "Mine" } });
   });
 
+  it("is not ended by a request of the run before", async () => {
+    let fail = (_: Error) => {};
+    vi.mocked(fetchReferrers)
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }) as never,
+      )
+      .mockResolvedValue({
+        data: { items: [{ referrer: "a.example", sessions: 9 }] },
+      } as never);
+    const backend = createDemoConversations(() => options);
+    const { id, turnId } = created(
+      await backend.create({ question: examples.sources, page }),
+    );
+    await vi.advanceTimersByTimeAsync(800);
+    await backend.act(id, { action: "stop", turnId });
+    await backend.act(id, { action: "continue", turnId });
+    fail(new Error("offline"));
+    await finish();
+    expect((await backend.detail(id))!.turns[0]!.status).toBe("done");
+  });
+
   it("goes on after the page is loaded again, until it is deleted", async () => {
     vi.mocked(fetchReferrers).mockRejectedValueOnce(new Error("offline"));
     const { id } = created(

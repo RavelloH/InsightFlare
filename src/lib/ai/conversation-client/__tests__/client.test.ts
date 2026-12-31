@@ -203,9 +203,64 @@ describe("the cache of conversations", () => {
     cache.accept({ ok: true, conversation, turn: turn(2) });
     expect(known()!.turns[0]!.status).toBe("done");
     expect(invalidate).toHaveBeenCalledWith({ queryKey: key });
-    cache.accept({ ok: true, conversation });
     cache.accept({ ok: false, reason: "busy" });
     expect(known()!.turns).toHaveLength(1);
+  });
+
+  it("does not take the state of an answer from an old response", () => {
+    const listKey = conversationKeys.list("u");
+    const finished = summary("a", { unread: true });
+    client.setQueryData(listKey, {
+      available: true,
+      conversations: [finished],
+    });
+    client.setQueryData(key, {
+      conversation: finished,
+      turns: [turn(1, { status: "done" })],
+    });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const old = summary("a", { running: true });
+    cache.accept({ ok: true, conversation: old, turn: turn(1) });
+    expect(known()!.conversation).toEqual(finished);
+    expect(client.getQueryData(listKey)).toMatchObject({
+      conversations: [finished],
+    });
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: key }],
+      [{ queryKey: listKey }],
+    ]);
+    // Renamed while it still ran.
+    cache.accept({ ok: true, conversation: { ...old, title: "New" } });
+    const renamed = { ...finished, title: "New", unread: false };
+    expect(known()!.conversation).toEqual(renamed);
+    expect(client.getQueryData(listKey)).toMatchObject({
+      conversations: [renamed],
+    });
+  });
+
+  it("reads again when a question was asked during a read", async () => {
+    client.setQueryData(key, detail(turn(1)));
+    const pending = client.fetchQuery({
+      queryKey: key,
+      queryFn: () => new Promise<ConversationDetail>(() => {}),
+    });
+    pending.catch(() => {});
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    cache.accept({ ok: true, conversation: summary("a"), turn: turn(2) });
+    expect(known()!.turns).toHaveLength(2);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: key }]]);
+  });
+
+  it("keeps what happened while the list was read", async () => {
+    const running = summary("a", { running: true });
+    const done = summary("a", { unread: true });
+    expect(
+      await cache.readList(async () => {
+        cache.apply({ type: "conversation", conversation: done });
+        cache.apply({ type: "deleted", conversationId: "b" });
+        return { available: true, conversations: [running, summary("b")] };
+      }),
+    ).toEqual({ available: true, conversations: [done] });
   });
 });
 
@@ -393,6 +448,7 @@ describe("the words around a conversation", () => {
   it("tells questions from what people search for", () => {
     for (const question of [
       "How is traffic this week",
+      "What happened",
       "bounce rate?",
       "本周访问量为什么下降",
       "哪个来源最多",
@@ -403,6 +459,7 @@ describe("the words around a conversation", () => {
     for (const words of [
       "",
       "why",
+      "show pages",
       "pricing",
       "/docs/what",
       "跳出率",

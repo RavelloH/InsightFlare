@@ -29,6 +29,17 @@ export interface CliResult extends CliTable {
   notes: string[];
 }
 
+/** Events are columns by their names, which can be those of other columns. */
+export function distinctColumns(columns: readonly CliColumn[]): CliColumn[] {
+  const used = new Set<string>();
+  return columns.map((column) => {
+    let { name } = column;
+    for (let n = 2; used.has(name); n++) name = `${column.name}_${n}`;
+    used.add(name);
+    return { ...column, name };
+  });
+}
+
 const MAX_OUTPUT_CHARS = 6_000;
 const MAX_CELL_CHARS = 200;
 
@@ -63,7 +74,8 @@ export function printResult(
   const whole = at >= rows.length;
   const separate = columns
     .filter(
-      ({ key, add, name }) => !key && !add && !/_(?:before|change)$/.test(name),
+      ({ key, add, name }) =>
+        !key && !add && !/_(?:before|change)(?:_\d+)?$/.test(name),
     )
     .map(({ name }) => name);
   const out = [

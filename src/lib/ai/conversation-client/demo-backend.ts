@@ -276,12 +276,16 @@ export function createDemoConversations(
       steps: [],
       text: "",
     });
-    void run(id, turnId).catch(() =>
-      update(id, turnId, (turn) => {
-        turn.status = "failed";
-        turn.failure = "interrupted";
-      }),
-    );
+    const running = run(id, turnId);
+    const token = runs.get(turnId);
+    running.catch(() => {
+      // It may have been stopped and started again since.
+      if (runs.get(turnId) === token)
+        update(id, turnId, (turn) => {
+          turn.status = "failed";
+          turn.failure = "interrupted";
+        });
+    });
   };
 
   try {

@@ -46,7 +46,7 @@ export function nextPage(
 }
 
 const QUESTION =
-  /[?？]\s*$|^(?:how|why|what|which|who|when|where|is|are|was|were|did|does|do|can|compare|show|list)\b.+\s|为什么|為什麼|为何|為何|怎么|怎麼|怎样|怎樣|如何|多少|哪[个些里天种]|哪[個裡種]|什么|什麼|是否|有没有|有沒有|[吗嗎呢]\s*$|なぜ|どの|どこ|どう|いつ|いくつ|何[がをの人件回]|ですか|ますか/iu;
+  /[?？]\s*$|^(?:how|why|what|which|who|when|where|is|are|was|were|did|does|do|can)\b\S*\s+\S|^(?:compare|show|list)\b.+\s|为什么|為什麼|为何|為何|怎么|怎麼|怎样|怎樣|如何|多少|哪[个些里天种]|哪[個裡種]|什么|什麼|是否|有没有|有沒有|[吗嗎呢]\s*$|なぜ|どの|どこ|どう|いつ|いくつ|何[がをの人件回]|ですか|ますか/iu;
 
 /** Whether a search reads like a question to the agent. */
 export const isQuestion = (text: string): boolean =>

@@ -120,8 +120,15 @@ export function Composer({
 
   // What is left out stays so until the user looks at something else.
   const all = nextPage(now, turns);
-  const subject = JSON.stringify([all.siteId, all.filter, range]);
+  const subject = JSON.stringify([
+    all.siteId,
+    all.filter,
+    range,
+    // The other ranges move on with the clock.
+    range === "custom" && [now.from, now.to],
+  ]);
   const [left, setLeft] = useState({ subject, parts: "" });
+  if (left.subject !== subject) setLeft({ subject, parts: "" });
   const without = left.subject === subject ? left.parts : "";
   const leaveOut = (part: "site" | "filter" | "time") =>
     setLeft({ subject, parts: `${without} ${part}` });

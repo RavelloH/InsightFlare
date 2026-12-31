@@ -36,7 +36,6 @@ import {
   MAX_CONVERSATION_TITLE,
 } from "@/lib/ai/conversations";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import { useRouter } from "@/lib/router";
 
 /** Deletes one conversation, or all of them without one. */
 export function DeleteConversationDialog({
@@ -48,22 +47,14 @@ export function DeleteConversationDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { messages, backend, cache, panel, setPanel, opened, hrefOf } =
-    useConversations();
+  const { messages, remove: removeConversation } = useConversations();
   const copy = messages.conversations;
-  const router = useRouter();
   const [pending, setPending] = useState(false);
   const remove = async () => {
-    const id = conversation?.id ?? null;
     setPending(true);
     try {
-      await backend.remove(id);
-      cache.apply({ type: "deleted", conversationId: id });
+      await removeConversation(conversation?.id ?? null);
       onOpenChange(false);
-      const gone = (other: string | null | undefined) =>
-        Boolean(other) && (id === null || other === id);
-      if (gone(opened)) router.replace(hrefOf(null), { scroll: false });
-      if (panel && gone(panel.id)) setPanel({ ...panel, id: null });
     } catch {
       toast.error(copy.failed);
     } finally {

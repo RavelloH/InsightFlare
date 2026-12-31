@@ -44,16 +44,13 @@ async function send(
   path = "",
   body?: unknown,
   bindings: object = env,
+  origin = "https://app.test",
 ) {
   const response = await privateAiRoutes.fetch(
     new Request(`https://app.test/conversations${path}`, {
       method,
-      ...(body === undefined
-        ? {}
-        : {
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-          }),
+      headers: { origin, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     bindings as never,
   );
@@ -180,6 +177,14 @@ describe("conversations", () => {
     expect(until).toBeLessThan(Date.now() + 61_000);
     vi.mocked(requireSession).mockResolvedValue(null);
     expect((await send("GET", "/socket")).status).toBe(401);
+  });
+
+  it("open no socket for a page of another origin", async () => {
+    for (const origin of ["https://other.app.test", "null"])
+      expect(
+        (await send("GET", "/socket", undefined, env, origin)).status,
+      ).toBe(403);
+    expect(agent.fetch).not.toHaveBeenCalled();
   });
 
   it("are not there without the binding", async () => {

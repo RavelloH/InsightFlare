@@ -29,6 +29,7 @@ import {
   type CliResult,
   type CliTable,
   type CliValue,
+  distinctColumns,
   printResult,
 } from "./table";
 
@@ -516,8 +517,8 @@ export function createCli(input: CliInput) {
       return limit;
     });
     // Rows are told apart by what they are called.
-    const nameOf = (id: string, teamId: string, name: string) =>
-      sites.filter((s) => s.teamId === teamId && s.name === name).length > 1
+    const nameOf = (id: string, teamName: string, name: string) =>
+      sites.filter((s) => s.teamName === teamName && s.name === name).length > 1
         ? `${name} (${id})`
         : name;
     const parts = await Promise.all(
@@ -537,7 +538,7 @@ export function createCli(input: CliInput) {
         }>("traffic", "sites", { limit: limits[i] }, time, filter);
         const team = sites.find((s) => s.teamId === teamId)!.teamName;
         return items.map((x): CliValue[] => [
-          nameOf(x.siteId, teamId, x.name),
+          nameOf(x.siteId, team, x.name),
           ...(teams.length > 1 ? [team] : []),
           ...wideOf(x.metrics),
         ]);
@@ -603,7 +604,7 @@ export function createCli(input: CliInput) {
     const site = everywhere ? undefined : siteOf(options.site);
     const range =
       options.range === undefined
-        ? ranges.make(page.from, page.to)
+        ? ranges.ofPage(page.from, page.to)
         : ranges.read(options.range);
     // The filter of a page is about its own site.
     const inherited =
@@ -771,6 +772,7 @@ export function createCli(input: CliInput) {
     }
     return {
       ...table,
+      columns: distinctColumns(table.columns),
       title: line,
       head: [
         site ? site.name : "all sites",
