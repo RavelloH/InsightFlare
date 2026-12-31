@@ -177,6 +177,25 @@ function groupsByProperty({ role, dimensionIdentity }: DatasetColumn) {
   return role === "dimension" && /^\["property",/.test(dimensionIdentity ?? "");
 }
 
+/** What a property reads as for the records that left it out. */
+export function canvasOmittedText(
+  field: CanvasBoundField,
+  cell: DatasetValue,
+  locale: Locale,
+): string | undefined {
+  if (
+    (cell.kind === "value" && cell.value !== "") ||
+    !groupsByProperty(field.column)
+  )
+    return undefined;
+  const { card } = getRuntimeMessages(locale).customDashboards;
+  return cell.kind === "missing"
+    ? card.notSet
+    : cell.kind === "null"
+      ? card.notSetNull
+      : card.notSetEmpty;
+}
+
 /**
  * A text value of a field as a chart writes it on axes, legends and tips:
  * read the way the field's value display says. Undefined for any other
@@ -189,17 +208,8 @@ export function canvasCellText(
   locale: Locale,
   visual: VisualizationV2,
 ): string | undefined {
-  if (
-    (cell.kind !== "value" || cell.value === "") &&
-    groupsByProperty(field.column)
-  ) {
-    const { card } = getRuntimeMessages(locale).customDashboards;
-    return cell.kind === "missing"
-      ? card.notSet
-      : cell.kind === "null"
-        ? card.notSetNull
-        : card.notSetEmpty;
-  }
+  const omitted = canvasOmittedText(field, cell, locale);
+  if (omitted) return omitted;
   if (cell.kind !== "value" || typeof cell.value !== "string") return undefined;
   const display = canvasValueDisplay(field, visual);
   return display === "plain"
@@ -224,7 +234,8 @@ export function canvasValueContent(
   if (
     display === "plain" ||
     shown.kind !== "value" ||
-    typeof shown.value !== "string"
+    typeof shown.value !== "string" ||
+    canvasOmittedText(field, shown, locale)
   )
     return undefined;
   return (

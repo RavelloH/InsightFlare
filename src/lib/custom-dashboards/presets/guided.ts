@@ -864,7 +864,7 @@ export function generateGuidedAnalysis({
     const reads = (by?: GuidedField) => [
       count("matched", matching(entry, values), by),
       // Values first seen later still count against the rate.
-      count("known", `${payload(entry.path)} exists`, by),
+      count("known", `${payload(entry.path)} notNull`, by),
     ];
     const label = (text: string) => ({ label: text.slice(0, 120) });
     const percent = { format: "percent", decimals: 1 } as const;

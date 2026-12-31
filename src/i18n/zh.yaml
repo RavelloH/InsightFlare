@@ -7366,6 +7366,7 @@ customAnalyses:
       card: "按这些回答有一张卡片无法生成，请调整字段用途后重试。"
     moreFields: "还有 {count} 个字段没有列出"
     moreFieldsOpen: "至少还有 {count} 个字段没有列出"
+    fieldsBeyond: "最多列出记录最多的 200 个字段"
     loadFields: "继续列出字段"
     unitQuestion: "{field} 的单位和换算"
     unitSource: "单位是否一致"

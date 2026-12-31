@@ -338,7 +338,12 @@ export async function readGuidedFields(
   const listed = [...byPath.values()];
   const fields = await Promise.all(
     listed.slice(0, limit).map(async (field) => {
-      const read = known.find(({ path }) => path === field.path);
+      const read = known.find(
+        ({ path, valueType, mixed = false }) =>
+          path === field.path &&
+          valueType === field.valueType &&
+          mixed === Boolean(field.mixed),
+      );
       if (read) return read;
       if (!answerable(field) || sensitiveField(eventKey, field.path))
         return field;

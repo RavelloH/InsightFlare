@@ -283,10 +283,12 @@ function AnalysisDraftForm({
     ...range,
   ];
   const listed = fieldLimits[eventKeyChosen] ?? GUIDED_FIELDS;
+  const listedBefore = [...guidedKey, listed - GUIDED_FIELDS];
   const guidedFields = useQuery({
     queryKey: [...guidedKey, listed],
-    queryFn: ({ signal }) =>
-      readGuidedFields(
+    queryFn: ({ signal }) => {
+      const before = queryClient.getQueryState<GuidedFields>(listedBefore);
+      return readGuidedFields(
         site.id,
         eventKeyChosen,
         {
@@ -295,11 +297,12 @@ function AnalysisDraftForm({
         },
         signal,
         listed,
-        queryClient.getQueryData<GuidedFields>([
-          ...guidedKey,
-          listed - GUIDED_FIELDS,
-        ])?.fields,
-      ),
+        // Only while they are as fresh as a read of their own would be.
+        before && before.dataUpdatedAt > Date.now() - 60_000
+          ? before.data?.fields
+          : [],
+      );
+    },
     // The fields already answered stay while further ones load.
     placeholderData: (previous, query) =>
       query?.queryKey.slice(0, -1).join() === guidedKey.join()
@@ -326,8 +329,14 @@ function AnalysisDraftForm({
   const fieldAnswers = Object.fromEntries(
     fields.data?.map(({ entry, fields }) => [entry.eventKey, fields]) ?? [],
   );
-  const guided = guidedFields.data?.fields;
-  const context = guidedFields.data?.context;
+  // When further fields cannot be read, those already listed stay.
+  const guidedRead =
+    guidedFields.data ??
+    (guidedFields.isError
+      ? queryClient.getQueryData<GuidedFields>(listedBefore)
+      : undefined);
+  const guided = guidedRead?.fields;
+  const context = guidedRead?.context;
   const answers: Record<string, FieldAnswer> = {};
   for (const field of guided ?? []) {
     if (!answerable(field)) continue;
@@ -720,35 +729,45 @@ function AnalysisDraftForm({
                       }))
                     }
                   />
-                  {guidedFields.data!.more > 0 && (
+                  {(guidedRead!.more > 0 || guidedRead!.open) && (
                     <div className="flex flex-wrap items-center gap-3">
                       <p
                         role="status"
                         className="text-xs text-muted-foreground"
                       >
-                        {formatI18nTemplate(
-                          guidedFields.data!.open
-                            ? copy.guided.moreFieldsOpen
-                            : copy.guided.moreFields,
-                          { count: guidedFields.data!.more },
-                        )}
+                        {guidedFields.isError
+                          ? copy.catalog.unavailable
+                          : guidedRead!.more > 0
+                            ? formatI18nTemplate(
+                                guidedRead!.open
+                                  ? copy.guided.moreFieldsOpen
+                                  : copy.guided.moreFields,
+                                { count: guidedRead!.more },
+                              )
+                            : copy.guided.fieldsBeyond}
                       </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={guidedFields.isFetching}
-                        onClick={() =>
-                          setFieldLimits((current) => ({
-                            ...current,
-                            [eventKeyChosen]: listed + GUIDED_FIELDS,
-                          }))
-                        }
-                      >
-                        {guidedFields.isPlaceholderData
-                          ? messages.common.loading
-                          : copy.guided.loadFields}
-                      </Button>
+                      {guidedRead!.more > 0 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={guidedFields.isFetching}
+                          onClick={() =>
+                            guidedFields.isError
+                              ? void guidedFields.refetch()
+                              : setFieldLimits((current) => ({
+                                  ...current,
+                                  [eventKeyChosen]: listed + GUIDED_FIELDS,
+                                }))
+                          }
+                        >
+                          {guidedFields.isPlaceholderData
+                            ? messages.common.loading
+                            : guidedFields.isError
+                              ? messages.customDashboards.presets.retry
+                              : copy.guided.loadFields}
+                        </Button>
+                      )}
                     </div>
                   )}
                   {asksScope && (

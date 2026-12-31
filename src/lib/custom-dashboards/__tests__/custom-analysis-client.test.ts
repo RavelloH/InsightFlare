@@ -450,6 +450,15 @@ it("lists every field of a wide event, and reads the rest when asked", async () 
   expect(all.fields.map(({ path }) => path)).toEqual(names);
   // Only the new ones were read.
   expect(asked.slice(40).sort()).toEqual(names.slice(40));
+  // One recorded with another type since then is not taken as it was.
+  asked.length = 0;
+  const [changed, ...others] = fields;
+  const again = await read(40, [
+    { ...changed!, valueType: "string" },
+    ...others,
+  ]);
+  expect(asked).toEqual(["/m00"]);
+  expect(again.fields[0]).toMatchObject({ valueType: "number" });
 });
 
 it("never takes a failed read of an event for an empty one", async () => {

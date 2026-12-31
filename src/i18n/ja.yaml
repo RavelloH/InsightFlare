@@ -7383,6 +7383,7 @@ customAnalyses:
       card: "この回答では作成できないカードがあります。フィールドの用途を変えてもう一度お試しください。"
     moreFields: "あと {count} 個のフィールドが表示されていません"
     moreFieldsOpen: "少なくともあと {count} 個のフィールドが表示されていません"
+    fieldsBeyond: "記録の多い順に 200 個までのフィールドを表示します"
     loadFields: "フィールドをさらに表示"
     unitQuestion: "{field} の単位と換算"
     unitSource: "単位は同じですか"

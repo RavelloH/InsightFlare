@@ -114,6 +114,24 @@ describe("yes and no without a boolean", () => {
     expect(await shown("passed share")).toEqual([{ value: 0.6 }]);
   });
 
+  it("leaves out the records without an answer, null ones too", async () => {
+    const rows = [
+      { ok: "1", kind: "a" },
+      { ok: "0", kind: "a" },
+      { ok: null, kind: "a" },
+      { kind: "a" },
+    ];
+    const { shown } = build(
+      rows,
+      { "/ok": { role: "flag" }, "/kind": { role: "category" } },
+      { splitBy: "/kind" },
+    );
+    expect(await shown("ok share")).toEqual([{ value: 0.5 }]);
+    expect(await shown("ok share by kind")).toEqual([
+      expect.objectContaining({ category: "a", share: 0.5 }),
+    ]);
+  });
+
   it("keeps a group without a match at zero", async () => {
     const rows = [
       { ok: "1", kind: "a" },

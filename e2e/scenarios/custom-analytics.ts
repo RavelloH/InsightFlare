@@ -288,7 +288,7 @@ async function verifyAnalysisHandoff(
   });
   expect(draft.executed).toBe(false);
   expect(draft.catalog).toEqual([
-    { eventKey, status: "available", fields: 2, truncated: false },
+    { eventKey, status: "available", fields: 4, truncated: false },
   ]);
   const expected = [{ values: { events: { value: 3 } } }];
   expect(draft.data.cards[0]?.data?.datasets[0]?.rows).toMatchObject(expected);

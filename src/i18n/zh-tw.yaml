@@ -7369,6 +7369,7 @@ customAnalyses:
       card: "依這些回答有一張卡片無法產生，請調整欄位用途後重試。"
     moreFields: "還有 {count} 個欄位沒有列出"
     moreFieldsOpen: "至少還有 {count} 個欄位沒有列出"
+    fieldsBeyond: "最多列出記錄最多的 200 個欄位"
     loadFields: "繼續列出欄位"
     unitQuestion: "{field} 的單位和換算"
     unitSource: "單位是否一致"

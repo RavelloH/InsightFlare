@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   canvasAutoValueDisplay,
   canvasCellText,
+  canvasValueContent,
   canvasValueDisplay,
   presentCategory,
 } from "@/components/dashboard/custom-dashboards/category-labels";
@@ -113,6 +114,27 @@ describe("records that leave a property out", () => {
     expect(text(reason, { kind: "value", value: "late" })).toBe("late");
     // What a visit lacks was not for the event to fill in.
     expect(text(["visit", "utmSource"], { kind: "missing" })).toBeUndefined();
+    // Nor is empty text read as a site or a country.
+    const site = {
+      ref: { datasetId: "d", fieldId: "c" },
+      column: column(JSON.stringify(["property", "/site", "string"])),
+      dataset: { columns: [] as DatasetColumn[] },
+    } as unknown as CanvasBoundField;
+    const domains = presetVisualizationSchema.parse({
+      ...visual,
+      overrides: [{ ref: site.ref, style: { valueDisplay: "domain" } }],
+    });
+    const content = (value: string) => {
+      const cell: DatasetValue = { kind: "value", value };
+      return canvasValueContent(
+        site,
+        { key: [cell], values: { c: cell } },
+        "zh",
+        domains,
+      );
+    };
+    expect(content("")).toBeUndefined();
+    expect(content("example.com")).toBeDefined();
   });
 });
 
