@@ -590,7 +590,43 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     );
     try {
       const generated = path.join(root, "dist", "server", "wrangler.json");
+      const sourceConfig = path.join(root, "wrangler.toml");
       fs.mkdirSync(path.dirname(generated), { recursive: true });
+      fs.writeFileSync(
+        sourceConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-db"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          "[[routes]]",
+          'pattern = "stats.example.org"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "insightflare-staging"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+          "[[env.staging.routes]]",
+          'pattern = "staging.example.org"',
+          "custom_domain = true",
+        ].join("\n") + "\n",
+      );
 
       // Default environment flattened artifact
       fs.writeFileSync(
@@ -609,10 +645,16 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           },
           main: "./index.js",
           migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare",
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "stats.example.org" }],
         }),
       );
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        sourceConfigPath: sourceConfig,
+        target: "cf",
+      });
       const defaultCalls: string[][] = [];
       await deployWorker(
         deployArgs(
@@ -701,11 +743,18 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           },
           main: "./index.js",
           migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare-staging",
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
           targetEnvironment: "staging",
         }),
       );
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        envName: "staging",
+        sourceConfigPath: sourceConfig,
+        target: "cf",
+      });
       const namedCalls: Array<{
         args: string[];
         cloudflareEnv: string | undefined;
@@ -897,6 +946,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
         root,
       });
       await defaultBuilder.buildApp();
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        sourceConfigPath: configPath,
+        target: "cf",
+      });
 
       const defaultArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
       expect(defaultArtifact.no_bundle).toBe(true);
@@ -952,6 +1006,12 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
         root,
       });
       await stagingBuilder.buildApp();
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        envName: "staging",
+        sourceConfigPath: configPath,
+        target: "cf",
+      });
 
       const stagingArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
       expect(stagingArtifact.no_bundle).toBe(true);
@@ -2296,6 +2356,29 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
       fs.mkdirSync(path.dirname(defaultArtifact), { recursive: true });
       fs.mkdirSync(path.dirname(stagingArtifact), { recursive: true });
 
+      const sourceConfig = path.join(root, "wrangler.toml");
+      fs.writeFileSync(
+        sourceConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-db"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          "[[routes]]",
+          'pattern = "stats.example.org"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "insightflare-staging"',
+        ].join("\n") + "\n",
+      );
       fs.writeFileSync(
         defaultArtifact,
         JSON.stringify({
@@ -2312,10 +2395,16 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           },
           main: "./index.js",
           migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare",
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "stats.example.org" }],
         }),
       );
+      writeGeneratedArtifactProvenance({
+        artifactPath: defaultArtifact,
+        sourceConfigPath: sourceConfig,
+        target: "cf",
+      });
       fs.writeFileSync(
         stagingArtifact,
         JSON.stringify({
@@ -3682,4 +3771,164 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("fails closed on default deployWorker when dist/server/wrangler.json lacks build provenance", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-deploy-missing-provenance-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      fs.mkdirSync(path.dirname(generated), { recursive: true });
+      fs.writeFileSync(
+        generated,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "01234567-89ab-cdef-0123-456789abcdef",
+              database_name: "prod-db",
+            },
+          ],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
+          main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare-prod",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "prod.example.org" }],
+        }),
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const defaultCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-demo-missing-provenance.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              defaultCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/no build provenance/);
+      expect(defaultCalls).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes dist/server/wrangler.json and provenance when post-vite build checks fail", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-build-cleanup-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const clientAsset = path.join(root, "dist", "client", "assets", "app.js");
+
+      const emitViteOutput = () => {
+        fs.mkdirSync(path.dirname(generated), { recursive: true });
+        fs.writeFileSync(
+          generated,
+          JSON.stringify({
+            main: "./index.js",
+            name: "insightflare-demo",
+            no_bundle: true,
+          }),
+        );
+        writeGeneratedArtifactProvenance({
+          artifactPath: generated,
+          sourceConfigPath: demoConfig,
+          target: "demo",
+        });
+        fs.mkdirSync(path.dirname(clientAsset), { recursive: true });
+        fs.writeFileSync(clientAsset, "export default 1;\n");
+      };
+
+      // 1. Failure in scripts/prune-server-output.ts removes wrangler.json and provenance while preserving dist/client
+      const pruneFailBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...pruneFailBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                emitViteOutput();
+                return;
+              }
+              if (
+                args.some((arg) =>
+                  arg.endsWith(path.join("scripts", "prune-server-output.ts")),
+                )
+              ) {
+                throw new Error("simulated prune failure");
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/simulated prune failure/);
+      expect(fs.existsSync(generated)).toBe(false);
+      expect(fs.existsSync(provenance)).toBe(false);
+      expect(fs.existsSync(clientAsset)).toBe(true);
+
+      // 2. Failure in verifyClientLocaleChunks removes wrangler.json and provenance while preserving dist/client
+      const localeFailBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...localeFailBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                emitViteOutput();
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Missing per-locale client chunks/);
+      expect(fs.existsSync(generated)).toBe(false);
+      expect(fs.existsSync(provenance)).toBe(false);
+      expect(fs.existsSync(clientAsset)).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -15,7 +15,6 @@ import {
   createRuntime,
   localCli,
   parseCommonOptions,
-  readGeneratedArtifactProvenance,
   readOption,
   resolveConfigPath,
   type ResolvedEffectiveEnv,
@@ -202,10 +201,7 @@ export async function deployWorker(
     if (fs.existsSync(generated)) {
       configPath = generated;
       resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
-      if (
-        resolvedEnv.isFlattenedArtifact &&
-        readGeneratedArtifactProvenance(generated) !== null
-      ) {
+      if (resolvedEnv.isFlattenedArtifact) {
         assertGeneratedArtifactMatchesSourceConfig({
           artifactPath: generated,
           envName: options.envName,

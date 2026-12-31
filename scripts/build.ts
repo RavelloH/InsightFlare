@@ -10,6 +10,7 @@ import {
   assertBuildConfigAllowed,
   type CommonOptions,
   createRuntime,
+  generatedArtifactProvenancePath,
   hasFlag,
   localCli,
   parseCommonOptions,
@@ -197,30 +198,41 @@ async function runViteBuild(
     root,
     `vite build --mode ${mode}`,
   );
-  await runtime.runCommand(
-    process.execPath,
-    [
-      localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
-      path.join(ROOT_DIR, "scripts", "prune-server-output.ts"),
-    ],
-    targetEnv(options.target),
-    root,
-    "prune unreachable server modules",
-  );
-  const localeChunks = verifyClientLocaleChunks(
-    path.join(root, "dist", "client", "assets"),
-  );
-  runtime.rlog.info(
-    `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
-  );
   const generatedArtifact = path.join(root, "dist", "server", "wrangler.json");
-  if (fs.existsSync(generatedArtifact) && fs.existsSync(resolvedSourceConfig)) {
-    writeGeneratedArtifactProvenance({
-      artifactPath: generatedArtifact,
-      envName: options.envName,
-      sourceConfigPath: resolvedSourceConfig,
-      target: options.target,
+  try {
+    await runtime.runCommand(
+      process.execPath,
+      [
+        localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
+        path.join(ROOT_DIR, "scripts", "prune-server-output.ts"),
+      ],
+      targetEnv(options.target),
+      root,
+      "prune unreachable server modules",
+    );
+    const localeChunks = verifyClientLocaleChunks(
+      path.join(root, "dist", "client", "assets"),
+    );
+    runtime.rlog.info(
+      `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
+    );
+    if (
+      fs.existsSync(generatedArtifact) &&
+      fs.existsSync(resolvedSourceConfig)
+    ) {
+      writeGeneratedArtifactProvenance({
+        artifactPath: generatedArtifact,
+        envName: options.envName,
+        sourceConfigPath: resolvedSourceConfig,
+        target: options.target,
+      });
+    }
+  } catch (error) {
+    fs.rmSync(generatedArtifact, { force: true });
+    fs.rmSync(generatedArtifactProvenancePath(generatedArtifact), {
+      force: true,
     });
+    throw error;
   }
 }
 
