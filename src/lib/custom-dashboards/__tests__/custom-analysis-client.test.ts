@@ -276,7 +276,7 @@ it("saves and reloads tab-local Demo resources without contacting the server", a
       query.fetchQuery(
         officialAnalysisStatusQueryOptions("viewer", siteId, "links"),
       ),
-    ).resolves.toEqual({ collection: "unknown", history: "unknown" });
+    ).resolves.toEqual({ collection: "on", history: "present" });
     expect(network).not.toHaveBeenCalled();
   } finally {
     query.clear();

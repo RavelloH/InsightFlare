@@ -4850,6 +4850,7 @@ paths:
       x-api-v1-scopes: &a13
         - analysis:read
         - analysis:write
+        - analytics:read
       x-required-scopes: *a13
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/presets:
@@ -7093,6 +7094,7 @@ paths:
       x-api-v1-scopes: &a24
         - analysis:read
         - analysis:write
+        - analytics:read
       x-required-scopes: *a24
       x-api-v1-batch-eligible: false
     delete:
@@ -7722,6 +7724,7 @@ paths:
       x-api-v1-scopes: &a26
         - analysis:read
         - analysis:write
+        - analytics:read
       x-required-scopes: *a26
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}/custom-analyses/{analysisId}/data:

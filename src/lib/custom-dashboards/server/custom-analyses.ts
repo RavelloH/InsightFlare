@@ -264,6 +264,23 @@ export async function runCustomAnalysisResource(
   }
 
   const now = Math.floor(appNow() / 1000);
+  async function keyedId(key: string) {
+    const actor = access.creationPrincipal;
+    if (!actor || !z.string().min(8).max(128).safeParse(key).success)
+      return null;
+    return (
+      "mcp_" +
+      (await contentVersion([
+        CUSTOM_ANALYSIS_KIND,
+        actor,
+        site.id,
+        input.action,
+        input.action === "copy" ? input.id : null,
+        key,
+      ]))
+    );
+  }
+
   async function create(
     name: string,
     description: string,
@@ -277,19 +294,9 @@ export async function runCustomAnalysisResource(
     const key = "idempotencyKey" in input ? input.idempotencyKey : undefined;
     let id = crypto.randomUUID() as string;
     if (key !== undefined) {
-      const actor = access.creationPrincipal;
-      if (!actor || !z.string().min(8).max(128).safeParse(key).success)
-        return failure("invalid_input");
-      id =
-        "mcp_" +
-        (await contentVersion([
-          CUSTOM_ANALYSIS_KIND,
-          actor,
-          site.id,
-          input.action,
-          input.action === "copy" ? input.id : null,
-          key,
-        ]));
+      const derived = await keyedId(key);
+      if (!derived) return failure("invalid_input");
+      id = derived;
     }
     const row: AnalysisRow = {
       id,
@@ -376,6 +383,27 @@ export async function runCustomAnalysisResource(
     if (!parsed.success) return failure("invalid_input");
     const { name, description, config } = parsed.data;
     return create(name, description, config);
+  }
+
+  // A replayed copy is answered before the source is read: the source may have
+  // been edited or archived since the copy was made.
+  if (input.action === "copy" && input.idempotencyKey !== undefined) {
+    const parsed = copyCustomAnalysisSchema.safeParse(input.data);
+    const id = await keyedId(input.idempotencyKey);
+    if (parsed.success && id) {
+      const made = await db.first<AnalysisRow>({
+        sql:
+          "SELECT " +
+          detailColumns +
+          " FROM analysis_definitions WHERE id = ? AND site_id = ? AND kind = ? AND archived_at IS NULL AND updated_at = created_at",
+        bindings: [id, site.id, CUSTOM_ANALYSIS_KIND],
+        tag: "custom-analysis.replay",
+      });
+      if (made && made.name === parsed.data.name) {
+        const data = await readDetail(made, true);
+        return data ? { ok: true, data } : failure("config_unavailable");
+      }
+    }
   }
 
   const bindings = [input.id, site.id, CUSTOM_ANALYSIS_KIND];

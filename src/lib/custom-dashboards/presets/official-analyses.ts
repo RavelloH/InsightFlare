@@ -20,12 +20,21 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 import { instantiateCardPreset } from "./instantiate";
 import {
-  browser,
+  asAmount,
+  asDuration,
+  captioned,
   categories,
   device,
+  eventBoxPlot,
+  eventBreakdown,
+  eventDistribution,
+  eventHeatmap,
+  eventHistogram,
   eventIdentity,
   eventMetric,
   eventShare,
+  eventSummary,
+  eventSumTrend,
   eventTable,
   eventTrend,
   knownEnum,
@@ -33,6 +42,7 @@ import {
   type OfficialCardRecipe,
   pagePath,
   payload,
+  sized,
 } from "./official-analysis-recipes";
 import { countOf, property, reduce } from "./recipes";
 
@@ -152,108 +162,218 @@ const webmcp = observation("#webmcp_call");
 const outcome = payload("outcome");
 const resolvedCall = knownEnum("outcome", ["success", "failure"]);
 
+const recordedCurrency = payload("currency") + " notEmpty";
+
 const shop = COMMERCE_EVENTS.map((name) => eventKey(name, false));
 const ordinary = (name: (typeof COMMERCE_EVENTS)[number]) => [
   eventKey(name, false),
 ];
+/** The events whose value is money about to be paid, paid or given back. */
+const paid = (
+  ["add_to_cart", "begin_checkout", "purchase", "refund"] as const
+).flatMap(ordinary);
 
 /** Official views and their editable copies use the same site-local cards.
  * A separate series for each observation prevents overlap from looking like
  * an aggregate of distinct journeys, clicks, or outcomes. */
 export const OFFICIAL_ANALYSES = [
   theme("links", "P0", links, [
+    sized(
+      "bigCube",
+      eventTrend("linkTrend", [
+        ...outbound,
+        ...internal,
+        ...download,
+        ...contact,
+        ...anchor,
+      ]),
+    ),
     eventMetric("outboundClicks", outbound),
     eventMetric("internalClicks", internal),
     eventMetric("downloadIntents", download),
+    eventMetric("contactClicks", contact),
     eventMetric("outboundVisitors", outbound, countOf("visitor")),
     eventMetric("outboundSessions", outbound, countOf("session")),
-    eventMetric("contactClicks", contact),
-    eventTrend("linkTrend", [
-      ...outbound,
-      ...internal,
-      ...download,
-      ...contact,
-      ...anchor,
-    ]),
-    eventTable("outboundDomains", outbound, categories(pagePath, "domain")),
-    eventTable("internalTargets", internal, categories(pagePath, "path")),
+    sized(
+      "cube",
+      eventDistribution("contactChannels", contact, "channel", "donut"),
+    ),
+    sized("cube", eventDistribution("anchors", anchor, "anchor", "lollipop")),
+    sized(
+      "bigCube",
+      eventDistribution("outboundDomains", outbound, "domain", "category-bar"),
+    ),
+    sized(
+      "bigCube",
+      eventTable("internalTargets", internal, categories(pagePath, "path")),
+    ),
     eventTable("downloadTypes", download, categories("extension", "host")),
-    eventTable("contactChannels", contact, categories("channel")),
-    eventTable("shareOutcomes", share, categories("channel", "action")),
-    eventTable("anchors", anchor, categories(pagePath, "anchor")),
+    sized("fat", eventBreakdown("shareOutcomes", share, "channel", "action")),
+    sized(
+      "bigCube",
+      eventTable("downloadedFiles", download, categories("name", "path")),
+    ),
+    sized(
+      "bigCube",
+      eventTable("outboundTexts", outbound, categories("text", "domain")),
+    ),
+    sized(
+      "bigCube",
+      eventDistribution("contactNames", contact, "name", "lollipop"),
+    ),
   ]),
   theme("site-search", "P0", search, [
+    eventTrend("searchTrend", search, "bigCube"),
     eventMetric("searches", search),
     eventMetric("knownSearchResults", search, countOf("event"), knownResult),
     eventMetric("searchesWithResults", search, countOf("event"), withResults),
     eventMetric("searchesWithoutResults", search, countOf("event"), noResults),
-    eventShare("noResultShare", search, noResults, knownResult),
-    eventShare(
-      "keywordCoverage",
-      search,
-      recordedKeyword,
-      'event.key eq "system:#site_search"',
+    captioned(
+      eventShare("noResultShare", search, noResults, knownResult),
+      "share",
     ),
-    eventTrend("searchTrend", search),
-    eventTable("searchKeywords", search, categories("query"), {
-      filterDsl: recordedKeyword,
-    }),
-    eventTable("searchMethods", search, categories("method")),
+    captioned(
+      eventShare(
+        "keywordCoverage",
+        search,
+        recordedKeyword,
+        'event.key eq "system:#site_search"',
+      ),
+      "share",
+    ),
+    eventDistribution("searchMethods", search, "method", "donut"),
+    eventHistogram("searchResultSpread", search, "resultCount", knownResult),
+    sized(
+      "bigCube",
+      eventDistribution("searchKeywordRanking", search, "query", "lollipop", {
+        filterDsl: recordedKeyword,
+      }),
+    ),
+    sized(
+      "bigCube",
+      eventTable("searchKeywords", search, categories("query"), {
+        filterDsl: recordedKeyword,
+      }),
+    ),
   ]),
   theme("elements", "P0", elements, [
-    eventMetric("elementClicks", elementClicks),
-    eventMetric("elementImpressions", impressions),
-    eventTrend("elementTrends", elements),
-    eventTable(
-      "clickedElements",
-      elementClicks,
-      categories("name", "group", pagePath),
+    eventTrend("elementTrends", elements, "bigCube"),
+    sized(
+      "bigCube",
+      eventDistribution(
+        "clickedElements",
+        elementClicks,
+        "name",
+        "category-bar",
+      ),
     ),
-    eventTable(
-      "viewedElements",
-      impressions,
-      categories("name", "group", pagePath),
+    sized("fat", eventMetric("elementClicks", elementClicks)),
+    sized("fat", eventMetric("elementImpressions", impressions)),
+    sized(
+      "bigCube",
+      eventTable(
+        "viewedElements",
+        impressions,
+        categories("name", "group", pagePath),
+      ),
     ),
-    eventTable("elementDevices", elements, categories(eventIdentity, device)),
-    eventTable("elementBrowsers", elements, categories(eventIdentity, browser)),
+    eventHeatmap("elementDevices", elementClicks, device, "name"),
+    eventBreakdown("elementBrowsers", elements, "browser", eventIdentity),
   ]),
   theme("forms", "P0", forms, [
-    eventMetric("formStarts", formStarts),
-    eventMetric(
-      "submitAttempts",
+    eventSummary("formSummary", [
+      eventMetric("formStarts", formStarts),
+      eventMetric(
+        "submitAttempts",
+        formSubmissions,
+        countOf("event"),
+        outcome + ' eq "attempt"',
+      ),
+      eventMetric("fileSelections", fileSelection),
+    ]),
+    eventTrend("formTrend", [...formStarts, ...formSubmissions], "bigCube"),
+    eventBreakdown(
+      "formOutcomes",
       formSubmissions,
-      countOf("event"),
-      outcome + ' eq "attempt"',
+      "form",
+      "outcome",
+      knownEnum("outcome", FORM_OUTCOMES),
     ),
-    eventMetric("fileSelections", fileSelection),
-    eventMetric(
-      "averageFormTime",
-      formSubmissions,
-      reduce("avg", property("/durationMs", "number")),
+    sized(
+      "cube",
+      eventDistribution("fileCategories", fileSelection, "category", "donut"),
     ),
-    eventTrend("formTrend", [...formStarts, ...formSubmissions]),
-    eventTable("formOutcomes", formSubmissions, categories("form", "outcome"), {
-      filterDsl: knownEnum("outcome", FORM_OUTCOMES),
-    }),
-    eventTable("formFields", formFields, categories("form", "field", "type"), {
-      measures: {
-        value: countOf("event"),
-        focusMs: reduce("avg", property("/focusMs", "number")),
-      },
-    }),
-    eventTable(
-      "fileCategories",
-      fileSelection,
-      categories("category", "size"),
-      {
-        measures: {
-          value: countOf("event"),
-          files: reduce("sum", property("/count", "number")),
-        },
-      },
+    asDuration(
+      captioned(
+        eventMetric(
+          "averageFormTime",
+          formSubmissions,
+          reduce("avg", property("/durationMs", "number")),
+        ),
+        "durationMs",
+      ),
+      "value",
+    ),
+    asDuration(
+      eventHistogram("formDuration", formSubmissions, "durationMs"),
+      "spread_bin",
+    ),
+    asDuration(
+      sized(
+        "bigCube",
+        eventDistribution("formFieldFocus", formFields, "field", "lollipop", {
+          measure: reduce("avg", property("/focusMs", "number")),
+          column: "focusMs",
+        }),
+      ),
+      "value",
+    ),
+    asDuration(
+      sized(
+        "bigCube",
+        eventTable(
+          "formFields",
+          formFields,
+          categories("form", "field", "type"),
+          {
+            measures: {
+              value: countOf("event"),
+              focusMs: reduce("avg", property("/focusMs", "number")),
+            },
+          },
+        ),
+      ),
+      "focusMs",
+    ),
+    sized(
+      "bigCube",
+      eventDistribution(
+        "abandonFields",
+        formSubmissions,
+        "lastField",
+        "lollipop",
+        { filterDsl: outcome + ' eq "abandon"' },
+      ),
+    ),
+    sized(
+      "bigCube",
+      eventDistribution("failureReasons", formSubmissions, "reason", "donut", {
+        filterDsl: outcome + ' eq "failure"',
+      }),
+    ),
+    asDuration(
+      sized(
+        "bigCube",
+        eventDistribution("fieldHesitation", formFields, "field", "lollipop", {
+          measure: reduce("avg", property("/hesitationMs", "number")),
+          column: "hesitationMs",
+        }),
+      ),
+      "value",
     ),
   ]),
   theme("media", "P0", media, [
+    eventTrend("playbackTrend", media, "bigCube"),
     eventMetric("playbackStarts", playbackStarts),
     eventMetric("playbackSummaries", playbackSummaries),
     eventMetric(
@@ -263,87 +383,176 @@ export const OFFICIAL_ANALYSES = [
       complete,
     ),
     eventMetric("playbackErrors", playbackErrors),
-    eventShare("completionShare", playbackSummaries, complete, knownCompletion),
-    eventMetric(
-      "averagePlayedTime",
-      playbackSummaries,
-      reduce("avg", property("/playedMs", "number")),
+    captioned(
+      eventShare(
+        "completionShare",
+        playbackSummaries,
+        complete,
+        knownCompletion,
+      ),
+      "share",
     ),
-    eventTrend("playbackTrend", media),
-    eventTable(
-      "mediaProviders",
+    asDuration(
+      captioned(
+        eventMetric(
+          "averagePlayedTime",
+          playbackSummaries,
+          reduce("avg", property("/playedMs", "number")),
+        ),
+        "playedTime",
+      ),
+      "value",
+    ),
+    sized(
+      "fat",
+      eventBreakdown("mediaErrors", playbackErrors, "provider", "error"),
+    ),
+    eventHistogram(
+      "watchedSpread",
       playbackSummaries,
-      categories("provider", "type"),
-      {
-        measures: {
-          value: countOf("event"),
-          watchedPercent: reduce("avg", property("/watchedPercent", "number")),
-          playedMs: reduce("avg", property("/playedMs", "number")),
+      "watchedPercent",
+      undefined,
+      "watchedPercentBin",
+    ),
+    asDuration(
+      sized(
+        "bigCube",
+        eventTable(
+          "mediaProviders",
+          playbackSummaries,
+          categories("provider", "type"),
+          {
+            measures: {
+              value: countOf("event"),
+              watchedPercent: reduce(
+                "avg",
+                property("/watchedPercent", "number"),
+              ),
+              playedMs: reduce("avg", property("/playedMs", "number")),
+            },
+          },
+        ),
+      ),
+      "playedMs",
+    ),
+    sized(
+      "bigCube",
+      eventTable(
+        "mediaSources",
+        playbackStarts,
+        categories("provider", "name", pagePath),
+      ),
+    ),
+    sized(
+      "bigCube",
+      eventDistribution("mediaShare", playbackStarts, "provider", "donut"),
+    ),
+    sized(
+      "bigCube",
+      eventTable(
+        "htmlMediaAssets",
+        playbackStarts,
+        categories("src", pagePath),
+        {
+          filterDsl: payload("src") + " notEmpty",
         },
-      },
+      ),
     ),
-    eventTable(
-      "mediaSources",
-      playbackStarts,
-      categories("provider", "name", pagePath),
+    sized(
+      "bigCube",
+      eventTable(
+        "remoteMediaVideos",
+        playbackStarts,
+        categories("provider", "videoId", pagePath),
+        {
+          filterDsl: payload("videoId") + " notEmpty",
+        },
+      ),
     ),
-    eventTable("htmlMediaAssets", playbackStarts, categories("src", pagePath), {
-      filterDsl: payload("src") + " notEmpty",
-    }),
-    eventTable(
-      "remoteMediaVideos",
-      playbackStarts,
-      categories("provider", "videoId", pagePath),
-      {
-        filterDsl: payload("videoId") + " notEmpty",
-      },
-    ),
-    eventTable("mediaErrors", playbackErrors, categories("provider", "error")),
   ]),
   theme("content-interactions", "P1", content, [
     eventMetric("copies", copy),
     eventMetric("printDialogs", print),
-    eventMetric("engagementSegments", engagement),
-    eventMetric(
-      "activeTime",
-      engagement,
-      reduce("sum", property("/activeMs", "number")),
+    eventTrend("contentTrends", [...copy, ...print, ...ui], "bigCube"),
+    sized(
+      "bigCube",
+      eventDistribution("copiedTreemap", copy, "name", "treemap"),
     ),
-    eventTrend("contentTrends", [...copy, ...print, ...ui]),
-    eventTable("copiedContent", copy, categories("type", "name", pagePath)),
-    eventTable("uiActions", ui, categories("type", "action", "name")),
-    eventTable("engagementByPage", engagement, categories(pagePath), {
-      measures: {
-        activeMs: reduce("sum", property("/activeMs", "number")),
-        segments: countOf("event"),
-      },
-    }),
+    eventMetric("engagementSegments", engagement),
+    asDuration(
+      captioned(
+        eventMetric(
+          "activeTime",
+          engagement,
+          reduce("sum", property("/activeMs", "number")),
+        ),
+        "activeTime",
+      ),
+      "value",
+    ),
+    asDuration(
+      sized(
+        "bigCube",
+        eventDistribution(
+          "engagementByPage",
+          engagement,
+          pagePath,
+          "category-bar",
+          {
+            measure: reduce("sum", property("/activeMs", "number")),
+            column: "activeMs",
+          },
+        ),
+      ),
+      "value",
+    ),
+    sized(
+      "bigCube",
+      eventTable("copiedContent", copy, categories("type", "name", pagePath)),
+    ),
+    sized(
+      "bigCube",
+      eventTable("uiActions", ui, categories("type", "action", "name")),
+    ),
   ]),
   theme("page-diagnostics", "P1", diagnostics, [
+    eventTrend("diagnosticTrend", diagnostics, "bigCube"),
     eventMetric("notFoundObservations", notFound),
     eventMetric("networkReconnects", network),
     eventMetric("pwaInstalls", pwaInstall),
     eventMetric("pwaLaunches", pwaLaunch),
-    eventMetric(
-      "averageOfflineTime",
-      network,
-      reduce("avg", property("/offlineMs", "number")),
+    asDuration(
+      captioned(
+        eventMetric(
+          "averageOfflineTime",
+          network,
+          reduce("avg", property("/offlineMs", "number")),
+        ),
+        "offlineMs",
+      ),
+      "value",
     ),
-    eventTrend("diagnosticTrend", diagnostics),
-    eventTable(
-      "notFoundPaths",
-      notFound,
-      categories("requestedPath", pagePath, "detection"),
+    sized(
+      "cube",
+      eventDistribution("pwaPromptOutcomes", pwaPrompt, "outcome", "donut"),
     ),
-    eventTable("networkTypes", network, categories("effectiveType", device)),
-    eventTable("pwaPromptOutcomes", pwaPrompt, categories("outcome", "source")),
-    eventTable(
-      "pwaLaunchModes",
-      pwaLaunch,
-      categories("displayMode", "detection"),
+    eventDistribution("pwaLaunchModes", pwaLaunch, "displayMode", "ratio-bar"),
+    sized(
+      "bigCube",
+      eventTable(
+        "notFoundPaths",
+        notFound,
+        categories("requestedPath", pagePath, "detection"),
+      ),
+    ),
+    eventHeatmap("networkTypes", network, device, "effectiveType"),
+    asDuration(
+      eventHistogram("offlineSpread", network, "offlineMs"),
+      "spread_bin",
     ),
   ]),
   theme("webmcp", "P1", webmcp, [
+    eventTrend("webmcpTrend", webmcp, "bigCube"),
     eventMetric("webmcpCalls", webmcp),
     eventMetric(
       "webmcpFailures",
@@ -351,16 +560,45 @@ export const OFFICIAL_ANALYSES = [
       countOf("event"),
       outcome + ' eq "failure"',
     ),
-    eventShare(
-      "webmcpFailureShare",
-      webmcp,
-      outcome + ' eq "failure"',
-      resolvedCall,
+    eventBreakdown("webmcpOutcomes", webmcp, "toolKey", "outcome"),
+    captioned(
+      eventShare(
+        "webmcpFailureShare",
+        webmcp,
+        outcome + ' eq "failure"',
+        resolvedCall,
+      ),
+      "share",
     ),
-    latencyPercentile("webmcpP95", webmcp, "durationMs"),
-    eventTrend("webmcpTrend", webmcp),
-    eventTable("webmcpOutcomes", webmcp, categories("toolKey", "outcome")),
-    eventTable("webmcpErrors", webmcp, categories("toolKey", "errorCode"), {
+    asDuration(
+      captioned(
+        latencyPercentile("webmcpP95", webmcp, "durationMs"),
+        "durationMs",
+      ),
+      "value",
+    ),
+    asDuration(
+      eventBoxPlot("webmcpDurationByTool", webmcp, "toolKey", "durationMs"),
+      "spread_lower",
+      "spread_q1",
+      "spread_median",
+      "spread_q3",
+      "spread_upper",
+    ),
+    asDuration(
+      sized(
+        "fat",
+        eventHistogram("webmcpDurationSpread", webmcp, "durationMs"),
+      ),
+      "spread_bin",
+    ),
+    sized(
+      "bigCube",
+      eventTable("webmcpErrors", webmcp, categories("toolKey", "errorCode"), {
+        filterDsl: outcome + ' eq "failure"',
+      }),
+    ),
+    eventDistribution("webmcpFailureCategories", webmcp, "errorCode", "donut", {
       filterDsl: outcome + ' eq "failure"',
     }),
   ]),
@@ -374,14 +612,70 @@ export const OFFICIAL_ANALYSES = [
       eventMetric("checkoutStarts", ordinary("begin_checkout")),
       eventMetric("purchaseObservations", ordinary("purchase")),
       eventMetric("refundObservations", ordinary("refund")),
-      eventTrend("shopTrend", [
-        ...ordinary("view_item"),
-        ...ordinary("add_to_cart"),
-        ...ordinary("begin_checkout"),
-        ...ordinary("purchase"),
-      ]),
-      eventTable("shopEventNames", shop, categories(eventIdentity)),
-      eventTable("shopPages", shop, categories(pagePath, eventIdentity)),
+      sized(
+        "cube",
+        eventDistribution("shopShare", shop, eventIdentity, "donut"),
+      ),
+      eventTrend(
+        "shopTrend",
+        [
+          ...ordinary("view_item"),
+          ...ordinary("add_to_cart"),
+          ...ordinary("begin_checkout"),
+          ...ordinary("purchase"),
+        ],
+        "bigCube",
+      ),
+      sized(
+        "bigCube",
+        eventDistribution(
+          "shopEventNames",
+          shop,
+          eventIdentity,
+          "category-bar",
+        ),
+      ),
+      sized(
+        "bigCube",
+        eventTable("shopPages", shop, categories(pagePath, eventIdentity)),
+      ),
+      asAmount(
+        eventSumTrend(
+          "purchaseValueTrend",
+          ordinary("purchase"),
+          "value",
+          "currency",
+          recordedCurrency,
+        ),
+        "value",
+      ),
+      asAmount(
+        sized(
+          "bigCube",
+          eventTable(
+            "shopValues",
+            paid,
+            categories(eventIdentity, "currency"),
+            {
+              filterDsl: recordedCurrency,
+              measures: {
+                amount: reduce("sum", property("/value", "number")),
+              },
+            },
+          ),
+        ),
+        "amount",
+      ),
+      sized(
+        "bigCube",
+        eventDistribution(
+          "purchaseCurrencies",
+          ordinary("purchase"),
+          "currency",
+          "donut",
+          { filterDsl: recordedCurrency },
+        ),
+      ),
     ],
     ["commerce", "dataLayer"],
   ),
@@ -423,7 +717,7 @@ export function instantiateOfficialAnalysis({
         chart,
         size,
         params: [{ id: "source", kind: "source", accepts: ["site"] }],
-        build: ({ source }) => build(source(), column),
+        build: ({ source }) => build(source(), column, label),
       },
       { source },
       {

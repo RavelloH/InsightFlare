@@ -322,6 +322,7 @@ export async function fetchEventTypeFields(
     signal?: AbortSignal;
     resolvedScope?: FilterScope;
     eventKey?: string;
+    strict?: boolean;
   },
 ): Promise<EventTypeFieldsData> {
   const normalizedEventName = eventName?.trim() ?? "";
@@ -347,8 +348,9 @@ export async function fetchEventTypeFields(
       options?.resolvedScope,
     ),
     { signal: options?.signal },
-  ).catch((error) =>
-    fallbackUnlessAborted(error, () => ({
+  ).catch((error) => {
+    if (options?.strict) throw error;
+    return fallbackUnlessAborted(error, () => ({
       ok: true,
       eventName: normalizedEventName,
       data: {
@@ -360,8 +362,8 @@ export async function fetchEventTypeFields(
           nextCursor: null,
         },
       },
-    })),
-  );
+    }));
+  });
   const rawPayload = payload as EventTypeFieldsData & {
     fields?: unknown;
   };
@@ -415,6 +417,7 @@ export async function fetchEventTypeFieldValues(
     search?: string;
     signal?: AbortSignal;
     resolvedScope?: FilterScope;
+    strict?: boolean;
   },
 ): Promise<EventFieldValuesData> {
   const normalizedEventName = eventName?.trim() ?? "";
@@ -445,11 +448,12 @@ export async function fetchEventTypeFieldValues(
       options?.resolvedScope,
     ),
     { signal: options?.signal },
-  ).catch((error) =>
-    fallbackUnlessAborted(error, () =>
+  ).catch((error) => {
+    if (options?.strict) throw error;
+    return fallbackUnlessAborted(error, () =>
       emptyEventFieldValues(normalizedFieldPath, fieldValueType),
-    ),
-  );
+    );
+  });
   return {
     ...payload,
     data: normalizePaginatedCollection<EventFieldValueStat>(payload.data),

@@ -236,11 +236,16 @@ function errorToast(messages: AppMessages, error: unknown) {
     if (error.code === "dashboard_incomplete_card")
       return toast.error(copy.incomplete);
   }
+  if (
+    error instanceof CustomAnalysisRequestError &&
+    error.code === "resource_limit"
+  )
+    return toast.error(copy.analysisLimit);
   return toast.error(copy.saveFailed);
 }
 
 /** The card's chart glyph, the same one the chart list shows. */
-function canvasHeaderIcon(card: Pick<DashboardCardV2, "visualization">) {
+export function canvasHeaderIcon(card: Pick<DashboardCardV2, "visualization">) {
   const id =
     card.visualization.mode === "preset"
       ? card.visualization.presetId

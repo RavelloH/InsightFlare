@@ -64,7 +64,11 @@ export async function validateProjectCanvasConfig(
   input: unknown,
   policy: CanvasProjectPolicy,
   principalGate: PrincipalGate,
-  options: { preview?: boolean } = {},
+  options: {
+    preview?: boolean;
+    /** Limit host authorization to the cards about to be read. */
+    cardIds?: ReadonlySet<string>;
+  } = {},
 ): Promise<ProjectConfigResult> {
   const parsed = dashboardConfigV2Schema.safeParse(input);
   if (!parsed.success)
@@ -92,6 +96,7 @@ export async function validateProjectCanvasConfig(
   const issues: HostIssue[] = [];
   for (const [cardIndex, card] of config.cards.entries())
     for (const [queryIndex, query] of card.queries.entries()) {
+      if (options.cardIds && !options.cardIds.has(card.id)) continue;
       const path = ["cards", cardIndex, "queries", queryIndex] as const;
       // A project host names one site; a wider source is outside its scope.
       if (

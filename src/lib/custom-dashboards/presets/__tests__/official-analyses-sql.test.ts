@@ -74,16 +74,25 @@ function fixture(db: DatabaseSync) {
 
   browser(
     "#outbound_click",
-    { url: "https://docs.example/guide", domain: "docs.example" },
+    {
+      url: "https://docs.example/guide",
+      domain: "docs.example",
+      text: "Guide",
+    },
     visit,
   );
   browser("#internal_click", { path: "/pricing", target: "same_tab" }, visit);
   browser(
     "#file_download",
-    { host: "docs.example", path: "/guide.pdf", extension: "pdf" },
+    {
+      name: "guide",
+      host: "docs.example",
+      path: "/guide.pdf",
+      extension: "pdf",
+    },
     visit,
   );
-  browser("#contact_click", { channel: "email" }, visit);
+  browser("#contact_click", { channel: "email", name: "sales" }, visit);
   browser("#share", { channel: "native", action: "intent" }, visit);
   browser("#share", { channel: "native", action: "completed" }, visit);
   browser("#anchor_navigation", { anchor: "install" }, visit);
@@ -141,6 +150,16 @@ function fixture(db: DatabaseSync) {
     visit,
   );
   browser(
+    "#form_submit",
+    { form: "signin", outcome: "abandon", lastField: "company" },
+    visit,
+  );
+  browser(
+    "#form_submit",
+    { form: "signin", outcome: "failure", reason: "server" },
+    visit,
+  );
+  browser(
     "#form_field",
     {
       form: "signin",
@@ -148,6 +167,7 @@ function fixture(db: DatabaseSync) {
       type: "text",
       changed: true,
       focusMs: 2_000,
+      hesitationMs: 1_500,
       refocusCount: 1,
     },
     visit,
@@ -327,8 +347,27 @@ function verifyAnswer(
     expect(scalar(result, card)).toBe(answer.matching / answer.eligible);
     return;
   }
+  if (answer.kind === "figures") {
+    for (const [id, expected] of Object.entries(answer.values)) {
+      const cell = result.datasets.find((dataset) => dataset.id === id)?.rows[0]
+        ?.values.value;
+      expect(
+        cell?.kind === "value" ? Number(cell.value) : null,
+        id,
+      ).toBeCloseTo(expected, 8);
+    }
+    return;
+  }
   const dataset = result.datasets[0];
   if (!dataset) throw new Error("Missing Canvas dataset");
+  if (answer.kind === "binned") {
+    const total = dataset.rows.reduce((sum, { values }) => {
+      const cell = values.spread_frequency;
+      return sum + (cell?.kind === "value" ? Number(cell.value) : 0);
+    }, 0);
+    expect(total).toBe(answer.total);
+    return;
+  }
   if (answer.kind === "table") {
     expect(dataset.columns.map(({ id }) => id)).toEqual(answer.fields);
     const rows = dataset.rows.map(({ values }) =>
@@ -494,7 +533,10 @@ describe("official analysis SQLite fixture", () => {
       ).toMatchObject({
         status: "unavailable",
         datasets: [],
-        queries: [{ status: "error", code: "capability-denied" }],
+        queries: [
+          { status: "error", code: "capability-denied" },
+          { status: "error", code: "capability-denied" },
+        ],
       });
     } finally {
       db.close();

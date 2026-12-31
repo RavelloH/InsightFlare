@@ -11,6 +11,11 @@ import type { Locale } from "@/lib/i18n/config";
 
 import { canvasCopy, canvasValueLabel } from "./canvas-editor-copy";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
+import {
+  EventPicker,
+  type PickedValueType,
+  PropertyPicker,
+} from "./canvas-event-pickers";
 import { Choice, type Option, TextField } from "./canvas-form-parts";
 
 type Explore = Extract<DashboardQueryV2, { kind: "explore" }>;
@@ -339,6 +344,11 @@ export function EventControls({
       .join(", "),
   );
   const [issue, setIssue] = useState<string>();
+  const siteId = query.source.type === "site" ? query.source.siteId : undefined;
+  const targetList = targets
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 
   const distribution = rows.stats.some(isDistribution);
   const allIds = (next: Rows) => [
@@ -431,16 +441,31 @@ export function EventControls({
   const pathField = (
     label: string,
     path: string,
-    change: (path: string) => void,
+    change: (path: string, valueType?: PickedValueType) => void,
+    numeric = true,
   ) => (
-    <TextField
-      hideLabel
-      label={label}
-      value={path}
-      placeholder={copy("propertyPlaceholder")}
-      invalid={propertyPath(path).length < 2}
-      onChange={change}
-    />
+    <div className="flex min-w-0 gap-1">
+      <div className="min-w-0 flex-1">
+        <TextField
+          hideLabel
+          label={label}
+          value={path}
+          placeholder={copy("propertyPlaceholder")}
+          invalid={propertyPath(path).length < 2}
+          onChange={change}
+        />
+      </div>
+      {siteId ? (
+        <PropertyPicker
+          siteId={siteId}
+          locale={locale}
+          label={label}
+          targets={targetList}
+          numeric={numeric}
+          onPick={change}
+        />
+      ) : null}
+    </div>
   );
   const fieldPicker = (
     label: string,
@@ -457,8 +482,12 @@ export function EventControls({
       />
       {draft.choice === "property" ? (
         <>
-          {pathField(copy("groupProperty"), draft.path, (path) =>
-            change({ ...draft, path }),
+          {pathField(
+            copy("groupProperty"),
+            draft.path,
+            (path, valueType = draft.valueType) =>
+              change({ ...draft, path, valueType }),
+            false,
           )}
           <Choice
             hideLabel
@@ -505,13 +534,29 @@ export function EventControls({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="grid min-w-0 gap-1.5">
-        <TextField
-          label={copy("eventTargets")}
-          value={targets}
-          placeholder="custom:purchase"
-          onChange={setTargets}
-          onBlur={applyTargets}
-        />
+        <div className="flex min-w-0 items-end gap-1">
+          <div className="min-w-0 flex-1">
+            <TextField
+              label={copy("eventTargets")}
+              value={targets}
+              placeholder="custom:purchase"
+              onChange={setTargets}
+              onBlur={applyTargets}
+            />
+          </div>
+          {siteId ? (
+            <EventPicker
+              siteId={siteId}
+              locale={locale}
+              chosen={targetList}
+              onPick={(target) => {
+                const next = [...targetList, target].join(", ");
+                setTargets(next);
+                applyTargets(next);
+              }}
+            />
+          ) : null}
+        </div>
         <p className="text-xs text-muted-foreground">
           {copy("eventTargetsHint")}
         </p>

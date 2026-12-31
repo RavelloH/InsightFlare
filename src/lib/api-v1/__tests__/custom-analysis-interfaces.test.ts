@@ -171,26 +171,14 @@ describe("custom analysis API v1", () => {
     }
   });
 
-  it("generates from a bounded canonical catalog and reports empty, truncated, and budget outcomes", async () => {
+  it("generates from the canonical catalog and reports empty and truncated outcomes", async () => {
     const { db, env } = openPresetDatabase();
-    const statements = vi.spyOn(env.DB, "prepare");
     try {
       const call = api(env);
       const prepare = (...eventKeys: string[]) =>
         call("prepare", { body: { kind: "events", eventKeys, timeRange } });
       const initial = await prepare("custom:signup", "custom:open");
       expect(initial.response.status).toBe(200);
-      const catalogSql = statements.mock.calls.find(([sql]) =>
-        sql.includes("catalog_observations"),
-      )?.[0];
-      const plan = db
-        .prepare(`EXPLAIN QUERY PLAN ${catalogSql}`)
-        .all("site-a", 0, "signup", REPORT.from, REPORT.to, 41);
-      expect(
-        plan.some(({ detail }) =>
-          String(detail).includes("idx_events_site_name_time"),
-        ),
-      ).toBe(true);
       expect(initial.envelope.data).toMatchObject({
         catalog: [
           {
@@ -230,20 +218,17 @@ describe("custom analysis API v1", () => {
       db.prepare(
         `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
         INSERT INTO events(site_pk,event_name_id,event_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
-        SELECT 1,12,'budget-' || i,?,?,'browser','{}',1,2 FROM n`,
+        SELECT 1,12,'busy-' || i,?,?,'browser','{}',1,2 FROM n`,
       ).run(time, time);
-      const capped = await prepare("custom:open");
-      expect(capped.envelope.data?.catalog).toEqual([
+      // A busy event is read in full, like on the Events page.
+      expect((await prepare("custom:open")).envelope.data?.catalog).toEqual([
         {
           eventKey: "custom:open",
-          status: "budget_exceeded",
-          fields: 0,
-          truncated: false,
+          status: "available",
+          fields: 40,
+          truncated: true,
         },
       ]);
-      expect(
-        (capped.envelope.data?.config as { cards: unknown[] }).cards,
-      ).toHaveLength(6);
       expect(
         db
           .prepare(
@@ -252,7 +237,6 @@ describe("custom analysis API v1", () => {
           .get()?.count,
       ).toBe(0);
     } finally {
-      statements.mockRestore();
       db.close();
     }
   });
@@ -663,9 +647,7 @@ describe("custom analysis MCP resources", () => {
         });
       }
       expect(
-        statements.mock.calls.some(([sql]) =>
-          sql.includes("catalog_observations"),
-        ),
+        statements.mock.calls.some(([sql]) => sql.includes("field_scalars")),
       ).toBe(false);
       const allowed = await run([
         ...baseKey.scopes,
@@ -677,9 +659,7 @@ describe("custom analysis MCP resources", () => {
         catalog: [{ status: "available", fields: 3 }],
       });
       expect(
-        statements.mock.calls.filter(([sql]) =>
-          sql.includes("catalog_observations"),
-        ),
+        statements.mock.calls.filter(([sql]) => sql.includes("field_scalars")),
       ).toHaveLength(1);
     } finally {
       statements.mockRestore();

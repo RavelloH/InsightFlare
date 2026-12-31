@@ -297,7 +297,6 @@ export function registerEventProviders(
           limit,
           cursor,
           request.context.policy.audience,
-          ...(bounded ? [{ boundedGeneration: true }] : []),
         );
         return {
           value: {

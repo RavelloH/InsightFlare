@@ -379,13 +379,19 @@ export async function readPrincipalAnalysisCards(
   const fixedContext = access.fixed.context;
   const current = applyCanvasCardSelection(config, selection);
   const reference = parseCanvasCardReference(selection.reference);
-  if (reference === null || !access.authorizeConfig(current))
+  // Only the requested cards are read, so only they can fail the request.
+  const cardIds = new Set<string>(selection.cardIds);
+  const requested = current.cards.filter(({ id }) => cardIds.has(id));
+  if (
+    reference === null ||
+    !access.authorizeConfig({ ...current, cards: requested })
+  )
     return { ok: false, code: "invalid_config" } as const;
   const validation = await validateProjectCanvasConfig(
     current,
     project,
     access.authorizeQuery,
-    { preview: true },
+    { preview: true, cardIds },
   );
   if (!validation.ok) return { ok: false, code: "invalid_config" } as const;
   const cards = await readCanvasCardBatch(
@@ -393,6 +399,8 @@ export async function readPrincipalAnalysisCards(
     selection.cardIds,
     (card, scheduler) =>
       readCanvasCardData(validation.config, card, {
+        // The same reads as on the page.
+        privateDashboard: true,
         authorize: restrictCanvasProjectQueries(project, access.authorizeQuery),
         executeExplore: canvasExploreExecutor(
           async (targetId) =>

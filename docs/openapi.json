@@ -6907,11 +6907,13 @@
         "x-api-v1-lifecycle": "exposed",
         "x-api-v1-scopes": [
           "analysis:read",
-          "analysis:write"
+          "analysis:write",
+          "analytics:read"
         ],
         "x-required-scopes": [
           "analysis:read",
-          "analysis:write"
+          "analysis:write",
+          "analytics:read"
         ],
         "x-api-v1-batch-eligible": false
       }
@@ -10593,11 +10595,13 @@
         "x-api-v1-lifecycle": "exposed",
         "x-api-v1-scopes": [
           "analysis:read",
-          "analysis:write"
+          "analysis:write",
+          "analytics:read"
         ],
         "x-required-scopes": [
           "analysis:read",
-          "analysis:write"
+          "analysis:write",
+          "analytics:read"
         ],
         "x-api-v1-batch-eligible": false
       },
@@ -11639,11 +11643,13 @@
         "x-api-v1-lifecycle": "exposed",
         "x-api-v1-scopes": [
           "analysis:read",
-          "analysis:write"
+          "analysis:write",
+          "analytics:read"
         ],
         "x-required-scopes": [
           "analysis:read",
-          "analysis:write"
+          "analysis:write",
+          "analytics:read"
         ],
         "x-api-v1-batch-eligible": false
       }

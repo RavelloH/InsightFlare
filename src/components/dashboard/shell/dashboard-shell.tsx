@@ -1,4 +1,10 @@
-import { type ReactNode, useEffect, useLayoutEffect, useMemo } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+} from "react";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -7,7 +13,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@insightflare/ui/breadcrumb";
-import { DropdownMenuItem } from "@insightflare/ui/dropdown-menu";
 import {
   Sidebar,
   SidebarContent,
@@ -70,7 +75,6 @@ import {
 import { HeaderReveal } from "@/components/header-reveal";
 import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
-import { analysisHref } from "@/lib/custom-dashboards/client/custom-analyses";
 import {
   OFFICIAL_ANALYSES,
   officialAnalysisText,
@@ -584,8 +588,10 @@ export function DashboardShell({
             href: activeSiteBase + "/events/analysis",
             label: messages.customAnalyses.title,
             active: mainSiteSubSection === "analysis",
-            menu: (
+            separatorAfter: true,
+            menu: (trigger: ReactElement) => (
               <CustomAnalysisMenu
+                trigger={trigger}
                 base={activeSiteBase + "/events/analysis"}
                 viewer={user.id}
                 siteId={activeSiteId}
@@ -594,7 +600,7 @@ export function DashboardShell({
               />
             ),
           },
-          ...OFFICIAL_ANALYSES.slice(0, 3).map(({ id, route }) => ({
+          ...OFFICIAL_ANALYSES.map(({ id, route }) => ({
             key: `official-${id}` as const,
             href: activeSiteBase + "/" + route,
             label: officialAnalysisText(messages, id).title,
@@ -602,28 +608,6 @@ export function DashboardShell({
               mainSiteSubSection === "official" &&
               activeTeamLocalPath[3] === id,
           })),
-          {
-            key: "official-more" as const,
-            href: activeSiteBase + "/events",
-            label: messages.customAnalyses.officialMore,
-            active:
-              mainSiteSubSection === "official" &&
-              OFFICIAL_ANALYSES.slice(3).some(
-                ({ id }) => id === activeTeamLocalPath[3],
-              ),
-            menu: OFFICIAL_ANALYSES.slice(3).map(({ id, route }) => (
-              <DropdownMenuItem key={id} asChild>
-                <Link
-                  href={analysisHref(
-                    activeSiteBase + "/" + route,
-                    routeSearchParams,
-                  )}
-                >
-                  {officialAnalysisText(messages, id).title}
-                </Link>
-              </DropdownMenuItem>
-            )),
-          },
         ]
       : hasActiveSite && activeSiteBase && mainSiteSection === "settings"
         ? SETTINGS_SECTIONS.map((section) => ({

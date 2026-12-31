@@ -18,7 +18,11 @@ import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import { pageResponse } from "@/lib/pagination";
 import { contentVersion } from "@/lib/resources/mutation/version";
 
+import { seededDemoAnalyses } from "./seeded-analyses";
+
 const storageKey = "insightflare-demo-project-analyses-v1";
+/** Seeded analyses the visitor removed. */
+const removedKey = "insightflare-demo-project-analyses-removed-v1";
 const maxAnalyses = 16;
 
 function inProject(config: DashboardConfigV2, siteId: string) {
@@ -30,6 +34,34 @@ function inProject(config: DashboardConfigV2, siteId: string) {
       ),
     )
   );
+}
+
+function removedSeeds(): string[] {
+  try {
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(removedKey) ?? "[]",
+    );
+    return Array.isArray(saved)
+      ? saved.filter((id) => typeof id === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Stored analyses plus the site's seeded ones not yet changed or removed. */
+function visible(siteId: string): CustomAnalysisDetail[] {
+  const stored = records();
+  const hidden = new Set([...removedSeeds(), ...stored.map(({ id }) => id)]);
+  const language = globalThis.location?.pathname.split("/")[1] ?? "en";
+  return [
+    ...stored.filter((item) => item.siteId === siteId),
+    ...seededDemoAnalyses(
+      siteId,
+      language,
+      Math.floor(Date.now() / 1000),
+    ).filter(({ id }) => !hidden.has(id)),
+  ];
 }
 
 function records(): CustomAnalysisDetail[] {
@@ -59,8 +91,7 @@ function records(): CustomAnalysisDetail[] {
 }
 
 export function demoAnalysisConfig(siteId: string, id: string) {
-  return records().find((item) => item.siteId === siteId && item.id === id)
-    ?.config;
+  return visible(siteId).find((item) => item.id === id)?.config;
 }
 
 /** Browser-tab storage is the only resource persistence in Demo. The same
@@ -83,10 +114,8 @@ export async function handleDemoAnalysisResource(
     body: { ok: true as const, data },
   });
   if (!siteId?.startsWith("demo-site-")) return fail(404, "not_found");
-  const active = records();
-  const found = active.find(
-    ({ id, siteId: site }) => site === siteId && id === analysisId,
-  );
+  const active = visible(siteId);
+  const found = active.find(({ id }) => id === analysisId);
   if (method === "GET" && analysisId)
     return found ? success(found) : fail(404, "not_found");
   if (method === "GET") {
@@ -107,9 +136,8 @@ export async function handleDemoAnalysisResource(
     const matches = active
       .filter(
         (item) =>
-          item.siteId === siteId &&
-          (item.name.toLowerCase().includes(needle) ||
-            item.description.toLowerCase().includes(needle)),
+          item.name.toLowerCase().includes(needle) ||
+          item.description.toLowerCase().includes(needle),
       )
       .sort((left, right) =>
         sort === "name"
@@ -143,7 +171,11 @@ export async function handleDemoAnalysisResource(
   if (method === "DELETE" && found) {
     sessionStorage.setItem(
       storageKey,
-      JSON.stringify(active.filter((item) => item.id !== found.id)),
+      JSON.stringify(records().filter((item) => item.id !== found.id)),
+    );
+    sessionStorage.setItem(
+      removedKey,
+      JSON.stringify([...new Set([...removedSeeds(), found.id])]),
     );
     return success({ id: found.id });
   }
@@ -154,7 +186,7 @@ export async function handleDemoAnalysisResource(
     existing?: CustomAnalysisDetail,
   ) {
     if (!inProject(data.config, siteId!)) return fail(400, "invalid_config");
-    if (!existing && active.length === maxAnalyses)
+    if (!existing && records().length >= maxAnalyses)
       return fail(429, "resource_limit");
     const next = {
       ...data,
@@ -169,10 +201,14 @@ export async function handleDemoAnalysisResource(
     const latest = records();
     if (
       existing &&
-      latest.find(({ id }) => id === existing.id)?.version !== existing.version
+      visible(siteId!).find(({ id }) => id === existing.id)?.version !==
+        existing.version
     )
       return fail(409, "conflict");
-    if (!existing && latest.length >= maxAnalyses)
+    if (
+      latest.length >= maxAnalyses &&
+      !latest.some(({ id }) => id === existing?.id)
+    )
       return fail(429, "resource_limit");
     sessionStorage.setItem(
       storageKey,

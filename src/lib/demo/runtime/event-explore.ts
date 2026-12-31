@@ -22,6 +22,7 @@ import {
   buildCanonicalDemoFacts,
   canonicalFieldValue,
 } from "@/lib/demo/realtime/fact-filters";
+import { buildDemoObservationEvents } from "@/lib/demo/realtime/observation-events";
 import {
   decodeDemoCursor,
   DemoInvalidCursorError,
@@ -195,7 +196,16 @@ function siteEventFacts(
           (t) => eventTargetKey(t) === eventKey(e.eventName, !!e.system),
         )),
   );
-  const model = buildDemoCanvasEvents(siteId, dataset.visits, from, to);
+  const model = [
+    ...buildDemoCanvasEvents(siteId, dataset.visits, from, to),
+    ...buildDemoObservationEvents(
+      siteId,
+      dataset.visits,
+      from,
+      to,
+      input.eventTargets,
+    ),
+  ];
   const document = input.filters ?? EMPTY_FILTER_DOCUMENT;
   const modelFacts = (() => {
     if (!model.length || !document.root) return model;

@@ -206,6 +206,39 @@ describe("deterministic event analysis", () => {
     expect(JSON.stringify(analysis)).not.toContain('"path":"/empty"');
   });
 
+  it("totals amounts by currency ahead of device context", () => {
+    const result = generateAnalysisFromEvents({
+      siteId,
+      eventKeys: [signup],
+      fieldsByEvent: {
+        [signup]: [
+          field("/device/screen/width", "number", 900),
+          field("/device/screen/height", "number", 900),
+          field("/currency", "string", 90),
+          field("/value", "number", 90),
+          field("/order/amount", "number", 80),
+          field("/order/currency", "string", 80),
+          field("/product/price", "number", 70),
+        ],
+      },
+    });
+    const analysis = config(result);
+    expect(analysis.cards.slice(3, 5).map(({ title }) => title)).toEqual([
+      "value · Total by currency",
+      "order / amount · Total by currency",
+    ]);
+    expect(result).toMatchObject({
+      omittedFields: expect.arrayContaining([
+        {
+          eventKey: signup,
+          path: "/product/price",
+          reason: "missing_currency",
+        },
+      ]),
+    });
+    expect(analysis.cards.map(({ title }) => title)).not.toContain("currency");
+  });
+
   it("uses approved system field metadata and separates conflicting types across event identities", () => {
     const system = "system:#site_search";
     const result = generateAnalysisFromEvents({
@@ -227,7 +260,7 @@ describe("deterministic event analysis", () => {
     for (const matching of analysis.cards.filter(({ title }) =>
       title.includes("resultCount"),
     )) {
-      const key = matching.title?.startsWith(system) ? system : signup;
+      const key = matching.title?.startsWith("#site_search") ? system : signup;
       expect(matching.queries[0]).toMatchObject({
         definition: { eventTargets: [key] },
       });
@@ -254,7 +287,7 @@ describe("deterministic event analysis", () => {
     expect(
       result.ok &&
         result.omittedFields.filter(({ reason }) => reason === "budget"),
-    ).toHaveLength(ANALYSIS_PRESET_LIMITS.fieldsPerEvent - 3);
+    ).toHaveLength(ANALYSIS_PRESET_LIMITS.fieldsPerEvent - 4);
   });
 });
 

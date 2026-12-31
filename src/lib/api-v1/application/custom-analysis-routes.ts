@@ -72,6 +72,8 @@ const cardResults = z.strictObject({
 });
 const readScopes = ["analysis:read"] as const;
 const writeScopes = ["analysis:read", "analysis:write"] as const;
+// Saving validates every query against the caller's own analytics access.
+const saveScopes = [...writeScopes, "analytics:read"] as const;
 const dataScopes = ["analysis:read", "analytics:read"] as const;
 const errors: readonly ApiV1ErrorCode[] = [
   "missing_scope",
@@ -130,7 +132,7 @@ export const apiV1CustomAnalysisRoutes = [
       canCreate: z.boolean(),
     }),
   ),
-  route("create", "POST", "", writeScopes, createCustomAnalysisSchema, detail),
+  route("create", "POST", "", saveScopes, createCustomAnalysisSchema, detail),
   route(
     "presets",
     "GET",
@@ -164,7 +166,7 @@ export const apiV1CustomAnalysisRoutes = [
     "update",
     "PATCH",
     "/{analysisId}",
-    writeScopes,
+    saveScopes,
     updateCustomAnalysisSchema,
     detail,
   ),
@@ -180,7 +182,7 @@ export const apiV1CustomAnalysisRoutes = [
     "copy",
     "POST",
     "/{analysisId}/copy",
-    writeScopes,
+    saveScopes,
     copyCustomAnalysisSchema,
     detail,
   ),

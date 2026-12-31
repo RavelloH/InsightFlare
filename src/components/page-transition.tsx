@@ -9,6 +9,7 @@ import { useRouterState } from "@tanstack/react-router";
 
 import {
   type NavigateRequest,
+  registerPageSwapHandler,
   registerPageTransitionHandler,
 } from "@/lib/page-transition";
 import { useRouter } from "@/lib/router";
@@ -130,6 +131,29 @@ export function PageTransition({ children }: PageTransitionProps) {
     },
     [performNavigation, router],
   );
+
+  const startSwap = useCallback((apply: () => void) => {
+    // A navigation already leaving the page wins; just update underneath it.
+    if (reduceMotion.current || exitingRef.current) {
+      apply();
+      return;
+    }
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    if (enterTimeoutRef.current) clearTimeout(enterTimeoutRef.current);
+    setTransitionState("exit");
+    timeoutRef.current = setTimeout(() => {
+      timeoutRef.current = null;
+      apply();
+      scrollPageToTop("auto");
+      setTransitionState("enter");
+      enterTimeoutRef.current = setTimeout(() => {
+        setTransitionState("idle");
+        enterTimeoutRef.current = null;
+      }, ENTER_DURATION_MS);
+    }, EXIT_DURATION_MS);
+  }, []);
+
+  useEffect(() => registerPageSwapHandler(startSwap), [startSwap]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");

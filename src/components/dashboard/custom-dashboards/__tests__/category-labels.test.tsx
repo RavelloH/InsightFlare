@@ -34,7 +34,7 @@ describe("automatic value display", () => {
     ).toBe("os");
     expect(
       canvasAutoValueDisplay(column(JSON.stringify(["event", "key"]))),
-    ).toBe("mono");
+    ).toBe("event");
   });
 
   it("keeps report roles, properties, numbers and measures plain", () => {
@@ -95,6 +95,11 @@ describe("category labels", () => {
     const country = present("country", "JP");
     expect(country.label).toBe("日本");
     expect(country.icon).toBeTruthy();
+  });
+
+  it("names an event without its kind prefix", () => {
+    expect(present("event", "system:#form_start").label).toBe("#form_start");
+    expect(present("event", "custom:view_item").label).toBe("view_item");
   });
 
   it("decodes paths into the mono face and keeps plain values as they are", () => {

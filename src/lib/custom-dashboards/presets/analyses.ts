@@ -12,7 +12,10 @@ import {
   BASE_LAYOUT_COLUMNS,
   type CardSize,
 } from "@/lib/custom-dashboards/contract/sizes";
-import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
+import {
+  eventTargetFromKey,
+  parseEventKey,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { CanonicalEventField } from "@/lib/edge/analytics/contract/operation-results";
 import {
   type EventFieldRef,
@@ -79,7 +82,12 @@ export interface AnalysisOmittedField {
   readonly eventKey: string;
   readonly path: string;
   readonly reason:
-    "invalid_path" | "privacy" | "mixed_type" | "unsupported_type" | "budget";
+    | "invalid_path"
+    | "privacy"
+    | "mixed_type"
+    | "unsupported_type"
+    | "missing_currency"
+    | "budget";
 }
 
 export type AnalysisPresetIssue =
@@ -98,7 +106,7 @@ export type AnalysisPresetResult =
     }
   | { readonly ok: false; readonly issues: readonly AnalysisPresetIssue[] };
 
-type AnalysisCard = {
+export type AnalysisCard = {
   readonly id: string;
   readonly title: string;
 } & (
@@ -134,7 +142,7 @@ function propertyParam(
   return { id, kind: "property", source: "source", event: "event", valueType };
 }
 
-function eventQuery(
+export function eventQuery(
   id: string,
   source: SiteSource,
   keys: readonly string[],
@@ -143,16 +151,19 @@ function eventQuery(
   return explore(id, source, "event", { ...selection, eventTargets: keys });
 }
 
+const shownName = (key: string) => parseEventKey(key)?.name ?? key;
+
 const eventKeyField = { kind: "event", field: "key" } as const;
 const eventSourceField = { kind: "event", field: "source" } as const;
 const eventCount = { value: countOf("event") };
 
-function breakdown(
+export function breakdown(
   id: string,
   title: string,
   source: SiteSource,
   keys: readonly string[],
   field: EventFieldRef,
+  measures: Parameters<typeof explore>[3]["measures"] = eventCount,
 ): AnalysisCard {
   return {
     id,
@@ -163,7 +174,7 @@ function breakdown(
       queries: [
         eventQuery("groups", source, keys, {
           dimensions: { category: field },
-          measures: eventCount,
+          measures,
           top: "value",
         }),
       ],
@@ -254,14 +265,14 @@ function overview({
   ];
 }
 
-function propertyField<T extends Property["valueType"]>(
+export function propertyField<T extends Property["valueType"]>(
   path: string,
   valueType: T,
 ) {
   return { kind: "property" as const, path, valueType };
 }
 
-function numericCards(
+export function numericCards(
   source: SiteSource,
   key: string,
   field: NumericProperty,
@@ -501,7 +512,11 @@ const PRESETS: readonly AnalysisPreset[] = [
 export const ANALYSIS_PRESETS: readonly AnalysisPresetDefinition[] =
   PRESETS.map(({ cards: _cards, ...preset }) => preset);
 
-function validTargets(keys: readonly string[], min: number, max: number) {
+export function validTargets(
+  keys: readonly string[],
+  min: number,
+  max: number,
+) {
   return (
     keys.length >= min &&
     keys.length <= max &&
@@ -514,7 +529,7 @@ function validTargets(keys: readonly string[], min: number, max: number) {
   );
 }
 
-function assembleAnalysis(
+export function assembleAnalysis(
   source: SiteSource,
   specs: readonly AnalysisCard[],
   names: AnalysisPresetNames | undefined,
@@ -580,14 +595,14 @@ function invalid(
   return { ok: false, issues: [{ code }] };
 }
 
-function validSite(source: SiteSource) {
+export function validSite(source: SiteSource) {
   return (
     !source.siteId.startsWith("public:") &&
     dataSourceSchema.safeParse(source).success
   );
 }
 
-function riskyNumericPath(path: string) {
+export function riskyNumericPath(path: string) {
   const words = path
     .replace(/([a-z])([A-Z])/g, "$1/$2")
     .toLowerCase()
@@ -688,11 +703,11 @@ function fieldName(path: string) {
     .join(" / ");
 }
 
-function payload(path: string) {
+export function payload(path: string) {
   return `event.payload(${JSON.stringify(path)})`;
 }
 
-function classifiedField(key: string, path: string) {
+export function classifiedField(key: string, path: string) {
   const target = eventTargetFromKey(key);
   const official =
     typeof target === "object" && target !== null
@@ -750,7 +765,7 @@ function classifiedField(key: string, path: string) {
   };
 }
 
-function distinctCard(
+export function distinctCard(
   source: SiteSource,
   key: string,
   field: Property,
@@ -794,7 +809,7 @@ function suggestField(
   if (sensitive) return "privacy";
   if (privacy && privacy !== "fact" && valueType !== "string")
     return "mixed_type";
-  const title = `${multiple ? `${key} · ` : ""}${fieldName(path)}`;
+  const title = `${multiple ? `${shownName(key)} · ` : ""}${fieldName(path)}`;
   const property = propertyField(path, valueType);
   if (
     identifier ||
@@ -825,6 +840,105 @@ function suggestField(
   return [ranking];
 }
 
+const MONEY_WORDS = [
+  "amount",
+  "discount",
+  "price",
+  "revenue",
+  "shipping",
+  "tax",
+  "total",
+  "value",
+];
+const BUSINESS_WORDS = [
+  ...MONEY_WORDS,
+  "category",
+  "channel",
+  "count",
+  "coupon",
+  "currency",
+  "duration",
+  "method",
+  "outcome",
+  "plan",
+  "provider",
+  "quantity",
+  "reason",
+  "result",
+  "status",
+  "tier",
+];
+/** Where and on what an event happened; the overview already covers these. */
+const CONTEXT_ROOTS = [
+  "context",
+  "device",
+  "flags",
+  "items",
+  "page",
+  "screen",
+  "viewport",
+];
+
+function pathWords(path: string) {
+  return path
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+}
+
+/** Lower is suggested first. */
+function fieldPriority(path: string) {
+  const root = path.split("/")[1]?.toLowerCase() ?? "";
+  const words = pathWords(path);
+  if (
+    CONTEXT_ROOTS.includes(root) ||
+    words.includes("width") ||
+    words.includes("height")
+  )
+    return 3;
+  // After the amounts that may take it as their grouping.
+  if (words.includes("currency")) return 2;
+  return words.some((word) => BUSINESS_WORDS.includes(word)) ? 0 : 1;
+}
+
+const parentPath = (path: string) => path.slice(0, path.lastIndexOf("/"));
+
+function moneyPath(path: string) {
+  const words = pathWords(path.slice(path.lastIndexOf("/") + 1));
+  return (
+    !words.includes("minor") &&
+    !words.includes("id") &&
+    words.some((word) => MONEY_WORDS.includes(word))
+  );
+}
+
+/** Amounts are only added up within one currency. */
+export function currencyCard(
+  source: SiteSource,
+  key: string,
+  field: NumericProperty,
+  currency: string,
+  title: string,
+): AnalysisCard {
+  return {
+    id: "amount-by-currency",
+    title: `${title} · Total by currency`,
+    size: "fat",
+    recipe: {
+      chart: "category-bar",
+      queries: [
+        eventQuery("totals", source, [key], {
+          dimensions: { category: propertyField(currency, "string") },
+          measures: { value: reduce("sum", field) },
+          top: "value",
+        }),
+      ],
+      bind: { category: ["category"], value: ["value"] },
+      options: { orientation: "horizontal", displayLimit: 10 },
+    },
+  };
+}
+
 /** Build cards without fetching or persisting data. A path that changes type
  * within an event is skipped. Between events, each property's cards keep
  * their own identity and field type. No event or field is selected by name. */
@@ -837,7 +951,10 @@ export function generateAnalysisFromEvents(
   if (!validTargets(eventKeys, 1, ANALYSIS_PRESET_LIMITS.eventTargets))
     return invalid("invalid_event_targets");
   const keys = [...eventKeys].sort(byCodePoint);
-  const cards = overview({ source, keys });
+  // Field cards come before the general breakdowns, which fill what is left.
+  const general = new Set(["by-source", "by-device", "by-country"]);
+  const summary = overview({ source, keys });
+  const cards = summary.filter(({ id }) => !general.has(id));
   const omitted: AnalysisOmittedField[] = [];
   const candidates = keys.flatMap((eventKey) => {
     const byPath = new Map<string, FieldCatalogEntry[]>();
@@ -870,15 +987,53 @@ export function generateAnalysisFromEvents(
       return [{ eventKey, entry, schemaBacked: privacy !== undefined }];
     });
   });
+  // The `currency` property beside an amount, per event.
+  const currencies = new Set(
+    candidates
+      .filter(
+        ({ entry }) =>
+          entry.valueType === "string" && entry.path.endsWith("/currency"),
+      )
+      .map(({ eventKey, entry }) => `${eventKey} ${entry.path}`),
+  );
+  const currencyOf = (eventKey: string, path: string) => {
+    const currency = `${parentPath(path)}/currency`;
+    return currencies.has(`${eventKey} ${currency}`) ? currency : null;
+  };
+  const used = new Set<string>();
   candidates.sort(
     (a, b) =>
       Number(b.schemaBacked) - Number(a.schemaBacked) ||
+      fieldPriority(a.entry.path) - fieldPriority(b.entry.path) ||
       b.entry.events - a.entry.events ||
       byCodePoint(a.eventKey, b.eventKey) ||
       byCodePoint(a.entry.path, b.entry.path),
   );
   for (const { eventKey, entry } of candidates) {
-    const suggested = suggestField(source, eventKey, entry, keys.length > 1);
+    const { path, valueType } = entry;
+    if (used.has(`${eventKey} ${path}`)) continue;
+    let suggested = suggestField(source, eventKey, entry, keys.length > 1);
+    if (
+      valueType === "number" &&
+      moneyPath(path) &&
+      validPropertyPath(path, valueType) &&
+      !classifiedField(eventKey, path).sensitive
+    ) {
+      const currency = currencyOf(eventKey, path);
+      if (currency) {
+        const title = `${keys.length > 1 ? `${shownName(eventKey)} · ` : ""}${fieldName(path)}`;
+        suggested = [
+          currencyCard(
+            source,
+            eventKey,
+            propertyField(path, "number"),
+            currency,
+            title,
+          ),
+        ];
+        used.add(`${eventKey} ${currency}`);
+      } else if (riskyNumericPath(path)) suggested = "missing_currency";
+    }
     const reason =
       typeof suggested === "string"
         ? suggested
@@ -888,6 +1043,11 @@ export function generateAnalysisFromEvents(
     if (reason) omitted.push({ eventKey, path: entry.path, reason });
     else if (typeof suggested !== "string") cards.push(...suggested);
   }
+  cards.push(
+    ...summary
+      .filter(({ id }) => general.has(id))
+      .slice(0, ANALYSIS_PRESET_LIMITS.cards - cards.length),
+  );
   omitted.sort(
     (a, b) =>
       byCodePoint(a.eventKey, b.eventKey) || byCodePoint(a.path, b.path),

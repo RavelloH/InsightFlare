@@ -49,6 +49,13 @@ function DomainText({
 }) {
   const [draft, setDraft] = useState(value);
   const [invalid, setInvalid] = useState(false);
+  const [source, setSource] = useState(value);
+  // Undo and other outside edits replace the value under the field.
+  if (source !== value) {
+    setSource(value);
+    setDraft(value);
+    setInvalid(false);
+  }
   return (
     <TextField
       label={label}
@@ -60,7 +67,10 @@ function DomainText({
         setInvalid(false);
       }}
       onBlur={(text) =>
-        setInvalid(!commit(optional && !text.trim() ? undefined : text.trim()))
+        setInvalid(
+          text.trim() !== value &&
+            !commit(optional && !text.trim() ? undefined : text.trim()),
+        )
       }
     />
   );
@@ -95,10 +105,7 @@ export function CanvasDomainControls({
   const editor = messages.customDashboards.editor;
   const categorized = shape === "category-series";
   const goals = useQuery(
-    siteGoalsQueryOptions(
-      siteId,
-      value.kind === "attribution" && value.conversion.kind === "goal",
-    ),
+    siteGoalsQueryOptions(siteId, value.kind === "attribution"),
   );
   const apply = (patch: DomainPatch) => {
     const parsed = canvasDomainReportSchema.safeParse({ ...value, ...patch });
@@ -178,7 +185,7 @@ export function CanvasDomainControls({
     const { conversion } = value;
     const initialTargets = {
       purchase: { kind: "purchase" },
-      goal: { kind: "goal", goalId: goalChoices[0]?.id ?? "goal" },
+      goal: goalChoices[0] && { kind: "goal", goalId: goalChoices[0].id },
       event: { kind: "event", eventKey: "custom:signup" },
       page: { kind: "page", path: "/" },
       filter: { kind: "filter", expression: 'page.path eq "/"' },
@@ -192,7 +199,9 @@ export function CanvasDomainControls({
             value={conversion.kind}
             options={[
               { id: "purchase", label: attribution.purchases },
-              { id: "goal", label: attribution.goals },
+              ...(goalChoices.length || conversion.kind === "goal"
+                ? [{ id: "goal", label: attribution.goals }]
+                : []),
               { id: "event", label: attribution.events },
               { id: "page", label: attribution.pages },
               { id: "filter", label: attribution.customCondition },

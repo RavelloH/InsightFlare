@@ -18,6 +18,16 @@ export type OfficialAnswer =
       readonly kind: "share";
       readonly matching: number;
       readonly eligible: number;
+    }
+  | {
+      /** One figure per dataset of a metric list. */
+      readonly kind: "figures";
+      readonly values: Readonly<Record<string, number>>;
+    }
+  | {
+      /** How many observations a histogram's bins hold together. */
+      readonly kind: "binned";
+      readonly total: number;
     };
 
 const trend = (counts: Readonly<Record<string, number>>): OfficialAnswer => ({
@@ -33,11 +43,26 @@ const share = (matching: number, eligible: number): OfficialAnswer => ({
   matching,
   eligible,
 });
+const figures = (values: Readonly<Record<string, number>>): OfficialAnswer => ({
+  kind: "figures",
+  values,
+});
+const binned = (total: number): OfficialAnswer => ({ kind: "binned", total });
 
 // Fixed answers derived from the explicitly inserted observations. These
 // values are independent of query definitions, Canvas transforms and SQL.
 export const officialAnswers = {
   links: {
+    downloadedFiles: table(
+      ["name", "path", "value"],
+      ["guide", "/guide.pdf", 1],
+    ),
+    outboundTexts: table(
+      ["text", "domain", "value"],
+      ["Guide", "docs.example", 1],
+      [null, "docs.example", 1],
+    ),
+    contactNames: table(["name", "value"], ["sales", 1]),
     outboundClicks: 2,
     internalClicks: 1,
     downloadIntents: 1,
@@ -51,11 +76,7 @@ export const officialAnswers = {
       "system:#contact_click": 1,
       "system:#anchor_navigation": 1,
     }),
-    outboundDomains: table(
-      ["pathname", "domain", "value"],
-      ["/", "docs.example", 1],
-      [null, "docs.example", 1],
-    ),
+    outboundDomains: table(["domain", "value"], ["docs.example", 2]),
     internalTargets: table(["pathname", "path", "value"], ["/", "/pricing", 1]),
     downloadTypes: table(
       ["extension", "host", "value"],
@@ -63,11 +84,11 @@ export const officialAnswers = {
     ),
     contactChannels: table(["channel", "value"], ["email", 1]),
     shareOutcomes: table(
-      ["channel", "action", "value"],
+      ["category", "series", "value"],
       ["native", "intent", 1],
       ["native", "completed", 1],
     ),
-    anchors: table(["pathname", "anchor", "value"], ["/", "install", 1]),
+    anchors: table(["anchor", "value"], ["install", 1]),
   },
   "site-search": {
     searches: 5,
@@ -89,6 +110,12 @@ export const officialAnswers = {
       ["form", 1],
       ["input", 1],
     ),
+    searchResultSpread: binned(2),
+    searchKeywordRanking: table(
+      ["query", "value"],
+      ["pricing", 1],
+      ["undocumented", 1],
+    ),
   },
   elements: {
     elementClicks: 2,
@@ -97,44 +124,46 @@ export const officialAnswers = {
       "system:#element_click": 2,
       "system:#element_impression": 1,
     }),
-    clickedElements: table(
-      ["name", "group", "pathname", "value"],
-      ["signup", null, "/", 2],
-    ),
+    clickedElements: table(["name", "value"], ["signup", 2]),
     viewedElements: table(
       ["name", "group", "pathname", "value"],
       ["signup", null, "/", 1],
     ),
     elementDevices: table(
-      ["key", "deviceType", "value"],
-      ["system:#element_click", "desktop", 2],
-      ["system:#element_impression", "desktop", 1],
+      ["deviceType", "name", "value"],
+      ["desktop", "signup", 2],
     ),
     elementBrowsers: table(
-      ["key", "browser", "value"],
-      ["system:#element_click", "Chrome", 2],
-      ["system:#element_impression", "Chrome", 1],
+      ["category", "series", "value"],
+      ["Chrome", "system:#element_click", 2],
+      ["Chrome", "system:#element_impression", 1],
     ),
   },
   forms: {
-    formStarts: 1,
-    submitAttempts: 1,
-    fileSelections: 1,
-    averageFormTime: (2_000 + 4_000) / 2,
-    formTrend: trend({ "system:#form_start": 1, "system:#form_submit": 2 }),
+    formSummary: figures({
+      "formStarts-metric": 1,
+      "submitAttempts-metric": 1,
+      "fileSelections-metric": 1,
+    }),
+    formDuration: binned(2),
+    formFieldFocus: table(["field", "value"], ["company", 2_000]),
+    formTrend: trend({ "system:#form_start": 1, "system:#form_submit": 4 }),
     formOutcomes: table(
-      ["form", "outcome", "value"],
+      ["category", "series", "value"],
       ["signin", "attempt", 1],
       ["signin", "success", 1],
+      ["signin", "abandon", 1],
+      ["signin", "failure", 1],
     ),
+    abandonFields: table(["lastField", "value"], ["company", 1]),
+    failureReasons: table(["reason", "value"], ["server", 1]),
+    fieldHesitation: table(["field", "value"], ["company", 1_500]),
     formFields: table(
       ["form", "field", "type", "value", "focusMs"],
       ["signin", "company", "text", 1, 2_000],
     ),
-    fileCategories: table(
-      ["category", "size", "value", "files"],
-      ["image", "under_100kb", 1, 2],
-    ),
+    fileCategories: table(["category", "value"], ["image", 1]),
+    averageFormTime: (2_000 + 4_000) / 2,
   },
   media: {
     playbackStarts: 2,
@@ -167,9 +196,11 @@ export const officialAnswers = {
       ["vimeo", "123456", "/", 1],
     ),
     mediaErrors: table(
-      ["provider", "error", "value"],
+      ["category", "series", "value"],
       ["youtube", "network", 1],
     ),
+    watchedSpread: binned(1),
+    mediaShare: table(["provider", "value"], ["html5", 1], ["vimeo", 1]),
   },
   "content-interactions": {
     copies: 1,
@@ -189,10 +220,8 @@ export const officialAnswers = {
       ["type", "action", "name", "value"],
       ["accordion", "open", null, 1],
     ),
-    engagementByPage: table(
-      ["pathname", "activeMs", "segments"],
-      ["/", 5_000, 1],
-    ),
+    engagementByPage: table(["pathname", "value"], ["/", 5_000]),
+    copiedTreemap: table(["name", "value"], ["example", 1]),
   },
   "page-diagnostics": {
     notFoundObservations: 1,
@@ -212,26 +241,31 @@ export const officialAnswers = {
       ["/old", "/", "marker", 1],
     ),
     networkTypes: table(
-      ["effectiveType", "deviceType", "value"],
-      ["4g", "desktop", 1],
+      ["deviceType", "effectiveType", "value"],
+      ["desktop", "4g", 1],
     ),
-    pwaPromptOutcomes: table(
-      ["outcome", "source", "value"],
-      ["shown", "app", 1],
-    ),
-    pwaLaunchModes: table(
-      ["displayMode", "detection", "value"],
-      ["standalone", "media_query", 1],
-    ),
+    pwaPromptOutcomes: table(["outcome", "value"], ["shown", 1]),
+    pwaLaunchModes: table(["displayMode", "value"], ["standalone", 1]),
+    offlineSpread: binned(1),
   },
   webmcp: {
-    webmcpCalls: 4,
-    webmcpFailures: 1,
-    webmcpFailureShare: share(1, 2),
-    webmcpP95: 5 + 0.95 * (105 - 5),
+    webmcpFailureCategories: table(["errorCode", "value"], ["execution", 1]),
+    webmcpDurationByTool: table(
+      [
+        "group",
+        "spread_lower",
+        "spread_q1",
+        "spread_median",
+        "spread_q3",
+        "spread_upper",
+      ],
+      ["docs", 5, 30, 55, 80, 105],
+      ["help", null, null, null, null, null],
+    ),
+    webmcpDurationSpread: binned(2),
     webmcpTrend: trend({ total: 4 }),
     webmcpOutcomes: table(
-      ["toolKey", "outcome", "value"],
+      ["category", "series", "value"],
       ["docs", "success", 1],
       ["docs", "failure", 1],
       ["help", "cancelled", 1],
@@ -241,8 +275,19 @@ export const officialAnswers = {
       ["toolKey", "errorCode", "value"],
       ["docs", "execution", 1],
     ),
+    webmcpCalls: 4,
+    webmcpFailures: 1,
+    webmcpFailureShare: share(1, 2),
+    webmcpP95: 5 + 0.95 * (105 - 5),
   },
   commerce: {
+    purchaseValueTrend: trend({ USD: 190 }),
+    shopValues: table(
+      ["key", "currency", "amount"],
+      ["custom:purchase", "USD", 190],
+      ["custom:refund", "USD", 90],
+    ),
+    purchaseCurrencies: table(["currency", "value"], ["USD", 1]),
     productViews: 1,
     addToCart: 0,
     checkoutStarts: 0,
@@ -260,6 +305,12 @@ export const officialAnswers = {
       [null, "custom:view_item", 1],
       [null, "custom:purchase", 1],
       [null, "custom:refund", 1],
+    ),
+    shopShare: table(
+      ["key", "value"],
+      ["custom:view_item", 1],
+      ["custom:purchase", 1],
+      ["custom:refund", 1],
     ),
   },
 } satisfies Record<

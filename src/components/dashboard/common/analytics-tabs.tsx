@@ -1,5 +1,7 @@
 import {
+  Fragment,
   memo,
+  type ReactElement,
   type ReactNode,
   useCallback,
   useEffect,
@@ -11,11 +13,6 @@ import {
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@insightflare/ui/dropdown-menu";
-import {
   HORIZONTAL_SCROLLBAR_OPTIONS,
   OverlayScrollbar,
 } from "@insightflare/ui/overlay-scrollbar";
@@ -24,10 +21,12 @@ import {
   RiArrowDownSLine,
   RiCalendar2Line,
   RiComputerLine,
+  RiCursorLine,
   RiDashboardLine,
   RiDatabase2Line,
   RiErrorWarningLine,
   RiFileChartLine,
+  RiFileCopyLine,
   RiFileList3Line,
   RiFilter2Line,
   RiFlashlightLine,
@@ -35,21 +34,27 @@ import {
   RiGroupLine,
   RiLightbulbLine,
   RiLineChartLine,
+  RiLinksLine,
   RiListCheck3,
   RiMapPin2Line,
   RiMegaphoneLine,
   RiMoneyDollarCircleLine,
   RiNodeTree,
+  RiPlayCircleLine,
   RiPlugLine,
   RiPulseLine,
   RiRepeatLine,
   RiRobot2Line,
   RiRouteLine,
+  RiSearchLine,
   RiSettings3Line,
   RiShareForwardLine,
   RiShieldCheckLine,
+  RiShoppingCartLine,
   RiSpeedUpLine,
   RiStackLine,
+  RiStethoscopeLine,
+  RiSurveyLine,
   RiTargetLine,
   RiUser3Line,
 } from "@remixicon/react";
@@ -121,7 +126,9 @@ export interface AnalyticsTabItem {
   active?: boolean;
   /** Marks the tab with a dot and says why. */
   notice?: AnalyticsTabNotice;
-  menu?: ReactNode;
+  menu?: (trigger: ReactElement) => ReactNode;
+  /** Draws a divider between this tab and the next one. */
+  separatorAfter?: boolean;
 }
 interface AnalyticsTabsProps {
   items: AnalyticsTabItem[];
@@ -153,8 +160,16 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "attribution") return RiNodeTree;
   if (key === "patterns") return RiCalendar2Line;
   if (key === "events") return RiFlashlightLine;
-  if (key === "custom-analysis" || key.startsWith("official-"))
-    return RiFileChartLine;
+  if (key === "custom-analysis") return RiFileChartLine;
+  if (key === "official-links") return RiLinksLine;
+  if (key === "official-site-search") return RiSearchLine;
+  if (key === "official-elements") return RiCursorLine;
+  if (key === "official-forms") return RiSurveyLine;
+  if (key === "official-media") return RiPlayCircleLine;
+  if (key === "official-content-interactions") return RiFileCopyLine;
+  if (key === "official-page-diagnostics") return RiStethoscopeLine;
+  if (key === "official-webmcp") return RiRobot2Line;
+  if (key === "official-commerce") return RiShoppingCartLine;
   if (key === "funnels") return RiFilter2Line;
   if (key === "goals") return RiTargetLine;
   if (key === "revenue") return RiMoneyDollarCircleLine;
@@ -477,28 +492,22 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
               if (node) linkRefs.current.set(item.key, node);
               else linkRefs.current.delete(item.key);
             };
-            if (item.menu)
-              return (
-                <DropdownMenu key={item.key}>
-                  <DropdownMenuTrigger
-                    ref={attach}
-                    className={className}
-                    disabled={!hydrated}
-                    aria-current={isActive ? "page" : undefined}
-                  >
-                    <AnalyticsIcon className="size-3.5" />
-                    {item.label}
-                    <RiArrowDownSLine className="size-3.5" aria-hidden />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    {item.menu}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              );
-
-            return (
+            const tab = item.menu ? (
+              item.menu(
+                <button
+                  type="button"
+                  ref={attach}
+                  className={className}
+                  disabled={!hydrated}
+                  aria-current={isActive ? "page" : undefined}
+                >
+                  <AnalyticsIcon className="size-3.5" />
+                  {item.label}
+                  <RiArrowDownSLine className="size-3.5" aria-hidden />
+                </button>,
+              )
+            ) : (
               <Link
-                key={item.key}
                 ref={attach}
                 href={hrefForItem(item)}
                 aria-current={isActive ? "page" : undefined}
@@ -510,6 +519,15 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
                   <TabNotice notice={item.notice} />
                 </span>
               </Link>
+            );
+
+            return (
+              <Fragment key={item.key}>
+                {tab}
+                {item.separatorAfter ? (
+                  <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+                ) : null}
+              </Fragment>
             );
           })}
 

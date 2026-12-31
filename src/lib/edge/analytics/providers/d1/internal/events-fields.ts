@@ -1,4 +1,3 @@
-import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   analyticsFilterRegistry,
   effectiveScopeForPagination,
@@ -7,9 +6,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import {
   type EventTargetInput,
-  eventTargetIsSystem,
   eventTargetKey,
-  eventTargetName,
 } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
@@ -154,45 +151,6 @@ field_scalars AS (
 )`;
 }
 
-const generationEvents = 1_000;
-const generationNodes = 24_000;
-const generationBytes = 1_048_576;
-
-/** Bound exact event and payload work before the shared JSON field traversal.
- * The ceiling and traversal are evaluated in the same SQL snapshot. */
-function boundedGenerationSource(
-  siteId: string,
-  window: QueryWindow,
-  event: EventTargetInput,
-) {
-  return {
-    cte: `WITH RECURSIVE
-requested_site AS MATERIALIZED (SELECT site_pk FROM site_identities WHERE site_id = ?),
-selected_event AS MATERIALIZED (
-  SELECT id FROM event_names WHERE owner_scope = CASE WHEN ? THEN 0 ELSE (SELECT site_pk FROM requested_site) END AND name = ?
-),
-catalog_observations AS MATERIALIZED (
-  SELECT e.event_pk, e.occurred_at, e.node_count, e.payload_bytes FROM events e
-  WHERE e.site_pk = (SELECT site_pk FROM requested_site) AND e.event_name_id = (SELECT id FROM selected_event)
-    AND e.occurred_at >= ? AND e.occurred_at < ? LIMIT ${generationEvents + 1}
-),
-catalog_eligible AS MATERIALIZED (
-  SELECT (count(*) <= ${generationEvents} AND coalesce(sum(node_count), 0) <= ${generationNodes}
-    AND coalesce(sum(payload_bytes), 0) <= ${generationBytes}) AS allowed FROM catalog_observations
-),
-filtered_events AS (
-  SELECT event_pk, occurred_at FROM catalog_observations WHERE (SELECT allowed FROM catalog_eligible)
-)`,
-    bindings: [
-      siteId,
-      Number(eventTargetIsSystem(event)),
-      eventTargetName(event),
-      window.startMs,
-      window.endExclusiveMs,
-    ],
-  };
-}
-
 /** The raw reader's order: events, occurrences desc, then path, valueType. */
 function sortFieldRows(rows: readonly EventFieldRow[]): EventFieldRow[] {
   return [...rows].sort(
@@ -309,24 +267,16 @@ export async function queryEventFieldsPageFromD1(
   limit: number,
   cursor?: EventFieldCursor | null,
   audience: QueryAudience = "private-dashboard",
-  options?: FieldCatalogOptions & { readonly boundedGeneration?: boolean },
+  options?: FieldCatalogOptions,
 ): Promise<PageResult<EventFieldRow>> {
-  if (options?.boundedGeneration && (!eventName || cursor || filters.root))
-    throw new AnalyticsProviderDomainError({
-      kind: "invalid-input",
-      issues: [{ path: "eventKey", code: "invalid_event_target" }],
-    });
-  const bounded = Boolean(options?.boundedGeneration && eventName);
-  const catalogRows = bounded
-    ? null
-    : await queryEventFieldRowsFromCatalog(
-        env,
-        siteId,
-        window,
-        filters,
-        eventName,
-        options,
-      );
+  const catalogRows = await queryEventFieldRowsFromCatalog(
+    env,
+    siteId,
+    window,
+    filters,
+    eventName,
+    options,
+  );
   if (catalogRows) {
     const after = cursor
       ? sortFieldRows(catalogRows).filter((row) => isAfterCursor(row, cursor))
@@ -342,10 +292,12 @@ export async function queryEventFieldsPageFromD1(
       audience,
     );
   }
-  const source =
-    bounded && eventName
-      ? boundedGenerationSource(siteId, window, eventName)
-      : buildEventFilteredSourceCte(siteId, window, filters, eventName);
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    window,
+    filters,
+    eventName,
+  );
   const cursorClause = cursor
     ? `
 WHERE events < ?
@@ -353,12 +305,6 @@ WHERE events < ?
    OR (events = ? AND occurrences = ? AND path > ?)
    OR (events = ? AND occurrences = ? AND path = ? AND valueType > ?)`
     : "";
-  const orderedFields = `SELECT path, valueType, events, occurrences, firstSeenAt, lastSeenAt,
-  stringValue, numberValue, booleanValue
-FROM rollup
-${cursorClause}
-ORDER BY events DESC, occurrences DESC, path ASC, valueType ASC
-LIMIT ?`;
   const sql = `
 ${source.cte},
 ${eventScalarRowsCte()},
@@ -377,12 +323,12 @@ rollup AS (
   FROM field_rows
   GROUP BY path, valueType
 )
-${
-  bounded
-    ? `SELECT * FROM (${orderedFields})
-UNION ALL SELECT '',-1,0,0,0,0,NULL,NULL,NULL WHERE NOT (SELECT allowed FROM catalog_eligible)`
-    : orderedFields
-}
+SELECT path, valueType, events, occurrences, firstSeenAt, lastSeenAt,
+  stringValue, numberValue, booleanValue
+FROM rollup
+${cursorClause}
+ORDER BY events DESC, occurrences DESC, path ASC, valueType ASC
+LIMIT ?
 `;
   const cursorBindings = cursor
     ? [
@@ -403,11 +349,6 @@ UNION ALL SELECT '',-1,0,0,0,0,NULL,NULL,NULL WHERE NOT (SELECT allowed FROM cat
     ...cursorBindings,
     limit + 1,
   ]);
-  if (bounded && rows.some(({ valueType }) => valueType === -1))
-    throw new AnalyticsProviderDomainError({
-      kind: "query-cost-exceeded",
-      cost: generationNodes + 1,
-    });
   const page = pageResult(rows, limit);
   const binding = await eventFieldBinding(
     "event-fields",
