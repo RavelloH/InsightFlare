@@ -6294,7 +6294,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           expect(actual.trend).toEqual(expectedTrend);
           expect(trace.preparedSql.length - before).toBe(1);
           expect(trace.preparedSql[before]).toContain(
-            "shared_team_visits AS MATERIALIZED",
+            "shared_team_observations AS MATERIALIZED",
           );
           expect(trace.bindings[before].length).toBeLessThanOrEqual(100);
           const isolated = await queryTeamScopedCurrentFromD1(
@@ -6329,10 +6329,10 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         nowMs: 21 * 60000,
       };
       const buckets = buildTimeBuckets(longWindow, "minute");
-      const compact = timeBucketCase(buckets, "started_at", {
+      const compact = timeBucketCase(buckets, "observed_at", {
         compactUniform: true,
       }).sql;
-      const original = timeBucketCase(buckets, "started_at").sql;
+      const original = timeBucketCase(buckets, "observed_at").sql;
       const baseline = {
         DB: {
           prepare(sql: string) {

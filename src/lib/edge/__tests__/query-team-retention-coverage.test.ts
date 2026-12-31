@@ -44,6 +44,16 @@ function addSiteIdentityFixture(
       site_pk INTEGER PRIMARY KEY,
       site_id TEXT NOT NULL UNIQUE
     );
+    CREATE TABLE IF NOT EXISTS events (
+      event_pk INTEGER PRIMARY KEY,
+      site_pk INTEGER NOT NULL,
+      occurred_at INTEGER NOT NULL,
+      visit_id TEXT,
+      session_id TEXT,
+      visitor_id TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_events_site_time
+      ON events(site_pk, occurred_at);
     ALTER TABLE visits ADD COLUMN site_pk INTEGER;
     CREATE INDEX idx_visits_site_pk_started_at
       ON visits(site_pk, started_at);
@@ -265,11 +275,19 @@ describe("edge team query coverage", () => {
     ]);
 
     expect(calls.map((call) => call.bindings)).toEqual([
-      visitBindingsForSites(siteIds),
-      visitBindingsForSites(siteIds),
+      [
+        ...visitBindingsForSites(siteIds),
+        window.startMs,
+        window.endExclusiveMs,
+      ],
+      [
+        ...visitBindingsForSites(siteIds),
+        window.startMs,
+        window.endExclusiveMs,
+      ],
     ]);
     expect(calls[0].sql).toContain(
-      "WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (?, ?))",
+      "selected_sites AS MATERIALIZED (SELECT site_pk FROM site_identities WHERE site_id IN (?, ?))",
     );
     expect(calls[1].sql).toContain("ORDER BY bucket ASC, siteId ASC");
   });
@@ -378,18 +396,18 @@ describe("edge team query coverage", () => {
       expect(calls).toHaveLength(1);
       expect(calls[0]?.sql).toContain("visit_source AS MATERIALIZED");
       expect(calls[0]?.sql).toContain(
-        "SELECT site_id, visitor_id, session_id, duration_ms",
+        "SELECT site_id, visitor_id, session_id, duration_ms, 1 AS is_visit",
       );
       const plan = database
         .prepare(`EXPLAIN QUERY PLAN ${calls[0]?.sql ?? "SELECT 1"}`)
         .all(...(calls[0]?.bindings ?? [])) as Array<{ detail: string }>;
       expect(
-        plan.filter((row) => row.detail.includes("SEARCH visits USING INDEX")),
-      ).toHaveLength(1);
-      expect(
         plan.some((row) =>
           row.detail.includes("idx_visits_site_pk_started_at"),
         ),
+      ).toBe(true);
+      expect(
+        plan.some((row) => row.detail.includes("idx_events_site_time")),
       ).toBe(true);
     } finally {
       database.close();
@@ -409,7 +427,7 @@ describe("edge team query coverage", () => {
     expect(rows.get("site-98")?.views).toBe(2);
     expect(calls).toHaveLength(2);
     expect(calls[0].bindings).toHaveLength(100);
-    expect(calls[1].bindings).toHaveLength(3);
+    expect(calls[1].bindings).toHaveLength(7);
   });
 
   it("shapes team dashboard payloads with previous comparisons and grouped trends", async () => {
@@ -562,13 +580,22 @@ describe("edge team query coverage", () => {
     });
     expect(calls[4]).toMatchObject({
       kind: "all",
-      bindings: ["site-a", "site-b", window.startMs, window.endExclusiveMs],
+      bindings: [
+        "site-a",
+        "site-b",
+        window.startMs,
+        window.endExclusiveMs,
+        window.startMs,
+        window.endExclusiveMs,
+      ],
     });
     expect(calls[5]).toMatchObject({
       kind: "all",
       bindings: [
         "site-a",
         "site-b",
+        window.startMs - (window.endExclusiveMs - window.startMs),
+        window.startMs,
         window.startMs - (window.endExclusiveMs - window.startMs),
         window.startMs,
       ],

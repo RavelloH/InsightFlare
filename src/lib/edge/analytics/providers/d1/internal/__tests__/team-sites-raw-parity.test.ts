@@ -42,17 +42,23 @@ import type {
   VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
+import { createComparisonProviders } from "@/lib/edge/analytics/providers/d1/comparison";
+import { mapOverviewAggregate } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import {
   queryLatestSiteActivity,
   queryOverviewFromD1,
+  queryTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import {
+  queryTeamDashboardForTeam,
   queryTeamDimensionFromD1,
   queryTeamLatestActivityFromD1,
   queryTeamOverviewFromD1,
+  queryTeamScopedCurrentFromD1,
   queryTeamSitesPageFromD1,
+  queryTeamTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import {
   queryAuthorizedVisitExploreFromD1,
@@ -78,6 +84,14 @@ function fixture() {
   db.exec(`
 CREATE TABLE site_identities(site_pk INTEGER PRIMARY KEY,site_id TEXT UNIQUE);
 CREATE TABLE visits(${columns.map((col) => `${col} ${["site_pk", "started_at", "last_activity_at", "duration_ms"].includes(col) ? "INTEGER" : "TEXT"}`).join(",")});
+CREATE TABLE events(
+  event_pk INTEGER PRIMARY KEY,
+  site_pk INTEGER NOT NULL,
+  occurred_at INTEGER NOT NULL,
+  visit_id TEXT,
+  session_id TEXT,
+  visitor_id TEXT
+);
 INSERT INTO site_identities VALUES (1,'a'),(2,'b');
 INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms)
 VALUES
@@ -5007,5 +5021,588 @@ describe("team Explore pooled physical fact budget (migrated SQLite)", () => {
       {},
     );
     expect(f.trace.preparedSql).toHaveLength(14);
+  });
+});
+
+describe("team raw D1 event observation union parity (migrated SQLite)", () => {
+  function createEventObservationFixture() {
+    const db = createMigratedDatabase();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    // Non-hour-aligned 2-hour window so unfiltered reads take raw fallback.
+    const startMs = Date.UTC(2026, 10, 1, 10, 15);
+    const endExclusiveMs = Date.UTC(2026, 10, 1, 12, 15);
+    const nowMs = endExclusiveMs + 60_000;
+    const rawWindow = {
+      startMs,
+      endExclusiveMs,
+      nowMs,
+      timeZone: "UTC",
+    };
+    const time = createQueryTime(startMs, endExclusiveMs, "UTC", nowMs);
+
+    db.exec(`
+      INSERT INTO users(id,email,username,system_role)
+        VALUES ('owner-ev','owner-ev@example.test','owner-ev','user');
+      INSERT INTO teams(id,name,slug,owner_user_id)
+        VALUES ('team-ev','Team Ev','team-ev','owner-ev');
+      INSERT INTO sites(id,team_id,name,domain,created_at) VALUES
+        ('site-ev-a','team-ev','Site Ev A','eva.example.test',1),
+        ('site-ev-b','team-ev','Site Ev B','evb.example.test',2);
+      INSERT INTO site_identities(site_pk,site_id) VALUES
+        (1,'site-ev-a'),
+        (2,'site-ev-b');
+      INSERT INTO event_names(site_pk,id,name) VALUES
+        (1,101,'purchase'),
+        (1,102,'webhook_paid'),
+        (2,201,'purchase'),
+        (2,202,'webhook_paid');
+    `);
+
+    const insertVisit = db.prepare(`
+      INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname,duration_ms
+      ) VALUES (?,?,?,?,?,'complete',?,?,?, ?,?)
+    `);
+    const insertEvent = db.prepare(`
+      INSERT INTO events(
+        site_pk,event_id,event_name_id,occurred_at,received_at,source,
+        visit_id,session_id,visitor_id,properties_json,node_count,payload_bytes
+      ) VALUES (?,?,?,?,?,?,?,?,?,'{}',1,2)
+    `);
+
+    // Site A:
+    // 1. In-window visit-linked browser event (bucket 0) -> single-visit session (bounce)
+    insertVisit.run(
+      1,
+      "site-ev-a",
+      "v-in-window",
+      "sess-in",
+      "vis-in",
+      startMs + 5 * 60_000,
+      startMs + 6 * 60_000,
+      "/checkout",
+      "eva.example.test",
+      12_000,
+    );
+    insertEvent.run(
+      1,
+      "ev-in-window",
+      101,
+      startMs + 6 * 60_000,
+      startMs + 6 * 60_000,
+      "browser",
+      "v-in-window",
+      null,
+      null,
+    );
+
+    // 2. Cross-window visit-linked browser event (visit started BEFORE window,
+    //    event occurred in bucket 1; events.session_id/visitor_id are NULL per schema)
+    insertVisit.run(
+      1,
+      "site-ev-a",
+      "v-cross-window",
+      "sess-cross",
+      "vis-cross",
+      startMs - 30 * 60_000,
+      startMs - 25 * 60_000,
+      "/cart",
+      "eva.example.test",
+      30_000,
+    );
+    insertEvent.run(
+      1,
+      "ev-cross-window",
+      101,
+      startMs + 65 * 60_000,
+      startMs + 65 * 60_000,
+      "browser",
+      "v-cross-window",
+      null,
+      null,
+    );
+
+    // 3. Standalone server event (no visit_id; carries its own session_id/visitor_id in bucket 1)
+    insertEvent.run(
+      1,
+      "ev-server-purchase",
+      101,
+      startMs + 70 * 60_000,
+      startMs + 70 * 60_000,
+      "server",
+      null,
+      "sess-server",
+      "vis-server",
+    );
+
+    // Site B:
+    // Event-only standalone server event with zero visits in window (bucket 1)
+    insertEvent.run(
+      2,
+      "ev-webhook-only",
+      202,
+      startMs + 80 * 60_000,
+      startMs + 80 * 60_000,
+      "server",
+      null,
+      "sess-webhook",
+      "vis-webhook",
+    );
+
+    const env = {
+      DB: createSqliteD1Database(db, trace),
+      MAIN_SECRET: "vitest-team-event-observations-secret",
+    } as Env;
+
+    return {
+      db,
+      env,
+      trace,
+      window: rawWindow,
+      time,
+      siteIds: ["site-ev-a", "site-ev-b"] as string[],
+    };
+  }
+
+  it("matches single-site overview, trend, and team comparison for filtered event.name queries", async () => {
+    const f = createEventObservationFixture();
+    try {
+      const parsed = parseFilterDsl(
+        'event.name eq "purchase"',
+        analyticsFilterRegistry,
+      );
+      for (const scopePreference of ["event", "session", "visitor"] as const) {
+        const teamFilters = prepareScopedQuery("team-dashboard", {
+          context: teamQueryContext("team-ev", "private-dashboard", f.siteIds),
+          time: f.time,
+          filters: parsed,
+          scopePreference,
+        }).filters!;
+
+        const teamOverview = await queryTeamOverviewFromD1(
+          f.env,
+          f.siteIds,
+          f.window,
+          undefined,
+          teamFilters,
+        );
+        const teamTrend = await queryTeamTrendFromD1(
+          f.env,
+          f.siteIds,
+          f.window,
+          "hour",
+          undefined,
+          teamFilters,
+        );
+        const scopedCurrent = await queryTeamScopedCurrentFromD1(
+          f.env,
+          f.siteIds,
+          f.window,
+          "hour",
+          teamFilters,
+        );
+        expect(scopedCurrent.overview).toEqual(teamOverview);
+        expect(scopedCurrent.trend).toEqual(teamTrend);
+
+        // Site A has 1 in-window visit, 1 cross-window linked event, 1 standalone server event
+        // => 1 view, 3 sessions, 3 visitors, 1 bounce, 12000ms duration
+        expect(teamOverview.get("site-ev-a")).toEqual({
+          views: 1,
+          sessions: 3,
+          visitors: 3,
+          bounces: 1,
+          totalDuration: 12_000,
+          durationViews: 1,
+        });
+        expect(teamOverview.has("site-ev-b")).toBe(false);
+        expect(
+          mapOverviewAggregate(teamOverview.get("site-ev-a")!).bounceRate,
+        ).toBeCloseTo(1 / 3, 6);
+
+        // Parity with single-site overview.ts
+        const siteAFilters = prepareScopedQuery("overview", {
+          context: siteQueryContext("site-ev-a", "private-dashboard"),
+          time: f.time,
+          filters: parsed,
+          scopePreference,
+        }).filters!;
+        const singleOverview = await queryOverviewFromD1(
+          f.env,
+          "site-ev-a",
+          f.window,
+          siteAFilters,
+        );
+        expect(teamOverview.get("site-ev-a")).toEqual(singleOverview);
+
+        const singleTrend = await queryTrendFromD1(
+          f.env,
+          "site-ev-a",
+          f.window,
+          "hour",
+          siteAFilters,
+        );
+        expect(
+          teamTrend
+            .filter((row) => row.siteId === "site-ev-a")
+            .map(({ bucket, views, visitors }) => ({
+              bucket,
+              views,
+              visitors,
+            })),
+        ).toEqual(
+          singleTrend.map(({ bucket, views, visitors }) => ({
+            bucket,
+            views,
+            visitors,
+          })),
+        );
+        expect(teamTrend).toEqual([
+          {
+            siteId: "site-ev-a",
+            bucket: 0,
+            timestampMs: Date.UTC(2026, 10, 1, 10, 0),
+            views: 1,
+            visitors: 1,
+          },
+          {
+            siteId: "site-ev-a",
+            bucket: 1,
+            timestampMs: Date.UTC(2026, 10, 1, 11, 0),
+            views: 0,
+            visitors: 2,
+          },
+        ]);
+
+        // Parity with comparison.ts (readTeamMetrics & readTeamTrend)
+        const comparison = createComparisonProviders({
+          env: f.env,
+          teamId: "team-ev",
+          allowedSiteIds: f.siteIds,
+        });
+        const teamContext = teamQueryContext(
+          "team-ev",
+          "private-dashboard",
+          f.siteIds,
+        );
+        const compOverview = await comparison.overview({
+          side: "current",
+          context: teamContext,
+          query: { time: f.time, filters: teamFilters },
+          comparison: {
+            metrics: ["views", "sessions", "visitors", "bounces"],
+          } as never,
+        });
+        expect(compOverview.value).toMatchObject({
+          views: 1,
+          sessions: 3,
+          visitors: 3,
+          bounces: 1,
+          totalDurationMs: 12_000,
+          durationViews: 1,
+        });
+
+        const compTrend = await comparison.trend({
+          side: "current",
+          context: teamContext,
+          query: { time: f.time, filters: teamFilters },
+          comparison: {
+            interval: "hour",
+            trendMetrics: ["views", "visitors"],
+          } as never,
+        });
+        expect(
+          compTrend.value.points.map(({ bucket, views, visitors }) => ({
+            bucket,
+            views,
+            visitors,
+          })),
+        ).toEqual([
+          { bucket: 0, views: 1, visitors: 1 },
+          { bucket: 1, views: 0, visitors: 2 },
+          { bucket: 2, views: 0, visitors: 0 },
+        ]);
+      }
+    } finally {
+      f.db.close();
+    }
+  });
+
+  it("counts event-only standalone server sessions with zero visits and zero bounces", async () => {
+    const f = createEventObservationFixture();
+    try {
+      const parsed = parseFilterDsl(
+        'event.name eq "webhook_paid"',
+        analyticsFilterRegistry,
+      );
+      const teamFilters = prepareScopedQuery("team-dashboard", {
+        context: teamQueryContext("team-ev", "private-dashboard", f.siteIds),
+        time: f.time,
+        filters: parsed,
+        scopePreference: "session",
+      }).filters!;
+
+      const dashboard = await queryTeamDashboardForTeam(
+        f.env,
+        "team-ev",
+        f.window,
+        "hour",
+        f.siteIds,
+        undefined,
+        undefined,
+        teamFilters,
+      );
+      expect(dashboard.source).toBe("raw");
+      const siteB = dashboard.data.sites.find(
+        (site) => site.id === "site-ev-b",
+      );
+      expect(siteB?.overview).toMatchObject({
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+        bounceRate: 0,
+        totalDurationMs: 0,
+        avgDurationMs: 0,
+      });
+      expect(dashboard.data.trend).toEqual([
+        {
+          bucket: 1,
+          timestampMs: Date.UTC(2026, 10, 1, 11, 0),
+          sites: [
+            {
+              siteId: "site-ev-b",
+              views: 0,
+              visitors: 1,
+            },
+          ],
+        },
+      ]);
+
+      // Parity with single-site overview.ts
+      const siteBFilters = prepareScopedQuery("overview", {
+        context: siteQueryContext("site-ev-b", "private-dashboard"),
+        time: f.time,
+        filters: parsed,
+        scopePreference: "session",
+      }).filters!;
+      const single = await queryOverviewFromD1(
+        f.env,
+        "site-ev-b",
+        f.window,
+        siteBFilters,
+      );
+      expect(single).toEqual({
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+        totalDuration: 0,
+        durationViews: 0,
+      });
+    } finally {
+      f.db.close();
+    }
+  });
+
+  it("matches single-site overview, trend, and team comparison on unfiltered non-hour-aligned raw fallback", async () => {
+    const f = createEventObservationFixture();
+    try {
+      const teamOverview = await queryTeamOverviewFromD1(
+        f.env,
+        f.siteIds,
+        f.window,
+      );
+      const guardedOverview = await queryTeamOverviewFromD1(
+        f.env,
+        f.siteIds,
+        f.window,
+        undefined,
+        undefined,
+        { requireUncovered: true },
+      );
+      expect(guardedOverview).toEqual(teamOverview);
+
+      expect(teamOverview.get("site-ev-a")).toEqual({
+        views: 1,
+        sessions: 3,
+        visitors: 3,
+        bounces: 1,
+        totalDuration: 12_000,
+        durationViews: 1,
+      });
+      expect(teamOverview.get("site-ev-b")).toEqual({
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+        totalDuration: 0,
+        durationViews: 0,
+      });
+
+      const teamTrend = await queryTeamTrendFromD1(
+        f.env,
+        f.siteIds,
+        f.window,
+        "hour",
+      );
+      expect(teamTrend).toEqual([
+        {
+          siteId: "site-ev-a",
+          bucket: 0,
+          timestampMs: Date.UTC(2026, 10, 1, 10, 0),
+          views: 1,
+          visitors: 1,
+        },
+        {
+          siteId: "site-ev-a",
+          bucket: 1,
+          timestampMs: Date.UTC(2026, 10, 1, 11, 0),
+          views: 0,
+          visitors: 2,
+        },
+        {
+          siteId: "site-ev-b",
+          bucket: 1,
+          timestampMs: Date.UTC(2026, 10, 1, 11, 0),
+          views: 0,
+          visitors: 1,
+        },
+      ]);
+
+      // Exact parity with single-site prepared unfiltered overview & trend
+      for (const siteId of f.siteIds) {
+        const prepared = prepareScopedQuery("overview", {
+          context: siteQueryContext(siteId, "private-dashboard"),
+          time: f.time,
+          filters: { version: 1, root: null },
+        }).filters!;
+        expect(teamOverview.get(siteId)).toEqual(
+          await queryOverviewFromD1(f.env, siteId, f.window, prepared),
+        );
+        const singleTrend = await queryTrendFromD1(
+          f.env,
+          siteId,
+          f.window,
+          "hour",
+          prepared,
+        );
+        expect(
+          teamTrend
+            .filter((row) => row.siteId === siteId)
+            .map(({ bucket, views, visitors }) => ({
+              bucket,
+              views,
+              visitors,
+            })),
+        ).toEqual(
+          singleTrend.map(({ bucket, views, visitors }) => ({
+            bucket,
+            views,
+            visitors,
+          })),
+        );
+      }
+
+      // Exact parity with comparison.ts on unfiltered non-hour-aligned raw fallback
+      const preparedUnfilteredTeam = prepareScopedQuery("team-dashboard", {
+        context: teamQueryContext("team-ev", "private-dashboard", f.siteIds),
+        time: f.time,
+        filters: { version: 1, root: null },
+      }).filters!;
+      const comparison = createComparisonProviders({
+        env: f.env,
+        teamId: "team-ev",
+        allowedSiteIds: f.siteIds,
+      });
+      const teamContext = teamQueryContext(
+        "team-ev",
+        "private-dashboard",
+        f.siteIds,
+      );
+      const compOverview = await comparison.overview({
+        side: "current",
+        context: teamContext,
+        query: { time: f.time, filters: preparedUnfilteredTeam },
+        comparison: {
+          metrics: ["views", "sessions", "visitors", "bounces"],
+        } as never,
+      });
+      expect(compOverview.value).toMatchObject({
+        views: 1,
+        sessions: 4,
+        visitors: 4,
+        bounces: 1,
+        totalDurationMs: 12_000,
+        durationViews: 1,
+      });
+
+      const compTrend = await comparison.trend({
+        side: "current",
+        context: teamContext,
+        query: { time: f.time, filters: preparedUnfilteredTeam },
+        comparison: {
+          interval: "hour",
+          trendMetrics: ["views", "visitors"],
+        } as never,
+      });
+      expect(
+        compTrend.value.points.map(({ bucket, views, visitors }) => ({
+          bucket,
+          views,
+          visitors,
+        })),
+      ).toEqual([
+        { bucket: 0, views: 1, visitors: 1 },
+        { bucket: 1, views: 0, visitors: 3 },
+        { bucket: 2, views: 0, visitors: 0 },
+      ]);
+    } finally {
+      f.db.close();
+    }
+  });
+
+  it("enforces D1_MAX_BOUND_PARAMETERS on requireUncovered guarded raw overview", async () => {
+    const f = createEventObservationFixture();
+    try {
+      const hourAlignedWindow = {
+        startMs: Date.UTC(2026, 10, 1, 10, 0),
+        endExclusiveMs: Date.UTC(2026, 10, 1, 12, 0),
+        nowMs: Date.UTC(2026, 10, 1, 13, 0),
+        timeZone: "UTC",
+      };
+      const ninetyFiveSites = Array.from({ length: 95 }, (_, i) => `s-${i}`);
+      f.trace.bindings.length = 0;
+      await queryTeamOverviewFromD1(
+        f.env,
+        ninetyFiveSites,
+        hourAlignedWindow,
+        undefined,
+        undefined,
+        { requireUncovered: true },
+      );
+      expect(f.trace.bindings.at(-1)).toHaveLength(100);
+
+      const ninetySixSites = Array.from({ length: 96 }, (_, i) => `s-${i}`);
+      await expect(
+        queryTeamOverviewFromD1(
+          f.env,
+          ninetySixSites,
+          hourAlignedWindow,
+          undefined,
+          undefined,
+          { requireUncovered: true },
+        ),
+      ).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [
+            { path: "source", code: "fixed_views_raw_shape_not_supported" },
+          ],
+        },
+      });
+    } finally {
+      f.db.close();
+    }
   });
 });

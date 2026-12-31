@@ -236,7 +236,10 @@ describe("queryTeamTrendFromD1", () => {
     await queryTeamTrendFromD1(makeEnv(), ["s1"], makeWindow(), "day");
 
     const sql = String(queryD1AllMock.mock.calls.at(-1)?.[1]);
-    expect(sql).toContain("visit_source AS (...)\nSELECT");
+    expect(sql).toContain("selected_sites AS MATERIALIZED");
+    expect(sql).toContain("team_trend_observations AS (");
+    expect(sql).toContain("FROM events ce");
+    expect(sql).toContain(")\nSELECT");
     expect(sql).not.toMatch(/\),\s*SELECT/);
   });
 });
@@ -282,8 +285,10 @@ describe("filtered team dashboard aggregates", () => {
     expect(queryTrendMock).not.toHaveBeenCalled();
     expect(queryD1AllMock).toHaveBeenCalledTimes(3);
     expect(
-      queryD1AllMock.mock.calls.every(([, sql]) =>
-        String(sql).includes("FROM scope_final_visits"),
+      queryD1AllMock.mock.calls.every(
+        ([, sql]) =>
+          String(sql).includes("FROM scope_final_visits") &&
+          String(sql).includes("FROM scope_final_events"),
       ),
     ).toBe(true);
   });
@@ -318,7 +323,7 @@ describe("filtered team dashboard aggregates", () => {
       expect(queryD1AllMock).toHaveBeenCalledTimes(2);
       expect(
         queryD1AllMock.mock.calls.filter(([, sql]) =>
-          String(sql).includes("shared_team_visits AS MATERIALIZED"),
+          String(sql).includes("shared_team_observations AS MATERIALIZED"),
         ),
       ).toHaveLength(1);
       expect(
