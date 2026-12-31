@@ -27,11 +27,12 @@ import {
 import type { Env } from "@/lib/edge/types";
 
 import { readAgentSites } from "./access";
+import { cardQueries } from "./card-query";
 import { commandLines, queriesOf } from "./cli";
 import { hasAgentBindings, readAgentConnection } from "./connection";
 import { AGENT_TOOLS, questionWithContext, SYSTEM_PROMPT } from "./prompt";
 import { AGENT_SOCKET_LEASE_HEADER, AGENT_SOCKET_LEASE_MS } from "./socket";
-import { ConversationStore, toolInput } from "./store";
+import { cardsIn, ConversationStore, toolInput } from "./store";
 import { runTool } from "./tools";
 
 /** An alarm may run for 15 minutes, and one step can take 9 of them. */
@@ -489,10 +490,15 @@ export class ConversationAgent extends DurableObject<Env> {
   private nextStep(turnId: number): { queries: number; count: number } {
     let queries = QUERIES_PER_STEP;
     const [call] = this.store.openCalls(turnId);
-    if (call?.function.name !== "cli") return { queries, count: 0 };
-    const [first = 0, ...others] = commandLines(toolInput(call).input)
-      .slice(this.store.progress(turnId, call.id)?.next ?? 0)
-      .map((line) => queriesOf(line, this.scope));
+    const name = call?.function.name;
+    if (!call || (name !== "cli" && name !== "cards"))
+      return { queries, count: 0 };
+    const { input } = toolInput(call);
+    const [first = 0, ...others] = (
+      name === "cli"
+        ? commandLines(input).map((line) => queriesOf(line, this.scope))
+        : cardQueries(cardsIn(input))
+    ).slice(this.store.progress(turnId, call.id)?.next ?? 0);
     queries += first;
     let count = 1;
     for (const more of others) {
@@ -548,12 +554,18 @@ export class ConversationAgent extends DurableObject<Env> {
           now: row.created_at,
           signal,
           results: this.store.results(row.conversation_id, turnId),
+          saveCard: (card) =>
+            this.store.saveCard(row.conversation_id, turnId, card),
         },
         { from: before?.next ?? 0, count },
       );
       if (signal.aborted) return;
       const text = before ? `${before.text}\n\n${result.text}` : result.text;
-      const failed = result.failed || Boolean(before?.failed);
+      // Some cards are worth showing without the others.
+      const failed =
+        call.function.name === "cards"
+          ? result.failed && (before?.failed ?? true)
+          : result.failed || Boolean(before?.failed);
       if (result.next !== undefined) {
         const { next } = result;
         this.store.saveProgress(turnId, {

@@ -516,6 +516,69 @@ describe("ConversationAgent", () => {
     expect(sent(1).at(-1)!.content).toBe(output);
   });
 
+  it("shows the cards of an answer, and keeps them when a later one changes", async () => {
+    const chart = (id: string, title: string) => ({
+      id,
+      title,
+      chart: "metric",
+      data: { from: "traffic.views" },
+    });
+    // More than one alarm can read, and one of them is not there.
+    const list = [
+      { ...chart("bad", "Bad"), chart: "none" },
+      ...["a", "b", "c", "d"].map((id) => ({
+        ...chart(id, `First ${id}`),
+        compare: true,
+      })),
+    ];
+    askChat
+      .mockResolvedValueOnce(calls(["cards", { cards: list, why: "Charts" }]))
+      .mockResolvedValueOnce(
+        says("Look:\n\n[[card:b]]\n\n[[card:a]]\n\n[[card:b]] [[card:none]]"),
+      );
+    const { id, turnId } = await ask();
+    await settle();
+    const [turn] = await turnsOf(id);
+    expect(turn).toMatchObject({
+      status: "done",
+      steps: [{ tool: "cards", why: "Charts", state: "done" }],
+    });
+    expect(turn!.cards.map(({ card }) => card.title)).toEqual([
+      "First b",
+      "First a",
+    ]);
+    const output = await agent.output(id, turnId, turn!.steps[0]!.id);
+    expect(output).toContain("card bad was not made");
+    expect(output).toContain("[r4] card d");
+
+    askChat
+      .mockResolvedValueOnce(
+        calls(["cards", { cards: [chart("a", "Second a")], why: "" }]),
+      )
+      .mockResolvedValueOnce(says("[[card:a]] [[card:b]]"))
+      .mockResolvedValueOnce(calls(["cards", { cards: "[{", why: "" }]))
+      .mockResolvedValueOnce(says("None."));
+    await ask("Change the first", { conversationId: id });
+    await settle();
+    const titles = async () =>
+      (await turnsOf(id)).map((item) =>
+        item.cards.map(({ card }) => card.title),
+      );
+    expect(await titles()).toEqual([
+      ["First b", "First a"],
+      ["Second a", "First b"],
+    ]);
+
+    await ask("Something else", { conversationId: id });
+    await settle();
+    expect((await turnsOf(id)).at(-1)).toMatchObject({
+      steps: [{ tool: "cards", state: "failed" }],
+      cards: [],
+    });
+    await agent.remove(id);
+    expect(storage.sql.exec("SELECT id FROM cards").toArray()).toEqual([]);
+  });
+
   it("chooses the commands again when the user can read more", async () => {
     askChat
       .mockImplementationOnce(async () => {

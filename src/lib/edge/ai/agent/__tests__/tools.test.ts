@@ -41,6 +41,7 @@ describe("runTool", () => {
         now: 1,
         signal,
         results: memoryResults(),
+        saveCard: vi.fn(),
       },
     );
 

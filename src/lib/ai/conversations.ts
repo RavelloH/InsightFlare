@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
+
 import type { ChatFailure } from "./chat-provider";
 
 /** The name of conversations in the usage of the language model. */
@@ -62,12 +66,30 @@ export type AnswerFailure =
 export interface AnswerStep {
   /** Of the call of the tool. */
   id: string;
-  tool: "cli" | "run_js" | "other";
+  tool: "cli" | "run_js" | "cards" | "other";
   /** Written by the model for the user. */
   why: string;
-  /** The commands or the code. */
+  /** The commands, the code, or the cards as JSON. */
   input: string;
   state: "running" | "done" | "failed";
+}
+
+/** Where an answer shows a card. */
+export const CARD_MARK = /\[\[card:([A-Za-z][A-Za-z0-9_-]{0,39})\]\]/g;
+
+/** A card as an answer keeps it: what it reads, and what it read. */
+export interface AnswerCard {
+  id: string;
+  card: DashboardCardV2;
+  size: CardSize;
+  window: {
+    from: number;
+    to: number;
+    timeZone: string;
+    interval: "hour" | "day" | "week" | "month";
+  };
+  siteIds: string[];
+  read: CanvasCardRead;
 }
 
 export interface ConversationTurn {
@@ -82,6 +104,8 @@ export interface ConversationTurn {
   steps: AnswerStep[];
   /** The answer, or what there is of it. */
   text: string;
+  /** The ones that the text shows, once it is complete. */
+  cards: AnswerCard[];
   createdAt: number;
   finishedAt: number | null;
   inputTokens: number;

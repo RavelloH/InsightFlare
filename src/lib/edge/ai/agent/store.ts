@@ -1,7 +1,9 @@
 import {
+  type AnswerCard,
   type AnswerFailure,
   type AnswerStatus,
   type AnswerStep,
+  CARD_MARK,
   CONVERSATION_RETENTION_DAYS,
   type ConversationPage,
   type ConversationSummary,
@@ -76,6 +78,30 @@ const enum Kept {
   None = 2,
 }
 
+/** The argument of each tool that says what to do. */
+export const TOOL_INPUTS = {
+  cli: "commands",
+  run_js: "code",
+  cards: "cards",
+} as const;
+export const isAgentTool = (name: string): name is keyof typeof TOOL_INPUTS =>
+  Object.hasOwn(TOOL_INPUTS, name);
+
+/** The cards of a call. */
+export function cardsIn(input: string): unknown {
+  try {
+    const cards: unknown = JSON.parse(input);
+    return cards;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The cards that an answer shows, in the order of its text. */
+const cardIdsOf = (text: string) => [
+  ...new Set([...text.matchAll(CARD_MARK)].map(([, id]) => id!)),
+];
+
 /** Reads what the model wrote as arguments, which can be anything. */
 export function toolInput(call: ChatToolCall): {
   why: string;
@@ -93,7 +119,12 @@ export function toolInput(call: ChatToolCall): {
   } catch {
     // Cut off, or not JSON at all.
   }
-  const input = args[call.function.name === "run_js" ? "code" : "commands"];
+  const { name } = call.function;
+  const given = args[isAgentTool(name) ? TOOL_INPUTS[name] : "commands"];
+  const input =
+    name === "cards" && typeof given === "object" && given !== null
+      ? JSON.stringify(given)
+      : given;
   return {
     why: typeof args.why === "string" ? args.why.trim().slice(0, 200) : "",
     input: typeof input === "string" ? input : "",
@@ -149,6 +180,12 @@ export class ConversationStore {
         turn_id INTEGER NOT NULL, body TEXT NOT NULL,
         PRIMARY KEY (conversation_id, number)
       ) WITHOUT ROWID`,
+      // An answer keeps its card when a later one changes it.
+      `CREATE TABLE IF NOT EXISTS cards (
+        conversation_id TEXT NOT NULL, id TEXT NOT NULL,
+        turn_id INTEGER NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY (conversation_id, id, turn_id)
+      )`,
     ])
       this.storage.sql.exec(statement);
   }
@@ -235,6 +272,7 @@ export class ConversationStore {
   private deleteTurn(id: number): void {
     this.all("DELETE FROM messages WHERE turn_id = ?", id);
     this.all("DELETE FROM results WHERE turn_id = ?", id);
+    this.all("DELETE FROM cards WHERE turn_id = ?", id);
     this.all("DELETE FROM turns WHERE id = ?", id);
   }
 
@@ -322,7 +360,7 @@ export class ConversationStore {
             const failed = results.get(call.id);
             return {
               id: call.id,
-              tool: name === "cli" || name === "run_js" ? name : "other",
+              tool: isAgentTool(name) ? name : "other",
               why,
               input,
               state:
@@ -336,6 +374,9 @@ export class ConversationStore {
         : [],
     );
     const last = messages.at(-1)?.body;
+    const text =
+      live ||
+      (last?.role === "assistant" && !last.tool_calls ? last.content : "");
     return {
       id: row.id,
       question: row.question,
@@ -344,9 +385,9 @@ export class ConversationStore {
       failure: row.failure,
       cut: Boolean(row.cut),
       steps,
-      text:
-        live ||
-        (last?.role === "assistant" && !last.tool_calls ? last.content : ""),
+      text,
+      // Not while the text still comes in: each piece would carry them again.
+      cards: row.status === "running" ? [] : this.cardsOf(row, text),
       createdAt: row.created_at,
       finishedAt: row.finished_at,
       inputTokens: row.input_tokens,
@@ -570,6 +611,31 @@ export class ConversationStore {
         this.all("UPDATE messages SET trimmed = 1 WHERE seq = ?", seq);
       return old.length > 0;
     });
+  }
+
+  private cardsOf(row: TurnRow, text: string): AnswerCard[] {
+    return cardIdsOf(text).flatMap((id) => {
+      const [saved] = this.all<{ body: string }>(
+        `SELECT body FROM cards WHERE conversation_id = ? AND id = ?
+          AND turn_id <= ? ORDER BY turn_id DESC LIMIT 1`,
+        row.conversation_id,
+        id,
+        row.id,
+      );
+      return saved ? [JSON.parse(saved.body) as AnswerCard] : [];
+    });
+  }
+
+  saveCard(conversationId: string, turnId: number, card: AnswerCard): void {
+    // The conversation may be deleted while its cards are read.
+    if (this.turn(turnId)?.conversation_id !== conversationId) return;
+    this.all(
+      "INSERT OR REPLACE INTO cards VALUES (?, ?, ?, ?)",
+      conversationId,
+      card.id,
+      turnId,
+      JSON.stringify(card),
+    );
   }
 
   /** The numbered results of a conversation. */

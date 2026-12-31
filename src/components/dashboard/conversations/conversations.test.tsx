@@ -110,6 +110,7 @@ const turn: ConversationTurn = {
   cut: false,
   steps: [],
   text: "",
+  cards: [],
   createdAt: 1,
   finishedAt: null,
   inputTokens: 0,

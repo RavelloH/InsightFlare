@@ -1,4 +1,3 @@
-import { createDatabaseRuntime } from "@/lib/db";
 import type { Env } from "@/lib/edge/types";
 import { toolsFor } from "@/lib/mcp/analytics";
 import { describeMcpError, mcpErrorCode } from "@/lib/mcp/errors";
@@ -23,6 +22,7 @@ import {
   WIDE,
   wideOf,
 } from "./cli-read";
+import { createLookup, withSystemEvents } from "./lookup";
 import { type CliRange, CliUsageError, Ranges } from "./ranges";
 import {
   type CliColumn,
@@ -100,31 +100,6 @@ export interface CliInput {
 const aliasOf = (value: string | undefined) =>
   value === undefined ? undefined : (BY_ALIASES[value] ?? value);
 
-const EVENT_CONDITION =
-  /\bevent\.(name|key)\s+(eq|neq|in|notIn)\s+("(?:[^"\\]|\\.)*"|\[(?:[^\]"]|"(?:[^"\\]|\\.)*")*\])/g;
-const stringsOf = (text: string) =>
-  [...text.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(([quoted]) => {
-    try {
-      return JSON.parse(quoted) as string;
-    } catch {
-      // The filter language refuses it as well, with a better message.
-      return quoted.slice(1, -1);
-    }
-  });
-/** Orders are system events, which have no name in the filter language. */
-const withSystemEvents = (condition: string) =>
-  condition.replace(
-    EVENT_CONDITION,
-    (whole, field: string, operator: string, value: string) => {
-      const names = stringsOf(value);
-      if (field === "key" || !names.some((name) => name.startsWith("@")))
-        return whole;
-      const keys = names.map((name) =>
-        JSON.stringify(`${name.startsWith("@") ? "system" : "custom"}:${name}`),
-      );
-      return `event.key ${operator} ${value.startsWith("[") ? `[${keys.join(", ")}]` : keys[0]!}`;
-    },
-  );
 const ORDER = 'event.key eq "system:@purchase"';
 
 /** Splits a line like a shell does, with quotes but without anything else. */
@@ -345,7 +320,6 @@ function limitConcurrency(max: number) {
 export function createCli(input: CliInput) {
   const { env, userId, sites, page, now, signal, results } = input;
   const ranges = new Ranges(now, input.timeZone);
-  const db = createDatabaseRuntime(env.DB);
   const limited = limitConcurrency(MAX_CONCURRENT_QUERIES);
   const cores = new Map<string, ReturnType<typeof toolsFor>>();
   const coreOf = (teamId: string) => {
@@ -397,84 +371,11 @@ export function createCli(input: CliInput) {
         return data;
       });
 
-  const siteOf = (wanted: string | undefined): AgentSite => {
-    const list = () =>
-      sites
-        .slice(0, 30)
-        .map((s) => `${s.name} (${s.domain})`)
-        .join(", ") + (sites.length > 30 ? ", ..." : "");
-    if (sites.length === 0)
-      throw new CliUsageError("The user has no access to any site.");
-    if (wanted === undefined) {
-      if (!page.siteId && sites.length === 1) return sites[0]!;
-      const site = sites.find(({ id }) => id === page.siteId);
-      if (site) return site;
-      throw new CliUsageError(
-        page.siteId
-          ? `The user can no longer read this site. Sites: ${list()}.`
-          : `Name a site with --site. Sites: ${list()}. For all of them use the command sites.`,
-      );
-    }
-    const text = wanted.trim().toLowerCase();
-    const exact = sites.filter((s) =>
-      [s.id, s.name, s.domain].some((x) => x.trim().toLowerCase() === text),
-    );
-    const matches =
-      exact.length > 0
-        ? exact
-        : sites.filter((s) => s.domain.toLowerCase().startsWith(`${text}.`));
-    if (matches.length === 0)
-      throw new CliUsageError(
-        `There is no site "${wanted}". Sites: ${list()}. For all of them use the command sites.`,
-      );
-    if (matches.length > 1) {
-      const own = matches.find(({ id }) => id === page.siteId);
-      if (own) return own;
-      throw new CliUsageError(
-        `Several sites are called "${wanted}". Use the id: ${matches.map((s) => `${s.id} (${s.domain}, ${s.teamName})`).join(", ")}.`,
-      );
-    }
-    return matches[0]!;
-  };
-
-  const readDefinitions = async (siteId: string): Promise<SavedDefinition[]> =>
-    (
-      await db.all<SavedDefinition>({
-        sql: "SELECT id, kind, name, config_json AS configJson FROM analysis_definitions WHERE site_id = ? AND archived_at IS NULL AND kind IN ('goal', 'funnel') ORDER BY kind DESC, name LIMIT 100",
-        bindings: [siteId],
-        tag: "ai.agent.definitions",
-      })
-    ).results;
-
-  /** A name that never occurred would read as a true zero. */
-  const checkEventNames = async (siteId: string, condition: string) => {
-    const names = [...condition.matchAll(EVENT_CONDITION)].flatMap(
-      ([, field, , value]) =>
-        field === "name"
-          ? stringsOf(value!)
-          : stringsOf(value!)
-              .filter((key) => key.startsWith("custom:"))
-              .map((key) => key.slice("custom:".length)),
-    );
-    if (names.length === 0) return;
-    const known = (
-      await db.all<{ name: string }>({
-        sql: "SELECT name FROM event_names WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) ORDER BY name LIMIT 1000",
-        bindings: [siteId],
-        tag: "ai.agent.event_names",
-      })
-    ).results.map(({ name }) => name);
-    const unknown = names.find((name) => !known.includes(name));
-    if (unknown === undefined || known.length === 1000) return;
-    throw new CliUsageError(
-      `No event "${unknown}" was ever recorded on this site. Events: ${
-        known
-          .filter((name) => !name.startsWith("@"))
-          .slice(0, 50)
-          .join(", ") || "none"
-      }. An order is event.name eq "@purchase".`,
-    );
-  };
+  const { siteOf, readDefinitions, checkEventNames } = createLookup(
+    env,
+    sites,
+    page.siteId,
+  );
 
   const describeDefinition = ({ kind, name, configJson }: SavedDefinition) => {
     let condition = "";

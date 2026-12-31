@@ -331,6 +331,7 @@ export function createDemoConversations(
       cut: false,
       steps: [],
       text: "",
+      cards: [],
       createdAt: now,
       finishedAt: null,
       inputTokens: 0,

@@ -17,7 +17,6 @@ import {
 import {
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
-  type DashboardCardV2,
   type DashboardConfigV2,
   dropRetiredCanvasFields,
   isDashboardConfigV2,
@@ -53,6 +52,7 @@ import {
   inferCanvasCardSchema,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
+import { canvasQueryIssue } from "@/lib/custom-dashboards/query/canvas-query-issue";
 import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import type { readPrivateCanvasCardData as ReadPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
@@ -468,41 +468,10 @@ export function configProblem(
   return null;
 }
 
-function canvasQueryConfigProblem(
-  query: DashboardCardV2["queries"][number],
-): DashboardErrorCode | null {
-  if (
-    !parseBindingFilter(query.context.filterDsl) ||
-    (query.context.operandFilterDsl &&
-      !parseBindingFilter(query.context.operandFilterDsl))
-  )
-    return "invalid_dashboard";
-  if (query.kind === "explore") return null;
-  const definition = definitionsForShape(query.shape, query.source.type).find(
-    (entry) => entry.id === query.definitionId,
-  );
-  if (!definition) return "invalid_dashboard";
-  if (
-    query.shape === "category-series" &&
-    !dimensionsFor(query.definitionId, query.source.type).some(
-      (dimension) => dimension === query.semanticParams.dimension,
-    )
-  )
-    return "invalid_dashboard";
-  if (
-    definition.params?.includes("goal") &&
-    (typeof query.sourceParams.goalId !== "string" ||
-      !query.sourceParams.goalId.trim())
-  )
-    return "invalid_dashboard";
-  if (
-    definition.params?.includes("funnel") &&
-    (typeof query.sourceParams.funnelId !== "string" ||
-      !query.sourceParams.funnelId.trim())
-  )
-    return "invalid_dashboard";
-  return null;
-}
+/** Where a config is wrong, with what would be right. */
+export type CanvasConfigIssue = Omit<VisualIssue, "code"> & {
+  readonly code: VisualIssue["code"] | "QUERY_INVALID";
+};
 
 /** Match the old checks for unchanged migrated cards. The native Canvas
  * path validates every editable query and available visualization role. */
@@ -511,7 +480,7 @@ export function canvasConfigProblem(
   previous?: DashboardConfigV2,
   options: {
     readonly preview?: boolean;
-    readonly visualIssues?: VisualIssue[];
+    readonly visualIssues?: CanvasConfigIssue[];
   } = {},
 ): DashboardErrorCode | null {
   if (!parseBindingFilter(config.defaults.filterDsl))
@@ -554,10 +523,18 @@ export function canvasConfigProblem(
       )
         continue;
     }
-    for (const query of card.queries) {
-      const problem = canvasQueryConfigProblem(query);
-      if (problem) return problem;
+    let readable = true;
+    for (const [queryIndex, query] of card.queries.entries()) {
+      const issue = canvasQueryIssue(query);
+      if (!issue) continue;
+      options.visualIssues?.push({
+        code: "QUERY_INVALID",
+        path: ["cards", cardIndex, "queries", queryIndex, ...issue.path],
+        suggestion: issue.suggestion,
+      });
+      readable = false;
     }
+    if (!readable) return "invalid_dashboard";
     if (options.preview) continue;
     // Fields resolve from the card's static schema (the same column
     // builders reads use), so preset and spec cards alike cannot save a
@@ -701,7 +678,7 @@ async function create(
   }
   const inputConfig = input.config;
   const inputIsV2 = isDashboardConfigV2(inputConfig);
-  const visualIssues: VisualIssue[] = [];
+  const visualIssues: CanvasConfigIssue[] = [];
   const problem = inputIsV2
     ? canvasConfigProblem(inputConfig, undefined, { visualIssues })
     : configProblem(inputConfig);
@@ -806,7 +783,7 @@ async function patch(
     const next = inputIsV2
       ? inputConfig
       : migrateDashboardConfigV1(inputConfig);
-    const visualIssues: VisualIssue[] = [];
+    const visualIssues: CanvasConfigIssue[] = [];
     const problem = inputIsV2
       ? canvasConfigProblem(next, previous.config, { visualIssues })
       : configProblem(inputConfig);

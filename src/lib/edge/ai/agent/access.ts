@@ -4,9 +4,9 @@ import {
   canAccessMemberSite,
   parseMemberSiteIdsJson,
 } from "@/lib/edge/auth/member-site-access";
+import type { OAuthPrincipal } from "@/lib/edge/auth/principal";
 import { repeatRefusedReads } from "@/lib/edge/runtime/d1-overload";
 import type { Env } from "@/lib/edge/types";
-import type { Principal } from "@/lib/mcp/contract";
 
 /** A project that the user of a conversation may read. */
 export interface AgentSite {
@@ -85,13 +85,13 @@ export function agentPrincipal(
   userId: string,
   teamId: string,
   sites: readonly AgentSite[],
-): Principal {
+): OAuthPrincipal {
   return {
     kind: "oauth",
     userId,
     grantId: `conversation:${userId}`,
     teamId,
     siteIds: sites.filter((s) => s.teamId === teamId).map((s) => s.id),
-    scopes: AGENT_SCOPES,
+    scopes: [...AGENT_SCOPES],
   };
 }

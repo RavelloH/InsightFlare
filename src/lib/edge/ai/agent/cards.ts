@@ -1,0 +1,412 @@
+import type { AnswerCard } from "@/lib/ai/conversations";
+import type { ColumnRef, TypedDataset } from "@/lib/analytics/dataset";
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
+import { visualizationDatasets } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import { mergeCanvasFixed } from "@/lib/custom-dashboards/server/canvas-fixed";
+import {
+  principalCanvasExploreExecutor,
+  principalCanvasFixedExecutor,
+  principalCanvasScopedExploreResolver,
+} from "@/lib/custom-dashboards/server/canvas-principal";
+import {
+  type CanvasCardRead,
+  readCanvasCardData,
+} from "@/lib/custom-dashboards/server/card-data";
+import type { Env } from "@/lib/edge/types";
+
+import { agentPrincipal, type AgentSite } from "./access";
+import { buildCard, type BuiltCard } from "./card-build";
+import {
+  type CardInterval,
+  type CardLookup,
+  isObject,
+  type Json,
+  listOf,
+  refuse,
+} from "./card-query";
+import type { CliPage, CliResults } from "./cli";
+import { compareTables } from "./cli";
+import { FILTER_HELP } from "./cli-help";
+import { round } from "./cli-read";
+import { createLookup, withSystemEvents } from "./lookup";
+import { type CliRange, CliUsageError, Ranges } from "./ranges";
+import { type CliTable, type CliValue, printResult } from "./table";
+
+export const MAX_CARDS = 6;
+const MAX_CARD_ROWS = 12;
+/** A row of a Durable Object holds 2 MB. */
+const MAX_CARD_CHARS = 600_000;
+const CARD_ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+
+export interface CardInput {
+  env: Env;
+  userId: string;
+  /** What the user may read at this moment. */
+  sites: readonly AgentSite[];
+  page: CliPage;
+  timeZone: string;
+  now: number;
+  signal: AbortSignal;
+  results: CliResults;
+  save: (card: AnswerCard) => void;
+}
+
+/** A dataset as a table, like the results of commands. */
+function tableOf(
+  { columns, rows }: Pick<TypedDataset, "columns" | "rows">,
+  interval: CardInterval,
+  ranges: Ranges,
+  sites: readonly AgentSite[],
+): CliTable {
+  const shown = columns.filter(
+    ({ id, semanticType }) =>
+      semanticType !== "display-label" && id !== "canvas-other",
+  );
+  return {
+    columns: shown.map(({ id, role, additivity }) => ({
+      name: id,
+      key: role === "dimension",
+      add: additivity === "additive",
+    })),
+    rows: rows.map(({ values }) =>
+      shown.map(({ id, type }): CliValue => {
+        const cell = values[id];
+        if (cell?.kind !== "value") return null;
+        const { value } = cell;
+        if (typeof value === "object")
+          return `${round(value.lower)}..${round(value.upper)}`;
+        if (typeof value === "boolean") return String(value);
+        // An empty name is a visit without a source, a campaign and so on.
+        if (typeof value === "string")
+          return (
+            sites.find((site) => site.id === value)?.name ?? (value || '""')
+          );
+        return type === "instant"
+          ? interval === "hour"
+            ? ranges.hourOf(value)
+            : ranges.dayOf(value)
+          : Math.abs(value) < 0.01
+            ? Number(value.toPrecision(3))
+            : round(value);
+      }),
+    ),
+  };
+}
+
+const siteIdsOf = (source: DataSource, sites: readonly AgentSite[]) =>
+  source.type === "site"
+    ? [source.siteId]
+    : source.type === "sites"
+      ? [...source.siteIds]
+      : sites.filter((s) => s.teamId === source.teamId).map(({ id }) => id);
+
+/** Builds, checks and reads the cards that an answer can show. */
+export function createCards(input: CardInput) {
+  const { env, userId, sites, page, now, signal, results } = input;
+  const ranges = new Ranges(now, input.timeZone);
+  const { siteOf, readDefinitions, checkEventNames } = createLookup(
+    env,
+    sites,
+    page.siteId,
+  );
+
+  const sourceOf = (wanted: unknown): DataSource => {
+    if (wanted !== "all" && !Array.isArray(wanted))
+      return {
+        type: "site",
+        siteId: siteOf(wanted === undefined ? undefined : String(wanted)).id,
+      };
+    const chosen =
+      wanted === "all"
+        ? sites.filter(
+            ({ teamId }) =>
+              teamId === sites.find(({ id }) => id === page.siteId)?.teamId ||
+              !page.siteId,
+          )
+        : [...new Set(wanted.map((name) => siteOf(String(name))))];
+    const teams = new Set(chosen.map(({ teamId }) => teamId));
+    if (teams.size > 1)
+      refuse(
+        "One card reads the sites of one team. Name sites of one team, or make a card for each.",
+      );
+    const [first] = chosen;
+    if (!first) return refuse("There is no site to read.");
+    if (chosen.length === 1) return { type: "site", siteId: first.id };
+    return wanted === "all"
+      ? { type: "team", teamId: first.teamId }
+      : { type: "sites", siteIds: chosen.map(({ id }) => id) };
+  };
+  const lookup: CardLookup = {
+    source: sourceOf,
+    async definition(kind, name, source) {
+      if (source.type !== "site")
+        return refuse(`A ${kind} belongs to one site.`);
+      const all = (await readDefinitions(source.siteId)).filter(
+        (item) => item.kind === kind,
+      );
+      const found = all.find((item) => item.name === name || item.id === name);
+      return (
+        found?.id ??
+        refuse(
+          `There is no ${kind} "${name}". Saved: ${all.map((item) => `"${item.name}"`).join(", ") || "none"}.${
+            kind === "goal"
+              ? ' For the share of sessions with an event: data {"id":"done","from":"events","by":"day","measures":["sessions"],"event":"NAME"} and {"id":"all","from":"visits","by":"day","measures":["sessions"]}, steps {"join":"all","on":"day"} and {"formula":"sessions / all_sessions","as":"rate"}.'
+              : ""
+          }`,
+        )
+      );
+    },
+    async filter(text, source) {
+      if (text === undefined) {
+        // The filter of a page is about its own site.
+        return source.type === "site" && source.siteId === page.siteId
+          ? (page.filter ?? "")
+          : "";
+      }
+      if (text === "none" || text === "") return "";
+      if (typeof text !== "string")
+        return refuse(`A filter is a text.\n${FILTER_HELP}`);
+      const filter = withSystemEvents(text);
+      if (source.type === "site") await checkEventNames(source.siteId, filter);
+      return filter;
+    },
+    range: (text) => {
+      const { from, to } = ranges.read(text);
+      return { from, to };
+    },
+    async event(name, source) {
+      const key = name.startsWith("@") ? `system:${name}` : `custom:${name}`;
+      if (source.type === "site")
+        await checkEventNames(
+          source.siteId,
+          `event.key eq ${JSON.stringify(key)}`,
+        );
+      return key;
+    },
+  };
+
+  const principalOf = (siteId: string) => {
+    const teamId = sites.find(({ id }) => id === siteId)?.teamId;
+    return teamId === undefined ? null : agentPrincipal(userId, teamId, sites);
+  };
+  const executeFixed = principalCanvasFixedExecutor(
+    env,
+    async ({ type, id }) =>
+      type === "site" ? principalOf(id) : agentPrincipal(userId, id, sites),
+    now,
+  );
+  const executeExplore = principalCanvasExploreExecutor(
+    env,
+    async (siteId) => principalOf(siteId),
+    now,
+  );
+  const resolveScopedExplore = principalCanvasScopedExploreResolver(
+    env,
+    async (source) =>
+      source.type === "team"
+        ? agentPrincipal(userId, source.teamId, sites)
+        : principalOf(source.siteIds[0]!),
+    now,
+  );
+  const readable = (source: DataSource) => {
+    const ids = siteIdsOf(source, sites);
+    return ids.length > 0 && ids.every((id) => principalOf(id));
+  };
+
+  const read = ({ card, size, interval }: BuiltCard, range: CliRange) =>
+    readCanvasCardData(
+      {
+        defaults: {
+          range: { preset: "30d" },
+          filterDsl: "",
+          scopePreference: "auto",
+          comparison: { mode: "off" },
+        },
+        layout: {
+          baseColumns: 6,
+          items: [{ cardId: card.id, size }],
+          overrides: {},
+        },
+      },
+      card,
+      {
+        nowMs: now,
+        privateDashboard: true,
+        visibleOnly: true,
+        interval,
+        timeRange: {
+          kind: "absolute",
+          from: new Date(range.from).toISOString(),
+          to: new Date(range.to).toISOString(),
+          timeZone: input.timeZone,
+        },
+        signal,
+        authorize: async (intent) => {
+          const source: DataSource =
+            intent.kind === "explore"
+              ? { type: "site", siteId: intent.siteId }
+              : intent.input.subject.type === "site"
+                ? { type: "site", siteId: intent.input.subject.id }
+                : { type: "team", teamId: intent.input.subject.id };
+          return readable(source) ? [userId, "conversation", source] : null;
+        },
+        executeFixed,
+        mergeFixed: mergeCanvasFixed("api-v1", signal),
+        executeExplore,
+        resolveScopedExplore: async (source) =>
+          readable(source) ? resolveScopedExplore(source) : null,
+      },
+    );
+
+  /** What the chart is drawn from, as results that run_js can read. */
+  const describe = (
+    { card, interval }: BuiltCard,
+    data: CanvasCardRead,
+    range: CliRange,
+    siteIds: string[],
+  ): string[] => {
+    const visual = card.visualization as {
+      bindings?: Record<string, ColumnRef[]>;
+    };
+    const used = [...visualizationDatasets(visual.bindings)];
+    return data.datasets
+      .filter(({ id }) => used.includes(id))
+      .map((dataset) => {
+        const before = data.referenceDatasets.find(
+          ({ id }) => id === dataset.id,
+        );
+        const now = tableOf(dataset, interval, ranges, sites);
+        // Most hours of a week have little to say.
+        if (dataset.columns.some((x) => x.semanticType === "day-of-week"))
+          now.rows.sort((a, b) => Number(b[2]) - Number(a[2]));
+        const series = dataset.columns.some(({ type }) => type === "instant");
+        const inMs = dataset.columns
+          .filter(({ unit, type }) => unit === "ms" && type !== "instant")
+          .map(({ id }) => id);
+        const table = before
+          ? compareTables(now, tableOf(before, interval, ranges, sites), {
+              series,
+              cut: false,
+              sort: false,
+            })
+          : now;
+        const result = {
+          ...table,
+          title: `card ${card.id}${used.length > 1 ? `, ${dataset.id}` : ""}`,
+          head: [
+            sites
+              .filter(({ id }) => siteIds.includes(id))
+              .map(({ name }) => name)
+              .slice(0, 5)
+              .join(", "),
+            range.label +
+              (before
+                ? `, compared with ${ranges.timeOf(2 * range.from - range.to)}..${ranges.timeOf(range.from)}`
+                : ""),
+          ].join(" | "),
+          siteIds,
+          more: false,
+          notes: inMs.length
+            ? [`${inMs.join(", ")}: in ms, 60000 is a minute.`]
+            : [],
+        };
+        return printResult(results.add(result), result, 1, MAX_CARD_ROWS);
+      });
+  };
+
+  async function make(entry: unknown, id: string): Promise<string> {
+    if (!CARD_ID.test(id))
+      refuse('A card needs an "id" of letters and digits, e.g. "trend".');
+    const spec = entry as Json;
+    const built = await buildCard(spec, lookup);
+    built.card = { ...built.card, id };
+    const range =
+      typeof spec.range === "string"
+        ? ranges.read(spec.range)
+        : ranges.ofPage(page.from, page.to);
+    const data = await read(built, range);
+    const problems = [
+      ...data.queries.flatMap((query) =>
+        query.status === "error"
+          ? [
+              `${query.queryId}: ${query.code}${query.path ? ` (${query.path})` : ""}`,
+            ]
+          : [],
+      ),
+      ...data.transformIssues.map(({ issue }) =>
+        issue.code === "incomplete_data" && /complete table/.test(issue.message)
+          ? "There are too many groups for this step: use a longer interval, a shorter range, or a filter"
+          : issue.message,
+      ),
+    ];
+    if (data.status === "unavailable" || problems.length > 0)
+      refuse(`Its data cannot be read. ${[...new Set(problems)].join("; ")}`);
+    const siteIds = [
+      ...new Set(
+        built.card.queries.flatMap(({ source }) => siteIdsOf(source, sites)),
+      ),
+    ];
+    const saved: AnswerCard = {
+      id,
+      card: built.card,
+      size: built.size,
+      window: {
+        from: range.from,
+        to: range.to,
+        timeZone: input.timeZone,
+        interval: built.interval,
+      },
+      siteIds,
+      read: data,
+    };
+    const others = sites.filter(({ id }) => !siteIds.includes(id));
+    if (
+      built.card.queries.some(({ source }) => source.type === "team") &&
+      others.length > 0
+    )
+      built.notes.push(
+        `Sites of other teams are not in it: ${others.map(({ name }) => name).join(", ")}.`,
+      );
+    if (JSON.stringify(saved).length > MAX_CARD_CHARS)
+      refuse(
+        "It has too much data to show. Use a shorter range or fewer groups.",
+      );
+    input.save(saved);
+    return [
+      `Card ${id} is ready. Show it with [[card:${id}]].`,
+      ...built.notes,
+      ...describe(built, data, range, siteIds),
+    ].join("\n");
+  }
+
+  return {
+    /** Makes some of the cards. `next` is the one to go on with. */
+    async exec(
+      cards: unknown,
+      { from = 0, count = MAX_CARDS } = {},
+    ): Promise<{ text: string; failed: boolean; next?: number }> {
+      const list = listOf(cards).filter(isObject);
+      if (list.length === 0)
+        return { text: 'Error: "cards" is a list of cards.', failed: true };
+      const end = Math.min(list.length, MAX_CARDS);
+      const to = Math.min(from + count, end);
+      // Only when there is nothing to show for it.
+      let failed = true;
+      const texts: string[] = [];
+      for (const entry of list.slice(from, to)) {
+        const id = typeof entry.id === "string" ? entry.id : "";
+        try {
+          texts.push(await make(entry, id));
+          failed = false;
+        } catch (error) {
+          if (signal.aborted || !(error instanceof CliUsageError)) throw error;
+          texts.push(`Error: card ${id || "?"} was not made. ${error.message}`);
+        }
+      }
+      if (to < end) return { text: texts.join("\n\n"), failed, next: to };
+      if (list.length > MAX_CARDS)
+        texts.push(`Only the first ${MAX_CARDS} cards were made.`);
+      return { text: texts.join("\n\n"), failed };
+    },
+  };
+}

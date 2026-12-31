@@ -1,4 +1,4 @@
-import type { ConversationPage } from "@/lib/ai/conversations";
+import type { AnswerCard, ConversationPage } from "@/lib/ai/conversations";
 import type { ChatToolCall } from "@/lib/edge/ai/chat-api";
 import {
   currentInvocationLogger,
@@ -8,7 +8,7 @@ import type { Env } from "@/lib/edge/types";
 
 import type { AgentSite } from "./access";
 import { canReuse, type CliResults, createCli } from "./cli";
-import { toolInput } from "./store";
+import { cardsIn, isAgentTool, TOOL_INPUTS, toolInput } from "./store";
 
 export interface ToolContext {
   env: Env;
@@ -19,6 +19,7 @@ export interface ToolContext {
   now: number;
   signal: AbortSignal;
   results: CliResults;
+  saveCard: (card: AnswerCard) => void;
 }
 
 /**
@@ -31,15 +32,15 @@ export async function runTool(
   part?: { from: number; count: number },
 ): Promise<{ text: string; failed: boolean; next?: number }> {
   const { name } = call.function;
-  if (name !== "cli" && name !== "run_js")
+  if (!isAgentTool(name))
     return {
-      text: `Error: there is no tool ${name}. Use cli or run_js.`,
+      text: `Error: there is no tool ${name}. Use ${Object.keys(TOOL_INPUTS).join(", ")}.`,
       failed: true,
     };
   const { input, valid } = toolInput(call);
   if (!valid)
     return {
-      text: `Error: the arguments are not JSON with "${name === "cli" ? "commands" : "code"}" and "why". Shorter arguments may help.`,
+      text: `Error: the arguments are not JSON with "${TOOL_INPUTS[name]}" and "why". Shorter arguments may help.`,
       failed: true,
     };
   const { env, userId, sites, page, now, signal, results } = context;
@@ -59,7 +60,7 @@ export async function runTool(
         now,
       );
     }
-    const { text, failed, next } = await createCli({
+    const common = {
       env,
       userId,
       sites,
@@ -73,7 +74,15 @@ export async function runTool(
       now,
       signal,
       results,
-    }).exec(input, part);
+    };
+    if (name === "cards") {
+      const { createCards } = await import("./cards");
+      return await createCards({ ...common, save: context.saveCard }).exec(
+        cardsIn(input),
+        part,
+      );
+    }
+    const { text, failed, next } = await createCli(common).exec(input, part);
     return { text, failed: failed > 0, next };
   } catch (error) {
     if (signal.aborted) throw error;
