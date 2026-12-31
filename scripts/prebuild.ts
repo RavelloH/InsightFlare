@@ -1,5 +1,6 @@
 #!/usr/bin/env tsx
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -141,15 +142,16 @@ async function runPrecheck(
   const overrideResult = devVarsOptions.overrideResult;
 
   if (overrideResult && overrideResult.applied.length > 0) {
-    const tempDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "insightflare-wrangler-precheck-"),
+    const tempConfigPath = path.join(
+      originalConfigDir,
+      `.insightflare-precheck-${process.pid}-${randomBytes(12).toString("hex")}.toml`,
     );
+    fs.writeFileSync(tempConfigPath, overrideResult.content, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
     try {
-      const tempConfigPath = path.join(
-        tempDir,
-        path.basename(originalConfigPath),
-      );
-      fs.writeFileSync(tempConfigPath, overrideResult.content);
       await checkEnvironmentVariables({
         configLabel: originalConfigPath,
         configPath: tempConfigPath,
@@ -159,7 +161,7 @@ async function runPrecheck(
         strict: true,
       });
     } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      fs.rmSync(tempConfigPath, { force: true });
     }
     return;
   }

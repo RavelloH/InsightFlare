@@ -4102,6 +4102,202 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
     }
   }, 30_000);
 
+  it("preserves config-relative Dockerfile resolution during local prebuild overrides and cleans up temp configs on success and failure", () => {
+    const fixture = createIsolatedWranglerFixture();
+    try {
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "INSIGHTFLARE_VAR_MAIN_SECRET",
+        "INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const listPrecheckTempFiles = () =>
+        fs
+          .readdirSync(fixture.dir)
+          .filter((name) => name.startsWith(".insightflare-precheck-"));
+
+      const dockerfilePath = path.join(fixture.dir, "Dockerfile");
+      fs.writeFileSync(dockerfilePath, "FROM scratch\n");
+
+      const baseContent = fs.readFileSync(fixture.configPath, "utf8");
+      const containerSection = [
+        "",
+        "[[containers]]",
+        'class_name = "TaskRunner"',
+        'image = "./Dockerfile"',
+        "max_instances = 1",
+        "",
+      ].join("\n");
+
+      // 1. No-override control: valid config with local ./Dockerfile passes cleanly
+      const noOverrideContent = `${baseContent}${containerSection}[vars]\nMAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}\n`;
+      fs.writeFileSync(fixture.configPath, noOverrideContent);
+
+      const noOverrideResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+          },
+        },
+      );
+      const noOverrideOutput =
+        noOverrideResult.stdout + noOverrideResult.stderr;
+      expect(noOverrideResult.status, noOverrideOutput).toBe(0);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        noOverrideContent,
+      );
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 2. Override success control: weak configured MAIN_SECRET + strong override + local ./Dockerfile
+      // Must pass Stage 1 using sibling temp config, apply override, match pinned Wrangler runtime bindings, and clean up temp file.
+      const weakConfiguredContent = `${baseContent}${containerSection}[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`;
+      fs.writeFileSync(fixture.configPath, weakConfiguredContent);
+
+      const overrideSuccessResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: STRONG_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      const overrideSuccessOutput =
+        overrideSuccessResult.stdout + overrideSuccessResult.stderr;
+      expect(overrideSuccessResult.status, overrideSuccessOutput).toBe(0);
+      expect(overrideSuccessOutput).not.toContain(STRONG_SECRET);
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      const mfBindings = unstable_getMiniflareWorkerOptions(
+        fixture.configPath,
+        undefined,
+        { containerBuildId: "test-container-build" },
+      ).workerOptions.bindings as Record<string, unknown>;
+      expect(mfBindings.MAIN_SECRET).toBe(STRONG_SECRET);
+
+      // 3. Override failure (invalid secret): rejects without mutating source config and cleans up sibling temp file
+      const beforeWeakOverride = fs.readFileSync(fixture.configPath, "utf8");
+      const overrideSecretFail = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: SHORT_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      expect(overrideSecretFail.status).not.toBe(0);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        beforeWeakOverride,
+      );
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 4. Override failure (missing ./Dockerfile): proves Wrangler Dockerfile validation is NOT weakened,
+      // reports original config path rather than temp filename, leaves source config intact, and cleans up temp file.
+      fs.rmSync(dockerfilePath, { force: true });
+      const beforeMissingDockerfile = fs.readFileSync(
+        fixture.configPath,
+        "utf8",
+      );
+      const missingDockerfileFail = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES: "45",
+          },
+        },
+      );
+      const missingDockerfileOutput =
+        missingDockerfileFail.stdout + missingDockerfileFail.stderr;
+      expect(missingDockerfileFail.status).not.toBe(0);
+      expect(missingDockerfileOutput).toContain("./Dockerfile");
+      expect(missingDockerfileOutput).toContain(fixture.configPath);
+      expect(missingDockerfileOutput).not.toContain(".insightflare-precheck-");
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        beforeMissingDockerfile,
+      );
+      expect(listPrecheckTempFiles()).toEqual([]);
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("sanitizes raw values from malformed Wrangler diagnostics in check-env and prebuild stdout/stderr/logs while keeping safe field/path info", async () => {
     const fixture = createIsolatedWranglerFixture();
     const syntheticMarker = "SYNTHETIC_WRANGLER_LEAK_MARKER_9f8e7d6c";

@@ -25,9 +25,10 @@ export interface LocalDevVarsOptions {
 export function sanitizeWranglerDiagnostic(
   error: unknown,
   configLabel?: string,
+  actualConfigPath?: string,
 ): string {
   const rawMessage = error instanceof Error ? error.message : String(error);
-  const sanitized = rawMessage
+  let sanitized = rawMessage
     .replace(
       /\b(but\s+got|got|received)\s+[\s\S]*?(?=\n\s*-\s|$)/gi,
       "$1 [REDACTED].",
@@ -36,10 +37,13 @@ export function sanitizeWranglerDiagnostic(
     .trim();
 
   if (configLabel) {
-    return sanitized.replace(
+    sanitized = sanitized.replace(
       /^Processing\s+.+?\s+configuration:/m,
       `Processing ${configLabel} configuration:`,
     );
+    if (actualConfigPath && actualConfigPath !== configLabel) {
+      sanitized = sanitized.split(actualConfigPath).join(configLabel);
+    }
   }
 
   return sanitized;
@@ -130,7 +134,13 @@ function loadDevVarResolution(options: LocalDevVarsOptions): DevVarResolution {
         env: normalizedEnvName,
       });
     } catch (error: unknown) {
-      throw new Error(sanitizeWranglerDiagnostic(error, displayConfigPath));
+      throw new Error(
+        sanitizeWranglerDiagnostic(
+          error,
+          displayConfigPath,
+          resolvedConfigPath,
+        ),
+      );
     }
     configVars = config.vars;
     configSecrets = config.secrets;
@@ -151,7 +161,9 @@ function loadDevVarResolution(options: LocalDevVarsOptions): DevVarResolution {
       configSecrets,
     );
   } catch (error: unknown) {
-    throw new Error(sanitizeWranglerDiagnostic(error, displayConfigPath));
+    throw new Error(
+      sanitizeWranglerDiagnostic(error, displayConfigPath, resolvedConfigPath),
+    );
   }
 
   const bindingTypes: Record<string, string> = {};
