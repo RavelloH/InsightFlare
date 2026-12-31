@@ -328,10 +328,11 @@ export function suggestMetrics({
     );
     const unclear =
       !hints.unitField &&
+      !hints.unit &&
       (isMoney(field.path) ||
         isPrice(field.path) ||
         named(field.path, ["balance"], /余额|餘額/) ||
-        (!hints.unit && candidates.length > 0));
+        candidates.length > 0);
     const question: Question | undefined = unclear
       ? {
           id: `unit:${field.path}`,

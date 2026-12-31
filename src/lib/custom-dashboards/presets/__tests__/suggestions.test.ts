@@ -410,6 +410,16 @@ describe("what only the owner knows", () => {
     expect(isAnswered(question!, { "unit:/price": [ONE_UNIT] })).toBe(true);
   });
 
+  it("asks nothing of a duration whose name says its unit", () => {
+    const rows = times(4, (index) => ({ totalDurationMs: 100 * index }));
+    const found = suggestFor(rows).find(({ id }) => id.startsWith("p95:"))!;
+    expect(found.questions).toEqual([]);
+    expect(found.metrics[0]!.unit).toEqual({
+      kind: "duration",
+      recorded: "ms",
+    });
+  });
+
   it("asks which field says the unit of a duration when it is not plain", async () => {
     const rows = [
       { duration: 100, quantity: 3, unit: "ms" },
