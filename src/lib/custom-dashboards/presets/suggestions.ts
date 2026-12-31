@@ -152,9 +152,22 @@ const isGrade = (path: string) =>
 const WAYS =
   /^(in|out|credit|debit|income|expense|deposit|withdrawal|inbound|outbound|收入|支出|入账|出账|转入|转出|入|出)$/i;
 
+/** What was answered. A field that the records of another time do not have is no
+ * answer to them. */
+export const answerOf = (
+  question: Question,
+  answers: Answers,
+): readonly string[] =>
+  (answers[question.id] ?? []).filter(
+    (value) =>
+      question.kind !== "unit" ||
+      value === ONE_UNIT ||
+      question.fields.includes(value),
+  );
+
 /** Whether an answer was given, even one of no values. */
 export const isAnswered = (question: Question, answers: Answers) =>
-  Boolean(answers[question.id]?.length);
+  answerOf(question, answers).length > 0;
 
 /** The questions of these suggestions, each once. */
 export function questionsOf(suggestions: readonly Suggestion[]) {
@@ -198,7 +211,7 @@ export function suggestMetrics({
     usable,
     context.twins.filter(([first, second]) => kindOf(first) === kindOf(second)),
   );
-  const answer = (question: Question) => answers[question.id] ?? [];
+  const answer = (question: Question) => answerOf(question, answers);
   const none: MetricUnit = { kind: "none" };
 
   const tests = usable.flatMap((field): Question[] => {

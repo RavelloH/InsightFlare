@@ -38,6 +38,7 @@ import {
   instantiateLocalizedOfficialAnalysis,
   officialAnalysisText,
 } from "@/lib/custom-dashboards/presets/official-analyses";
+import { isAnswered } from "@/lib/custom-dashboards/presets/suggestions";
 import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
@@ -671,7 +672,7 @@ function AnalysisDraftForm({
             <p role="status" className="mr-auto text-xs text-muted-foreground">
               {formatI18nTemplate(copy.metric.remaining, {
                 count: plan.questions.filter(
-                  ({ id }) => !plan.answers[id]?.length,
+                  (question) => !isAnswered(question, plan.answers),
                 ).length,
               })}
             </p>

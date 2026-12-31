@@ -398,6 +398,18 @@ describe("what only the owner knows", () => {
     });
   });
 
+  it("asks again when the chosen field is not in the records of another time", () => {
+    const answers = { "unit:/price": ["/currency"] };
+    const rows = [
+      { price: 1999, plan: "a" },
+      { price: 2999, plan: "b" },
+    ];
+    const [question] = questionsOf(suggestFor(rows, answers));
+    expect(question).toMatchObject({ id: "unit:/price", fields: ["/plan"] });
+    expect(isAnswered(question!, answers)).toBe(false);
+    expect(isAnswered(question!, { "unit:/price": [ONE_UNIT] })).toBe(true);
+  });
+
   it("leaves room for other figures beside many ways of money", () => {
     const rows = times(48, (index) => ({
       amount: index + 0.5,

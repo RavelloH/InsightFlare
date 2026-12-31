@@ -20,6 +20,7 @@ import {
   compileMetric,
 } from "@/lib/custom-dashboards/presets/metrics";
 import {
+  answerOf,
   type Answers,
   daily,
   isAnswered,
@@ -330,7 +331,7 @@ export function MetricPlanSection({
             <Ask
               key={question.id}
               question={question}
-              chosen={plan.answers[question.id] ?? []}
+              chosen={answerOf(question, plan.answers)}
               messages={messages}
               onAnswer={(values) => plan.answer(question.id, values)}
             />
