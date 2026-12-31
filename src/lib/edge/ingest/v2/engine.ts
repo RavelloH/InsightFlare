@@ -25,6 +25,7 @@ import {
 } from "@/lib/edge/utils";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
+import { dependencyKey } from "./deps";
 import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
 import { LogDoEffects } from "./effects";
 import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
@@ -32,8 +33,9 @@ import { LogDoMaintenance } from "./maintenance";
 import { canApplyVisibility, canBufferSubmitLifecycle } from "./reducer";
 import {
   classifyRevenueReplay,
+  type HotRevenueReplayCandidate,
   noteRevenueConflicts,
-  type RejectedRevenueReport,
+  resolveHotRevenueConflicts,
 } from "./revenue-conflicts";
 import type { AlarmStorage } from "./scheduler";
 import { peekLiveWalMeta, type WalStorage } from "./wal";
@@ -216,7 +218,7 @@ export class LogDoEngine {
       const engine = this.storageEngine;
       const completions: Promise<unknown>[] = [];
       let duplicate = false;
-      const changed: RejectedRevenueReport[] = [];
+      const changed: HotRevenueReplayCandidate[] = [];
       const results = envelopes.flatMap((envelope) => {
         const known = engine.state.events.get(envelope.eventId);
         if (known) {
@@ -228,15 +230,28 @@ export class LogDoEngine {
             incomingSystemId: envelope.systemId,
             incomingPropertiesJson: envelope.properties,
           });
-          if (replay.kind === "conflict")
+          if (replay.kind === "conflict") {
+            const localStatus = engine.state.quarantined.has(known.seq)
+              ? "quarantined"
+              : (known.importedClean === true ||
+                    known.seq <= engine.state.cursor) &&
+                  !known.waitingForVisit &&
+                  !engine.state.dependencies.has(
+                    dependencyKey("event", known.eventId),
+                  )
+                ? "confirmed"
+                : "provisional";
             changed.push({
+              eventId: envelope.eventId,
               record: {
                 systemId: envelope.systemId,
                 eventDataJson: envelope.properties,
                 occurredAt: envelope.occurredAt,
               },
-              recordedEventId: replay.recordedEventId,
+              provisionalRecordedEventId: replay.recordedEventId,
+              localStatus,
             });
+          }
           return [{ eventId: envelope.eventId, durable: "wal" as const }];
         }
         // The synchronous prefix of maintenance.ingest appends before yielding.
@@ -291,11 +306,12 @@ export class LogDoEngine {
 
   /** Best effort, like the note itself: the events are already accepted. */
   private async noteChangedReplays(
-    changed: readonly RejectedRevenueReport[],
+    changed: readonly HotRevenueReplayCandidate[],
   ): Promise<void> {
     try {
       const { db, sitePk } = await this.host.resolveDatabase();
-      await noteRevenueConflicts(db, sitePk, changed);
+      const confirmed = await resolveHotRevenueConflicts(db, sitePk, changed);
+      await noteRevenueConflicts(db, sitePk, confirmed);
     } catch {
       currentInvocationLogger()?.warn("do.logdo.revenue_conflict_not_noted", {
         conflicts: changed.length,

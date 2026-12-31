@@ -69,6 +69,110 @@ export interface RejectedRevenueReport {
   readonly recordedEventId: string | null;
 }
 
+export interface HotRevenueReplayCandidate {
+  readonly eventId: string;
+  readonly record: Pick<
+    M3EventRecord,
+    "systemId" | "eventDataJson" | "occurredAt"
+  >;
+  /** Classification produced against the local LogDO `EventState` entry. */
+  readonly provisionalRecordedEventId: string | null;
+  /**
+   * Whether the local `EventState` entry is confirmed persisted in D1,
+   * still provisional in the WAL/dependency queue, or already quarantined.
+   */
+  readonly localStatus: "confirmed" | "provisional" | "quarantined";
+}
+
+const PREFLIGHT_CHUNK = 90;
+
+/**
+ * Resolves candidate hot-window revenue conflicts against confirmed D1 facts
+ * when the local LogDO `EventState` entry is provisional (unflushed) or
+ * quarantined. Confirmed local entries require no D1 read.
+ *
+ * When a confirmed D1 row exists for `eventId`, classification is recomputed
+ * against that persisted fact using `classifyRevenueReplay` so a provisional
+ * WAL entry that will be quarantined on flush cannot cause a false conflict
+ * or misattribute `recordedEventId`.
+ */
+export async function resolveHotRevenueConflicts(
+  db: DatabaseRuntime,
+  sitePk: number,
+  candidates: readonly HotRevenueReplayCandidate[],
+): Promise<RejectedRevenueReport[]> {
+  const unconfirmedIds = [
+    ...new Set(
+      candidates.flatMap((candidate) =>
+        candidate.localStatus === "confirmed" ? [] : [candidate.eventId],
+      ),
+    ),
+  ];
+  const confirmedByEventId = new Map<
+    string,
+    { event_id: string; event_name_id: number; properties_json: string }
+  >();
+  for (
+    let offset = 0;
+    offset < unconfirmedIds.length;
+    offset += PREFLIGHT_CHUNK
+  ) {
+    const chunk = unconfirmedIds.slice(offset, offset + PREFLIGHT_CHUNK);
+    const rows = await db.all<{
+      event_id: string;
+      event_name_id: number;
+      properties_json: string;
+    }>({
+      sql: `SELECT event_id, event_name_id, properties_json
+        FROM events
+        WHERE site_pk = ? AND event_id IN (${chunk.map(() => "?").join(",")})`,
+      bindings: [sitePk, ...chunk],
+      tag: "ingest.m3.revenue_conflict.preflight",
+    });
+    for (const row of rows.results ?? [])
+      confirmedByEventId.set(row.event_id, row);
+  }
+
+  const resolved: RejectedRevenueReport[] = [];
+  for (const candidate of candidates) {
+    if (candidate.localStatus === "confirmed") {
+      resolved.push({
+        record: candidate.record,
+        recordedEventId: candidate.provisionalRecordedEventId,
+      });
+      continue;
+    }
+    const existing = confirmedByEventId.get(candidate.eventId);
+    if (existing) {
+      const replay = classifyRevenueReplay({
+        eventId: candidate.eventId,
+        existingBusiness: isRevenueSystemId(existing.event_name_id)
+          ? businessFingerprint(
+              existing.event_name_id,
+              JSON.parse(existing.properties_json) as Record<string, unknown>,
+            )
+          : null,
+        incomingSystemId: candidate.record.systemId,
+        incomingPropertiesJson: candidate.record.eventDataJson,
+      });
+      if (replay.kind === "conflict") {
+        resolved.push({
+          record: candidate.record,
+          recordedEventId: replay.recordedEventId,
+        });
+      }
+      continue;
+    }
+    if (candidate.localStatus === "provisional") {
+      resolved.push({
+        record: candidate.record,
+        recordedEventId: candidate.provisionalRecordedEventId,
+      });
+    }
+  }
+  return resolved;
+}
+
 /**
  * Keeps what the revenue page shows of rejected purchases and refunds. Call it
  * before quarantining them. A failure only loses this note: it must never stall

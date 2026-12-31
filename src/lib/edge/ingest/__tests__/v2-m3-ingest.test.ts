@@ -1105,6 +1105,326 @@ describe("LogDO replayed revenue events", () => {
       expect(hotRows, `${testCase.name} (hot vs cold)`).toEqual(coldRows);
     }
   });
+
+  it("does not emit a false revenue_conflicts row when a provisional ordinary WAL event shadows a flushed-and-pruned purchase or refund", async () => {
+    const scenarios = [
+      {
+        label: "@purchase",
+        eventId: "retained-purchase-x",
+        systemId: SYSTEM_EVENT_IDS["@purchase"],
+        amountMinor: 250,
+        original: envelope({
+          eventId: "retained-purchase-x",
+          name: "@purchase",
+          systemId: SYSTEM_EVENT_IDS["@purchase"],
+          properties: JSON.stringify({
+            orderId: "o1",
+            amountMinor: 250,
+            currency: "USD",
+          }),
+          nodeCount: 4,
+          occurredAt: now - 1_000,
+        }),
+        shadow: envelope({
+          eventId: "retained-purchase-x",
+          name: "checkout_started",
+          occurredAt: now - 500,
+        }),
+      },
+      {
+        label: "@refund",
+        eventId: "retained-refund-x",
+        systemId: SYSTEM_EVENT_IDS["@refund"],
+        amountMinor: 75,
+        original: envelope({
+          eventId: "retained-refund-x",
+          name: "@refund",
+          systemId: SYSTEM_EVENT_IDS["@refund"],
+          properties: JSON.stringify({
+            refundId: "r1",
+            orderId: "o1",
+            amountMinor: 75,
+            currency: "USD",
+          }),
+          nodeCount: 5,
+          occurredAt: now - 1_000,
+        }),
+        shadow: envelope({
+          eventId: "retained-refund-x",
+          name: "support_ticket",
+          occurredAt: now - 500,
+        }),
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const f = engineFixture();
+      const coordinator = new D1FlushCoordinator();
+      const afterRetention = now + FLUSHED_BUFFER_RETENTION_MS + 1;
+      try {
+        // 1. Ingest and flush the authoritative business fact, then prune hot retention.
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [scenario.original] }),
+            )
+          ).status,
+        ).toBe(202);
+        await coordinator.flush({
+          db: f.db,
+          storage: f.storage,
+          engine: f.engine.storageEngine,
+          sitePk: 1,
+          now: () => now,
+          forceKeys: new Set<string>(),
+        });
+        f.engine.storageEngine.prune(afterRetention);
+        expect(
+          f.engine.storageEngine.state.events.has(scenario.eventId),
+          `${scenario.label}: pruned from hot retention`,
+        ).toBe(false);
+
+        // 2. Ingest an ordinary event with the same eventId into WAL and leave it unflushed.
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [scenario.shadow] }),
+            )
+          ).status,
+        ).toBe(202);
+        const provisional = f.engine.storageEngine.state.events.get(
+          scenario.eventId,
+        );
+        expect(provisional).toBeDefined();
+        expect(provisional!.seq).toBeGreaterThan(
+          f.engine.storageEngine.state.cursor,
+        );
+
+        // 3. Replay the exact original business fact, then flush.
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [scenario.original] }),
+            )
+          ).status,
+        ).toBe(202);
+        expect(
+          f.d1.db.prepare("SELECT * FROM revenue_conflicts").all(),
+          `${scenario.label}: no false conflict before flush`,
+        ).toEqual([]);
+
+        await coordinator.flush({
+          db: f.db,
+          storage: f.storage,
+          engine: f.engine.storageEngine,
+          sitePk: 1,
+          now: () => afterRetention,
+          forceKeys: new Set<string>(),
+        });
+
+        // Confirmed persisted fact is the only row; no conflicts, no duplicate facts, exact aggregates.
+        expect(
+          f.d1.db.prepare("SELECT * FROM revenue_conflicts").all(),
+          `${scenario.label}: no false conflict after flush`,
+        ).toEqual([]);
+        expect(
+          f.d1.db
+            .prepare(
+              `SELECT event_id, event_name_id, properties_json
+                FROM events
+                WHERE site_pk = 1`,
+            )
+            .all(),
+          `${scenario.label}: single confirmed fact`,
+        ).toEqual([
+          {
+            event_id: scenario.eventId,
+            event_name_id: scenario.systemId,
+            properties_json: scenario.original.properties,
+          },
+        ]);
+        expect(
+          f.d1.db
+            .prepare(
+              `SELECT count(*) AS count,
+                  sum(CAST(json_extract(properties_json, '$.amountMinor') AS INTEGER)) AS total_amount_minor
+                FROM events
+                WHERE site_pk = 1 AND event_name_id = ?`,
+            )
+            .get(scenario.systemId),
+          `${scenario.label}: aggregate totals`,
+        ).toEqual({
+          count: 1,
+          total_amount_minor: scenario.amountMinor,
+        });
+        expect(
+          f.engine.storageEngine.state.quarantined.get(provisional!.seq),
+          `${scenario.label}: provisional shadow quarantined on flush`,
+        ).toBe("conflicting_event_id");
+      } finally {
+        f.close();
+      }
+    }
+  });
+
+  it("attributes genuine changed-amount conflicts to the confirmed D1 fact and avoids preflight reads on normal/confirmed paths", async () => {
+    const f = engineFixture();
+    const coordinator = new D1FlushCoordinator();
+    const afterRetention = now + FLUSHED_BUFFER_RETENTION_MS + 1;
+    const preflightReads: string[] = [];
+    const originalAll = f.db.all.bind(f.db);
+    vi.spyOn(f.db, "all").mockImplementation((stmt) => {
+      if (stmt.tag === "ingest.m3.revenue_conflict.preflight")
+        preflightReads.push(stmt.tag);
+      return originalAll(stmt);
+    });
+
+    try {
+      const original = envelope({
+        eventId: "retained-purchase-changed",
+        name: "@purchase",
+        systemId: SYSTEM_EVENT_IDS["@purchase"],
+        properties: JSON.stringify({
+          orderId: "o1",
+          amountMinor: 250,
+          currency: "USD",
+        }),
+        nodeCount: 4,
+        occurredAt: now - 1_000,
+      });
+      const changed = envelope({
+        eventId: "retained-purchase-changed",
+        name: "@purchase",
+        systemId: SYSTEM_EVENT_IDS["@purchase"],
+        properties: JSON.stringify({
+          orderId: "o1",
+          amountMinor: 400,
+          currency: "USD",
+        }),
+        nodeCount: 4,
+        occurredAt: now - 1_000,
+      });
+      const shadow = envelope({
+        eventId: "retained-purchase-changed",
+        name: "checkout_started",
+        occurredAt: now - 500,
+      });
+
+      // Normal ingest does zero preflight reads.
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [original] }),
+      );
+      expect(preflightReads).toHaveLength(0);
+
+      await coordinator.flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine.storageEngine,
+        sitePk: 1,
+        now: () => now,
+        forceKeys: new Set<string>(),
+      });
+
+      // Confirmed hot collision (still retained and flushed) does zero preflight reads.
+      await f.engine.ingestEvents(
+        events({
+          siteId: "site",
+          events: [
+            envelope({
+              ...original,
+              properties: JSON.stringify({
+                orderId: "o1",
+                amountMinor: 300,
+                currency: "USD",
+              }),
+            }),
+          ],
+        }),
+      );
+      expect(preflightReads).toHaveLength(0);
+
+      // Prune hot retention, then ingest an unflushed shadow event.
+      f.engine.storageEngine.prune(afterRetention);
+      await f.engine.ingestEvents(events({ siteId: "site", events: [shadow] }));
+      expect(preflightReads).toHaveLength(0);
+
+      // Replaying a changed amount against the provisional shadow uses a single batched preflight read
+      // and attributes recorded_event_id to the confirmed D1 purchase rather than null.
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [changed] }),
+      );
+      expect(preflightReads).toHaveLength(1);
+      expect(
+        f.d1.db
+          .prepare(
+            `SELECT order_id, amount_minor, recorded_event_id
+              FROM revenue_conflicts
+              ORDER BY amount_minor`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          order_id: "o1",
+          amount_minor: 300,
+          recorded_event_id: "retained-purchase-changed",
+        },
+        {
+          order_id: "o1",
+          amount_minor: 400,
+          recorded_event_id: "retained-purchase-changed",
+        },
+      ]);
+
+      // After flushing and quarantining the shadow, replaying the identical original purchase
+      // against the still-retained quarantined entry still emits no new conflict.
+      await coordinator.flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine.storageEngine,
+        sitePk: 1,
+        now: () => afterRetention,
+        forceKeys: new Set<string>(),
+      });
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [original] }),
+      );
+      expect(
+        f.d1.db
+          .prepare(
+            `SELECT order_id, amount_minor, recorded_event_id
+              FROM revenue_conflicts
+              ORDER BY amount_minor`,
+          )
+          .all(),
+      ).toEqual([
+        {
+          order_id: "o1",
+          amount_minor: 300,
+          recorded_event_id: "retained-purchase-changed",
+        },
+        {
+          order_id: "o1",
+          amount_minor: 400,
+          recorded_event_id: "retained-purchase-changed",
+        },
+      ]);
+      expect(
+        f.d1.db
+          .prepare(
+            `SELECT count(*) AS count,
+                sum(CAST(json_extract(properties_json, '$.amountMinor') AS INTEGER)) AS total_amount_minor
+              FROM events
+              WHERE site_pk = 1 AND event_name_id = ?`,
+          )
+          .get(SYSTEM_EVENT_IDS["@purchase"]),
+      ).toEqual({
+        count: 1,
+        total_amount_minor: 250,
+      });
+    } finally {
+      f.close();
+    }
+  });
 });
 
 describe("LogDO of a deleted site", () => {
