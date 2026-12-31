@@ -459,6 +459,38 @@ export function prepareScopedQuery(
   ) {
     return prepareScopedComparisonQuery(operation, query);
   }
+  if (operation === "pages-dashboard") return preparePagesDashboard(query);
+  return prepareSingleScopedQuery(operation, query);
+}
+
+/**
+ * The page list carries its comparison beside its own period. Both sides get
+ * the scope that the list itself was asked for.
+ */
+function preparePagesDashboard(query: QueryInput): QueryInput {
+  const prepared = prepareSingleScopedQuery("pages-dashboard", query);
+  const { comparison } = query as { readonly comparison?: object };
+  if (!comparison) return prepared;
+  const sides = {
+    ...comparison,
+    context: query.context,
+    scopePreference: prepared.scopePreference,
+  } as QueryInput;
+  if (!isComparisonQuery(sides)) return prepared;
+  const { current, reference } = prepareScopedComparisonQuery(
+    "pages-dashboard",
+    sides,
+  ) as ComparisonQueryInput;
+  return {
+    ...prepared,
+    comparison: { ...comparison, current, reference },
+  } as QueryInput;
+}
+
+function prepareSingleScopedQuery(
+  operation: QueryOperation,
+  query: QueryInput,
+): QueryInput {
   const requestedScope = normalizeFilterScopePreference(
     query.scopePreference ?? filterScopePreferenceFromDocument(query.filters),
   );

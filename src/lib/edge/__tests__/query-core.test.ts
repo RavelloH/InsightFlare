@@ -1281,7 +1281,7 @@ describe("edge query core SQL helpers", () => {
       buildVisitFilterSql(payloadPrepared.filters!, "v").clause,
     ).not.toContain("scope_universe");
     expect(buildVisitFilterSql(payloadPrepared.filters!, "v").clause).toContain(
-      "pointer_nodes",
+      "root.properties_json",
     );
     const payloadDataset = scopedDatasetFor(
       "site-1",
@@ -1289,7 +1289,7 @@ describe("edge query core SQL helpers", () => {
       payloadPrepared.filters!,
     );
     expect(payloadDataset).not.toBeNull();
-    expect(payloadDataset!.ctes).toContain("pointer_nodes");
+    expect(payloadDataset!.ctes).toContain("root.properties_json");
     expect(payloadDataset!.ctes).toContain("scope_final_events");
 
     const logicalPrepared = prepareScopedQuery("overview", {

@@ -621,9 +621,9 @@ describe("filter SQL compiler", () => {
     );
 
     expect(result.clause).toContain("json_each(?)");
+    // Once for the direct lookup, once for documents that must be walked.
     expect(result.bindings).toEqual([
-      JSON.stringify([{ member: "plan", arrayIndex: null }]),
-      1,
+      JSON.stringify(values),
       JSON.stringify(values),
     ]);
   });
@@ -653,15 +653,17 @@ describe("filter SQL compiler", () => {
       }),
       { alias: "es", eventAlias: "es" },
     );
-    expect(result.clause).toContain("value_type IN (0, 1, 2, 3) AND NOT");
+    const type = `json_type(root.properties_json, '$."plan"')`;
     expect(result.clause).toContain(
-      "resolved.value_type = 1 AND resolved.value IN (?, ?)",
+      `${type} IN ('null', 'text', 'integer', 'real', 'true', 'false') AND NOT`,
+    );
+    expect(result.clause).toContain(
+      `${type} IN ('text') AND json_extract(root.properties_json, '$."plan"') IN (?, ?)`,
     );
     expect(result.bindings).toEqual([
-      JSON.stringify([{ member: "plan", arrayIndex: null }]),
-      1,
       "free",
       "trial",
+      JSON.stringify(["free", "trial"]),
     ]);
 
     const mixed = compileFilterDocument(
@@ -672,17 +674,14 @@ describe("filter SQL compiler", () => {
         value: ["free", 1],
       }),
     );
-    expect(mixed.clause).toContain(
-      "resolved.value_type = 1 AND resolved.value IN (?)",
-    );
-    expect(mixed.clause).toContain(
-      "resolved.value_type = 2 AND resolved.value IN (?)",
-    );
+    const score = `json_type(root.properties_json, '$."score"')`;
+    expect(mixed.clause).toContain(`${score} IN ('text') AND`);
+    expect(mixed.clause).toContain(`${score} IN ('integer', 'real') AND`);
     expect(mixed.bindings).toEqual([
-      JSON.stringify([{ member: "score", arrayIndex: null }]),
-      1,
       "free",
       1,
+      JSON.stringify(["free"]),
+      JSON.stringify([1]),
     ]);
 
     expect(() =>
@@ -707,11 +706,8 @@ describe("filter SQL compiler", () => {
       }),
       { alias: "es", eventAlias: "es" },
     );
-    expect(result.bindings).toEqual([
-      JSON.stringify([{ member: "enabled", arrayIndex: null }]),
-      1,
-      1,
-    ]);
+    expect(result.clause).toContain("IN ('true', 'false')");
+    expect(result.bindings).toEqual([1, 1]);
   });
 
   it("compiles null payload sets and typed payload ranges", () => {
@@ -724,11 +720,8 @@ describe("filter SQL compiler", () => {
       }),
       { alias: "es", eventAlias: "es" },
     );
-    expect(nullSet.clause).toContain("value_type = 0");
-    expect(nullSet.bindings).toEqual([
-      JSON.stringify([{ member: "nullable", arrayIndex: null }]),
-      1,
-    ]);
+    expect(nullSet.clause).toContain("IN ('null')");
+    expect(nullSet.bindings).toEqual([]);
 
     const range = compileFilterDocument(
       document({
@@ -740,12 +733,7 @@ describe("filter SQL compiler", () => {
       { alias: "es", eventAlias: "es" },
     );
     expect(range.clause).toContain("BETWEEN");
-    expect(range.bindings).toEqual([
-      JSON.stringify([{ member: "score", arrayIndex: null }]),
-      1,
-      10,
-      20,
-    ]);
+    expect(range.bindings).toEqual([10, 20, 10, 20]);
   });
 
   it("keeps payload missing, JSON null, empty, false, and zero distinct", () => {
@@ -785,29 +773,20 @@ describe("filter SQL compiler", () => {
       { alias: "es", eventAlias: "es" },
     );
 
-    expect(result.clause).toContain("NOT EXISTS");
-    expect(result.clause).toContain("value_type = 0");
-    expect(result.clause).toContain("resolved.value = ''");
+    const type = (name: string) =>
+      `json_type(root.properties_json, '$."${name}"')`;
+    const value = (name: string) =>
+      `json_extract(root.properties_json, '$."${name}"')`;
+    expect(result.clause).toContain("NOT ((");
+    expect(result.clause).toContain(`${type("null")} IN ('null')`);
+    expect(result.clause).toContain(`${value("empty")} = ''`);
     expect(result.clause).toContain(
-      "resolved.value_type = 3 AND resolved.value = ?",
+      `${type("paid")} IN ('true', 'false') AND ${value("paid")} = ?`,
     );
     expect(result.clause).toContain(
-      "resolved.value_type = 2 AND resolved.value = ?",
+      `${type("score")} IN ('integer', 'real') AND ${value("score")} = ?`,
     );
-    expect(result.bindings).toEqual([
-      JSON.stringify([{ member: "empty", arrayIndex: null }]),
-      1,
-      JSON.stringify([{ member: "missing", arrayIndex: null }]),
-      1,
-      JSON.stringify([{ member: "null", arrayIndex: null }]),
-      1,
-      JSON.stringify([{ member: "paid", arrayIndex: null }]),
-      1,
-      0,
-      JSON.stringify([{ member: "score", arrayIndex: null }]),
-      1,
-      0,
-    ]);
+    expect(result.bindings).toEqual([0, 0, 0, 0]);
   });
 
   it("uses the stable session-boundary strategy and rejects dynamic aliases", () => {
