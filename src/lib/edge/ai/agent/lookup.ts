@@ -1,3 +1,5 @@
+import { SYSTEM_EVENTS } from "@insightflare/sdk-core/registry";
+
 import { createDatabaseRuntime } from "@/lib/db";
 import type { Env } from "@/lib/edge/types";
 
@@ -79,41 +81,58 @@ export function createLookup(
     return matches[0]!;
   };
 
-  const readDefinitions = async (siteId: string): Promise<SavedDefinition[]> =>
+  /** The first ones, or all of them with a limit of -1. */
+  const readDefinitions = async (
+    siteId: string,
+    limit = 100,
+  ): Promise<SavedDefinition[]> =>
     (
       await db.all<SavedDefinition>({
-        sql: "SELECT id, kind, name, config_json AS configJson FROM analysis_definitions WHERE site_id = ? AND archived_at IS NULL AND kind IN ('goal', 'funnel') ORDER BY kind DESC, name LIMIT 100",
-        bindings: [siteId],
+        sql: "SELECT id, kind, name, config_json AS configJson, config_version AS configVersion FROM analysis_definitions WHERE site_id = ? AND archived_at IS NULL AND kind IN ('goal', 'funnel') ORDER BY kind DESC, name LIMIT ?",
+        bindings: [siteId, limit],
         tag: "ai.agent.definitions",
       })
     ).results;
 
   /** A name that never occurred would read as a true zero. */
   const checkEventNames = async (siteId: string, condition: string) => {
-    const names = [...condition.matchAll(EVENT_CONDITION)].flatMap(
-      ([, field, , value]) =>
-        field === "name"
-          ? stringsOf(value!)
-          : stringsOf(value!)
-              .filter((key) => key.startsWith("custom:"))
-              .map((key) => key.slice("custom:".length)),
+    const conditions = [...condition.matchAll(EVENT_CONDITION)];
+    const system = SYSTEM_EVENTS.map(({ name }) => `system:${name}`);
+    const wrong = conditions
+      .flatMap(([, field, , value]) =>
+        field === "key" ? stringsOf(value!) : [],
+      )
+      .find((key) => key.startsWith("system:") && !system.includes(key));
+    if (wrong !== undefined)
+      throw new CliUsageError(
+        `There is no event "${wrong.slice("system:".length)}". Those with an @ are: ${SYSTEM_EVENTS.map(({ name }) => name).join(", ")}.`,
+      );
+    const names = conditions.flatMap(([, field, , value]) =>
+      field === "name"
+        ? stringsOf(value!)
+        : stringsOf(value!)
+            .filter((key) => key.startsWith("custom:"))
+            .map((key) => key.slice("custom:".length)),
     );
     if (names.length === 0) return;
-    const known = (
-      await db.all<{ name: string }>({
-        sql: "SELECT name FROM event_names WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) ORDER BY name LIMIT 1000",
-        bindings: [siteId],
-        tag: "ai.agent.event_names",
-      })
-    ).results.map(({ name }) => name);
+    const read = async (which: string, ...bindings: string[]) =>
+      (
+        await db.all<{ name: string }>({
+          sql: `SELECT name FROM event_names WHERE site_pk = (SELECT site_pk FROM site_identities WHERE site_id = ?) AND ${which}`,
+          bindings: [siteId, ...bindings],
+          tag: "ai.agent.event_names",
+        })
+      ).results.map(({ name }) => name);
+    const known = await read(
+      "name IN (SELECT value FROM json_each(?))",
+      JSON.stringify(names),
+    );
     const unknown = names.find((name) => !known.includes(name));
-    if (unknown === undefined || known.length === 1000) return;
+    if (unknown === undefined) return;
+    const others = await read("name NOT LIKE '@%' ORDER BY name LIMIT 50");
     throw new CliUsageError(
       `No event "${unknown}" was ever recorded on this site. Events: ${
-        known
-          .filter((name) => !name.startsWith("@"))
-          .slice(0, 50)
-          .join(", ") || "none"
+        others.join(", ") || "none"
       }. An order is event.name eq "@purchase".`,
     );
   };

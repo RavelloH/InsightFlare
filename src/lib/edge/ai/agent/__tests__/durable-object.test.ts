@@ -587,6 +587,69 @@ describe("ConversationAgent", () => {
     expect(storage.sql.exec("SELECT id FROM cards").toArray()).toEqual([]);
   });
 
+  it("shows what it proposes, and that the user saved it", async () => {
+    const goal = (name: string) => ({
+      id: "g",
+      kind: "goal",
+      name,
+      filter: 'page.path eq "/mug"',
+    });
+    const proposals = (names: string[]) =>
+      calls(["propose", { proposals: names.map(goal), why: "Goal" }]);
+    askChat
+      .mockResolvedValueOnce(proposals(["First", "Mug"]))
+      .mockResolvedValueOnce(says("Look."));
+    const { id, turnId } = await ask("Track the mug");
+    await settle();
+    const [turn] = await turnsOf(id);
+    expect(turn).toMatchObject({
+      status: "done",
+      steps: [{ tool: "propose", why: "Goal", state: "done" }],
+      proposals: [{ id: "g", change: { name: "Mug" }, created: null }],
+    });
+    // Nothing of an answer that is still written can be saved.
+    const running = sockets[0]!.events.flatMap((event) =>
+      event.type === "turn" && event.turn.status === "running"
+        ? event.turn.proposals
+        : [],
+    );
+    expect(running).toEqual([]);
+
+    // An answer that can go on may still make it again.
+    const shown = async (status: string) => {
+      storage.sql.exec(
+        "UPDATE turns SET status = ? WHERE id = ?",
+        status,
+        turnId,
+      );
+      return (await turnsOf(id))[0]!.proposals.length;
+    };
+    expect(await shown("stopped")).toBe(0);
+    expect(await shown("done")).toBe(1);
+
+    const created = { id: "goal-1", name: "Mugs" };
+    expect(await agent.markCreated("other", turnId, "g", created)).toEqual({
+      ok: false,
+      reason: "not_found",
+    });
+    await agent.markCreated(id, turnId, "g", created);
+    // The first one counts.
+    const again = await agent.markCreated(id, turnId, "g", {
+      id: "goal-2",
+      name: "Later",
+    });
+    expect(again).toMatchObject({
+      ok: true,
+      turn: { proposals: [{ created }] },
+    });
+    expect(sockets[0]!.events.at(-1)).toMatchObject({
+      type: "turn",
+      turn: { proposals: [{ created }] },
+    });
+    await agent.remove(id);
+    expect(storage.sql.exec("SELECT id FROM proposals").toArray()).toEqual([]);
+  });
+
   it("chooses the commands again when the user can read more", async () => {
     askChat
       .mockImplementationOnce(async () => {

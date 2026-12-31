@@ -21,6 +21,7 @@ const site = (n: number, name: string, team = 1): AgentSite => ({
   domain: `site${n}.example.com`,
   teamId: `10000000-0000-4000-8000-00000000000${team}`,
   teamName: `Team ${team}`,
+  canManage: true,
 });
 export const SHOP = site(1, "Shop");
 export const BLOG = site(2, "Blog");

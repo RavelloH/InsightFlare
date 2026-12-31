@@ -28,6 +28,7 @@ import {
   canvasNumber,
   canvasPreviousShareWhole,
   canvasShareWhole,
+  canvasUnitText,
   type CanvasViewModel,
   completeReferenceRoles,
   formatCanvasFieldCell,
@@ -474,10 +475,10 @@ function matrixPlot(
     notation: "compact",
     maximumFractionDigits: 2,
   });
-  const axisLabel = (field: CanvasBoundField) =>
-    field.column.unit
-      ? `${field.column.label} (${field.column.unit})`
-      : field.column.label;
+  const axisLabel = (field: CanvasBoundField) => {
+    const unit = canvasUnitText(field.column.unit);
+    return unit ? `${field.column.label} (${unit})` : field.column.label;
+  };
 
   // Category labels for the down axis decide the left gutter (V1: auto width).
   const sampleOf = (field: CanvasBoundField, key: string) =>

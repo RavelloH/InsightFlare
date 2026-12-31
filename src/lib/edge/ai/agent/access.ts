@@ -18,6 +18,8 @@ export interface AgentSite {
   domain: string;
   teamId: string;
   teamName: string;
+  /** Whether the user may add goals, funnels and annotations. */
+  canManage: boolean;
 }
 
 /** Statistics only: nothing that names a visitor, and nothing that writes. */
@@ -48,7 +50,7 @@ export async function readAgentSites(
   if (!user) return null;
   const isAdmin = user.systemRole === "admin";
   const { results } = await db.all<
-    AgentSite & {
+    Omit<AgentSite, "canManage"> & {
       ownerUserId: string;
       role: string | null;
       siteIdsJson: string | null;
@@ -64,21 +66,21 @@ export async function readAgentSites(
     tag: "ai.agent.sites",
   });
   return results
-    .filter(
-      (row) =>
+    .map(({ ownerUserId, role, siteIdsJson, ...site }) => ({
+      ...site,
+      siteIdsJson,
+      canManage:
         isAdmin ||
-        row.ownerUserId === userId ||
-        row.role === "owner" ||
-        row.role === "admin" ||
-        canAccessMemberSite(parseMemberSiteIdsJson(row.siteIdsJson), row.id),
+        ownerUserId === userId ||
+        role === "owner" ||
+        role === "admin",
+    }))
+    .filter(
+      ({ canManage, siteIdsJson, id }) =>
+        canManage ||
+        canAccessMemberSite(parseMemberSiteIdsJson(siteIdsJson), id),
     )
-    .map(({ id, name, domain, teamId, teamName }) => ({
-      id,
-      name,
-      domain,
-      teamId,
-      teamName,
-    }));
+    .map(({ siteIdsJson: _, ...site }) => site);
 }
 
 /**

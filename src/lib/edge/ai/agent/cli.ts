@@ -14,6 +14,7 @@ import {
 } from "./cli-help";
 import {
   fillTimes,
+  funnelTable,
   readCommand,
   type ReadInput,
   round,
@@ -27,6 +28,7 @@ import { createLookup, withSystemEvents } from "./lookup";
 import { readNotes } from "./notes";
 import { isPropertyName } from "./properties";
 import { type CliRange, CliUsageError, Ranges } from "./ranges";
+import { conditionOf, readSteps } from "./steps";
 import {
   type CliColumn,
   type CliResult,
@@ -412,6 +414,37 @@ export function createCli(input: CliInput) {
     return `${kind} "${name}": ${condition}`;
   };
 
+  /** A funnel that is not saved, within one session. */
+  const readNewFunnel = async (
+    siteId: string,
+    conditions: readonly string[],
+    time: CliRange,
+    filter: string | undefined,
+  ): Promise<CliTable> =>
+    funnelTable(
+      conditions,
+      await limited(() => {
+        // It may have waited for others.
+        signal.throwIfAborted();
+        return readSteps(
+          env,
+          siteId,
+          time,
+          input.timeZone,
+          {
+            filterDslVersion: 1,
+            progressionScope: "session",
+            conversionWindowMs: null,
+            steps: conditions.map((text, i) => ({
+              id: `step-${i + 1}`,
+              filterDsl: conditionOf(text, details),
+            })),
+          },
+          filter ? { text: filter, details } : undefined,
+        );
+      }),
+    );
+
   /** Everything the user can read, one query for each team. */
   const readAllSites = async (
     time: CliRange,
@@ -505,7 +538,7 @@ export function createCli(input: CliInput) {
         200,
       );
     }
-    if (args.length > 1)
+    if (args.length > 1 && command !== "funnel")
       throw new CliUsageError(
         `${command} takes one name. Put a name or condition with spaces into single quotes.`,
       );
@@ -532,12 +565,15 @@ export function createCli(input: CliInput) {
       throw new CliUsageError("Only paths takes --after and --before.");
     if (command === "notes" && (by || options.compare !== undefined))
       throw new CliUsageError("notes takes only --site, --range and --limit.");
+    if (command === "funnel" && args.length > 1 && by !== undefined)
+      throw new CliUsageError("funnel takes no --by. Use --filter for a part.");
     assertShared(
       details,
       [by, and].some((x) => x !== undefined && PLACES.includes(x)),
       isPropertyName(by) || isPropertyName(options.metric),
       usesDetails(options.filter),
-      command === "goal" && usesDetails(args[0]),
+      // One argument of a funnel is the name of a saved one.
+      (command === "goal" || args.length > 1) && args.some(usesDetails),
     );
     const limit = wholeNumber(options.limit, "limit", 20, 100);
     const everywhere = command === "sites";
@@ -578,13 +614,20 @@ export function createCli(input: CliInput) {
     const saved = (name: string) =>
       definitions.some((d) => d.name === name || d.id === name);
     const names =
-      command === "goal" && !saved(args[0]!)
-        ? [/^@?purchase$/.test(args[0]!) ? ORDER : withSystemEvents(args[0]!)]
-        : args;
+      command === "funnel" && args.length > 1
+        ? args.map(withSystemEvents)
+        : command === "goal" && !saved(args[0]!)
+          ? [/^@?purchase$/.test(args[0]!) ? ORDER : withSystemEvents(args[0]!)]
+          : args;
     if (site)
       await checkEventNames(
         site.id,
-        [filter, command === "goal" ? names[0] : ""].join(" "),
+        [
+          filter,
+          ...(command === "goal" || (command === "funnel" && args.length > 1)
+            ? names
+            : []),
+        ].join(" "),
       );
 
     const notes = new Set<string>();
@@ -603,32 +646,34 @@ export function createCli(input: CliInput) {
     ) =>
       command === "notes" && site
         ? readNotes(env, site.id, time, size, ranges, cut)
-        : query && site
-          ? readCommand(
-              {
-                name: command,
-                args: names,
-                options: {
-                  by,
-                  and,
-                  metric: options.metric,
-                  after: options.after,
-                  before: options.before,
+        : command === "funnel" && site && args.length > 1
+          ? readNewFunnel(site.id, names, time, filter)
+          : query && site
+            ? readCommand(
+                {
+                  name: command,
+                  args: names,
+                  options: {
+                    by,
+                    and,
+                    metric: options.metric,
+                    after: options.after,
+                    before: options.before,
+                  },
+                  details,
+                  site,
+                  definitions,
+                  filter,
+                  ranges,
+                  query,
+                  note,
+                  cut,
+                  ...part,
                 },
-                details,
-                site,
-                definitions,
-                filter,
-                ranges,
-                query,
-                note,
-                cut,
-                ...part,
-              },
-              time,
-              size,
-            )
-          : readAllSites(time, filter, note, cut, before ? 2 : 1);
+                time,
+                size,
+              )
+            : readAllSites(time, filter, note, cut, before ? 2 : 1);
 
     // The rows of a day of revenue are one for each currency.
     const interval =

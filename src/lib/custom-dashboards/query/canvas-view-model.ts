@@ -980,6 +980,18 @@ export function formatCanvasFieldCell(
   );
 }
 
+/** Units that only say what kind of number a field holds. */
+const UNWRITTEN_UNITS: ReadonlySet<string> = new Set([
+  "count",
+  "decimal",
+  "ratio",
+]);
+
+/** A field's unit as text for a reader, if it has one worth writing. */
+export function canvasUnitText(unit: string | null): string | undefined {
+  return unit && !UNWRITTEN_UNITS.has(unit) ? unit : undefined;
+}
+
 export function canvasRawNumericLabel(
   cell: DatasetValue,
   field: CanvasBoundField,
@@ -990,7 +1002,6 @@ export function canvasRawNumericLabel(
     (typeof cell.value !== "number" && typeof cell.value !== "string")
   )
     return undefined;
-  return (
-    String(cell.value) + (field.column.unit ? " " + field.column.unit : "")
-  );
+  const unit = canvasUnitText(field.column.unit);
+  return String(cell.value) + (unit ? " " + unit : "");
 }

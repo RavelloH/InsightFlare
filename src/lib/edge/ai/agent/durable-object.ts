@@ -3,6 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   AI_CONVERSATION_FEATURE,
   type AnswerFailure,
+  type AnswerProposal,
   type ConversationActionResult,
   type ConversationDetail,
   type ConversationEvent,
@@ -36,8 +37,9 @@ import {
   questionWithContext,
   SYSTEM_PROMPT,
 } from "./prompt";
+import { proposalQueries } from "./proposals";
 import { AGENT_SOCKET_LEASE_HEADER, AGENT_SOCKET_LEASE_MS } from "./socket";
-import { cardsIn, ConversationStore, toolInput } from "./store";
+import { ConversationStore, listIn, toolInput } from "./store";
 import { runTool } from "./tools";
 
 /** An alarm may run for 15 minutes, and one step can take 9 of them. */
@@ -292,6 +294,20 @@ export class ConversationAgent extends DurableObject<Env> {
     return this.changed(conversationId);
   }
 
+  /** The user saved a proposal by the usual way, which checked the rights. */
+  async markCreated(
+    conversationId: string,
+    turnId: number,
+    proposalId: string,
+    created: NonNullable<AnswerProposal["created"]>,
+  ): Promise<ConversationActionResult> {
+    if (this.store.turn(turnId)?.conversation_id !== conversationId)
+      return { ok: false, reason: "not_found" };
+    this.store.markCreated(turnId, proposalId, created);
+    this.sendTurn(turnId);
+    return this.changed(conversationId, turnId);
+  }
+
   async markRead(conversationId: string): Promise<ConversationActionResult> {
     if (this.store.conversation(conversationId)?.unread) {
       this.store.setUnread(conversationId, false);
@@ -503,13 +519,18 @@ export class ConversationAgent extends DurableObject<Env> {
     let queries = QUERIES_PER_STEP;
     const [call] = this.store.openCalls(turnId);
     const name = call?.function.name;
+    if (call && name === "propose")
+      return {
+        queries: queries + proposalQueries(listIn(toolInput(call).input)),
+        count: 0,
+      };
     if (!call || (name !== "cli" && name !== "cards"))
       return { queries, count: 0 };
     const { input } = toolInput(call);
     const [first = 0, ...others] = (
       name === "cli"
         ? commandLines(input).map((line) => queriesOf(line, this.scope))
-        : cardQueries(cardsIn(input))
+        : cardQueries(listIn(input))
     ).slice(this.store.progress(turnId, call.id)?.next ?? 0);
     queries += first;
     let count = 1;
@@ -571,6 +592,8 @@ export class ConversationAgent extends DurableObject<Env> {
           results: this.store.results(row.conversation_id, turnId, details),
           saveCard: (card) =>
             this.store.saveCard(row.conversation_id, turnId, card),
+          card: (id) => this.store.card(row.conversation_id, turnId, id),
+          saveProposal: (proposal) => this.store.saveProposal(turnId, proposal),
         },
         { from: before?.next ?? 0, count },
       );

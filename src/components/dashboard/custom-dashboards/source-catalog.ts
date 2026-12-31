@@ -3,6 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import { fetchAdminSites } from "@/lib/dashboard-api/client/edge";
+import { getProjectSlug } from "@/lib/project-slug";
 
 export interface CatalogTeam {
   readonly id: string;
@@ -14,6 +15,8 @@ export interface CatalogSite {
   readonly name: string;
   readonly domain: string;
   readonly teamId: string;
+  /** Its part of the address. */
+  readonly slug?: string;
 }
 
 export interface SourceCatalog {
@@ -82,6 +85,7 @@ export function useSourceCatalog(
             name: site.name || site.domain,
             domain: site.domain,
             teamId: teams[index]?.id ?? "",
+            slug: getProjectSlug(site),
           }),
         ),
       ),

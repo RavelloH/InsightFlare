@@ -1,6 +1,7 @@
 import {
   type AnswerCard,
   type AnswerFailure,
+  type AnswerProposal,
   type AnswerStatus,
   type AnswerStep,
   CARD_MARK,
@@ -90,15 +91,16 @@ export const TOOL_INPUTS = {
   cli: "commands",
   run_js: "code",
   cards: "cards",
+  propose: "proposals",
 } as const;
 export const isAgentTool = (name: string): name is keyof typeof TOOL_INPUTS =>
   Object.hasOwn(TOOL_INPUTS, name);
 
-/** The cards of a call. */
-export function cardsIn(input: string): unknown {
+/** The cards or proposals of a call. */
+export function listIn(input: string): unknown {
   try {
-    const cards: unknown = JSON.parse(input);
-    return cards;
+    const list: unknown = JSON.parse(input);
+    return list;
   } catch {
     return undefined;
   }
@@ -129,7 +131,9 @@ export function toolInput(call: ChatToolCall): {
   const { name } = call.function;
   const given = args[isAgentTool(name) ? TOOL_INPUTS[name] : "commands"];
   const input =
-    name === "cards" && typeof given === "object" && given !== null
+    (name === "cards" || name === "propose") &&
+    typeof given === "object" &&
+    given !== null
       ? JSON.stringify(given)
       : given;
   return {
@@ -194,6 +198,10 @@ export class ConversationStore {
         conversation_id TEXT NOT NULL, id TEXT NOT NULL,
         turn_id INTEGER NOT NULL, body TEXT NOT NULL,
         PRIMARY KEY (conversation_id, id, turn_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS proposals (
+        turn_id INTEGER NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
+        created TEXT, PRIMARY KEY (turn_id, id)
       )`,
     ])
       this.storage.sql.exec(statement);
@@ -291,6 +299,7 @@ export class ConversationStore {
     this.all("DELETE FROM messages WHERE turn_id = ?", id);
     this.all("DELETE FROM results WHERE turn_id = ?", id);
     this.all("DELETE FROM cards WHERE turn_id = ?", id);
+    this.all("DELETE FROM proposals WHERE turn_id = ?", id);
     this.all("DELETE FROM turns WHERE id = ?", id);
   }
 
@@ -406,6 +415,8 @@ export class ConversationStore {
       text,
       // Not while the text still comes in: each piece would carry them again.
       cards: row.status === "running" ? [] : this.cardsOf(row, text),
+      // An answer that can still go on may make them again.
+      proposals: row.status === "done" ? this.proposalsOf(row.id) : [],
       createdAt: row.created_at,
       finishedAt: row.finished_at,
       inputTokens: row.input_tokens,
@@ -652,16 +663,62 @@ export class ConversationStore {
   }
 
   private cardsOf(row: TurnRow, text: string): AnswerCard[] {
-    return cardIdsOf(text).flatMap((id) => {
-      const [saved] = this.all<{ body: string }>(
-        `SELECT body FROM cards WHERE conversation_id = ? AND id = ?
-          AND turn_id <= ? ORDER BY turn_id DESC LIMIT 1`,
-        row.conversation_id,
-        id,
-        row.id,
-      );
-      return saved ? [JSON.parse(saved.body) as AnswerCard] : [];
-    });
+    return cardIdsOf(text).flatMap(
+      (id) => this.card(row.conversation_id, row.id, id) ?? [],
+    );
+  }
+
+  /** A card as it was in this turn. */
+  card(conversationId: string, turnId: number, id: string): AnswerCard | null {
+    const [saved] = this.all<{ body: string }>(
+      `SELECT body FROM cards WHERE conversation_id = ? AND id = ?
+        AND turn_id <= ? ORDER BY turn_id DESC LIMIT 1`,
+      conversationId,
+      id,
+      turnId,
+    );
+    return saved ? (JSON.parse(saved.body) as AnswerCard) : null;
+  }
+
+  private proposalsOf(turnId: number): AnswerProposal[] {
+    return this.all<{ body: string; created: string | null }>(
+      "SELECT body, created FROM proposals WHERE turn_id = ? ORDER BY rowid",
+      turnId,
+    ).map(({ body, created }) => ({
+      ...(JSON.parse(body) as Omit<AnswerProposal, "created">),
+      created: created
+        ? (JSON.parse(created) as AnswerProposal["created"])
+        : null,
+    }));
+  }
+
+  /** What the user saved already stays as it is. */
+  saveProposal(
+    turnId: number,
+    proposal: Omit<AnswerProposal, "created">,
+  ): void {
+    if (!this.turn(turnId)) return;
+    this.all(
+      `INSERT INTO proposals (turn_id, id, body) VALUES (?, ?, ?)
+        ON CONFLICT (turn_id, id) DO UPDATE SET body = excluded.body
+        WHERE created IS NULL`,
+      turnId,
+      proposal.id,
+      JSON.stringify(proposal),
+    );
+  }
+
+  markCreated(
+    turnId: number,
+    id: string,
+    created: NonNullable<AnswerProposal["created"]>,
+  ): void {
+    this.all(
+      "UPDATE proposals SET created = ? WHERE turn_id = ? AND id = ? AND created IS NULL",
+      JSON.stringify(created),
+      turnId,
+      id,
+    );
   }
 
   saveCard(conversationId: string, turnId: number, card: AnswerCard): void {

@@ -171,6 +171,8 @@ describe("chat provider settings", () => {
       dailyLimit: 1000,
       userDailyLimit: null,
       shareDetails: false,
+      assist: false,
+      backgroundDailyLimit: null,
       testedAt: expect.any(Number),
     });
     expect(JSON.stringify(stored)).not.toContain(KEY);
@@ -347,6 +349,81 @@ describe("chat provider settings", () => {
     expect(insertConfig).not.toHaveBeenCalled();
   });
 
+  const chartAnswer = says("- Views of /docs rose by 50% to 1,200.");
+  const ruleAnswer = says(
+    JSON.stringify({
+      rule: "change",
+      site: 1,
+      conditions: [{ metric: "visitors", operator: "<=", value: 30 }],
+    }),
+  );
+  const sentBodies = () =>
+    fetcher.mock.calls.map(([, init]) => JSON.parse(init.body));
+
+  it("does not take a model that finds no rule in the test", async () => {
+    await connected();
+    answers(toolCall, says("4827"), chartAnswer, says('{"rule":"none"}'));
+    const { data } = await call("PATCH", { assist: true });
+    expect(data.failure).toMatchObject({ reason: "assist_failed" });
+    expect(data.state.provider).toMatchObject({ assist: false });
+  });
+
+  it("tries the other tasks with made-up data before taking them over", async () => {
+    await connected();
+    ledger.reserve.mockClear();
+    answers(toolCall, says("4827"), chartAnswer, ruleAnswer);
+    const { data } = await call("PATCH", {
+      assist: true,
+      backgroundDailyLimit: 300,
+    });
+    expect(data.failure).toBeNull();
+    expect(data.state.provider).toMatchObject({
+      assist: true,
+      backgroundDailyLimit: 300,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(sentBodies()[2])).toContain("/pricing");
+    expect(sentBodies()[3]).not.toHaveProperty("response_format");
+    for (const [reservation] of ledger.reserve.mock.calls)
+      expect(reservation).toMatchObject({
+        feature: "connection_test",
+        userId: "admin",
+        userDailyLimit: Number.MAX_SAFE_INTEGER,
+      });
+
+    // Another model is tried again, a limit or switching off is not.
+    answers(toolCall, says("4827"), chartAnswer, ruleAnswer);
+    await call("PATCH", { model: "model-b" });
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    fetcher.mockReset();
+    await call("PATCH", { backgroundDailyLimit: null });
+    await call("PATCH", { assist: false });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "assist_failed",
+      "a made-up number",
+      [says("- Views rose by 999%."), says("- Views rose by 999%.")],
+    ],
+    ["assist_failed", "no rule", [chartAnswer, says("no"), says("no")]],
+    [
+      "assist_failed",
+      "a cut off answer",
+      [[{ choices: [{ delta: {}, finish_reason: "length" }] }, usage]],
+    ],
+    ["rate_limited", "a refusal", [new Response("{}", { status: 429 })]],
+  ])("does not take them over: %s after %s", async (reason, _name, list) => {
+    await connected();
+    const before = stored;
+    answers(toolCall, says("4827"), ...(list as Array<object[] | Response>));
+    const { data } = await call("PATCH", { assist: true });
+    expect(data.failure?.reason).toBe(reason);
+    expect(data.state.provider?.assist).toBe(false);
+    expect(stored).toBe(before);
+  });
+
   it("deletes the service", async () => {
     await connected();
     expect((await call("GET")).data.state).toMatchObject({
@@ -377,6 +454,8 @@ describe("chat provider values", () => {
       reportsUsage: false,
       userDailyLimit: null,
       shareDetails: false,
+      assist: false,
+      backgroundDailyLimit: null,
       testedAt: 0,
       updatedAt: 0,
     } satisfies ChatProviderConfig);
@@ -402,6 +481,8 @@ describe("chat provider values", () => {
     { dailyLimit: MAX_CHAT_DAILY_TOKENS + 1 },
     { dailyLimit: null },
     { userDailyLimit: 1.5 },
+    { assist: "yes" },
+    { backgroundDailyLimit: 0 },
   ])("refuses the update %j", (value) => {
     expect(parseChatProviderUpdate(value).ok).toBe(false);
   });
