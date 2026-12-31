@@ -264,7 +264,7 @@ export function Composer({
           </p>
         ) : null}
       </Reveal>
-      <div className="border border-input bg-background focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50">
+      <div className="border border-input bg-background">
         <textarea
           ref={input}
           rows={1}

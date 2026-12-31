@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect } from "react";
+import { type CSSProperties, lazy, Suspense, useEffect } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 
+import { layOutCards } from "@/components/dashboard/conversations/card-layout";
 import {
   Growing,
   Row,
@@ -17,24 +18,12 @@ const AnswerCardView = lazy(() =>
   loadCardView().then(({ AnswerCardView }) => ({ default: AnswerCardView })),
 );
 
-/** Two columns in the panel and four on the page. A wide card fills the row. */
-const CELLS: Record<Exclude<CardSize, "cube">, string> = {
-  fat: "col-span-2 h-56 @xl:col-span-4 @xl:h-60",
-  tall: "col-span-2 h-80",
-  bigCube: "col-span-2 h-80 @xl:col-span-4 @xl:h-96",
+const HEIGHTS: Record<CardSize, string> = {
+  cube: "h-44",
+  fat: "h-56 @xl:h-70",
+  tall: "h-80",
+  bigCube: "h-80 @xl:h-96",
 };
-const cubeCell = (cubes: number) =>
-  cn(
-    "h-44",
-    cubes === 1 && "col-span-2 @xl:col-span-4",
-    cubes === 1
-      ? ""
-      : cubes % 3 === 0 || cubes % 4 === 0
-        ? "@xl:col-span-1"
-        : "@xl:col-span-2",
-    // Three share a row of four better when the last one is wider.
-    cubes % 3 === 0 && "last:@xl:col-span-2 max-@xl:last:col-span-2",
-  );
 
 /** The place of a card that is still on its way. */
 function CardFrame({ title }: { title: string }) {
@@ -74,18 +63,18 @@ export function AnswerCards({
     return [{ id, card, size: card?.size ?? sketch.size, title: sketch.title }];
   });
   if (cells.length === 0) return null;
-  const cubes = cells.filter(({ size }) => size === "cube").length;
   return (
     <Growing className="@container">
-      <div className="grid grid-flow-row-dense grid-cols-2 gap-3 @xl:grid-cols-4">
-        {cells.map(({ id, card, size, title }) => (
+      <div className="grid grid-cols-12 gap-3">
+        {layOutCards(cells).map(({ id, card, size, title, page, panel }) => (
           <div
             key={id}
             data-answer-card={id}
             className={cn(
-              "min-w-0",
-              size === "cube" ? cubeCell(cubes) : CELLS[size],
+              "col-[span_var(--panel)] min-w-0 @xl:col-[span_var(--page)]",
+              HEIGHTS[size],
             )}
+            style={{ "--page": page, "--panel": panel } as CSSProperties}
           >
             <Row id="cell" className="h-full">
               <AutoTransition
@@ -99,7 +88,7 @@ export function AnswerCards({
                     <AnswerCardView
                       item={card satisfies AnswerCard}
                       // Alone it has the whole row, with room for a legend.
-                      wide={size === "cube" && cubes === 1}
+                      wide={size === "cube" && page === 12}
                     />
                   </Suspense>
                 ) : (
