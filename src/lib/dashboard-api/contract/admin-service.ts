@@ -21,6 +21,7 @@ export type AdminServiceRoute =
   | "login-turnstile/test"
   | "performance-reporting-config"
   | "analytics-engine-config"
+  | "smart-index"
   | "ai-config"
   | "ai-chat-provider"
   | "ai-usage"
@@ -56,6 +57,7 @@ const STATIC_ADMIN_SERVICE_ROUTES = new Set<AdminServiceRoute>([
   "login-turnstile/test",
   "performance-reporting-config",
   "analytics-engine-config",
+  "smart-index",
   "ai-config",
   "ai-chat-provider",
   "ai-usage",

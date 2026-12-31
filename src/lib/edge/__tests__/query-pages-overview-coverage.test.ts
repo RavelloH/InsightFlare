@@ -1261,6 +1261,7 @@ describe("edge pages D1 queries", () => {
     const dashboard = createD1Env([
       [
         {
+          rowKind: "metric",
           pathname: "/pricing",
           current_views: 4,
           current_sessions: 2,
@@ -1607,6 +1608,7 @@ describe("edge paginated page and referrer readers", () => {
     const dashboard = createD1Env([
       [
         {
+          rowKind: "metric",
           pathname: "/docs",
           views: 10,
           sessions: 5,
@@ -1615,19 +1617,6 @@ describe("edge paginated page and referrer readers", () => {
           totalDuration: 5_000,
           durationViews: 4,
         },
-      ],
-      [
-        {
-          pathname: "/docs",
-          views: 8,
-          sessions: 4,
-          visitors: 3,
-          bounces: 2,
-          totalDuration: 4_000,
-          durationViews: 3,
-        },
-      ],
-      [
         {
           rowKind: "title",
           pathname: "/docs",
@@ -1673,6 +1662,17 @@ describe("edge paginated page and referrer readers", () => {
           rowOrder: 1,
         },
       ],
+      [
+        {
+          pathname: "/docs",
+          views: 8,
+          sessions: 4,
+          visitors: 3,
+          bounces: 2,
+          totalDuration: 4_000,
+          durationViews: 3,
+        },
+      ],
     ]);
     await expect(
       queryPagesDashboard(dashboard.env, siteId, {
@@ -1691,11 +1691,12 @@ describe("edge paginated page and referrer readers", () => {
       ],
       pagination: { limit: 3, returned: 1, hasMore: false, nextCursor: null },
     });
-    expect(dashboard.calls).toHaveLength(3);
+    expect(dashboard.calls).toHaveLength(2);
   });
 
   it("decodes a dashboard cursor before loading the next page", async () => {
     const rows = (pathname: string, views: number, sessions: number) => ({
+      rowKind: "metric",
       pathname,
       views,
       sessions,
@@ -1707,7 +1708,6 @@ describe("edge paginated page and referrer readers", () => {
     const first = createD1Env([
       [rows("/first", 10, 5), rows("/second", 8, 4)],
       [],
-      [],
     ]);
     const firstPage = await queryPagesDashboard(first.env, siteId, {
       window,
@@ -1717,7 +1717,7 @@ describe("edge paginated page and referrer readers", () => {
     });
     expect(firstPage.pagination.nextCursor).toEqual(expect.any(String));
 
-    const second = createD1Env([[rows("/second", 8, 4)], [], []]);
+    const second = createD1Env([[rows("/second", 8, 4)], []]);
     await expect(
       queryPagesDashboard(second.env, siteId, {
         window,
@@ -1761,6 +1761,7 @@ describe("edge paginated page and referrer readers", () => {
       currentViews: number,
       referenceViews: number,
     ) => ({
+      rowKind: "metric",
       pathname,
       current_views: currentViews,
       current_sessions: 2,
@@ -1776,15 +1777,10 @@ describe("edge paginated page and referrer readers", () => {
       reference_duration_views: 0,
     });
     const first = createD1Env([
-      [rows("/current", 10, 5), rows("/next", 8, 4)],
       [
-        {
-          rowKind: "title",
-          pathname: "/current",
-          title: "Current",
-          views: 3,
-          rowOrder: 1,
-        },
+        rows("/current", 10, 5),
+        rows("/next", 8, 4),
+        { rowKind: "title", pathname: "/current", title: "Current", views: 3 },
       ],
     ]);
     const firstPage = await queryPagesDashboard(first.env, siteId, {
@@ -1796,6 +1792,7 @@ describe("edge paginated page and referrer readers", () => {
     });
     expect(firstPage.items[0]).toMatchObject({
       pathname: "/current",
+      titles: ["Current"],
       metrics: { views: 10, sessions: 2 },
       reference: { views: 5, sessions: 1 },
       change: {
@@ -1807,7 +1804,7 @@ describe("edge paginated page and referrer readers", () => {
       nextCursor: expect.any(String),
     });
 
-    const second = createD1Env([[rows("/next", 8, 4)], []]);
+    const second = createD1Env([[rows("/next", 8, 4)]]);
     await expect(
       queryPagesDashboard(second.env, siteId, {
         window,
@@ -1820,15 +1817,13 @@ describe("edge paginated page and referrer readers", () => {
       items: [{ pathname: "/next" }],
       pagination: { hasMore: false, nextCursor: null },
     });
+    expect(first.calls).toHaveLength(1);
     expect(first.calls[0].sql).toContain("current_metrics");
     expect(first.calls[0].sql).toContain("reference_metrics");
     expect(second.calls[0].sql).toContain("change_relative");
 
     const changeComparison = { ...comparison, sortBy: "change" as const };
-    const changeFirst = createD1Env([
-      [rows("/a", 10, 5), rows("/b", 8, 4)],
-      [],
-    ]);
+    const changeFirst = createD1Env([[rows("/a", 10, 5), rows("/b", 8, 4)]]);
     const changeFirstPage = await queryPagesDashboard(changeFirst.env, siteId, {
       window,
       filters: EMPTY_FILTER_DOCUMENT,
@@ -1836,7 +1831,7 @@ describe("edge paginated page and referrer readers", () => {
       page: { limit: 1, cursor: null },
       comparison: changeComparison,
     });
-    const changeSecond = createD1Env([[rows("/b", 8, 4)], []]);
+    const changeSecond = createD1Env([[rows("/b", 8, 4)]]);
     await expect(
       queryPagesDashboard(changeSecond.env, siteId, {
         window,
@@ -1944,7 +1939,161 @@ describe("edge paginated page and referrer readers", () => {
     }
   });
 
-  it("shares measured entity-scoped page facts only for the first-page shape", async () => {
+  it("reads both periods of a page comparison in one query", async () => {
+    const sqlite = createScopedOverviewSqliteEnv();
+    const calls: string[] = [];
+    const env = {
+      ...sqlite.env,
+      DAILY_SALT_SECRET: "test-secret",
+      DB: {
+        prepare(sql: string) {
+          calls.push(sql);
+          return sqlite.env.DB.prepare(sql);
+        },
+      } as unknown as D1Database,
+    };
+    const hour = 60 * 60 * 1000;
+    try {
+      const insert = sqlite.database.prepare(`
+        INSERT INTO visits (visit_id, site_id, visitor_id, session_id, status,
+          started_at, last_activity_at, pathname, hostname, country,
+          duration_ms, title)
+        VALUES (?, ?, ?, ?, 'closed', ?, ?, ?, 'example.test', ?, 20, ?)
+      `);
+      for (const [id, minute, path, country, title] of [
+        ["c1", 1, "/a", "US", "A"],
+        ["c2", 2, "/a", "US", "A"],
+        ["c3", 65, "/a", "US", "A2"],
+        ["c4", 66, "/a", "CA", "Filtered"],
+        ["c5", 5, "/b", "US", "B"],
+        ["c6", 6, "/b", "US", ""],
+        ["c7", 7, "\t/legacy", "US", "Legacy"],
+        ["r1", -100, "/a", "US", "Old"],
+        ["r2", -10, "/a", "US", "Old"],
+        ["r3", -20, "/b", "CA", "Filtered"],
+        ["r4", -30, "/gone", "US", "Gone"],
+      ] as const) {
+        const at = baseMs + minute * 60000;
+        insert.run(id, siteId, id, id, at, at, path, country, title);
+      }
+      const filters = filterFixture({ country: "US" });
+      const compare = (
+        current: QueryWindow,
+        reference: QueryWindow,
+        interval: "hour" | "day",
+        limit: number,
+      ) => {
+        const side = (w: QueryWindow) => ({
+          time: createQueryTime(
+            w.startMs,
+            w.endExclusiveMs,
+            w.timeZone,
+            w.nowMs,
+          ),
+          filters,
+        });
+        calls.length = 0;
+        return queryPagesDashboard(env, siteId, {
+          window: current,
+          filters,
+          interval,
+          page: { limit, cursor: null },
+          comparison: {
+            current: side(current),
+            reference: side(reference),
+            metric: "views",
+            sortBy: "current",
+            direction: "desc",
+          },
+        });
+      };
+      const before = (w: QueryWindow, ms: number): QueryWindow => ({
+        ...w,
+        startMs: w.startMs - ms,
+        endExclusiveMs: w.startMs,
+      });
+      const previous = before(window, 2 * hour);
+      const expectDetails = async (
+        result: Awaited<ReturnType<typeof compare>>,
+        current: QueryWindow,
+        reference: QueryWindow,
+        interval: "hour" | "day",
+      ) => {
+        const paths = result.items.map((item) => item.pathname);
+        const [now, then] = await Promise.all(
+          [current, reference].map((w) =>
+            queryPageCardDetailsFromD1(
+              env,
+              siteId,
+              w,
+              interval,
+              filters,
+              paths,
+              3,
+            ),
+          ),
+        );
+        for (const item of result.items) {
+          const trend = (rows: typeof now.trend) =>
+            rows
+              .filter((row) => row.pathname === item.pathname)
+              .map(({ timestampMs, views, visitors }) => ({
+                timestampMs,
+                views,
+                visitors,
+              }));
+          expect(item.titles).toEqual(
+            now.titles
+              .filter((row) => row.pathname === item.pathname)
+              .map((row) => row.title),
+          );
+          expect(item.trend).toEqual(trend(now.trend));
+          expect(item.referenceTrend).toEqual(trend(then.trend));
+        }
+      };
+
+      const page = await compare(window, previous, "hour", 2);
+      expect(calls).toHaveLength(1);
+      expect(page.pagination.hasMore).toBe(true);
+      expect(
+        page.items.map((item) => [
+          item.pathname,
+          item.titles,
+          item.metrics.views,
+          item.reference?.views,
+          item.trend.map((row) => row.views),
+          item.referenceTrend?.map((row) => row.views),
+        ]),
+      ).toEqual([
+        ["/a", ["A", "A2"], 3, 2, [2, 1], [1, 1]],
+        ["/b", ["B"], 2, 0, [2], []],
+      ]);
+      await expectDetails(page, window, previous, "hour");
+
+      // An address with whitespace that only JavaScript trims keeps the
+      // separate readers.
+      const legacy = await compare(window, previous, "hour", 10);
+      expect(calls).toHaveLength(3);
+      expect(legacy.items).toHaveLength(4);
+      await expectDetails(legacy, window, previous, "hour");
+
+      // So does a range whose daily buckets would not fit in one statement.
+      const long: QueryWindow = {
+        ...window,
+        startMs: window.endExclusiveMs - 700 * 24 * hour,
+        timeZone: "America/New_York",
+      };
+      const earlier = before(long, 700 * 24 * hour);
+      const years = await compare(long, earlier, "day", 2);
+      expect(calls).toHaveLength(3);
+      expect(Math.max(...calls.map((sql) => sql.length))).toBeLessThan(100_000);
+      await expectDetails(years, long, earlier, "day");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("reads page rows, titles and trends of every page in one query", async () => {
     const sqlite = createScopedOverviewSqliteEnv();
     const calls: string[] = [];
     const env = {
@@ -2073,9 +2222,7 @@ describe("edge paginated page and referrer readers", () => {
         ...input,
         page: { limit: 2, cursor: first.pagination.nextCursor },
       });
-      expect(
-        calls.every((sql) => !sql.includes("page_rows AS MATERIALIZED")),
-      ).toBe(true);
+      expect(calls[0]).toContain("page_rows AS MATERIALIZED");
       expect(
         second.items.every(
           (row) => !first.items.some((item) => item.pathname === row.pathname),
@@ -2088,25 +2235,21 @@ describe("edge paginated page and referrer readers", () => {
       ]) {
         calls.length = 0;
         await queryPagesDashboard(env, siteId, { ...input, ...extra });
-        expect(
-          calls.every((sql) => !sql.includes("page_rows AS MATERIALIZED")),
-        ).toBe(true);
+        expect(calls[0]).toContain("page_rows AS MATERIALIZED");
       }
-      for (const [scopePreference, expression, shouldShare] of [
+      for (const [scopePreference, expression] of [
         [
           "session",
           '(geo.country eq "US" or client.browser eq "Chrome") and not (page.path eq "/docs")',
-          true,
         ],
-        ["visitor", 'geo.country eq "US"', true],
-        ["session", 'geo.country eq "US"', true],
+        ["visitor", 'geo.country eq "US"'],
+        ["session", 'geo.country eq "US"'],
         [
           "event",
           '(geo.country eq "US" or client.browser eq "Chrome") and not (page.path eq "/docs")',
-          false,
         ],
-        ["event", 'geo.country eq "US"', false],
-        ["visitor", 'client.browser eq "Chrome"', false],
+        ["event", 'geo.country eq "US"'],
+        ["visitor", 'client.browser eq "Chrome"'],
       ] as const) {
         const prepared = prepareScopedQuery("pages-dashboard", {
           context: siteQueryContext(siteId, "private-dashboard"),
@@ -2151,12 +2294,42 @@ describe("edge paginated page and referrer readers", () => {
           ...input,
           filters: prepared,
         });
-        expect(
-          calls.some((sql) => sql.includes("page_rows AS MATERIALIZED")),
-        ).toBe(shouldShare);
+        expect(calls[0]).toContain("page_rows AS MATERIALIZED");
         expect(result.items.map((row) => row.pathname)).toEqual(
           paths.map((path) => path.trim() || "/"),
         );
+      }
+      for (const options of [
+        { sort: "avgDurationMs" as const, direction: "asc" as const },
+        { sort: "visitors" as const, search: "/" },
+      ]) {
+        const metrics = await queryPageCardMetricsFromD1(
+          env,
+          siteId,
+          window,
+          filters,
+          { ...options, limit: 3 },
+        );
+        const details = await queryPageCardDetailsFromD1(
+          env,
+          siteId,
+          window,
+          "hour",
+          filters,
+          metrics.slice(0, 2).map((row) => row.pathname),
+          3,
+        );
+        expect(
+          await queryPageCardMetricsAndDetailsFromD1(
+            env,
+            siteId,
+            window,
+            "hour",
+            filters,
+            2,
+            options,
+          ),
+        ).toEqual({ metrics, details });
       }
       calls.length = 0;
       const emptyWindow = {
@@ -2202,6 +2375,7 @@ describe("edge paginated page and referrer readers", () => {
       direction: "asc" as const,
     };
     const row = {
+      rowKind: "metric",
       pathname: "/docs",
       current_views: 10,
       current_sessions: 5,
@@ -2225,7 +2399,7 @@ describe("edge paginated page and referrer readers", () => {
       "avgDurationMs",
     ] as const) {
       for (const sortBy of ["current", "reference", "change"] as const) {
-        const { env, calls } = createD1Env([[row], []]);
+        const { env, calls } = createD1Env([[row]]);
         await queryPagesDashboard(env, siteId, {
           window,
           filters: EMPTY_FILTER_DOCUMENT,
@@ -2235,6 +2409,9 @@ describe("edge paginated page and referrer readers", () => {
           comparison: { ...comparisonBase, metric, sortBy },
         });
         expect(calls[0].sql.match(/LOWER\(pathname\) LIKE/g)).toHaveLength(2);
+        expect(calls).toHaveLength(1);
+        // The caps of the details are literals: both filters share the limit
+        // of bound values.
         expect(calls[0].bindings.slice(-3)).toEqual(["%docs%", "%docs%", 2]);
       }
     }
@@ -2539,7 +2716,8 @@ describe("edge pages handlers", () => {
       },
     });
     expect(calls).toHaveLength(1);
-    expect(calls[0].bindings.at(-1)).toBe(5);
+    // One row more than the page, then the page whose details are read.
+    expect(calls[0].bindings.join()).toContain(",5,4,");
   });
 
   it("compiles URL visitor scope before invoking the page dashboard provider", async () => {
@@ -2566,6 +2744,7 @@ describe("edge pages handlers", () => {
     const { env, calls } = createD1Env([
       [
         {
+          rowKind: "metric",
           pathname: "/docs",
           current_views: 4,
           current_sessions: 2,
@@ -2678,19 +2857,8 @@ describe("edge pages handlers", () => {
       },
     ];
     const { env, calls } = createD1Env([
-      currentRows,
       [
-        {
-          pathname: "/pricing",
-          views: 5,
-          sessions: 5,
-          visitors: 2,
-          entrances: 5,
-          bounces: 2,
-          totalDuration: 25000,
-        },
-      ],
-      [
+        ...currentRows.map((row) => ({ ...row, rowKind: "metric" })),
         {
           rowKind: "title",
           pathname: "/pricing",
@@ -2717,6 +2885,17 @@ describe("edge pages handlers", () => {
           bucket: 1,
           views: 4,
           visitors: 2,
+        },
+      ],
+      [
+        {
+          pathname: "/pricing",
+          views: 5,
+          sessions: 5,
+          visitors: 2,
+          entrances: 5,
+          bounces: 2,
+          totalDuration: 25000,
         },
       ],
     ]);
@@ -2801,11 +2980,12 @@ describe("edge pages handlers", () => {
         },
       },
     });
-    expect(calls).toHaveLength(3);
-    expect(calls[0].bindings.slice(-2)).toEqual([window.endExclusiveMs, 3]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].bindings.join()).toContain(
+      `,${window.endExclusiveMs},3,2,`,
+    );
+    expect(calls[0].sql).toContain("filtered_visits AS MATERIALIZED");
     expect(calls[1].bindings.slice(-2)).toEqual(["/pricing", "/docs"]);
-    expect(calls[2].bindings.slice(-3)).toEqual(["/pricing", "/docs", 3]);
-    expect(calls[2].sql).toContain("filtered_visits AS MATERIALIZED");
   });
 });
 describe("edge overview D1 queries and handlers", () => {

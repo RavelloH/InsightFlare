@@ -3,6 +3,7 @@ import { handleChatProviderAdmin } from "@/lib/edge/admin/ai/chat-provider";
 import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
 import { handleAiUsageAdmin } from "@/lib/edge/admin/ai/usage";
 import { handleAnalyticsEngineConfigAdmin } from "@/lib/edge/admin/analytics-engine/config";
+import { handleSmartIndexAdmin } from "@/lib/edge/admin/analytics-engine/smart-index";
 import { handleApiKeysAdmin } from "@/lib/edge/admin/api-keys/handler";
 import { requireActor } from "@/lib/edge/admin/auth";
 import {
@@ -98,6 +99,8 @@ export async function executeRealAdminService(
       return handleAiUsageAdmin(request, env, url);
     case "analytics-engine-config":
       return handleAnalyticsEngineConfigAdmin(request, env);
+    case "smart-index":
+      return handleSmartIndexAdmin(request, env, url);
     case "request-observation":
       return handleRequestObservationAdmin(request, env, url);
     case "notification-email-preview":

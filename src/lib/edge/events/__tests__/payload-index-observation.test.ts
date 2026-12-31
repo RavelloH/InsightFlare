@@ -7,6 +7,7 @@ import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   createPayloadObservationHook,
+  decodePayloadObservationBuckets,
   extractPayloadFilterShapes,
   listPayloadIndexCandidates,
   OBSERVATION_LIMITS,
@@ -98,12 +99,11 @@ describe("extractPayloadFilterShapes", () => {
     expect(shapes).toEqual([
       { path: "/plan", valueType: 1, operatorClass: "equality" },
       { path: "/amount", valueType: 2, operatorClass: "range" },
-      { path: "/country", valueType: 1, operatorClass: "equality" },
     ]);
     expect(extractPayloadFilterShapes(null)).toEqual([]);
   });
 
-  it("rejects empty and non-scalar list predicates", () => {
+  it("accepts homogeneous numeric membership and rejects empty or mixed lists", () => {
     expect(
       extractPayloadFilterShapes(
         doc({
@@ -113,10 +113,16 @@ describe("extractPayloadFilterShapes", () => {
             cond("/bad", "in", ["x", false]),
             cond("/short", "between", [1]),
             cond("/null", "between", [null, 2]),
+            cond("/string", "gt", "b"),
+            cond("/numeric_in", "in", [1, 2]),
+            cond("/broken~3", "eq", 1),
+            cond("/0", "eq", "array"),
           ],
         }),
       ),
-    ).toEqual([]);
+    ).toEqual([
+      { path: "/numeric_in", valueType: 2, operatorClass: "equality" },
+    ]);
   });
 
   it("is bounded per query", () => {
@@ -170,7 +176,14 @@ describe("observePayloadFilterShapes", () => {
     expect(rows(db)).toHaveLength(1);
     expect(rows(db)[0]).toMatchObject({ observed_requests: 5 });
     expect(JSON.parse(String(rows(db)[0].observation_buckets_json))).toEqual({
-      "5": 5,
+      "5": {
+        requests: 5,
+        statements: 2,
+        rowsRead: 30,
+        costedStatements: 2,
+        managedRequests: 0,
+        rewrittenStatements: 0,
+      },
     });
   });
 
@@ -297,6 +310,72 @@ describe("observePayloadFilterShapes", () => {
     expect(Math.max(...keys)).toBe(119);
     expect(Math.min(...keys)).toBe(119 - OBSERVATION_LIMITS.bucketDays + 1);
     expect(rows(db)[0]).toMatchObject({ observed_requests: 20 });
+  });
+
+  it("preserves legacy demand when adding cost coverage to an existing day", async () => {
+    const { db, runtime, name } = setup();
+    const nameId = name(1, "buy");
+    db.prepare(
+      `INSERT INTO event_payload_indexes(site_pk, event_name_id, path, value_type,
+        observed_requests, observation_buckets_json)
+      VALUES (1, ?, '/plan', 1, 3, '{"5":3}')`,
+    ).run(nameId);
+    await observePayloadFilterShapes({
+      db: runtime,
+      sitePk: 1,
+      eventNameIds: [nameId],
+      filter: doc(cond("/plan", "eq", "pro")),
+      now: 5 * DAY,
+      sqlStatements: 1,
+      sqlRowsRead: 47,
+    });
+    expect(
+      decodePayloadObservationBuckets(
+        String(rows(db)[0].observation_buckets_json),
+      ),
+    ).toEqual({
+      "5": {
+        requests: 4,
+        statements: 1,
+        rowsRead: 47,
+        costedStatements: 1,
+        managedRequests: 0,
+        rewrittenStatements: 0,
+      },
+    });
+  });
+
+  it("enforces the database cap across sites while retaining existing observations", async () => {
+    const { db, runtime, name } = setup();
+    const addSite = db.prepare(
+      "INSERT INTO site_identities(site_pk, site_id) VALUES (?, ?)",
+    );
+    const addCandidate = db.prepare(
+      "INSERT INTO event_payload_indexes(site_pk, event_name_id, path, value_type) VALUES (?, ?, ?, 1)",
+    );
+    const { maxCandidatesPerDatabase, maxCandidatesPerSite } =
+      OBSERVATION_LIMITS;
+    for (
+      let sitePk = 3;
+      sitePk < 3 + maxCandidatesPerDatabase / maxCandidatesPerSite;
+      sitePk++
+    ) {
+      addSite.run(sitePk, `s${sitePk}`);
+      const id = name(sitePk, "buy");
+      for (let index = 0; index < maxCandidatesPerSite; index++) {
+        addCandidate.run(sitePk, id, `/field${index}`);
+      }
+    }
+    const outsideId = name(1, "buy");
+    await observePayloadFilterShapes({
+      db: runtime,
+      sitePk: 1,
+      eventNameIds: [outsideId],
+      filter: doc(cond("/outside", "eq", "pro")),
+      now: DAY,
+    });
+    expect(rows(db)).toHaveLength(maxCandidatesPerDatabase);
+    expect(rows(db).some((row) => row.path === "/outside")).toBe(false);
   });
 
   it("caps candidates per site but still counts existing shapes", async () => {

@@ -3,6 +3,7 @@ import {
   RiApps2Line,
   RiBarChartBoxLine,
   RiCalendarScheduleLine,
+  RiDatabase2Line,
   RiFileInfoLine,
   RiGlobalLine,
   RiGroupLine,
@@ -205,6 +206,7 @@ export function getManagementSectionIcon(key: string) {
   if (key === "ai-services") return RiSparkling2Line;
   if (key === "system-settings") return RiSettings3Line;
   if (key === "system-performance") return RiSpeedUpLine;
+  if (key === "smart-index") return RiDatabase2Line;
   return RiTeamLine;
 }
 export function getTeamRoleIcon(role: string | undefined) {
@@ -324,6 +326,7 @@ export function parseSidebarRouteState(
         "system-performance": "system-performance",
         ai: "ai-services",
         "system-settings": "system-settings",
+        "smart-index": "smart-index",
       };
       return {
         mode: "root",
@@ -420,6 +423,12 @@ export function parseSidebarRouteState(
       return {
         mode: "team",
         activeManagementSectionKey: "system-performance",
+      };
+    }
+    if (localPath[1] === "smart-index") {
+      return {
+        mode: "team",
+        activeManagementSectionKey: "smart-index",
       };
     }
     if (localPath[1] === "system-settings") {
