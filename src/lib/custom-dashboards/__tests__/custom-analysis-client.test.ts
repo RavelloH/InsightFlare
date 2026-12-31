@@ -8,7 +8,6 @@ import {
   createCustomAnalysis,
   customAnalysisDetailQueryOptions,
   customAnalysisListQueryOptions,
-  type GuidedFields,
   officialAnalysisStatusQueryOptions,
   readCustomAnalysisCardBatch,
   readCustomAnalysisCatalog,
@@ -293,193 +292,61 @@ const window = {
   timeZone: "UTC",
 };
 
-/** The rows of one probe as the preview returns them. */
-const probeRead = (rows: Record<string, unknown>[]) => ({
-  ...result,
-  status: "ok",
-  queries: [
-    {
-      status: "ok",
-      current: {
-        rows: rows.map((row) => ({
-          values: Object.fromEntries(
-            Object.entries(row).map(([id, value]) => [
-              id,
-              value === null ? { kind: "missing" } : { kind: "value", value },
-            ]),
-          ),
-        })),
+it("reads all of an event's fields in one request", async () => {
+  const data = {
+    fields: [
+      {
+        path: "/plan",
+        valueType: "string",
+        events: 4,
+        values: [{ value: "pro", events: 4 }],
+        moreValues: false,
       },
-    },
-  ],
-});
-
-/** A project whose event carries the given fields, values and probe rows. */
-function guidedServer(
-  fields: { path: string; valueType: string; events: number }[],
-  values: Record<string, { items: object[]; hasMore?: boolean }>,
-  probes: Record<string, object>,
-) {
-  const page = (items: object[], hasMore = false) =>
-    Response.json({
-      ok: true,
-      data: {
-        items,
-        pagination: {
-          limit: 40,
-          returned: items.length,
-          hasMore,
-          nextCursor: hasMore ? "next" : null,
-        },
-      },
-    });
-  const asked: string[] = [];
+    ],
+    context: { visitors: "all", sessions: "none", pages: true, twins: [] },
+    open: false,
+  };
+  const requests: { url: string; body: unknown }[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input), "https://example.test");
-      const cardId = url.searchParams.get("cardId");
-      // An assembled card's id ends with its place.
-      if (cardId)
-        return Response.json({ data: probes[cardId.replace(/-\d+$/, "")] });
-      const path = url.searchParams.get("fieldPath");
-      if (!path) return page(fields);
-      asked.push(path);
-      return page(values[path]!.items, values[path]!.hasMore);
+    vi.fn<typeof fetch>(async (input, init) => {
+      requests.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body)),
+      });
+      return requests.length === 1
+        ? Response.json({ data })
+        : Response.json(
+            { ok: false, code: "data_unavailable" },
+            { status: 503 },
+          );
     }),
   );
-  return asked;
-}
-
-const codes = [
-  { value: "m", events: 3 },
-  { value: "y", events: 1 },
-];
-const planFields = [
-  { path: "/planCode", valueType: "string", events: 4 },
-  { path: "/planName", valueType: "string", events: 4 },
-  { path: "/amount", valueType: "number", events: 3 },
-  { path: "/amount", valueType: "string", events: 1 },
-  { path: "/email", valueType: "string", events: 4 },
-  { path: "/note", valueType: "null", events: 4 },
-];
-const planValues = {
-  "/planCode": { items: codes },
-  "/planName": {
-    items: [
-      { value: "Monthly", events: 3 },
-      { value: "Yearly", events: 1 },
-    ],
-  },
-};
-
-it("reads an event's fields with their values, and what its records carry", async () => {
-  const asked = guidedServer(planFields, planValues, {
-    sources: probeRead([
-      { source: "browser", events: 3, visitors: 2, sessions: 0 },
-      { source: "server", events: 1, visitors: 0, sessions: 0 },
-    ]),
-    pages: probeRead([{ page: "", events: 4 }]),
-    "pair-0": probeRead([
-      { first: "m", second: "Monthly", events: 3 },
-      { first: "y", second: "Yearly", events: 1 },
-    ]),
-  });
-  const { fields, context, more } = await readGuidedFields(
-    "site",
-    "custom:signup",
-    window,
-    new AbortController().signal,
-  );
-  // Personal text is never read, and a field with two types has no values.
-  expect(asked.sort()).toEqual(["/planCode", "/planName"]);
-  expect(fields).toMatchObject([
-    { path: "/planCode", values: codes, moreValues: false },
-    { path: "/planName", valueType: "string", events: 4 },
-    { path: "/amount", mixed: true, events: 3, values: [] },
-    { path: "/email", values: [] },
-  ]);
-  expect(more).toBe(0);
-  expect(context).toEqual({
-    visitors: "some",
-    sessions: "none",
-    pages: false,
-    twins: [["/planCode", "/planName"]],
-  });
-});
-
-it("lists every field of a wide event, and reads the rest when asked", async () => {
-  const names = Array.from(
-    { length: 46 },
-    (_, index) => `/m${String(index).padStart(2, "0")}`,
-  );
-  const asked = guidedServer(
-    names.map((path, index) => ({
-      path,
-      valueType: "number",
-      events: 99 - index,
-    })),
-    Object.fromEntries(names.map((path) => [path, { items: codes }])),
-    {
-      sources: probeRead([]),
-      pages: probeRead([]),
-      ...Object.fromEntries(
-        Array.from({ length: 8 }, (_, index) => [
-          `pair-${index}`,
-          probeRead([]),
-        ]),
-      ),
-    },
-  );
-  const read = (limit?: number, known?: GuidedFields["fields"]) =>
+  const read = () =>
     readGuidedFields(
-      "site",
-      "custom:wide",
+      "site a",
+      "custom:signup",
       window,
       new AbortController().signal,
-      limit,
-      known,
     );
-  const first = await read();
-  expect(first).toMatchObject({ more: 6, open: false });
-  const { fields } = first;
-  expect(fields.map(({ path }) => path)).toEqual(names.slice(0, 40));
-  expect(asked).toHaveLength(40);
-  const all = await read(80, fields);
-  expect(all).toMatchObject({ more: 0 });
-  expect(all.fields.map(({ path }) => path)).toEqual(names);
-  // Only the new ones were read.
-  expect(asked.slice(40).sort()).toEqual(names.slice(40));
-  // One recorded with another type since then is not taken as it was.
-  asked.length = 0;
-  const [changed, ...others] = fields;
-  const again = await read(40, [
-    { ...changed!, valueType: "string" },
-    ...others,
+  await expect(read()).resolves.toEqual(data);
+  expect(requests).toEqual([
+    {
+      url: "/api/private/custom-analyses/fields?siteId=site%20a",
+      body: {
+        eventKey: "custom:signup",
+        timeRange: {
+          kind: "absolute",
+          from: "1970-01-01T00:00:00.000Z",
+          to: "1970-01-02T00:00:00.000Z",
+          timeZone: "UTC",
+        },
+      },
+    },
   ]);
-  expect(asked).toEqual(["/m00"]);
-  expect(again.fields[0]).toMatchObject({ valueType: "number" });
-});
-
-it("never takes a failed read of an event for an empty one", async () => {
-  const probes = {
-    sources: probeRead([]),
-    pages: probeRead([]),
-    "pair-0": probeRead([]),
-  };
-  const signal = new AbortController().signal;
-  guidedServer(planFields, planValues, {
-    ...probes,
-    pages: { ...result, status: "ok", queries: [{ status: "error" }] },
-  });
-  await expect(
-    readGuidedFields("site", "custom:signup", window, signal),
-  ).rejects.toMatchObject({ status: 502, code: "request_failed" });
-  // Without any row, nothing says that identities or pages are missing.
-  guidedServer(planFields, planValues, probes);
-  await expect(
-    readGuidedFields("site", "custom:signup", window, signal),
-  ).resolves.toMatchObject({
-    context: { visitors: "all", sessions: "all", pages: true, twins: [] },
+  // A failed read is never taken for an event without fields.
+  await expect(read()).rejects.toMatchObject({
+    status: 503,
+    code: "data_unavailable",
   });
 });

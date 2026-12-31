@@ -618,7 +618,9 @@ export interface CanonicalOperationMap {
   };
   readonly "event-fields": {
     readonly query: LegacyEventQuery & {
-      readonly catalogMode?: "analysis-generation";
+      readonly catalogMode?:
+        "analysis-generation" | "field-samples" | "field-twins";
+      readonly fieldPairs?: readonly (readonly [string, string])[];
     };
     readonly result: CanonicalEventFieldsResult;
   };

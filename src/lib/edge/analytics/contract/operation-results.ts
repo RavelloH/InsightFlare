@@ -455,9 +455,35 @@ export type CanonicalEventFieldValuesResult = {
   readonly fieldValueType: string;
   readonly data: CanonicalEventFieldValuePage;
 };
+/** One event's fields with their most frequent values, and what its records
+ * carry besides them. */
+export interface EventFieldSamples {
+  readonly fields: readonly {
+    readonly path: string;
+    readonly valueType: "string" | "number" | "boolean";
+    readonly events: number;
+    readonly values: readonly {
+      readonly value: string | number | boolean | null;
+      readonly events: number;
+    }[];
+    readonly moreValues: boolean;
+  }[];
+  readonly moreFields: boolean;
+  readonly sources: readonly {
+    readonly source: string;
+    readonly events: number;
+    readonly visitors: number;
+    readonly sessions: number;
+    readonly pages: number;
+  }[];
+}
 export type CanonicalEventFieldsResult = {
   readonly eventName: string | undefined;
   readonly data: CanonicalEventFieldPage;
+  /** Only for catalogMode "field-samples". */
+  readonly samples?: EventFieldSamples;
+  /** Only for catalogMode "field-twins", in the order of the asked pairs. */
+  readonly twins?: readonly boolean[];
 };
 export type CanonicalEventContextResult = {
   readonly eventName: string;
