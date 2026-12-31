@@ -110,6 +110,8 @@ export function planTrackerBuild(input: {
   euMode: boolean;
   sessionWindowMs: number;
   allowPageUrlHook?: boolean;
+  /** Only false leaves the hook out. */
+  beforeSend?: boolean;
 }): TrackerBuildPlan {
   const { settings, features: selected } = input;
   const features = TRACKER_FEATURES.filter((feature) => {
@@ -137,6 +139,7 @@ export function planTrackerBuild(input: {
       query: settings.trackQueryParams,
       hash: settings.trackHash,
       ...(input.allowPageUrlHook ? { allowPageUrlHook: true } : {}),
+      ...(input.beforeSend === false ? { beforeSend: false } : {}),
       window: input.sessionWindowMs,
       respectPrivacySignals: settings.respectPrivacySignals,
       ...(vitals ? { vitals: vitals.sampleRate } : {}),

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
+import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
 import { load } from "./harness";
 
 beforeEach(() => {
@@ -398,6 +399,31 @@ describe("developer hooks", () => {
       expect(await run(edit), edit).toEqual([]);
     // The site setting is the upper limit: removed parts cannot come back.
     expect(await run("add", { query: false })).toEqual([["", "#part"]]);
+  });
+
+  it("runs beforeSend only for sites that allow it, and records nothing with one otherwise", async () => {
+    const beforeSend = vi.fn((record: Record<string, any>) => record);
+    const options: Record<string, unknown> = { beforeSend };
+    const t = load(["pageview"], { config: { beforeSend: false }, options });
+    expect(t.code).toContain("beforeSend"); // only the guard
+    expect(t.code).not.toContain("Cc"); // the check of its edits is not there
+    expect(t.code).not.toContain(TRACKER_FRAGMENTS.beforeSend);
+    expect(t.api().track("a")).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(beforeSend).not.toHaveBeenCalled();
+    expect(t.fetch).not.toHaveBeenCalled();
+    options.beforeSend = undefined;
+    expect(t.api().track("b")).toBe(true);
+
+    // Anything but false, a missing setting included, keeps the hook working.
+    for (const allowed of [true, undefined]) {
+      const own = load([], {
+        config: { beforeSend: allowed },
+        options: { beforeSend },
+      });
+      expect(own.api().track("a")).toBe(true);
+    }
+    expect(beforeSend).toHaveBeenCalledTimes(2);
   });
 
   it("beforeSend can drop records and fails closed on errors", async () => {

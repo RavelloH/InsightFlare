@@ -102,6 +102,9 @@ export interface ScopedDatasetCompilerInput {
   /** The reader keeps only these events. The dataset still has others wherever
    * the filter needs them. */
   readonly eventTargets?: readonly EventTargetInput[];
+  /** A CTE of event_pk values holding every event that can match. Read only
+   * when eventTargetsDecideRows; the filter is still applied to them. */
+  readonly eventHitsRelation?: string;
 }
 
 /** Whether each event qualifies by itself, so that a reader of some events
@@ -126,6 +129,7 @@ export function scopedDatasetFor(
   options?: {
     readonly inlineVisitEvidence?: boolean;
     readonly visitReportOnly?: boolean;
+    readonly eventHitsRelation?: string;
   },
 ): ScopedDatasetSql | null {
   const metadata = scopedFilterMetadata(filters);
@@ -138,6 +142,7 @@ export function scopedDatasetFor(
         target,
         inlineVisitEvidence: options?.inlineVisitEvidence,
         visitReportOnly: options?.visitReportOnly,
+        eventHitsRelation: options?.eventHitsRelation,
       })
     : null;
 }
@@ -370,11 +375,13 @@ function eventSource(
   compatibility = false,
   target?: ScopedDatasetTarget,
   onlyNamed = false,
+  eventHitsRelation?: string,
 ): string {
   // Custom events are windowed by occurred_at. The linked visit supplies
   // identity and context even when that visit started outside the window.
   return buildEventAnalyticsSourceCte({
     cteName: "scope_raw_events",
+    ...(eventHitsRelation ? { eventHitsRelation } : {}),
     ...(target ? { visitTarget: target.type } : {}),
     ...(compatibility
       ? {
@@ -2216,8 +2223,9 @@ scope_final_events AS (
     !domains &&
     qualification.kind === "entity" &&
     qualification.ctes.some((cte) => cte.name === "scope_membership_evidence");
+  const decidesRows = eventTargetsDecideRows(input.filters, input.plan);
   const eventNames =
-    input.eventTargets && eventTargetsDecideRows(input.filters, input.plan)
+    input.eventTargets && decidesRows
       ? eventNamesBindings(input.siteIds, input.eventTargets)
       : [];
   const rawEvents = eventSource(
@@ -2225,6 +2233,7 @@ scope_final_events AS (
     input.compatibilityEventSource,
     target,
     eventNames.length > 0,
+    decidesRows ? input.eventHitsRelation : undefined,
   );
   const definitions: BoundCteDefinition[] = [
     boundCte(

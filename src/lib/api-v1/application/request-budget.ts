@@ -108,7 +108,11 @@ export async function readBoundedBody(
       if (result.done) break;
       total += result.value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancellation errors once the size limit is already exceeded.
+        }
         return { ok: false, reason: "too_large" };
       }
       chunks.push(result.value);

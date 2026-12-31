@@ -51,6 +51,8 @@ export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
  */
 export const TRACKER_SHARED = [
   "privacySignals",
+  "hookRecord",
+  "beforeSend",
   "hide",
   "delegate",
   "listen",
@@ -97,6 +99,7 @@ export const TRACKER_DEPENDENCIES: Readonly<
   Record<TrackerFeature, readonly TrackerShared[]> &
     Partial<Record<TrackerShared, readonly TrackerShared[]>>
 > = {
+  beforeSend: ["hookRecord"],
   privacyText: ["privacyPersonal"],
   privacyQuery: ["privacyText"],
   privacyIdentifier: ["privacyPersonal"],

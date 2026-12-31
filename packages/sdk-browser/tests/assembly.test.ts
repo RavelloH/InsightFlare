@@ -57,7 +57,12 @@ describe("assembly", () => {
       const config = defaultConfig(features);
       for (const respectPrivacySignals of [false, true]) {
         const site = { ...config, respectPrivacySignals };
-        const modules = trackerModules(features, respectPrivacySignals);
+        const modules = trackerModules(
+          features,
+          respectPrivacySignals,
+          false,
+          true,
+        );
         expect(modules.filter((name) => LEGACY_NAMES.has(name))).toEqual(
           features,
         );
@@ -70,10 +75,17 @@ describe("assembly", () => {
             features.map((name) => [name, site[name as keyof typeof site]]),
           ),
         };
+        const debugged =
+          features.includes("vitals") && features.includes("debug");
         const code = assembleTracker(TRACKER_FRAGMENTS, features, site);
         expect(code, `${features} (respected=${respectPrivacySignals})`).toBe(
           `(cfg=>{${modules
-            .map((name) => TRACKER_FRAGMENTS[name])
+            .map(
+              (name) =>
+                TRACKER_FRAGMENTS[
+                  name === "vitals" && debugged ? "vitalsDebug" : name
+                ],
+            )
             .join("")}})(${scriptJson(payload)});\n`,
         );
         // The others run in full below.
@@ -434,7 +446,7 @@ describe("assembly", () => {
     expect(printTracking.gzip).toBeLessThanOrEqual(820);
 
     const fullSdk = measureDelta([...TRACKER_FEATURES]);
-    expect(fullSdk.raw).toBeLessThanOrEqual(38_500);
+    expect(fullSdk.raw).toBeLessThanOrEqual(39_000);
     expect(fullSdk.gzip).toBeLessThanOrEqual(16_000);
   });
 });

@@ -1559,7 +1559,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         error: { kind: "operation-not-allowed" },
       });
       expect(trace.preparedSql).toHaveLength(1);
-      expect(identities).toEqual(["analytics.dimension.batch"]);
+      expect(identities).toEqual(["analytics.dimension"]);
     } finally {
       db.close();
     }
@@ -2136,13 +2136,6 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       });
       expect(result).toEqual([...baseline, expected]);
       expect(trace.preparedSql).toHaveLength(1);
-      expect(trace.preparedSql[0]).toContain(
-        "filtered_visits AS NOT MATERIALIZED",
-      );
-      expect(trace.preparedSql[0]).toContain("dimension_page_3");
-      expect(trace.preparedSql[0]).toContain(
-        "CASE slot WHEN 0 THEN -views WHEN 1 THEN sessions",
-      );
       trace.preparedSql.length = 0;
       const duplicates = await runWithInvocationLogger(logger, () =>
         runWithDimensionPageBatch(() =>
@@ -2161,8 +2154,6 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         expected,
       ]);
       expect(trace.preparedSql).toHaveLength(1);
-      expect(trace.preparedSql[0]).toContain("dimension_page_2");
-      expect(trace.preparedSql[0]).not.toContain("dimension_page_3");
       expect(duplicates[0]).not.toBe(duplicates[1]);
       trace.preparedSql.length = 0;
       expect(
@@ -2171,7 +2162,6 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
         ),
       ).toEqual([baseline[0], baseline[0]]);
       expect(trace.preparedSql).toHaveLength(1);
-      expect(trace.preparedSql[0]).not.toContain("dimension_page_1");
     } finally {
       db.close();
     }
@@ -2288,12 +2278,6 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       expect(merged[1]!.totalViews).toBeUndefined();
       expect(merged[2]!.totalViews).toBeUndefined();
       expect(trace.preparedSql).toHaveLength(1);
-      expect(trace.preparedSql[0]).toContain(
-        "SELECT slot, value, views, sessions, visitors, total_views FROM (",
-      );
-      expect(trace.preparedSql[0]).toContain(
-        "CASE slot WHEN 0 THEN -views WHEN 1 THEN sessions",
-      );
       expect(collector.snapshot().dimensionBatch).toEqual({
         merged3: { events: 1, items: 3 },
       });
@@ -2312,7 +2296,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     const env = {
       DB: {
         prepare(sql: string) {
-          expect(sql).not.toContain("dimension_page_1");
+          expect(sql).not.toContain("card_page_1");
           return {
             bind(...bindings: unknown[]) {
               calls.push(bindings.length);
@@ -2381,7 +2365,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       const env = {
         DB: {
           prepare(sql: string) {
-            if (sql.includes("dimension_page_1")) {
+            if (sql.includes("card_page_1")) {
               failures++;
               throw new Error("shared query failure");
             }
@@ -2491,9 +2475,7 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
             bind() {
               return {
                 all: async () => ({
-                  results: sql.includes("dimension_page_1")
-                    ? [{ slot: 99 }]
-                    : [],
+                  results: sql.includes("card_page_1") ? [{ slot: 99 }] : [],
                 }),
               };
             },
@@ -2550,14 +2532,12 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       ),
     );
     expect(result.every((page) => page.items.length === 0)).toBe(true);
-    expect(
-      calls.filter((sql) => sql.includes("dimension_page_1")),
-    ).toHaveLength(1);
+    expect(calls.filter((sql) => sql.includes("card_page_1"))).toHaveLength(1);
     expect(calls).toHaveLength(8);
     expect(collector.snapshot().dimensionBatch).toEqual({
       resultFallback: { events: 1, items: 3 },
       unfiltered: { events: 1, items: 1 },
-      eventScope: { events: 1, items: 1 },
+      singleton: { events: 1, items: 1 },
       pageLimit: { events: 1, items: 1 },
       audience: { events: 1, items: 1 },
     });

@@ -1,3 +1,4 @@
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
 import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -382,6 +383,19 @@ describe("edge script endpoint", () => {
         blockingRules: [{ version: 2, data: { domains: ["example.com"] } }],
       });
       expect(allowed.script).toContain("5500");
+    });
+
+    it("leaves the beforeSend code out only for sites that turned it off", async () => {
+      const code = TRACKER_FRAGMENTS.beforeSend;
+      for (const overrides of [{}, { beforeSendEnabled: true }]) {
+        const { script } = await serve(overrides);
+        expect(script).toContain(code);
+        expect(configOf(script)).not.toHaveProperty("beforeSend");
+      }
+      const { response, script } = await serve({ beforeSendEnabled: false });
+      expect(response.status).toBe(200);
+      expect(script).not.toContain(code);
+      expect(configOf(script)).not.toHaveProperty("beforeSend");
     });
 
     it("includes the browser privacy probe only for sites that respect it", async () => {
