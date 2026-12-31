@@ -7134,6 +7134,7 @@ customAnalyses:
     split: "Split the trend by"
     noSplit: "No split"
     remaining: "{count} left to confirm"
+    failed: "These answers cannot be turned into cards. Change how a field is used and try again. ({detail})"
     unitQuestion: "Unit and scale of {field}"
     unitSource: "Is the unit the same?"
     singleUnit: "Always one unit"

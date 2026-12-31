@@ -577,4 +577,94 @@ describe("guided event analysis", () => {
       "amount (JPY) total",
     );
   });
+
+  const asAdditive = (entry: GuidedField, all: readonly GuidedField[]) => {
+    const guess = guessField(eventKey, entry, all);
+    return answerWith("additive", guess, answerWith(guess.role, guess));
+  };
+
+  it("asks about money whose currency it cannot tell", () => {
+    const fee = field("/fee", "number", [100, 1000]);
+    const ccy = field("/ccy", "string", ["CNY", "JPY"]);
+    expect(asAdditive(fee, [fee, ccy]).unitField).toBe("/ccy");
+    const unclear = [fee, field("/settled_in", "string", ["CNY", "JPY"])];
+    expect(asAdditive(fee, unclear).unitField).toBeUndefined();
+    const price = guessField(eventKey, field("/price", "number", [1]), unclear);
+    expect(answerWith("reading", price).unitField).toBeUndefined();
+  });
+
+  it("takes a unit field only for the number it describes", () => {
+    const number = (path: string) => field(path, "number", [3, 9]);
+    const unit = (path: string) => field(path, "string", ["a", "b"]);
+    for (const [name, other] of [
+      ["/distanceKm", "/weightUnit"],
+      ["/quantity", "/weightUnit"],
+      ["/distanceKm", "/unit"],
+    ] as const) {
+      const all = [number(name), unit(other)];
+      if (name === "/distanceKm" && other === "/unit")
+        all.push(number("/battery"));
+      const guess = guessField(eventKey, all[0]!, all);
+      expect(guess.unitField, `${name} ${other}`).toBeUndefined();
+      expect(asAdditive(all[0]!, all).unitField, name).toBeUndefined();
+    }
+    for (const [name, other] of [
+      ["/temperature", "/tempUnit"],
+      ["/netWeight", "/weightUnit"],
+      ["/value", "/unit"],
+      ["/重量", "/重量单位"],
+    ] as const) {
+      const all = [number(name), unit(other)];
+      expect(guessField(eventKey, all[0]!, all).unitField, name).toBe(other);
+    }
+  });
+
+  it("shows a running total for each of its units", () => {
+    const result = generateGuidedAnalysis({
+      siteId: "site-a",
+      eventKey,
+      fields: [
+        field("/used", "number", [1, 2]),
+        field("/unit", "string", ["GB", "MB"]),
+      ],
+      answers: {
+        "/used": { role: "cumulative", unitField: "/unit", scale: 1 },
+      },
+      unit: "event",
+      titles,
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    expect(result.config.cards.map(({ title }) => title)).toEqual(
+      expect.arrayContaining([
+        "used (GB) distribution",
+        "used (MB) distribution",
+      ]),
+    );
+  });
+
+  it("merges only fields that visibly rename each other", () => {
+    const merged = (first: GuidedField, second: GuidedField) =>
+      redundantFields(
+        [first, second],
+        {
+          [first.path]: { role: "category" },
+          [second.path]: { role: "category" },
+        },
+        [[first.path, second.path]],
+      ).size;
+    const text = (path: string, values: readonly string[]) =>
+      field(path, "string", values);
+    expect(
+      merged(
+        text("/account_id", ["a-1", "a-2", "a-3"]),
+        text("/plan", ["free", "pro", "team"]),
+      ),
+    ).toBe(0);
+    expect(
+      merged(
+        text("/planId", ["1", "2"]),
+        text("/planName", ["Free", "Professional"]),
+      ),
+    ).toBe(1);
+  });
 });

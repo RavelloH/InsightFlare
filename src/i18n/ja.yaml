@@ -7028,6 +7028,7 @@ customAnalyses:
     split: "推移を分割する項目"
     noSplit: "分割しない"
     remaining: "未確認の項目：{count}"
+    failed: "この回答からはカードを生成できません。フィールドの用途を変更して、もう一度お試しください。（{detail}）"
     unitQuestion: "{field} の単位と換算"
     unitSource: "単位は同じですか"
     singleUnit: "単位は同じ"

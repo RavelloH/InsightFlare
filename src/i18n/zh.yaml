@@ -7011,6 +7011,7 @@ customAnalyses:
     split: "趋势图按什么拆分"
     noSplit: "不拆分"
     remaining: "还有 {count} 项待确认"
+    failed: "按这些回答无法生成卡片，请调整字段用途后重试。（{detail}）"
     unitQuestion: "{field} 的单位和换算"
     unitSource: "单位是否一致"
     singleUnit: "单位一致"

@@ -117,8 +117,11 @@ export function answerWith(
     success: previous?.success,
     unit: previous?.unit ?? guess.unit,
     // Sums across units are wrong, so only the owner can say there is one.
+    // Another role's "one unit" may be a default nobody chose.
     unitField:
-      previous?.unitField ??
+      (previous?.unitField || previous?.role === "additive"
+        ? previous.unitField
+        : undefined) ??
       guess.unitField ??
       (role === "additive" || guess.askUnit ? undefined : ""),
     scale: previous?.scale ?? guess.scale ?? (guess.askScale ? undefined : 1),
@@ -206,12 +209,43 @@ export function environmentField(path: string) {
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 
 const namesCurrency = ({ path }: GuidedField) =>
-  has(words(path), "currency", "currencycode") ||
+  has(words(path), "currency", "currencycode", "ccy") ||
   /币种|货币/.test(path) ||
   /currency(_?code)?$/i.test(path);
 
 const namesUnit = ({ path }: GuidedField) =>
   ["unit", "uom"].includes(words(path).at(-1)!) || /单位$/.test(path);
+
+/** Whether a unit field is plainly about this number. */
+function describes(
+  unit: GuidedField,
+  path: string,
+  fields: readonly GuidedField[],
+) {
+  const own = unit.path
+    .slice(parentOf(unit.path).length)
+    .replace(/([_-]?(unit|uom)|单位)$/i, "");
+  const name = words(path);
+  // A bare "unit" speaks for a number only when it is the one beside it.
+  if (!own)
+    return (
+      !SUFFIX_UNITS[name.at(-1)!] &&
+      fields.filter(
+        (field) =>
+          field.valueType === "number" &&
+          parentOf(field.path) === parentOf(unit.path),
+      ).length <= 1
+    );
+  const stem = words(own).filter(Boolean);
+  if (!stem.length) return path.includes(own);
+  return stem.every((part) =>
+    name.some(
+      (word) =>
+        Math.min(word.length, part.length) >= 3 &&
+        (word.startsWith(part) || part.startsWith(word)),
+    ),
+  );
+}
 
 /** The one such field beside or above a number, or the only one there is. */
 function nearest(
@@ -263,7 +297,9 @@ export function guessField(
     const unitField = nearest(
       field.path,
       fields,
-      money ? namesCurrency : namesUnit,
+      money
+        ? namesCurrency
+        : (entry) => namesUnit(entry) && describes(entry, field.path, fields),
     );
     const unit = SUFFIX_UNITS[name.at(-1)!];
     const hints = {
@@ -275,8 +311,7 @@ export function guessField(
           ? { askScale: true }
           : {}),
       ...(!unitField &&
-      !unit &&
-      fields.some((entry) => namesUnit(entry) || namesCurrency(entry))
+      (money || fields.some(namesUnit) || (!unit && fields.some(namesCurrency)))
         ? { askUnit: true }
         : {}),
     };
@@ -284,7 +319,12 @@ export function guessField(
     if (has(name, "duration", "latency", "elapsed"))
       return { role: "reading", reason: "name", ...hints };
     if (has(name, "quantity", "qty"))
-      return { role: "additive", reason: "name", unitField: "", ...hints };
+      return {
+        role: "additive",
+        reason: "name",
+        ...(fields.some(namesUnit) ? {} : { unitField: "" }),
+        ...hints,
+      };
     // A price or a count may not add up across events.
     return has(name, "amount", "revenue", "total") && (cents || unitField)
       ? { role: "additive", reason: "name", ...hints }
@@ -472,19 +512,47 @@ export function guidedProbes(
   );
 }
 
+const LABEL_WORDS = ["id", "key", "code", "name", "label", "title"];
+
+/** Whether the names or the values show that two fields say the same. */
+function renames(first: GuidedField, second: GuidedField) {
+  const stem = ({ path }: GuidedField) =>
+    words(path)
+      .filter((word) => word && !LABEL_WORDS.includes(word))
+      .join(" ");
+  if (stem(first) && stem(first) === stem(second)) return true;
+  const texts = (field: GuidedField) =>
+    choicesOf(field).map((value) => value.toLowerCase());
+  const [short, long] = [texts(first), texts(second)].sort(
+    (a, b) => a.join("").length - b.join("").length,
+  );
+  const found = short!.map((value) =>
+    long!.filter((other) => other.includes(value)),
+  );
+  return (
+    found.every((matches) => matches.length === 1) &&
+    new Set(found.map(([match]) => match)).size === short!.length
+  );
+}
+
 /** Category fields that only rename another one, mapped to the field kept. */
 export function redundantFields(
   fields: readonly GuidedField[],
   answers: Readonly<Record<string, FieldAnswer>>,
   twins: GuidedContext["twins"] = [],
 ) {
+  const fieldAt = (path: string) =>
+    fields.find((field) => field.path === path)!;
   const length = (path: string) =>
-    fields
-      .find((field) => field.path === path)!
-      .values.reduce((sum, { value }) => sum + String(value).length, 0);
+    fieldAt(path).values.reduce(
+      (sum, { value }) => sum + String(value).length,
+      0,
+    );
   const dropped = new Map<string, string>();
   for (const pair of twins) {
     if (pair.some((path) => answers[path]?.role !== "category")) continue;
+    // Few values can pair up by chance, and merging would hide a field.
+    if (!renames(fieldAt(pair[0]), fieldAt(pair[1]))) continue;
     // The shorter values read better.
     const [kept, other] = [...pair]
       .map((path) => dropped.get(path) ?? path)
@@ -879,19 +947,19 @@ export function generateGuidedAnalysis({
       additive && scope && sumScope && sumScope !== "all"
         ? titles.scoped(title, sumScope.values.join(", "))
         : title;
-    const histogram = () => {
+    const histogram = (label?: string, filter = filterDsl) => {
       const spread = eventHistogram(
         "distribution",
         keys,
         path.slice(1),
-        filterDsl || undefined,
+        filter || undefined,
       );
       return custom(
         "distribution",
         counted(
           factor === 1
-            ? titles.distribution(name)
-            : titles.rawValue(titles.distribution(nameOf(path))),
+            ? titles.distribution(label ?? name)
+            : titles.rawValue(titles.distribution(label ?? nameOf(path))),
         ),
         "fat",
         spread.build(
@@ -919,11 +987,25 @@ export function generateGuidedAnalysis({
 
     // Different units are never combined into one figure.
     if (unitBy && !only) {
+      // A running total has no figure to group, only a spread for each unit.
+      if (answer.role === "cumulative") {
+        cards.push(
+          ...codes.map((code) =>
+            histogram(
+              `${nameOf(path)} (${code})`,
+              [filterDsl, matching(unitBy, [code])]
+                .filter(Boolean)
+                .join(" AND "),
+            ),
+          ),
+        );
+        continue;
+      }
       // Currencies without cents get a chart of their own.
       const parts = mixedCents
         ? [codes.filter((code) => !uneven.includes(code)), uneven]
         : [undefined];
-      for (const part of answer.role === "cumulative" ? [] : parts) {
+      for (const part of parts) {
         const label = part ? `${name} (${part.join(", ")})` : name;
         const narrowed = [filterDsl, part && matching(unitBy, part)]
           .filter(Boolean)

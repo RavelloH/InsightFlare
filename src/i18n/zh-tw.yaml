@@ -7014,6 +7014,7 @@ customAnalyses:
     split: "趨勢圖依什麼拆分"
     noSplit: "不拆分"
     remaining: "還有 {count} 項待確認"
+    failed: "依這些回答無法產生卡片，請調整欄位用途後重試。（{detail}）"
     unitQuestion: "{field} 的單位和換算"
     unitSource: "單位是否一致"
     singleUnit: "單位一致"

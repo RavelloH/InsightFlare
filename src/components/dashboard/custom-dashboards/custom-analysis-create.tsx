@@ -849,6 +849,14 @@ function AnalysisDraftForm({
               {formatI18nTemplate(copy.guided.remaining, { count: pending })}
             </p>
           )}
+          {mode === "generate" && result && !result.ok && (
+            <p role="alert" className="mr-auto text-xs text-destructive">
+              {formatI18nTemplate(copy.guided.failed, {
+                detail:
+                  result.issues[0]?.detail ?? result.issues[0]?.code ?? "",
+              })}
+            </p>
+          )}
           <Button asChild variant="outline">
             <Link href={analysisHref(base, search)}>
               {common.actions.cancel}
