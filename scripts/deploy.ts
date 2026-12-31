@@ -11,6 +11,7 @@ import { experimental_readRawConfig } from "wrangler";
 import { canonicalOrigin } from "../src/lib/instance-origin";
 import {
   assertGeneratedArtifactMatchesSourceConfig,
+  assertNoFailedBuildMarker,
   type CommonOptions,
   createRuntime,
   localCli,
@@ -198,6 +199,7 @@ export async function deployWorker(
   let configPath: string;
   let resolvedEnv: ResolvedEffectiveEnv;
   if (explicitConfig === undefined) {
+    assertNoFailedBuildMarker(root);
     if (fs.existsSync(generated)) {
       configPath = generated;
       resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { type Locale, SUPPORTED_LOCALES } from "../src/lib/i18n/config";
 import {
   assertBuildConfigAllowed,
+  clearFailedBuildMarker,
   type CommonOptions,
   createRuntime,
   generatedArtifactProvenancePath,
@@ -18,6 +19,7 @@ import {
   resolveViteBuildMode,
   type StageResult,
   targetEnv,
+  writeFailedBuildMarker,
   writeGeneratedArtifactProvenance,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
@@ -182,24 +184,27 @@ async function runViteBuild(
 ): Promise<void> {
   const mode = resolveViteBuildMode(options.target);
   const resolvedSourceConfig = resolveConfigPath(options.config, root);
-  fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
-  await runtime.runCommand(
-    process.execPath,
-    [
-      localCli(ROOT_DIR, "vite", path.join("bin", "vite.js")),
-      "build",
-      "--mode",
-      mode,
-    ],
-    {
-      ...targetEnv(options.target, { envName: options.envName, syncEnv: true }),
-      CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: resolvedSourceConfig,
-    },
-    root,
-    `vite build --mode ${mode}`,
-  );
   const generatedArtifact = path.join(root, "dist", "server", "wrangler.json");
+  fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
   try {
+    await runtime.runCommand(
+      process.execPath,
+      [
+        localCli(ROOT_DIR, "vite", path.join("bin", "vite.js")),
+        "build",
+        "--mode",
+        mode,
+      ],
+      {
+        ...targetEnv(options.target, {
+          envName: options.envName,
+          syncEnv: true,
+        }),
+        CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: resolvedSourceConfig,
+      },
+      root,
+      `vite build --mode ${mode}`,
+    );
     await runtime.runCommand(
       process.execPath,
       [
@@ -227,11 +232,42 @@ async function runViteBuild(
         target: options.target,
       });
     }
+    clearFailedBuildMarker(root);
   } catch (error) {
-    fs.rmSync(generatedArtifact, { force: true });
-    fs.rmSync(generatedArtifactProvenancePath(generatedArtifact), {
-      force: true,
-    });
+    const cleanupTargets = [
+      generatedArtifact,
+      generatedArtifactProvenancePath(generatedArtifact),
+    ];
+    for (const targetPath of cleanupTargets) {
+      try {
+        fs.rmSync(targetPath, { force: true });
+      } catch (cleanupError) {
+        const detail =
+          cleanupError instanceof Error
+            ? cleanupError.message
+            : String(cleanupError);
+        runtime.rlog.warn(
+          `Failed to clean up build artifact ${targetPath} after build failure: ${detail}`,
+        );
+      }
+    }
+    try {
+      writeFailedBuildMarker({
+        envName: options.envName,
+        reason: error instanceof Error ? error.message : String(error),
+        rootDir: root,
+        sourceConfigPath: resolvedSourceConfig,
+        target: options.target,
+      });
+    } catch (markerError) {
+      const detail =
+        markerError instanceof Error
+          ? markerError.message
+          : String(markerError);
+      runtime.rlog.warn(
+        `Failed to record failed-build marker after build failure: ${detail}`,
+      );
+    }
     throw error;
   }
 }
