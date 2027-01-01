@@ -374,6 +374,7 @@ export function CanvasCard({
           }
           note={
             [
+              card.description.trim(),
               referenceBudgetExceeded
                 ? canvasCopy(locale, "referenceBudgetNote")
                 : undefined,

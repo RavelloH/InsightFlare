@@ -243,8 +243,10 @@ it("leaves out a direction with its questions, and keeps what was said", async (
   expect(host.textContent).not.toContain("What does amount hold");
   await press("Numbers");
   expect(host.textContent).toContain("In which unit is amount");
-  for (const direction of design.plan!.directions)
-    await press(copy.plan.directions[direction].name);
+  for (const direction of design.plan!.directions) {
+    const { name } = copy.plan.directions[direction];
+    await press(name);
+  }
   expect(design.plan!.config).toBeNull();
   expect(host.textContent).toContain(copy.plan.nothing);
 });

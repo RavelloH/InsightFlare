@@ -61,6 +61,8 @@ export interface PlanText {
   readonly labels: (metric: Metric) => MetricLabels;
   /** The figure without its groups and conditions, for an axis. */
   readonly figure: (metric: Metric) => string;
+  /** What was confirmed for a figure, or nothing. */
+  readonly basis: (candidate: Candidate) => string;
 }
 
 export interface PlannedCard {
@@ -288,6 +290,7 @@ export function planAnalysis({
           cards: built.config.cards.map((card, index) => ({
             ...card,
             id: cards[index]!.id,
+            description: text.basis(cards[index]!.candidate),
           })),
           layout: {
             ...built.config.layout,

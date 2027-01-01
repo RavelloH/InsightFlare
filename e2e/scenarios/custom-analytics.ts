@@ -981,6 +981,17 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               new RegExp("/events/analysis/" + data.id),
             );
             await page.reload({ waitUntil: "domcontentloaded" });
+            // What was confirmed stays with the card that rests on it.
+            if (generated)
+              await expect(
+                page
+                  .locator("[data-card-id]")
+                  .filter({ has: page.getByRole("heading", { name: TOTAL }) })
+                  .getByRole("button", {
+                    name: /amount is an amount that each record adds/,
+                  })
+                  .first(),
+              ).toBeVisible();
             await expect(title).toBeVisible();
             await expect(cards).toHaveCount(data.config.cards.length);
             for (const [cardId, text] of [

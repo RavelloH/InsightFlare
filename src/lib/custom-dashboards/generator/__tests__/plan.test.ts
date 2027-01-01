@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
+import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
 import type { AnalysisPlan } from "@/lib/custom-dashboards/generator/plan";
 import {
   type Answers,
@@ -331,6 +332,51 @@ describe("changing one's mind", () => {
     const plan = planOf(readOf(rows), answers);
     expect(open(plan)).toContain("unit:/amount");
     expect(keys(plan)).not.toContain("total:/amount");
+  });
+
+  it("keeps what was confirmed with each card that rests on it", () => {
+    const about = (said: Answers) => {
+      const { cards, config } = planOf(read, said, { budget: 40 });
+      expect(dashboardConfigV2Schema.parse(config)).toEqual(config);
+      return new Map(
+        cards.map(({ key }, index) => [key, config!.cards[index]!.description]),
+      );
+    };
+    const before = about(answers);
+    // A count holds whatever the fields mean.
+    expect(before.get("count")).toBe("");
+    expect(before.get("share:/status")).toBe(
+      "As confirmed when it was made: status counts as reached with success; records with isTest = true count",
+    );
+    expect(before.get("total:/amount")).toBe(
+      "As confirmed when it was made: amount is an amount that each record adds; the unit of amount is given by currency; each orderId counts once, with its latest record; status counts as reached with success; records with isTest = true count",
+    );
+    const after = about({ ...answers, "repeat:/orderId": ["every"] });
+    expect(after.get("total:/amount")).toContain(
+      "every record counts, also where orderId repeats",
+    );
+    expect(after.get("share:/status")).toBe(before.get("share:/status"));
+  });
+
+  it("says only whole facts where there is room for some", () => {
+    const long = "x".repeat(150);
+    const rows = BUSINESS.payment.map((row, index) => ({
+      ...row,
+      status: `${long}${index % 4}`,
+    }));
+    const plan = planOf(
+      readOf(rows),
+      {
+        ...answers,
+        "reached:/status": [0, 1, 2].map((end) => `${long}${end}`),
+      },
+      { budget: 40 },
+    );
+    expect(plan.config).not.toBeNull();
+    for (const { description } of plan.config!.cards) {
+      expect(description.length).toBeLessThanOrEqual(500);
+      if (description.includes("reached")) expect(description).toContain("2");
+    }
   });
 
   it("removes, draws and adds single cards", () => {
