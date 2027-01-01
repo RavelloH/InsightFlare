@@ -63,6 +63,7 @@ export interface ScopedDatasetSql {
   readonly ctes: string;
   readonly bindings: readonly SqlBinding[];
   readonly visitRelation: string;
+  readonly sessionVisitRelation?: string;
   readonly eventRelation: string;
   readonly sessionRelation: string;
   readonly visitorRelation: string;
@@ -347,6 +348,7 @@ scope_final_visitors AS (
       ...filter.bindings,
     ].map((value) => ({ value })),
     visitRelation: "scope_final_visits",
+    sessionVisitRelation: "scope_raw_visits",
     eventRelation: "scope_final_events",
     sessionRelation: "scope_final_sessions",
     visitorRelation: "scope_final_visitors",
@@ -774,6 +776,10 @@ export function compileMarkedObservationSource(
     dataset.eventRelation,
     "scoped event relation",
   );
+  const sessionSource = safeSqlIdentifier(
+    dataset.sessionVisitRelation ?? dataset.visitRelation,
+    "scoped session visit relation",
+  );
   const plans = [filter, ...(options.extraFilters ?? [])].map((item) =>
     planObservationFilter(item.root),
   );
@@ -786,7 +792,7 @@ export function compileMarkedObservationSource(
       {
         alias,
         eventAlias: alias,
-        sessionSource: visitSource,
+        sessionSource,
         sessionAttribution: true,
         inlineTextLists: options.inlineTextLists,
       },
@@ -903,7 +909,10 @@ export function applyObservationFilterToScopedDataset(
     dataset.eventRelation,
     "scoped event relation",
   );
-  const sessionSource = visitSource;
+  const sessionSource = safeSqlIdentifier(
+    dataset.sessionVisitRelation ?? dataset.visitRelation,
+    "scoped session visit relation",
+  );
   const sessionRelation = `${prefix}_sessions`;
   const visitorRelation = `${prefix}_visitors`;
   const matchedVisitRelation = `${prefix}_matched_visits`;
@@ -2340,6 +2349,7 @@ scope_final_visitors AS (
     ctes: composed.ctes,
     bindings: composed.bindings,
     visitRelation: "scope_final_visits",
+    sessionVisitRelation: "scope_raw_visits",
     eventRelation: "scope_final_events",
     sessionRelation: "scope_final_sessions",
     visitorRelation: "scope_final_visitors",
