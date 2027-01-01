@@ -269,6 +269,7 @@ type InsightData = Pick<
   | "hourly"
   | "cause"
   | "referrer"
+  | "untracked"
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
@@ -380,6 +381,7 @@ function foundInsightStatements(
               hourly,
               cause,
               referrer,
+              untracked,
               handling: _handling,
               ...columns
             } = insight;
@@ -394,6 +396,7 @@ function foundInsightStatements(
               hourly,
               cause,
               referrer,
+              untracked,
             };
             return { ...columns, data: JSON.stringify(data) };
           }),

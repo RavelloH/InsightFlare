@@ -54,10 +54,12 @@ import { causeOfSignal } from "@/lib/insights/cause";
 import type { InsightMetric } from "@/lib/insights/detect";
 import { type InsightEvidence, isLiveOnly } from "@/lib/insights/lifecycle";
 import {
+  insightActual,
   insightCauseTexts,
   insightChange,
   insightDayLabel,
   insightDayRange,
+  insightGoalText,
   insightMainSource,
   insightName,
   insightNumbers,
@@ -68,6 +70,7 @@ import {
   insightTitle,
   insightValue,
   insightWindow,
+  isVisitorDays,
 } from "@/lib/insights/text";
 import { cn } from "@/lib/utils";
 
@@ -125,6 +128,7 @@ export function InsightCard({
   const segment =
     insightSegmentText(item.signals.slice(0, 1), text) ??
     insightOrdersText(lead, text);
+  const goalText = insightGoalText(lead, text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -136,9 +140,11 @@ export function InsightCard({
       ? null
       : item.family === "stopped" && item.status === "level"
         ? copy.status.stopped
-        : item.live?.active
-          ? copy.status.live
-          : copy.status[item.status];
+        : item.untracked
+          ? copy.status.untracked
+          : item.live?.active
+            ? copy.status.live
+            : copy.status[item.status];
   const badges = [
     isNew && <Badge key="new">{copy.new}</Badge>,
     isPressing && (
@@ -225,10 +231,14 @@ export function InsightCard({
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 border-t pt-3 text-xs sm:grid-cols-2">
           <Fact
             label={inWindow(
-              isPoorSource ? copy.detail.engaged : copy.detail.value,
+              isPoorSource
+                ? copy.detail.engaged
+                : isVisitorDays(lead)
+                  ? copy.detail.visitorDays
+                  : copy.detail.value,
             )}
           >
-            {insightValue(lead, lead.value, locale)}
+            {insightActual(lead, text)}
           </Fact>
           <Fact
             label={
@@ -241,6 +251,12 @@ export function InsightCard({
           >
             {insightValue(lead, lead.expected, locale)}
           </Fact>
+          {goalText ? (
+            <div className="text-muted-foreground tabular-nums sm:col-span-2">
+              <dt className="sr-only">{copy.categories.goal}</dt>
+              <dd>{goalText}</dd>
+            </div>
+          ) : null}
           {/* The day before is shown, but it still goes on. */}
           {item.live?.active && !isLiveOnly(item) ? (
             <Fact label={copy.detail.now}>
@@ -507,7 +523,7 @@ function InsightDetails({
                     : ` · ${insightWindow(signal, text)}`}
                 </TableCell>
                 <TableCell className="text-right tabular-nums text-foreground">
-                  {insightValue(signal, signal.value, locale)}
+                  {insightActual(signal, text)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {insightValue(signal, signal.expected, locale)}

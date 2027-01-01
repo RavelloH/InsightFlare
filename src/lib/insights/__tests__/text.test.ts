@@ -7,6 +7,7 @@ import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import {
   insightChange,
   insightDayLabel,
+  insightGoalText,
   insightMainSource,
   insightNumbers,
   insightOrdersText,
@@ -84,7 +85,7 @@ describe("insight texts", () => {
     );
     expect(
       insightNumbers(signal("visitors", "", { window: "week" }), context),
-    ).toBe("30 in 7 days, usually about 10");
+    ).toBe("30 daily visitors in 7 days, usually about 10");
   });
 
   it("writes amounts in their currency and what changed them", () => {
@@ -97,7 +98,7 @@ describe("insight texts", () => {
         signal("revenue", "USD", {
           value,
           expected: 10_000,
-          orders: { value: count, expected: 10 },
+          orders: { value: count, expected: 10, usual: 10 },
         }),
         context,
       )?.name;
@@ -105,7 +106,40 @@ describe("insight texts", () => {
     expect(text(40_000, 10)).toBe(
       "Order value: $40.00 on average, usually about $10.00",
     );
+    // Older insights did not count the usual orders.
+    expect(
+      insightOrdersText(
+        signal("revenue", "USD", {
+          value: 40_000,
+          expected: 10_000,
+          orders: { value: 40, expected: 10 },
+        }),
+        context,
+      ),
+    ).toBeUndefined();
     expect(insightOrdersText(signal("visitors"), context)).toBeUndefined();
+  });
+
+  it("tells how many visitors a goal rate is made of", () => {
+    const goalCounts = {
+      visitors: 12_500,
+      converted: 40,
+      baselineVisitors: 28_000,
+      baselineConverted: 14,
+      baselineDays: 28,
+    };
+    expect(insightGoalText(signal("goal", "a", { goalCounts }), context)).toBe(
+      "40 of 12,500 visitors converted, usually about <1 of 1,000",
+    );
+    expect(
+      insightGoalText(
+        signal("goal", "a", { goalCounts, window: "week" }),
+        context,
+      ),
+    ).toBe(
+      "40 of 12,500 daily visitors converted (counted once a day), usually about 4 of 7,000",
+    );
+    expect(insightGoalText(signal("goal", "a"), context)).toBeUndefined();
   });
 
   it("gives no percentage of next to nothing", () => {

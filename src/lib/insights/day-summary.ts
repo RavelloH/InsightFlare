@@ -12,6 +12,8 @@ export type InsightLandings = Readonly<
 export interface InsightGoalCounts {
   readonly visitors: number;
   readonly converted: number;
+  /** Of the condition that was counted. */
+  readonly fingerprint?: string;
 }
 
 /**

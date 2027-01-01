@@ -254,7 +254,7 @@ describe("notes", () => {
       {
         when: "2026-12-24..2026-12-26",
         kind: "change",
-        text: "source news.example 90, usual 10 (day); open; looks automated",
+        text: "source news.example 90, usual 10 (day ending 2026-12-24); open; looks automated",
       },
       {
         when: "2026-12-25 09:00",

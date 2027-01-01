@@ -521,7 +521,7 @@ describe("what a rule about insights tells", () => {
       "",
       "one.example",
       "- Conversion rate of goal Signup: clearly down [Back to usual]",
-      "  1%, usually about 4% (-75%)",
+      "  When found: 1%, usually about 4% (-75%)",
       "  Dec 9",
       "- Visitors: clearly up [First seen]",
       "  900, usually about 100 (+800%)",

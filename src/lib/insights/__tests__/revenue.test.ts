@@ -54,7 +54,7 @@ describe("findRevenueChange", () => {
         value: 40_000,
         expected: 10_000,
         change: 3,
-        orders: { value: 40, expected: 10 },
+        orders: { value: 40, expected: 10, usual: 10 },
       },
     });
     expect(isMostlyOrders(found.signal)).toBe(true);
@@ -66,6 +66,19 @@ describe("findRevenueChange", () => {
       "USD",
     )!;
     expect(found.direction).toBe("up");
+    expect(isMostlyOrders(found.signal)).toBe(false);
+  });
+
+  it("counts the usual orders apart from their amount", () => {
+    // Every eighth order is large, which raises what one order is worth.
+    const uneven = (index: number): Sales =>
+      index % 7 === 0 ? [10, 500_000] : [10, 10_000];
+    const found = findRevenueChange(
+      daysOf(40, (index) => (index === 39 ? [10, 2_000_000] : uneven(index))),
+      "USD",
+    )!;
+    expect(found.signal.orders!.usual).toBeCloseTo(10);
+    expect(found.signal.orders!.expected).not.toBeCloseTo(10);
     expect(isMostlyOrders(found.signal)).toBe(false);
   });
 

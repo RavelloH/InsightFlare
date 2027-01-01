@@ -310,6 +310,20 @@ describe("detectInsights", () => {
     expect(events(many(101, 199))).toContain("steady");
   });
 
+  it("tells that a name that was not kept had no more than a number", () => {
+    const pages = Object.fromEntries(
+      Array.from({ length: 200 }, (_, index) => [`/other-${index}`, 5]),
+    );
+    const lead = detectInsights(
+      site(80, (n) => ({
+        counts: { page: n === 0 ? pages : { ...pages, "/gone": 100 } },
+      })),
+    )
+      .flatMap(({ signals }) => signals)
+      .find(({ name }) => name === "/gone");
+    expect(lead).toMatchObject({ value: 5, atMost: true });
+  });
+
   it("reads names that are also properties of every object", () => {
     const days = site(80, (n) =>
       n === 0
