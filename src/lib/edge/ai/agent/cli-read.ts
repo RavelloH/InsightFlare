@@ -249,9 +249,11 @@ export async function readCommand(
       cut();
       note(`Only the ${size} largest by ${field}.`);
     }
-    if (named.length < values.length && field === "source")
+    if (named.length < values.length)
       note(
-        "Direct visits have no source and are not listed; use --by channel for them.",
+        field === "source"
+          ? "Direct visits have no source and are not listed; use --by channel for them."
+          : `Those without a known ${field} are not listed.`,
       );
     return named.slice(0, size);
   };
@@ -406,6 +408,8 @@ export async function readCommand(
           rows: rows.map(({ keys, values }) => [...keys, ...values]),
         };
     }
+    if (byTime && SESSION_FIELDS[by] && SESSION_FIELDS[and])
+      note("A session that goes on past midnight counts on both days.");
     if (!outer)
       throw new CliUsageError(
         `${by} and ${and} cannot be combined. Use --by ${by} with a --filter on the other.`,

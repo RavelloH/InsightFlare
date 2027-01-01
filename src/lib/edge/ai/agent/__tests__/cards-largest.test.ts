@@ -176,7 +176,9 @@ describe("the largest groups by day of a large site", () => {
     expect(rows).toHaveLength(90);
     // All of those with a name are read now, so there are no more of them.
     const countries = await cli.exec("traffic --by day --and country");
+    expect(countries.failed).toBe(0);
     expect(countries.text).not.toContain("Raise --limit");
+    expect(countries.text).toContain("counts on both days");
     // Few groups are read at once, and whole.
     const devices = await cli.rows("traffic --by day --and device");
     expect(new Set(devices.map((row) => row.day)).size).toBe(30);

@@ -453,12 +453,16 @@ const reportGroup = (from: string, word: string) =>
 /** Rows have no channel, but the reports do. */
 function channelReport(input: Json): (Json & { from: string }) | undefined {
   const [measure, ...others] = listOf(input.measures);
-  return ["visits", "sessions"].includes(String(input.from)) &&
-    /^(?:source\.)?channel$/.test(String(listOf(input.by))) &&
-    others.length === 0 &&
-    ["views", "sessions", "visitors"].includes(String(measure))
-    ? { ...input, from: `traffic.${String(measure)}`, by: "source.channel" }
-    : undefined;
+  const { from } = input;
+  return (
+    // The views of whole sessions are others than those of a report.
+    (from === "visits" || (from === "sessions" && measure === "sessions")) &&
+      /^(?:source\.)?channel$/.test(String(listOf(input.by))) &&
+      others.length === 0 &&
+      ["views", "sessions", "visitors"].includes(String(measure))
+      ? { ...input, from: `traffic.${String(measure)}`, by: "source.channel" }
+      : undefined
+  );
 }
 
 /** Reports of events are of all events, and of the whole time. */
@@ -518,10 +522,10 @@ function trafficQuery(from: string, input: Json): Json | undefined {
   );
   // Where a visit came from and the page it began with are of its session. The
   // views of a session are others than those that a filter or a report counts.
-  const ofSession = by.some((word) =>
-    ["referrerHost", "entryPage", "exitPage"].includes(word),
-  );
-  if (ofSession && metric !== "sessions")
+  // With a filter a report also finds another first page than the session had.
+  const ofSession = by.includes("referrerHost");
+  const edge = by.includes("entryPage") || by.includes("exitPage");
+  if (edge || (ofSession && metric !== "sessions"))
     return refuse(
       `${from} cannot be read by ${groups.join(" and ")}. Use "from":"sessions" with "by":${JSON.stringify(by)} and "measures":["sessions"].`,
     );

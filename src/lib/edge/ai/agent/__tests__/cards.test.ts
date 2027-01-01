@@ -101,10 +101,19 @@ describe("cards", () => {
         await refused(line({ from: "traffic.views", by: ["day", by] })),
       ).toContain('takes one "by"');
     await refused(line({ from: "event.types", by: "day" }));
+    expect(
+      await refused(
+        line({ from: "traffic.sessions", by: ["day", "page.entry"] }),
+      ),
+    ).toContain('"by":["day","entryPage"]');
+    await refused({
+      chart: "donut",
+      data: { from: "sessions", by: "channel", measures: ["views"] },
+    });
     const { roles } = await card(
-      line({ from: "traffic.sessions", by: ["day", "page.entry"] }),
+      line({ from: "traffic.sessions", by: ["day", "source"] }),
     );
-    expect(roles.series).toBe("q1.entryPage");
+    expect(roles.series).toBe("q1.referrerHost");
   });
 
   it("reads rows, saves the card and prints its numbers", async () => {
