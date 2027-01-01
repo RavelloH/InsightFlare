@@ -454,6 +454,21 @@ describe("what only the owner knows", () => {
     ]);
   });
 
+  it("averages a balance that more accounts have than a card holds", () => {
+    const ids = (accounts: number, currencies: number) =>
+      suggestFor(
+        times(accounts * 2, (index) => ({
+          account_id: "a" + (index % accounts),
+          balance: index,
+          currency: ["USD", "EUR", "CNY"][index % currencies],
+        })),
+      ).map(({ id }) => id);
+    expect(ids(400, 1)).toContain("latest:/balance");
+    // In cents, every account is read at once.
+    expect(ids(401, 1)).toContain("avg:/balance");
+    expect(ids(201, 2)).toContain("avg:/balance");
+  });
+
   it("leaves room for other figures beside many ways of money", () => {
     const rows = times(48, (index) => ({
       amount: index + 0.5,

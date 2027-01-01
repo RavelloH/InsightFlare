@@ -202,6 +202,35 @@ describe("two events", () => {
     expect(left).toEqual({ a: 1, b: 1, c: -1 });
   });
 
+  it("never takes one currency off another", async () => {
+    const of = (currency: string) => ({
+      operation: "sum" as const,
+      path: "/amount",
+      conditions: [
+        { path: "/currency", operator: "is" as const, values: [currency] },
+      ],
+    });
+    const rows = [
+      { amount: 100, currency: "USD" },
+      { amount: 10, currency: "EUR" },
+    ];
+    for (const operation of ["difference", "ratio"] as const)
+      for (const event of [{}, { event: REFUND }])
+        expect(
+          compile(
+            rows,
+            { operation, parts: [of("USD"), { ...of("EUR"), ...event }] },
+            { [REFUND]: rows },
+          ),
+        ).toMatchObject({
+          ok: false,
+          problem: { code: "mixedUnits", path: "/currency" },
+        });
+    await expect(
+      figures(rows, { operation: "difference", parts: [of("USD"), of("USD")] }),
+    ).resolves.toEqual({ "": 0 });
+  });
+
   it("holds each figure to its own conditions", async () => {
     const rate = await figures(
       payment,

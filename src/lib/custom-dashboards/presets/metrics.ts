@@ -591,13 +591,21 @@ export function compileMetric({
     )
       ? [...shown, { kind: "field", path: convert.path }]
       : shown;
-  for (const { path, part } of unitPaths)
+  /** What each side is in, where no group keeps the units apart. */
+  const sides = new Map<string, string>();
+  for (const { path, part } of unitPaths) {
     if (
-      !(path === unitBy && single !== undefined) &&
-      only(path, part) === undefined &&
-      !by.some((group) => group.kind === "field" && group.path === path)
+      (path === unitBy && single !== undefined) ||
+      by.some((group) => group.kind === "field" && group.path === path)
     )
+      continue;
+    const code = only(path, part);
+    // Dollars per kilogram are a figure, dollars less euros are none.
+    const side = operation === "difference" ? "" : path;
+    if (code === undefined || (sides.get(side) ?? code) !== code)
       return refuse({ code: "mixedUnits", path });
+    sides.set(side, code);
+  }
   if (
     (operation === "latest" ||
       parts.some((part) => part.operation === "latest")) &&

@@ -15,6 +15,7 @@ import {
 import {
   fieldProblem,
   MAX_GROUPS,
+  MAX_ROWS,
   type Metric,
   type MetricCondition,
   type MetricGroup,
@@ -624,11 +625,30 @@ export function suggestMetrics({
       field.distinct < field.events &&
       field.distinct <= MAX_GROUPS,
   );
+  /** Whether one card can hold every group of a figure. */
+  const fits = ({ unit, groups, questions }: ReturnType<typeof unitOf>) => {
+    const paths = new Set([
+      ...groups.flatMap((group) => (group.kind === "field" ? group.path : [])),
+      ...(unit.kind === "currency" && unit.path ? [unit.path] : []),
+    ]);
+    const groupsOf = ({ distinct, values }: GuidedField) =>
+      Math.max(1, distinct ?? values.length);
+    // What is divided after it was read is read at once.
+    const scaled =
+      unit.kind === "currency" &&
+      (unit.minor || questions.some(({ kind }) => kind === "minor"));
+    return (
+      [...paths].reduce((rows, path) => rows * groupsOf(fieldAt(path)), 1) <=
+      (scaled ? MAX_ROWS : MAX_GROUPS)
+    );
+  };
   const level = (field: GuidedField) => {
-    if (holder && isHeld(field.path)) {
-      const { questions, ...written } = unitOf(field, [
-        { kind: "field", path: holder.path },
-      ]);
+    const held =
+      holder &&
+      isHeld(field.path) &&
+      unitOf(field, [{ kind: "field", path: holder.path }]);
+    if (held && fits(held)) {
+      const { questions, ...written } = held;
       suggest(
         `latest:${field.path}`,
         [make({ operation: "latest", path: field.path, ...written })],
