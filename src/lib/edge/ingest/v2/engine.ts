@@ -239,7 +239,7 @@ export class LogDoEngine {
                   !engine.state.dependencies.has(
                     dependencyKey("event", known.eventId),
                   )
-                ? "confirmed"
+                ? "flushed"
                 : "provisional";
             changed.push({
               eventId: envelope.eventId,

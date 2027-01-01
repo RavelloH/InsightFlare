@@ -1267,15 +1267,18 @@ describe("LogDO replayed revenue events", () => {
     }
   });
 
-  it("attributes genuine changed-amount conflicts to the confirmed D1 fact and avoids preflight reads on normal/confirmed paths", async () => {
+  it("attributes genuine changed-amount conflicts to the confirmed D1 fact and avoids preflight reads on normal writes and identical replays", async () => {
     const f = engineFixture();
     const coordinator = new D1FlushCoordinator();
     const afterRetention = now + FLUSHED_BUFFER_RETENTION_MS + 1;
     const preflightReads: string[] = [];
+    const businessPreflightReads: string[] = [];
     const originalAll = f.db.all.bind(f.db);
     vi.spyOn(f.db, "all").mockImplementation((stmt) => {
       if (stmt.tag === "ingest.m3.revenue_conflict.preflight")
         preflightReads.push(stmt.tag);
+      if (stmt.tag === "ingest.m3.revenue_conflict.preflight.business")
+        businessPreflightReads.push(stmt.tag);
       return originalAll(stmt);
     });
 
@@ -1315,6 +1318,7 @@ describe("LogDO replayed revenue events", () => {
         events({ siteId: "site", events: [original] }),
       );
       expect(preflightReads).toHaveLength(0);
+      expect(businessPreflightReads).toHaveLength(0);
 
       await coordinator.flush({
         db: f.db,
@@ -1325,7 +1329,15 @@ describe("LogDO replayed revenue events", () => {
         forceKeys: new Set<string>(),
       });
 
-      // Confirmed hot collision (still retained and flushed) does zero preflight reads.
+      // Identical hot replay does zero preflight reads.
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [original] }),
+      );
+      expect(preflightReads).toHaveLength(0);
+      expect(businessPreflightReads).toHaveLength(0);
+
+      // Changed hot collision against a flushed event with its own D1 row uses a
+      // single batched event_id lookup and zero business-key lookups.
       await f.engine.ingestEvents(
         events({
           siteId: "site",
@@ -1341,19 +1353,22 @@ describe("LogDO replayed revenue events", () => {
           ],
         }),
       );
-      expect(preflightReads).toHaveLength(0);
+      expect(preflightReads).toHaveLength(1);
+      expect(businessPreflightReads).toHaveLength(0);
 
-      // Prune hot retention, then ingest an unflushed shadow event.
+      // Prune hot retention, then ingest an unflushed shadow event (normal write: 0 preflight reads).
       f.engine.storageEngine.prune(afterRetention);
       await f.engine.ingestEvents(events({ siteId: "site", events: [shadow] }));
-      expect(preflightReads).toHaveLength(0);
+      expect(preflightReads).toHaveLength(1);
+      expect(businessPreflightReads).toHaveLength(0);
 
       // Replaying a changed amount against the provisional shadow uses a single batched preflight read
       // and attributes recorded_event_id to the confirmed D1 purchase rather than null.
       await f.engine.ingestEvents(
         events({ siteId: "site", events: [changed] }),
       );
-      expect(preflightReads).toHaveLength(1);
+      expect(preflightReads).toHaveLength(2);
+      expect(businessPreflightReads).toHaveLength(0);
       expect(
         f.d1.db
           .prepare(
@@ -1421,6 +1436,299 @@ describe("LogDO replayed revenue events", () => {
         count: 1,
         total_amount_minor: 250,
       });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("matches hot and cold conflict attribution for identical and quarantined business-key aliases across purchase and refund", async () => {
+    const makePurchase = (
+      eventId: string,
+      orderId: string,
+      amountMinor: number,
+    ) =>
+      envelope({
+        eventId,
+        name: "@purchase",
+        systemId: SYSTEM_EVENT_IDS["@purchase"],
+        properties: JSON.stringify({
+          orderId,
+          amountMinor,
+          currency: "USD",
+        }),
+        nodeCount: 4,
+        occurredAt: now - 1_000,
+      });
+
+    const makeRefund = (
+      eventId: string,
+      refundId: string,
+      amountMinor: number,
+    ) =>
+      envelope({
+        eventId,
+        name: "@refund",
+        systemId: SYSTEM_EVENT_IDS["@refund"],
+        properties: JSON.stringify({
+          refundId,
+          orderId: "o1",
+          amountMinor,
+          currency: "USD",
+        }),
+        nodeCount: 5,
+        occurredAt: now - 1_000,
+      });
+
+    const kinds = [
+      {
+        label: "@purchase",
+        systemId: SYSTEM_EVENT_IDS["@purchase"],
+        make: (eventId: string, amountMinor: number, key = "o1") =>
+          makePurchase(eventId, key, amountMinor),
+        expectedRow: (amountMinor: number, recordedEventId: string | null) => ({
+          event_name_id: SYSTEM_EVENT_IDS["@purchase"],
+          order_id: "o1",
+          refund_id: "",
+          currency: "USD",
+          amount_minor: amountMinor,
+          recorded_event_id: recordedEventId,
+        }),
+      },
+      {
+        label: "@refund",
+        systemId: SYSTEM_EVENT_IDS["@refund"],
+        make: (eventId: string, amountMinor: number, key = "r1") =>
+          makeRefund(eventId, key, amountMinor),
+        expectedRow: (amountMinor: number, recordedEventId: string | null) => ({
+          event_name_id: SYSTEM_EVENT_IDS["@refund"],
+          order_id: "o1",
+          refund_id: "r1",
+          currency: "USD",
+          amount_minor: amountMinor,
+          recorded_event_id: recordedEventId,
+        }),
+      },
+    ] as const;
+
+    const aliasModes = [
+      {
+        label: "identical business-key alias",
+        aliasAmount: 100,
+        expectQuarantined: false,
+        expectedConflicts: (
+          row: (
+            amountMinor: number,
+            recordedEventId: string | null,
+          ) => Record<string, unknown>,
+          eventA: string,
+        ) => [row(300, eventA)],
+      },
+      {
+        label: "quarantined conflicting alias",
+        aliasAmount: 200,
+        expectQuarantined: true,
+        expectedConflicts: (
+          row: (
+            amountMinor: number,
+            recordedEventId: string | null,
+          ) => Record<string, unknown>,
+          eventA: string,
+        ) => [row(200, eventA), row(300, eventA)],
+      },
+    ] as const;
+
+    const runScenario = async (
+      kind: (typeof kinds)[number],
+      aliasMode: (typeof aliasModes)[number],
+      retention: "hot" | "cold",
+    ) => {
+      const f = engineFixture();
+      const coordinator = new D1FlushCoordinator();
+      const afterRetention = now + FLUSHED_BUFFER_RETENTION_MS + 1;
+      const eventA = `${kind.label.slice(1)}-a`;
+      const eventB = `${kind.label.slice(1)}-b`;
+      try {
+        // 1. Persist event A=100 and flush to D1.
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [kind.make(eventA, 100)] }),
+            )
+          ).status,
+        ).toBe(202);
+        await coordinator.flush({
+          db: f.db,
+          storage: f.storage,
+          engine: f.engine.storageEngine,
+          sitePk: 1,
+          now: () => now,
+          forceKeys: new Set<string>(),
+        });
+
+        // 2. Submit alias event B (100 or 200) for the same business key and flush.
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({
+                siteId: "site",
+                events: [kind.make(eventB, aliasMode.aliasAmount)],
+              }),
+            )
+          ).status,
+        ).toBe(202);
+        await coordinator.flush({
+          db: f.db,
+          storage: f.storage,
+          engine: f.engine.storageEngine,
+          sitePk: 1,
+          now: () => now,
+          forceKeys: new Set<string>(),
+        });
+
+        const aliasEntry = f.engine.storageEngine.state.events.get(eventB);
+        expect(aliasEntry).toBeDefined();
+        expect(
+          f.engine.storageEngine.state.quarantined.has(aliasEntry!.seq),
+        ).toBe(aliasMode.expectQuarantined);
+
+        if (retention === "cold") {
+          f.engine.storageEngine.prune(afterRetention);
+          expect(f.engine.storageEngine.state.events.has(eventB)).toBe(false);
+        } else {
+          expect(f.engine.storageEngine.state.events.has(eventB)).toBe(true);
+        }
+
+        // 3. Retry B=300 (hot hits LogDO eventId collision; cold goes through WAL + D1 preflight).
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [kind.make(eventB, 300)] }),
+            )
+          ).status,
+        ).toBe(202);
+        if (retention === "cold") {
+          await coordinator.flush({
+            db: f.db,
+            storage: f.storage,
+            engine: f.engine.storageEngine,
+            sitePk: 1,
+            now: () => afterRetention,
+            forceKeys: new Set<string>(),
+          });
+        }
+
+        const conflicts = f.d1.db
+          .prepare(
+            `SELECT event_name_id, order_id, refund_id, currency, amount_minor, recorded_event_id
+              FROM revenue_conflicts
+              ORDER BY event_name_id, order_id, refund_id, amount_minor`,
+          )
+          .all();
+        const facts = f.d1.db
+          .prepare(
+            `SELECT event_id, event_name_id,
+                CAST(json_extract(properties_json, '$.amountMinor') AS INTEGER) AS amount_minor
+              FROM events
+              WHERE site_pk = 1 AND event_name_id = ?
+              ORDER BY event_id`,
+          )
+          .all(kind.systemId);
+        return { conflicts, facts, eventA };
+      } finally {
+        f.close();
+      }
+    };
+
+    // 8 cases: (purchase | refund) x (identical alias | quarantined alias) x (hot | cold).
+    for (const kind of kinds) {
+      for (const aliasMode of aliasModes) {
+        const hot = await runScenario(kind, aliasMode, "hot");
+        const cold = await runScenario(kind, aliasMode, "cold");
+        const expected = aliasMode.expectedConflicts(
+          kind.expectedRow,
+          hot.eventA,
+        );
+        const label = `${kind.label} / ${aliasMode.label}`;
+
+        expect(hot.conflicts, `${label} (hot conflicts)`).toEqual(expected);
+        expect(cold.conflicts, `${label} (cold conflicts)`).toEqual(expected);
+        expect(hot.conflicts, `${label} (hot vs cold parity)`).toEqual(
+          cold.conflicts,
+        );
+        expect(hot.facts, `${label} (hot single business fact)`).toEqual([
+          {
+            event_id: hot.eventA,
+            event_name_id: kind.systemId,
+            amount_minor: 100,
+          },
+        ]);
+        expect(cold.facts, `${label} (cold single business fact)`).toEqual([
+          {
+            event_id: cold.eventA,
+            event_name_id: kind.systemId,
+            amount_minor: 100,
+          },
+        ]);
+      }
+    }
+
+    // Additional quarantined alias edge cases:
+    // - replaying the persisted amount (100) under quarantined event B is omitted as a duplicate;
+    // - replaying an unmatched business key under quarantined event B records recorded_event_id = null.
+    const f = engineFixture();
+    const coordinator = new D1FlushCoordinator();
+    try {
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [makePurchase("pay-a", "o1", 100)] }),
+      );
+      await coordinator.flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine.storageEngine,
+        sitePk: 1,
+        now: () => now,
+        forceKeys: new Set<string>(),
+      });
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [makePurchase("pay-b", "o1", 200)] }),
+      );
+      await coordinator.flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine.storageEngine,
+        sitePk: 1,
+        now: () => now,
+        forceKeys: new Set<string>(),
+      });
+
+      // Same business fingerprint as persisted pay-a -> omitted as duplicate.
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [makePurchase("pay-b", "o1", 100)] }),
+      );
+      // Different business key not present in D1 -> recorded_event_id is null, never nonexistent pay-b.
+      await f.engine.ingestEvents(
+        events({ siteId: "site", events: [makePurchase("pay-b", "o2", 300)] }),
+      );
+
+      expect(
+        f.d1.db
+          .prepare(
+            `SELECT order_id, amount_minor, recorded_event_id
+              FROM revenue_conflicts
+              ORDER BY order_id, amount_minor`,
+          )
+          .all(),
+      ).toEqual([
+        { order_id: "o1", amount_minor: 200, recorded_event_id: "pay-a" },
+        { order_id: "o2", amount_minor: 300, recorded_event_id: null },
+      ]);
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT event_id FROM events WHERE site_pk = 1 ORDER BY event_id",
+          )
+          .all(),
+      ).toEqual([{ event_id: "pay-a" }]);
     } finally {
       f.close();
     }

@@ -1,5 +1,10 @@
 import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
-import { businessFingerprint } from "@insightflare/sdk-core/registry";
+import {
+  businessFingerprint,
+  businessKey,
+  businessKeyPath,
+  systemEventRegistry,
+} from "@insightflare/sdk-core/registry";
 
 import type { DatabaseRuntime } from "@/lib/db";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
@@ -78,35 +83,51 @@ export interface HotRevenueReplayCandidate {
   /** Classification produced against the local LogDO `EventState` entry. */
   readonly provisionalRecordedEventId: string | null;
   /**
-   * Whether the local `EventState` entry is confirmed persisted in D1,
-   * still provisional in the WAL/dependency queue, or already quarantined.
+   * Whether the local `EventState` entry has already passed the flush cursor
+   * (which includes both inserted facts and skipped business-key duplicates),
+   * is still provisional in the WAL/dependency queue, or was quarantined.
    */
-  readonly localStatus: "confirmed" | "provisional" | "quarantined";
+  readonly localStatus: "flushed" | "provisional" | "quarantined";
 }
 
 const PREFLIGHT_CHUNK = 90;
 
+function parseIncomingBusiness(
+  systemId: number,
+  eventDataJson: string,
+): { key: string; fingerprint: string } | null {
+  const properties = JSON.parse(eventDataJson) as Record<string, unknown>;
+  const key = businessKey(systemId, properties);
+  const fingerprint = businessFingerprint(systemId, properties);
+  return key === null || fingerprint === null ? null : { key, fingerprint };
+}
+
 /**
- * Resolves candidate hot-window revenue conflicts against confirmed D1 facts
- * when the local LogDO `EventState` entry is provisional (unflushed) or
- * quarantined. Confirmed local entries require no D1 read.
+ * Resolves candidate hot-window revenue conflicts against confirmed D1 facts.
+ * Runs only on the conflict slow path (never on normal writes or identical hot
+ * replays).
  *
- * When a confirmed D1 row exists for `eventId`, classification is recomputed
- * against that persisted fact using `classifyRevenueReplay` so a provisional
- * WAL entry that will be quarantined on flush cannot cause a false conflict
- * or misattribute `recordedEventId`.
+ * 1. Batched lookup by `(site_pk, event_id)`: when a confirmed D1 row exists
+ *    for `eventId`, classification is recomputed against that persisted fact
+ *    via `classifyRevenueReplay`.
+ * 2. Batched lookup by `(site_pk, event_name_id, orderId/refundId)` for
+ *    candidates whose `eventId` is absent in D1 (e.g., flushed business-key
+ *    duplicate aliases or quarantined business-key conflicts): matching
+ *    fingerprints are omitted as duplicates; differing fingerprints are
+ *    attributed to the confirmed D1 fact's `event_id`.
+ * 3. When neither `eventId` nor business key exists in D1 yet, provisional
+ *    WAL entries retain their local attribution while flushed/quarantined
+ *    entries report `recordedEventId: null` so nonexistent IDs are never cited.
  */
 export async function resolveHotRevenueConflicts(
   db: DatabaseRuntime,
   sitePk: number,
   candidates: readonly HotRevenueReplayCandidate[],
 ): Promise<RejectedRevenueReport[]> {
-  const unconfirmedIds = [
-    ...new Set(
-      candidates.flatMap((candidate) =>
-        candidate.localStatus === "confirmed" ? [] : [candidate.eventId],
-      ),
-    ),
+  if (!candidates.length) return [];
+
+  const candidateIds = [
+    ...new Set(candidates.map((candidate) => candidate.eventId)),
   ];
   const confirmedByEventId = new Map<
     string,
@@ -114,10 +135,10 @@ export async function resolveHotRevenueConflicts(
   >();
   for (
     let offset = 0;
-    offset < unconfirmedIds.length;
+    offset < candidateIds.length;
     offset += PREFLIGHT_CHUNK
   ) {
-    const chunk = unconfirmedIds.slice(offset, offset + PREFLIGHT_CHUNK);
+    const chunk = candidateIds.slice(offset, offset + PREFLIGHT_CHUNK);
     const rows = await db.all<{
       event_id: string;
       event_name_id: number;
@@ -133,15 +154,68 @@ export async function resolveHotRevenueConflicts(
       confirmedByEventId.set(row.event_id, row);
   }
 
-  const resolved: RejectedRevenueReport[] = [];
-  for (const candidate of candidates) {
-    if (candidate.localStatus === "confirmed") {
-      resolved.push({
-        record: candidate.record,
-        recordedEventId: candidate.provisionalRecordedEventId,
+  const parsedIncoming = candidates.map((candidate) =>
+    confirmedByEventId.has(candidate.eventId) ||
+    candidate.record.systemId === null
+      ? null
+      : parseIncomingBusiness(
+          candidate.record.systemId,
+          candidate.record.eventDataJson,
+        ),
+  );
+
+  const confirmedByBusinessKey = new Map<
+    string,
+    { fingerprint: string; eventId: string }
+  >();
+  const businessLookups: [number, string][] =
+    systemEventRegistry.definitions.flatMap((definition) => {
+      const path = businessKeyPath(definition.id);
+      return path === null ? [] : [[definition.id, path] as [number, string]];
+    });
+  for (const [systemId, path] of businessLookups) {
+    const keys = [
+      ...new Set(
+        candidates.flatMap((candidate, index) => {
+          const parsed = parsedIncoming[index];
+          return candidate.record.systemId === systemId && parsed !== null
+            ? [parsed.key]
+            : [];
+        }),
+      ),
+    ];
+    for (let offset = 0; offset < keys.length; offset += PREFLIGHT_CHUNK) {
+      const chunk = keys.slice(offset, offset + PREFLIGHT_CHUNK);
+      const rows = await db.all<{
+        k: string;
+        event_id: string;
+        properties_json: string;
+      }>({
+        sql: `SELECT json_extract(properties_json, '${path}') AS k, event_id, properties_json
+          FROM events
+          WHERE site_pk = ? AND event_name_id = ?
+            AND json_extract(properties_json, '${path}') IN (${chunk.map(() => "?").join(",")})`,
+        bindings: [sitePk, systemId, ...chunk],
+        tag: "ingest.m3.revenue_conflict.preflight.business",
       });
-      continue;
+      for (const row of rows.results ?? []) {
+        const fingerprint = businessFingerprint(
+          systemId,
+          JSON.parse(row.properties_json) as Record<string, unknown>,
+        );
+        if (fingerprint !== null) {
+          confirmedByBusinessKey.set(`${systemId}\0${row.k}`, {
+            fingerprint,
+            eventId: row.event_id,
+          });
+        }
+      }
     }
+  }
+
+  const resolved: RejectedRevenueReport[] = [];
+  for (let index = 0; index < candidates.length; index++) {
+    const candidate = candidates[index];
     const existing = confirmedByEventId.get(candidate.eventId);
     if (existing) {
       const replay = classifyRevenueReplay({
@@ -163,12 +237,30 @@ export async function resolveHotRevenueConflicts(
       }
       continue;
     }
-    if (candidate.localStatus === "provisional") {
-      resolved.push({
-        record: candidate.record,
-        recordedEventId: candidate.provisionalRecordedEventId,
-      });
+
+    const incomingBusiness = parsedIncoming[index];
+    if (incomingBusiness && candidate.record.systemId !== null) {
+      const existingBusiness = confirmedByBusinessKey.get(
+        `${candidate.record.systemId}\0${incomingBusiness.key}`,
+      );
+      if (existingBusiness) {
+        if (existingBusiness.fingerprint !== incomingBusiness.fingerprint) {
+          resolved.push({
+            record: candidate.record,
+            recordedEventId: existingBusiness.eventId,
+          });
+        }
+        continue;
+      }
     }
+
+    resolved.push({
+      record: candidate.record,
+      recordedEventId:
+        candidate.localStatus === "provisional"
+          ? candidate.provisionalRecordedEventId
+          : null,
+    });
   }
   return resolved;
 }
