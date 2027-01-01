@@ -379,8 +379,8 @@ describe("one value of each object", () => {
         rows,
         fields.map((field) => ({ ...field, distinct })),
       );
-    expect(daily(219)).toBeNull();
-    expect(daily(220)).toMatchObject({ count: 220 * 91 });
+    expect(daily(329)).toBeNull();
+    expect(daily(330)).toMatchObject({ count: 330 * 91 });
     expect(daily(1_000)).toMatchObject({ count: 2 * MAX_SAMPLES });
     // Nothing says how many pages an object has records on.
     const pages = (keep: "latest" | "max") =>

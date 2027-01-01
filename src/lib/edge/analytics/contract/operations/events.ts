@@ -489,6 +489,8 @@ export interface EventExploreQuery extends BaseQuery {
   readonly statisticRollup?: ExploreStatisticRollup;
   /** Reduce facts per object before anything else; see the contract. */
   readonly perObject?: EventPerObject;
+  /** Trusted Canvas reads take each value once, with how often it occurs. */
+  readonly canvasGroups?: boolean;
   readonly dimensions?: readonly EventDimension[];
   readonly interval?: EventExploreInterval;
   readonly page?: PageRequest;

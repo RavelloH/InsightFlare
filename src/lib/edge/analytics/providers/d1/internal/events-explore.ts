@@ -79,10 +79,12 @@ import {
 import { readExplorePages } from "./explore-shared-reads";
 import {
   attachExploreStatistics,
+  eventFrequencies,
   eventStatisticSql,
   MAX_SAMPLES,
   numericStatisticSql,
   readExploreStatistics,
+  supportsFrequencyProjection,
 } from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
@@ -225,11 +227,26 @@ function eventReadBudget(
   return (siteIds: readonly string[]) => budget.admit(siteIds, reads);
 }
 
+/** Whether the statistics of a card need only how often each value occurs. */
+function readsFrequencies({
+  canvasGroups,
+  statisticRollup,
+  statistics = [],
+}: EventExploreQuery): boolean {
+  return Boolean(
+    canvasGroups &&
+    !statisticRollup &&
+    supportsFrequencyProjection(statistics) &&
+    new Set(statistics.map(({ field }) => field.path)).size === 1,
+  );
+}
+
 /** Without a filter or a rollup, each chosen event is a sample of the
  * statistics, which have a limit of their own. */
 function statisticsReadEveryEvent(input: EventExploreQuery): boolean {
   return Boolean(
     input.statistics?.length &&
+    !readsFrequencies(input) &&
     input.grain === "event" &&
     !input.statisticRollup &&
     !input.perObject &&
@@ -692,6 +709,9 @@ bounded AS MATERIALIZED (
       D1_MAX_SQL_UTF8_BYTES
   )
     refuseExplore();
+  const frequencies = readsFrequencies(input)
+    ? eventFrequencies(scalarField(statistics[0]!.field))
+    : undefined;
   let raw: Record<string, unknown>[];
   let resultByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
@@ -711,6 +731,7 @@ bounded AS MATERIALIZED (
             : siteNamespaced
               ? "occurred_at,site_pk,event_id"
               : "occurred_at,event_id",
+          ...(frequencies ? { frequencies } : {}),
           values: statisticValues,
           onGroup: (values) => JSON.stringify(rawDims(values)),
         },

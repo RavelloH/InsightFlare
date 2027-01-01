@@ -243,6 +243,8 @@ export interface ConversationTurn {
   question: string;
   page: ConversationPage;
   status: AnswerStatus;
+  /** It is paused for what it used, not for its rounds. */
+  usedTokens?: boolean;
   /** Why it failed. */
   failure: AnswerFailure | null;
   /** The answer was longer than the model may write. */

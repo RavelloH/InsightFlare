@@ -251,7 +251,8 @@ export const MAX_ROWS = 400;
  * eight reads of a hundred rows. */
 const MAX_ROWS_APART = 200;
 export const MAX_GROUPS = 1000;
-export const MAX_SAMPLES = 20_000;
+/** As many as one read returns when all of them differ, however long. */
+export const MAX_SAMPLES = 30_000;
 const FILTER_LENGTH = 65_536;
 const isNumber = (text: string) =>
   /^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text));

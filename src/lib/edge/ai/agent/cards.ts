@@ -3,6 +3,7 @@ import type { ColumnRef, TypedDataset } from "@/lib/analytics/dataset";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { VisualIssue } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { visualizationDatasets } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import { VISIT_GROUP_FILTERS } from "@/lib/custom-dashboards/query/canvas-filter-pushdown";
 import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { mergeCanvasFixed } from "@/lib/custom-dashboards/server/canvas-fixed";
 import {
@@ -109,6 +110,41 @@ const issueText = ({ code, suggestion }: VisualIssue) =>
   code === "FIELD_TYPE" && suggestion.includes("partition")
     ? "Its parts have to add up to a whole: use views or events, for all the groups. Sessions and visitors do so only as traffic.sessions or traffic.visitors by one group. Or compare them, e.g. with category-bar or a table."
     : suggestion;
+
+/** What to change when the data cannot be read. */
+const READ_PROBLEMS: Readonly<Record<string, string>> = {
+  "query-cost-exceeded":
+    "It is too much to read: at most 1000 rows by time and group, and 90 days. Use week or month, a shorter range or a filter, or a report such as traffic.views by day for a longer time.",
+  "range-not-supported":
+    "The range is too long for this interval. Use day, week or month, or a shorter range.",
+  query_budget_exceeded:
+    "There are too many rows. Use a longer interval, a shorter range or fewer groups.",
+  dataset_budget_exceeded:
+    "There are too many rows. Use a longer interval, a shorter range or fewer groups.",
+  heatmap_range_too_long: "Hours of the week take a range of at most 31 days.",
+  retention_range_too_long: "Retention takes a range of at most 90 days.",
+  performance_interval_not_supported: "Speed is read by day.",
+  temporarily_unavailable:
+    "The database is busy. Try the same once more, or answer with what you have.",
+  data_unavailable: "Try the same once more, or answer with what you have.",
+  "capability-denied": "The user cannot read this.",
+};
+
+/** Fields whose filter finds exactly the rows of a group. Where a visit came
+ * from is filtered by its session, so only sessions can be narrowed by it. */
+const GROUP_FILTERS: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
+  visit: VISIT_GROUP_FILTERS,
+  session: {
+    entryPage: "session.entryPath",
+    exitPage: "session.exitPath",
+    referrerHost: "referrer.domain",
+    utmSource: "utm.source",
+    utmMedium: "utm.medium",
+    utmCampaign: "utm.campaign",
+  },
+};
 
 const siteIdsOf = (source: DataSource, sites: readonly AgentSite[]) =>
   source.type === "site"
@@ -317,6 +353,139 @@ export function createCards(input: CardInput) {
       },
     );
 
+  /**
+   * The same card for its largest groups only, when all of them by time are too
+   * many to read. Null when that is not what it is about.
+   */
+  const largestOnly = async (
+    built: BuiltCard,
+    range: CliRange,
+  ): Promise<BuiltCard | null> => {
+    const { card } = built;
+    const step = card.transforms.find(({ kind }) => kind === "seriesSplit");
+    const query = card.queries.find(({ id }) => id === step?.inputs[0]);
+    if (
+      step?.kind !== "seriesSplit" ||
+      query?.kind !== "explore" ||
+      query.source.type !== "site" ||
+      "capability" in query.definition
+    )
+      return null;
+    const { siteId } = query.source;
+    const { source, dimensions = [], measures } = query.definition;
+    const { seriesField, weightField, limit, other } = step.params;
+    const group = dimensions.find(({ id }) => id === seriesField);
+    const weight = measures.find(({ id }) => id === weightField);
+    const field =
+      group &&
+      "field" in group.field &&
+      GROUP_FILTERS[source]?.[group.field.field];
+    if (
+      !field ||
+      !weight ||
+      // A bounce is a matter of the whole session, not of the rows kept.
+      measures.some(
+        (measure) =>
+          "metric" in measure && /^bounce/.test(String(measure.metric)),
+      )
+    )
+      return null;
+    const { filterDsl, range: own } = query.context;
+    const time = own && "from" in own ? own : range;
+    const ask = async (
+      type: string,
+      view: string | undefined,
+      params: object,
+    ) =>
+      (
+        (await toolsFor(
+          env,
+          principalOfTeam(sites.find(({ id }) => id === siteId)!.teamId),
+          signal,
+          now,
+        )("query", {
+          type,
+          ...(view && { view }),
+          subject: { type: "site", id: siteId },
+          timeRange: {
+            kind: "absolute",
+            from: new Date(Number(time.from)).toISOString(),
+            to: new Date(Number(time.to)).toISOString(),
+            timeZone: input.timeZone,
+          },
+          ...(filterDsl && {
+            filter: { type: "dsl", expression: filterDsl },
+          }),
+          params,
+        })) as { data: Record<string, unknown[]> | null }
+      ).data;
+    // Pages can be more than the rows that are read at once.
+    const byPage =
+      field === "page.path" && "metric" in weight && weight.metric === "views";
+    const names = byPage
+      ? (
+          (await ask("traffic", "pages", { limit: limit + 1 }))?.items as
+            Array<{ pathname: string }> | undefined
+        )?.map(({ pathname }) => pathname)
+      : (
+          (
+            await ask("explore", undefined, {
+              source,
+              dimensions: [group],
+              measures: [weight],
+              sort: { id: weight.id, direction: "desc" },
+              page: { limit: limit + 1 },
+            })
+          )?.rows as
+            | Array<{ dimensions: Record<string, { value: unknown }> }>
+            | undefined
+        )?.map(({ dimensions }) => dimensions[group.id]?.value);
+    // A filter cannot select the group without a name, such as direct visits.
+    const named = names
+      ?.filter(
+        (name): name is string => typeof name === "string" && name !== "",
+      )
+      .slice(0, limit);
+    if (!named?.length) return null;
+    const unnamed =
+      names!.slice(0, limit).includes("") ||
+      names!.slice(0, limit).includes(null);
+    const condition = `${field} in ${JSON.stringify(named)}`;
+    return {
+      ...built,
+      notes: [
+        ...built.notes,
+        `There are too many groups to read all of them by time, so only the ${named.length} largest were read${other === "off" ? "" : ", without the rest"}. On a dashboard the card keeps to these.`,
+        ...(unnamed
+          ? [
+              `Those without a ${seriesField}, such as direct visits, are not in it.`,
+            ]
+          : []),
+      ],
+      card: {
+        ...card,
+        queries: card.queries.map((item) =>
+          step.inputs.includes(item.id)
+            ? {
+                ...item,
+                context: {
+                  ...item.context,
+                  filterDsl: filterDsl
+                    ? `(${filterDsl}) and ${condition}`
+                    : condition,
+                },
+              }
+            : item,
+        ) as BuiltCard["card"]["queries"],
+        transforms: card.transforms.map((item) =>
+          item === step
+            ? { ...step, params: { ...step.params, other: "off" as const } }
+            : item,
+        ),
+      },
+    };
+  };
+
   /** What the chart is drawn from, as results that run_js can read. */
   const describe = (
     { card, interval }: BuiltCard,
@@ -377,22 +546,65 @@ export function createCards(input: CardInput) {
     if (!CARD_ID.test(id))
       refuse('A card needs an "id" of letters and digits, e.g. "trend".');
     const spec = entry as Json;
-    const built = await buildCard(spec, lookup);
+    let built = await buildCard(spec, lookup);
     built.card = { ...built.card, id };
     const range =
       typeof spec.range === "string"
         ? ranges.read(spec.range)
         : ranges.ofPage(page.from, page.to);
-    const data = await read(built, range);
-    const problems = [
-      ...data.queries.flatMap((query) =>
-        query.status === "error"
-          ? [
+    let data = await read(built, range);
+    const tooMuch =
+      data.queries.some(
+        (query) =>
+          query.status === "error" && query.code === "query-cost-exceeded",
+      ) ||
+      data.transformIssues.some(
+        ({ issue }) => issue.code === "incomplete_data",
+      );
+    if (tooMuch) {
+      const fewer = await largestOnly(built, range).catch((error: unknown) => {
+        if (signal.aborted) throw error;
+        return null;
+      });
+      if (fewer) {
+        built = fewer;
+        data = await read(built, range);
+      }
+    }
+    const unread = data.queries.flatMap((query) =>
+      query.status === "error"
+        ? [
+            READ_PROBLEMS[query.code] ??
               `${query.queryId}: ${query.code}${query.path ? ` (${query.path})` : ""}`,
-            ]
-          : [],
-      ),
-      ...data.transformIssues.map(({ issue }) =>
+          ]
+        : [],
+    );
+    if (
+      unread.length > 0 &&
+      tooMuch &&
+      !built.card.transforms.some(({ kind }) => kind === "seriesSplit")
+    )
+      unread.push('For many groups by time add the step {"top":5}.');
+    if (
+      unread.length > 0 &&
+      tooMuch &&
+      built.card.queries.some(
+        (query) =>
+          query.kind === "explore" &&
+          query.definition.source === "visit" &&
+          query.definition.dimensions?.some(
+            ({ field }) =>
+              "field" in field && /^(?:referrerHost|utm)/.test(field.field),
+          ),
+      )
+    )
+      unread.push(
+        'For sources and campaigns use "from":"sessions" with "measures":["sessions"].',
+      );
+    // Steps over data that is not there fail as well, which says nothing new.
+    const problems = [
+      ...unread,
+      ...(unread.length > 0 ? [] : data.transformIssues).map(({ issue }) =>
         issue.code === "incomplete_data" && /complete table/.test(issue.message)
           ? "There are too many groups for this step: use a longer interval, a shorter range, or a filter"
           : issue.message,

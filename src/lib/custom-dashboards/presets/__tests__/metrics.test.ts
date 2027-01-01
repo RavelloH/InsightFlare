@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { executeCanvasCardTransforms } from "@/lib/analytics/canvas-transforms";
+import type { TypedDataset } from "@/lib/analytics/dataset";
 import {
   type AnalysisCard,
   assembleAnalysis,
@@ -11,6 +12,7 @@ import {
 import type { GuidedField } from "@/lib/custom-dashboards/presets/guided";
 import {
   compileMetric,
+  MAX_SAMPLES,
   type Metric,
   type MetricCondition,
   type MetricGroup,
@@ -192,7 +194,7 @@ describe("the questions a single event answers", () => {
       operation: "count",
       conditions: [is("/ok", "true")],
     } as const;
-    recordEvents(db, "business", rows, 60_000);
+    recordEvents(db, "business", rows, 30_000);
     for (const asked of [
       share,
       { operation: "ratio", parts: [part, part], groups: [by("/kind")] },
@@ -326,6 +328,59 @@ describe("the questions a single event answers", () => {
     );
   });
 
+  it("sets a share by group beside the period before, as its card asks", async () => {
+    const DAY = 24 * HOUR;
+    const rows = times(280, (index) => ({
+      plan: ["free", "team", "new"][index < 140 ? index % 2 : index % 3],
+      ok: index % 7 > (index < 140 ? 3 : 1),
+    }));
+    // Twenty-eight days: this report's fourteen, and those before them.
+    recordEvents(db, "business", rows, (28 * DAY) / rows.length);
+    recorded = rows;
+    const compiled = compile(rows, {
+      operation: "share",
+      share: { conditions: [is("/ok", "true")], base: "all" },
+      groups: [by("/plan")],
+    });
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.problem));
+    const config = configOf(compiled.card);
+    const card = config.cards[0]!;
+    const read = await readProjectPresetCard(env, config, {
+      ...card,
+      queries: card.queries.map((query) => ({
+        ...query,
+        context: { ...query.context, comparison: "previous" },
+      })) as typeof card.queries,
+    });
+    const { queries } = read as unknown as {
+      queries: { current: TypedDataset; reference: TypedDataset }[];
+    };
+    const shown = executeCanvasCardTransforms(
+      queries.map(({ current }) => current),
+      queries.map(({ reference }) => reference),
+      card.transforms,
+    );
+    const shares = ({ issues, datasets }: typeof shown.current) => {
+      expect(issues).toEqual([]);
+      return Object.fromEntries(
+        datasets
+          .at(-1)!
+          .rows.map(({ values: { category, value } }) => [
+            category?.kind === "value" && category.value,
+            value?.kind === "value" && Number(value.value),
+          ]),
+      );
+    };
+    const byPlan = (list: typeof rows) =>
+      per(
+        list,
+        (row) => row.plan!,
+        (own) => rate(own, (row) => row.ok),
+      );
+    expect(shares(shown.current)).toEqual(byPlan(rows.slice(140)));
+    expect(shares(shown.reference!)).toEqual(byPlan(rows.slice(0, 140)));
+  });
+
   it("takes a share of all records, or of those with the field", async () => {
     const conditions = [is("/error/code", "internal")];
     const share = async (base: "all" | "answered") => {
@@ -410,6 +465,43 @@ describe("the questions a single event answers", () => {
         rows,
         (row) => row.day,
         (list) => rate(list, (row) => row.status_code >= 500),
+      ),
+    );
+  });
+
+  it("finds a median and a p95 of as many records as it says", async () => {
+    const rows = times(MAX_SAMPLES, (index) => ({
+      // All different, and as long as a number gets.
+      took: -(((index * 7919) % MAX_SAMPLES) + 1) * 1.234567890123456e-7,
+      route: "r" + (index % 3),
+    }));
+    recordEvents(db, "business", rows, 30_000);
+    recorded = rows;
+    const took = (route?: string) =>
+      rows.flatMap((row) => (!route || row.route === route ? row.took : []));
+    const micro = (found: Record<string, unknown>) =>
+      Object.fromEntries(
+        Object.entries(found).map(([name, value]) => [name, +value! * 1e6]),
+      );
+    expect(
+      micro(await figures(rows, { operation: "median", path: "/took" })),
+    ).toEqual(close({ "": quantile(took(), 0.5) * 1e6 }));
+    expect(
+      micro(
+        await figures(rows, {
+          operation: "p95",
+          path: "/took",
+          groups: [by("/route")],
+        }),
+      ),
+    ).toEqual(
+      close(
+        Object.fromEntries(
+          ["r0", "r1", "r2"].map((route) => [
+            route,
+            quantile(took(route), 0.95) * 1e6,
+          ]),
+        ),
       ),
     );
   });
@@ -1001,10 +1093,10 @@ describe("what keeps a figure from being made", () => {
     ).toMatchObject({
       problem: { code: "tooManyGroups", count: 1001, limit: 1000 },
     });
-    const duration = field("/took", "number", { events: 20_001 });
+    const duration = field("/took", "number", { events: 30_001 });
     const median: Asked = { operation: "median", path: "/took" };
     expect(compile(payment, median, [duration])).toMatchObject({
-      problem: { code: "tooManySamples", path: "/took", count: 20_001 },
+      problem: { code: "tooManySamples", path: "/took", count: 30_001 },
     });
     expect(
       compile(payment, { ...median, conditions: [is("/status", "success")] }, [
