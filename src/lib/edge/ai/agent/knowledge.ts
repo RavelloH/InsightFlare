@@ -3,7 +3,9 @@
 
 import {
   ANALYSIS_PRINCIPLES,
+  COMPLETENESS_SEMANTICS,
   METRIC_SEMANTICS,
+  SCOPE_SEMANTICS,
 } from "@/lib/agent/knowledge/semantics";
 import {
   type KnowledgeEntry,
@@ -66,7 +68,8 @@ function catalogue(details: boolean): readonly KnowledgeTopic[] {
         entry(
           "whole",
           "Conditions on whole sessions or visitors.",
-          WHOLE_FILTER_HELP,
+          `${WHOLE_FILTER_HELP}
+${SCOPE_SEMANTICS}`,
           { aliases: ["session", "visitor", "selectors", "会话", "访客"] },
         ),
       ],
@@ -137,7 +140,8 @@ function catalogue(details: boolean): readonly KnowledgeTopic[] {
       summary: "Results r1, r2, ... and what they can be used for.",
       aliases: ["结果"],
       text: () =>
-        `Each read gets a number r1, r2, ... "show rN [--from 41]" of cli prints more rows, run_js calculates over them and a card can draw them. A result that says it does not have all rows is a part: never give its sum as the total. Results stay available in the conversation while the user may read their site.`,
+        `Each read gets a number r1, r2, ... "show rN [--from 41]" of cli prints more rows, run_js calculates over them and a card can draw them. A result that says it does not have all rows is a part: never give its sum as the total. Results stay available in the conversation while the user may read their site.
+${COMPLETENESS_SEMANTICS}`,
       related: [{ topic: "run_js" }, { topic: "cli", item: "show" }],
     },
     {

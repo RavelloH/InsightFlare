@@ -12,6 +12,12 @@ export const METRIC_SEMANTICS = {
     "Rollup and raw results may have different coverage; never infer data quality from one discrepancy without checking range and scope.",
 } as const;
 
+export const COMPLETENESS_SEMANTICS =
+  "Report truncation or partial traversal; a page is not necessarily the complete population.";
+
+export const SCOPE_SEMANTICS =
+  "Event, session and visitor scopes change the observations included; do not silently change them.";
+
 export const ANALYSIS_PRINCIPLES = {
   baseline:
     "Resolve the site, the range and the range to compare with before reading anything; compare periods of the same length and kind.",

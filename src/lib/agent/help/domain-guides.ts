@@ -5,7 +5,11 @@ import {
   dashboardTemplateExample,
 } from "@/lib/agent/help/dashboard-example";
 import { resourceDetails } from "@/lib/agent/help/resource-details";
-import { METRIC_SEMANTICS } from "@/lib/agent/knowledge/semantics";
+import {
+  COMPLETENESS_SEMANTICS,
+  METRIC_SEMANTICS,
+  SCOPE_SEMANTICS,
+} from "@/lib/agent/knowledge/semantics";
 import {
   CANVAS_FORMULA_BINARY_OPERATORS,
   CANVAS_FORMULA_FUNCTIONS,
@@ -241,7 +245,7 @@ const sharedNotes: Record<string, string[]> = {
   ],
   filter: [
     'Use process_filter to validate a DSL expression before querying. Example: geo.country eq "US". Discover filter_field for permitted fields.',
-    "Preserve returned scope when converting. Event, session and visitor scopes change the observations included; do not silently change them. Use query(type=filter_values) for candidate values.",
+    `Preserve returned scope when converting. ${SCOPE_SEMANTICS} Use query(type=filter_values) for candidate values.`,
   ],
   records: [
     "Search within at most seven days, or 366 for orders and the sessions behind session_paths (sessionPath). Use relatedTo for permitted visitor/session activity and get_record with the same resolved range.",
@@ -266,7 +270,7 @@ const sharedNotes: Record<string, string[]> = {
   ],
   pagination: [
     "Pass the returned cursor unchanged with the same subject, filters, time and parameters. Stop when continuation is absent.",
-    "Report truncation or partial traversal; a page is not necessarily the complete population.",
+    COMPLETENESS_SEMANTICS,
   ],
   metrics: [
     METRIC_SEMANTICS.additivity,
