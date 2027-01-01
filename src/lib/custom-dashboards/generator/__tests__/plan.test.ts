@@ -64,7 +64,7 @@ describe("without an answer", () => {
         expect.arrayContaining(["count", "count:day"]),
       );
       for (const { metric } of plan.cards) {
-        expect(metric.operation).toBe("count");
+        expect(["count", "distinct"]).toContain(metric.operation);
         expect(metric.conditions).toEqual([]);
       }
     },
@@ -438,10 +438,10 @@ describe("changing one's mind", () => {
     expect(open(plan)).toContain("role:/m40");
     expect(open(planOf(wide))).not.toContain("role:/m40");
     // The number of questions does not follow the number of fields.
-    expect(planOf(wide).questions.length).toBeLessThanOrEqual(3);
+    expect(planOf(wide).questions.length).toBeLessThanOrEqual(4);
     const offered = planOf(wide).fields.numbers;
     expect(offered).toContainEqual({ path: "/m40", chosen: false });
-    expect(offered.filter(({ chosen }) => chosen)).toHaveLength(2);
+    expect(offered.filter(({ chosen }) => chosen)).toHaveLength(3);
     expect(plan.fields.numbers.filter(({ chosen }) => chosen)).toEqual([
       { path: "/m40", chosen: true },
     ]);

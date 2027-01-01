@@ -474,9 +474,16 @@ async function confirmCheckoutFigures(page: Page, planned: Locator) {
     .getByRole("group", { name: "Which values of paid count as reached?" })
     .getByRole("checkbox", { name: /^1\b/ })
     .click();
-  // What is skipped is left out, and holds nothing up.
-  await say(/^Which field names the thing/, "Not sure, leave it out");
   await expect(page.getByText(/left to confirm/)).toBeHidden();
+  // An answer can be taken up again once the next one was given.
+  await page
+    .getByRole("button", { name: /^Change the answer: What does amount hold/ })
+    .click();
+  // What is skipped is left out, and holds nothing up.
+  await say(/^What does amount hold\?/, "Not sure, leave it out");
+  await expect(page.getByText(/left to confirm/)).toBeHidden();
+  await expect(planned.getByText(/^Total amount/)).toHaveCount(0);
+  await say(/^What does amount hold\?/, "An amount that each record adds");
   await expect(title(TOTAL)).toBeVisible();
   await expect(planned.getByText("40", { exact: true }).first()).toBeVisible();
   // The questions and figures fit a phone as well.
@@ -822,7 +829,21 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             const catalog = page.getByRole("group", {
               name: /^Choose events/,
             });
+            const single = page.getByRole("button", { name: /^Event: / });
+            // The one that is left for the other stays for a moment.
+            const several = sample.events.length > 1;
+            await expect(several ? single : catalog).toHaveCount(0);
             for (const eventName of sample.events) {
+              if (!several) {
+                await single.click();
+                await page
+                  .getByRole("button", { name: eventName, exact: true })
+                  .click();
+                await expect(single).toHaveAccessibleName(
+                  `Event: ${eventName}`,
+                );
+                continue;
+              }
               const event = catalog.getByRole("checkbox", {
                 name: eventName,
                 exact: true,
@@ -836,6 +857,11 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             });
             const generated = sample.mode === "Generate from events";
             if (generated) {
+              // What was sent last is there to recognise the event by.
+              await expect(
+                page.getByText(/^From the latest records of /),
+              ).toBeVisible();
+              await expect(page.getByText('"monthly"').first()).toBeVisible();
               await confirmCheckoutFigures(page, planned);
               await addMetric(
                 page,

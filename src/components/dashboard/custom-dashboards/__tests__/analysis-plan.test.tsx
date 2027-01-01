@@ -160,7 +160,9 @@ const nameOf = (item: Element) =>
 /** Presses a control, within what has this text when several are alike. */
 const press = async (name: string, within = "") => {
   const button = Array.from(
-    host.querySelectorAll("button, [role=checkbox], [role=radio]"),
+    host.querySelectorAll(
+      "button, [role=button], [role=checkbox], [role=radio]",
+    ),
   ).find(
     (item) =>
       nameOf(item) === name &&
@@ -212,6 +214,10 @@ it("starts with what needs no answer, and grows with each one", async () => {
   expect(shown()).toEqual(titles());
   expect(titles()).toContain("Records");
   expect(titles().join()).not.toContain("Total");
+  // A few at once, and the others when somebody asks for them.
+  expect(host.querySelectorAll("fieldset[data-open]")).toHaveLength(3);
+  expect(host.textContent).not.toContain("isTest = true");
+  await press("More questions (2)");
   expect(host.textContent).toContain(
     "1 records have isTest = true. Should they count?",
   );
@@ -230,6 +236,15 @@ it("starts with what needs no answer, and grows with each one", async () => {
   expect(titles()).toContain(
     "Total amount by currency, one per orderId (latest), only status = success and isTest ≠ true",
   );
+  // What was answered is one line, and can be taken up again.
+  const said = host.querySelector(`ul[aria-label="${copy.plan.confirmed}"]`)!;
+  expect(said.textContent).toContain("Given by currency");
+  expect(said.textContent).toContain("success");
+  const unit = design.plan!.asked.find(({ id }) => id === "unit:/amount")!;
+  await press(
+    `${copy.plan.edit}: In which unit is amount recorded? For example ${unit.seen.examples!.join(", ")}.`,
+  );
+  expect(said.textContent).not.toContain("In which unit is amount");
   // What is skipped takes its figures with it, and nothing else.
   await press(copy.skip, "In which unit is amount");
   expect(titles().join()).not.toContain("Total amount");
@@ -243,7 +258,7 @@ it("leaves out a direction with its questions, and keeps what was said", async (
   expect(host.textContent).not.toContain("What does amount hold");
   await press("Numbers");
   expect(host.textContent).toContain("In which unit is amount");
-  for (const direction of design.plan!.directions) {
+  for (const direction of design.directions) {
     const { name } = copy.plan.directions[direction];
     await press(name);
   }
@@ -251,10 +266,26 @@ it("leaves out a direction with its questions, and keeps what was said", async (
   expect(host.textContent).toContain(copy.plan.nothing);
 });
 
+it("offers what takes more than the records show, and waits for it", async () => {
+  await show("api");
+  const { states } = copy.plan.directions;
+  const box = (name: string) =>
+    host
+      .querySelector(`[role=checkbox][aria-label="${name}"]`)
+      ?.getAttribute("aria-checked");
+  expect(box(copy.plan.directions.activity.name)).toBe("true");
+  expect(box(states.name)).toBe("false");
+  await press(states.name);
+  expect(design.directions).toContain("states");
+  await press(states.name);
+  expect(design.directions).not.toContain("states");
+});
+
 it("looks at the fields that are picked, and at one at least", async () => {
   await show("wide");
   expect(host.textContent).not.toContain("What does m40 hold");
   await press("m40", copy.plan.numbers);
+  await press("More questions (1)");
   expect(host.textContent).toContain("What does m40 hold");
   for (const { path } of design
     .plan!.fields.numbers.filter(({ chosen }) => chosen)
@@ -315,6 +346,21 @@ it("changes, adds, removes and puts back single cards", async () => {
   expect(titles()).not.toContain("Different 等级");
   await show("quiz");
   expect(titles()).toContain("Different 等级");
+});
+
+it("lists a few of the figures that are left out, and all on demand", async () => {
+  await show("shipment");
+  for (let turn = 0; turn < 8; turn++)
+    await act(async () => {
+      for (const { id, options, hint } of design.plan!.questions)
+        design.answer(id, [hint ?? options[0]!.value]);
+    });
+  const left = () =>
+    host.querySelectorAll(`section[aria-label="${copy.plan.off}"] li`).length;
+  expect(left()).toBe(5);
+  const more = design.plan!.omitted.filter(({ reason }) => reason !== "same");
+  await press(`Show ${more.length - 5} more`);
+  expect(left()).toBe(more.length);
 });
 
 it("says what cannot be told about something that stands", async () => {

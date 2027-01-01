@@ -3,10 +3,7 @@ import { useMemo, useState } from "react";
 
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
-import {
-  type Direction,
-  DIRECTIONS,
-} from "@/lib/custom-dashboards/generator/candidates";
+import type { Direction } from "@/lib/custom-dashboards/generator/candidates";
 import {
   type AnalysisPlan,
   planAnalysis,
@@ -21,7 +18,8 @@ import type { WrittenMetric } from "./metric-dialog";
 
 interface Said {
   readonly answers: Answers;
-  readonly directions: readonly Direction[];
+  /** None while it is left to what the event holds. */
+  readonly directions?: readonly Direction[];
   /** Picked fields; none of a kind leaves the choice to the planner. */
   readonly numbers: readonly string[];
   readonly splits: readonly string[];
@@ -33,7 +31,6 @@ interface Said {
 }
 const NOTHING: Said = {
   answers: {},
-  directions: DIRECTIONS,
   numbers: [],
   splits: [],
   core: [],
@@ -78,11 +75,14 @@ export function useAnalysisPlan({
   siteId,
   eventKey,
   read,
+  days,
   messages,
 }: {
   readonly siteId: string;
   readonly eventKey: string;
   readonly read: GuidedFields | undefined;
+  /** The length of the time that is looked at. */
+  readonly days?: number;
   readonly messages: AppMessages;
 }): AnalysisDesign {
   const [events, setEvents] = useState<Readonly<Record<string, Said>>>({});
@@ -116,15 +116,17 @@ export function useAnalysisPlan({
               })),
             },
             text,
+            days,
           })
         : null,
-    [siteId, eventKey, read, said, text],
+    [siteId, eventKey, read, days, said, text],
   );
+  const directions = said.directions ?? plan?.suggested ?? [];
   return {
     eventKey,
     plan,
     answers: said.answers,
-    directions: said.directions,
+    directions,
     core: said.core,
     removed: said.removed,
     ownOf: (key) =>
@@ -132,7 +134,12 @@ export function useAnalysisPlan({
     answer: (id, values) =>
       say(({ answers }) => ({ answers: { ...answers, [id]: values } })),
     toggleDirection: (direction) =>
-      say(({ directions }) => ({ directions: toggled(directions, direction) })),
+      say((before) => ({
+        directions: toggled(
+          before.directions ?? plan?.suggested ?? [],
+          direction,
+        ),
+      })),
     toggleField: (kind, path) =>
       say(() => {
         const chosen = (plan?.fields[kind] ?? [])

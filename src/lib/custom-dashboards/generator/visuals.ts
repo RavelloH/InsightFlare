@@ -17,15 +17,28 @@ export interface Display {
   readonly size: CardSize;
   /** Every size that it can be read at, the best one first. */
   readonly sizes: readonly CardSize[];
+  /** Those it may be given to close a gap: a large card with little in it is
+   * as empty as the gap was. */
+  readonly fills: readonly CardSize[];
   readonly recipe: CardRecipe;
 }
 
 /** The bars that fit a card of one row, and of two. */
 const LOW = 3;
+/** The parts of a whole that can be told apart as such. */
+const PARTS = 6;
+/** The groups that come before the many small ones. */
+const MANY = 8;
+const MOST = 60;
+/** The names at the side of a square card, and the colours of a stack. */
+const SIDE = 20;
+const COLOURS = 6;
+/** Bars for more days than these run into each other. */
+const DAYS = 45;
 /** The rows that fit a table of one row, below its head. */
 const LOW_ROWS = 2;
 const HIGH = 10;
-/** Longer names than this leave no room for bars in one column. */
+/** Wider names than this leave no room for bars in one column. */
 const SHORT_LABEL = 10;
 const LABEL_LENGTH = 80;
 
@@ -42,6 +55,8 @@ function shapeOf(metric: Metric, profile: EventProfile) {
           rows:
             kept?.values.length ?? entry.kinds + (entry.coverage < 1 ? 1 : 0),
           longest: entry.longest,
+          counted: entry.counted,
+          ordered: group.kind === "field" && group.ordered === true,
         }
       : [];
   });
@@ -50,6 +65,7 @@ function shapeOf(metric: Metric, profile: EventProfile) {
     splits: metric.groups.filter(({ kind }) => kind !== "time").length,
     rows: fields.reduce((rows, field) => rows * field.rows, 1),
     longest: Math.max(0, ...fields.map(({ longest }) => longest)),
+    fields,
   };
 }
 
@@ -62,10 +78,19 @@ export function displaysOf(
   card: CompiledMetric,
   metric: Metric,
   profile: EventProfile,
-  { split, name }: { readonly split?: string; readonly name: string },
+  {
+    split,
+    name,
+    days = 0,
+  }: {
+    readonly split?: string;
+    readonly name: string;
+    /** The length of the time that is looked at, as far as it is known. */
+    readonly days?: number;
+  },
 ): Display[] {
   const { recipe } = card;
-  const { timed, splits, rows, longest } = shapeOf(metric, profile);
+  const { timed, splits, rows, longest, fields } = shapeOf(metric, profile);
   const value = (recipe.bind.value ?? recipe.bind.values ?? [])[0];
   const styles = recipe.styles ?? [];
   const style = styles.find(({ field }) => field === value)?.style;
@@ -107,7 +132,7 @@ export function displaysOf(
     chart: CardRecipe["chart"],
     sizes: readonly CardSize[],
     change: Partial<CardRecipe> = {},
-    id: string = chart,
+    { id = chart, fills = sizes }: Partial<Pick<Display, "id" | "fills">> = {},
   ): Display[] => {
     const allowed = getCanvasPreset(chart)?.allowedSizes ?? [];
     const fitting = sizes.filter((size) => allowed.includes(size));
@@ -117,14 +142,75 @@ export function displaysOf(
             id,
             size: fitting[0]!,
             sizes: fitting,
+            fills: fitting.filter((size) => fills.includes(size)),
             recipe: { ...written, chart, ...change },
           },
         ]
       : [];
   };
-  if (recipe.chart === "metric")
+  if (recipe.chart === "metric") {
     // A number alone needs no more room, whatever is beside it.
-    return display("metric", ["cube", "fat"]);
+    const number = display(
+      "metric",
+      // Hours of many things, written out in seconds, need the room of two.
+      metric.operation === "sum" && metric.unit.kind === "duration"
+        ? ["fat", "cube"]
+        : ["cube", "fat"],
+    );
+    const [actual, target] = metric.parts ?? [];
+    // Only what somebody called a goal is one: no figure is its own target.
+    return actual?.path && target?.path && metric.unit.kind === "percent"
+      ? [
+          ...number,
+          ...(["progress", "bullet"] as const).flatMap((chart) =>
+            display(chart, ["fat", "cube"], {
+              options: {},
+              bind: {
+                actual: [["figures", "first"]],
+                target: [["figures", "second"]],
+              },
+              styles: [actual.path!, target.path!].map((path, index) => ({
+                field: ["figures", index ? "second" : "first"] as const,
+                style: { label: fieldName(path).slice(0, LABEL_LENGTH) },
+              })),
+            }),
+          ),
+        ]
+      : number;
+  }
+  if (recipe.chart === "histogram")
+    return display("histogram", ["fat", "bigCube"]);
+  if (recipe.chart === "box-plot")
+    return display(
+      "box-plot",
+      rows <= LOW * 2 && longest <= SHORT_LABEL
+        ? ["fat", "bigCube"]
+        : ["bigCube", "fat"],
+    );
+  if (recipe.chart === "scatter")
+    return [
+      ...display("scatter", ["bigCube", "fat"]),
+      ...display("table", ["bigCube", "tall"], {
+        bind: {
+          dimensions: ["category"],
+          measures: ["value", "other", "records"],
+        },
+        options: {},
+      }),
+    ];
+  if (metric.operation === "reach")
+    return [
+      ...display(
+        "category-bar",
+        rows <= LOW ? ["fat", "tall", "bigCube"] : ["tall", "bigCube"],
+        { options: { ...recipe.options, labels: "always" } },
+        { fills: rows <= LOW ? ["fat"] : ["tall", "bigCube"] },
+      ),
+      ...display("table", ["tall", "bigCube"], {
+        bind: { dimensions: ["category"], measures: ["reached", "value"] },
+        options: { shading: "hide" },
+      }),
+    ];
   if (recipe.chart === "metric-list")
     return display("metric-list", ["fat", "bigCube"]);
   if (recipe.chart === "table")
@@ -145,21 +231,26 @@ export function displaysOf(
           (group) =>
             group.kind === "field" && group.path === profile.ways?.path,
         ));
-    return [
-      // Bars beside each other for every group and day are too thin to read.
-      ...(adds && splits
-        ? display(
-            "time-bar",
-            sizes,
-            { options: { ...recipe.options, stack: "stacked" } },
-            "time-bar-stacked",
-          )
-        : []),
-      // A line of one row has no axis to read a value from, and bars do.
-      ...(splits ? [] : display("time-bar", sizes)),
-      ...display("line", sizes),
-      ...(splits || !adds ? [] : display("area", sizes)),
-    ];
+    // Bars beside each other for every group and day are too thin to read.
+    const stacked = {
+      options: { ...recipe.options, stack: "stacked" as const },
+    };
+    const bars =
+      adds && splits
+        ? display("time-bar", sizes, stacked, { id: "time-bar-stacked" })
+        : // A line of one row has no axis to read a value from, and bars do.
+          splits
+          ? []
+          : display("time-bar", sizes);
+    const areas = !adds
+      ? []
+      : splits
+        ? display("area", sizes, stacked, { id: "area-stacked" })
+        : display("area", sizes);
+    const line = display("line", sizes);
+    return days > DAYS
+      ? [...areas, ...line, ...bars]
+      : [...bars, ...line, ...areas];
   }
 
   const table = display(
@@ -175,19 +266,88 @@ export function displaysOf(
       styles: headed,
     },
   );
+  // Amounts in two currencies are no longer or shorter than each other.
+  if (split) return table;
+  const amount = recipe.bind.value ?? [];
+  const [first, second] = fields;
+  /** Each record is in one group, and every group is there. */
+  const whole =
+    metric.operation === "count" &&
+    !metric.each &&
+    fields.length === splits &&
+    fields.every(({ counted }) => counted);
+  if (splits > 1) {
+    const [side = "", across = ""] = bound as readonly string[];
+    // What has an order runs across, and long names stand at the side.
+    const turned =
+      first && second && !second.ordered && second.longest > first.longest;
+    const grid =
+      first && second && Math.max(first.rows, second.rows) <= SIDE
+        ? display("heatmap", ["bigCube"], {
+            bind: {
+              x: [turned ? side : across],
+              y: [turned ? across : side],
+              value: amount,
+            },
+            options: {},
+          })
+        : [];
+    const stack =
+      whole && second && second.rows <= COLOURS && first!.rows <= HIGH
+        ? display(
+            "category-bar",
+            ["bigCube"],
+            {
+              options: {
+                ...recipe.options,
+                stack: "stacked",
+                displayLimit: HIGH,
+              },
+            },
+            { id: "category-bar-stacked" },
+          )
+        : [];
+    return stack.length && Math.min(first!.rows, second!.rows) <= LOW
+      ? [...stack, ...grid, ...table]
+      : [...grid, ...stack, ...table];
+  }
+  const ordered = first?.ordered === true;
   const bars = display(
     "category-bar",
-    splits > 1
-      ? ["bigCube"]
-      : rows <= LOW
-        ? ["fat", "tall", "bigCube"]
-        : longest <= SHORT_LABEL
-          ? ["tall", "bigCube"]
-          : ["bigCube"],
+    rows <= LOW
+      ? ["fat", "tall", "bigCube"]
+      : longest <= SHORT_LABEL
+        ? ["tall", "bigCube"]
+        : ["bigCube"],
     {
-      options: { ...recipe.options, displayLimit: HIGH },
+      options: {
+        ...recipe.options,
+        // A narrow card has no axis to read a length from.
+        labels: "always",
+        displayLimit: ordered ? MANY * 2 : HIGH,
+      },
     },
+    { fills: rows <= LOW ? ["fat"] : ["tall", "bigCube"] },
   );
-  // Amounts in two currencies are no longer or shorter than each other.
-  return split ? table : [...bars, ...table];
+  const parts = whole && rows > 1 && rows <= PARTS && !ordered;
+  const weighed = { bind: { category: bound, weight: amount }, options: {} };
+  const rings = parts
+    ? display("donut", ["fat", "tall", "bigCube"], weighed, {
+        fills: rows <= LOW ? ["fat"] : ["fat", "tall"],
+      })
+    : [];
+  const strips = parts
+    ? display("ratio-bar", ["fat", "tall", "bigCube"], weighed, {
+        fills: ["fat"],
+      })
+    : [];
+  const pareto =
+    whole && rows >= MANY && rows <= MOST
+      ? display("pareto", ["bigCube", "fat"], weighed)
+      : [];
+  // Names that are whole sentences leave no room for bars at any size.
+  if (longest > SHORT_LABEL * 4) return [...table, ...bars];
+  return rows <= 2
+    ? [...strips, ...bars, ...rings, ...table]
+    : [...rings, ...bars, ...strips, ...pareto, ...table];
 }
