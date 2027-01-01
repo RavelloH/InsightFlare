@@ -18,12 +18,27 @@ export interface CliTable {
   total?: CliValue[];
 }
 
+/** How much the numbers of a result can be relied on. */
+export interface ResultMeta {
+  version: 1;
+  /** Read from the data, or worked out by a calculation of the model. */
+  nature: "observed" | "derived";
+  precision: "exact" | "approximate" | "unknown";
+  /** The one that its days and hours are written in. */
+  timeZone: string;
+  readAt: number;
+  /** The results that a calculation named. */
+  from?: string[];
+}
+
 /** A result as a conversation keeps it, to be used again by its number. */
 export interface CliResult extends CliTable {
   /** The command. */
   title: string;
   /** Site, range and filter. */
   head: string;
+  /** Results of earlier versions do not have it, so nothing is known of them. */
+  meta?: ResultMeta;
   /** The time it is about. Results of earlier versions do not have it. */
   range?: { from: number; to: number };
   /** Whose data this is: access is checked again before it is reused. */

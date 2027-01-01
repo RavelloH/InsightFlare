@@ -135,7 +135,7 @@ const HANDLERS: Record<AgentToolName, ToolHandler> = {
     return { text, failed: failed > 0, next };
   },
 
-  async run_js(input, { sites, now, results }) {
+  async run_js(input, { sites, now, results, page }) {
     // Most requests never need the interpreter.
     const { runJs } = await import("./run-js");
     const get = (id: string) => {
@@ -164,14 +164,28 @@ const HANDLERS: Record<AgentToolName, ToolHandler> = {
       // A part stays a part, whatever is worked out of it.
       more: used.some(({ more }) => more),
       notes: [],
+      // Code can make up any number, whatever it names.
+      meta: {
+        version: 1,
+        nature: "derived",
+        precision: "unknown",
+        timeZone: used[0]?.meta?.timeZone ?? page.timeZone,
+        readAt: now,
+        from: usedResults(input).filter((id) => get(id)),
+      },
     };
     // More rows are not to be had by asking for this one again.
     const shown = {
       ...kept,
       more: false,
-      notes: kept.more
-        ? ["It comes from a result that does not have all rows."]
-        : [],
+      notes: [
+        ...(kept.more
+          ? ["It comes from a result that does not have all rows."]
+          : []),
+        ...(new Set(used.flatMap(({ meta }) => meta?.timeZone ?? [])).size > 1
+          ? ["It mixes results of different time zones."]
+          : []),
+      ],
     };
     return {
       text: [text, printResult(results.add(kept), shown)]

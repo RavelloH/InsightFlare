@@ -138,6 +138,8 @@ function withinOf(value: string | undefined): number | null {
   return hours * HOUR_MS;
 }
 
+const ESTIMATED = "Visitors are estimates.";
+
 /** The help of other tools that share an error is not there for this one. */
 const ownWords = (text: string) =>
   text
@@ -417,7 +419,7 @@ export function createCli(input: CliInput) {
           data: T;
           meta?: { approximateVisitors?: boolean };
         };
-        if (meta?.approximateVisitors) note("Visitors are estimates.");
+        if (meta?.approximateVisitors) note(ESTIMATED);
         const { pagination } = (data ?? {}) as {
           pagination?: { hasMore?: boolean };
         };
@@ -876,6 +878,13 @@ export function createCli(input: CliInput) {
       siteIds: site ? [site.id] : sites.map(({ id }) => id),
       more,
       notes: [...notes],
+      meta: {
+        version: 1,
+        nature: "observed",
+        precision: notes.has(ESTIMATED) ? "approximate" : "exact",
+        timeZone: input.timeZone,
+        readAt: now,
+      },
     };
   }
 

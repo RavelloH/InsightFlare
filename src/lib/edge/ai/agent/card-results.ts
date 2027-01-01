@@ -15,7 +15,7 @@ import {
   onlyKeys,
   refuse,
 } from "./card-query";
-import type { Ranges } from "./ranges";
+import { Ranges } from "./ranges";
 import {
   type CliColumn,
   type CliResult,
@@ -99,7 +99,9 @@ function datasetOf(
   ranges: Ranges,
   time: { from: number; to: number },
 ): Pick<ResultData, "dataset" | "names"> {
-  const { columns, rows, more } = result;
+  const { columns, rows, more, meta } = result;
+  // A name of a column says nothing about what code has put into it.
+  const derived = meta?.nature === "derived";
   if (rows.length === 0) refuse(`${id} has no rows.`);
   if (rows.length > MAX_ROWS || columns.length > MAX_COLUMNS)
     refuse(
@@ -181,7 +183,9 @@ function datasetOf(
       unit,
       aggregation: null,
       additivity:
-        add || (name === "sessions" && ofSession) ? "additive" : "non-additive",
+        add || (!derived && name === "sessions" && ofSession)
+          ? "additive"
+          : "non-additive",
       semanticType: unit === "ms" ? "duration" : unit,
     };
     return { column, read };
@@ -232,7 +236,7 @@ function datasetOf(
         completeness: more ? "partial" : "complete",
         provenance: "derived",
         // Commands read all the groups, or say that there are more.
-        totalBasis: "independent-query",
+        totalBasis: derived || more ? "computed" : "independent-query",
         additivePartitionFields: parts,
         ...(more && { truncated: true }),
         ...(axis?.interval && { grain: axis.interval }),
@@ -277,7 +281,11 @@ export function readResults(
       (typeof card.range === "string"
         ? ranges.read(card.range)
         : refuse('Say the time that it is about with "range".'));
-    const { dataset, names } = datasetOf(id, result, ranges, range);
+    // Its days are those of the time zone that it was read in.
+    const own = result.meta
+      ? new Ranges(ranges.now, result.meta.timeZone)
+      : ranges;
+    const { dataset, names } = datasetOf(id, result, own, range);
     return { id, names, dataset, result, range };
   });
 }
