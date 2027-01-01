@@ -1,4 +1,7 @@
-import { maskedExamples } from "@/lib/custom-dashboards/presets/examples";
+import {
+  maskedExamples,
+  personalPaths,
+} from "@/lib/custom-dashboards/presets/examples";
 import {
   answerable,
   coverage,
@@ -62,12 +65,8 @@ export async function readGuidedAnalysisFields(
   const samples = found?.samples;
   if (!samples) return { ok: false, code: "data_unavailable" };
   // What the most frequent values do not show, a single record may.
-  const personal = new Set<string>();
-  const examples = maskedExamples(
-    latest?.payloads?.map(({ payload }) => payload) ?? [],
-    (path) => sensitiveField(eventKey, path),
-    (path) => personal.add(path),
-  );
+  const payloads = latest?.payloads?.map(({ payload }) => payload) ?? [];
+  const personal = personalPaths(payloads);
   const fields = eventFields(samples.fields).map((field) => {
     if (answerable(field))
       return withheldField(eventKey, field, personal.has(field.path));
@@ -108,7 +107,9 @@ export async function readGuidedAnalysisFields(
         records: samples.sources.reduce((sum, row) => sum + row.events, 0),
         twins: fieldPairs.filter((_, index) => same[index] === true),
       },
-      examples,
+      examples: maskedExamples(payloads, (path) =>
+        sensitiveField(eventKey, path),
+      ),
       open: samples.moreFields,
     },
   };

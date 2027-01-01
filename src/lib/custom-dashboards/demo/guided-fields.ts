@@ -8,6 +8,7 @@ import {
 import {
   EXAMPLE_LIMITS,
   maskedExamples,
+  personalPaths,
 } from "@/lib/custom-dashboards/presets/examples";
 import {
   answerable,
@@ -113,7 +114,6 @@ async function readExamples(
   eventName: string | undefined,
   window: TimeWindow,
   signal: AbortSignal,
-  found: (path: string) => void,
 ) {
   try {
     const { data } = await fetchEventsRecords(siteId, window, undefined, {
@@ -127,16 +127,18 @@ async function readExamples(
         fetchEventRecordDetail(siteId, eventId, window, { signal }),
       ),
     );
-    return maskedExamples(
-      details.map(({ data: detail }) =>
-        JSON.stringify(detail?.eventData ?? null),
-      ),
-      (path) => sensitiveField(eventKey, path),
-      found,
+    const payloads = details.map(({ data: detail }) =>
+      JSON.stringify(detail?.eventData ?? null),
     );
+    return {
+      personal: personalPaths(payloads),
+      examples: maskedExamples(payloads, (path) =>
+        sensitiveField(eventKey, path),
+      ),
+    };
   } catch {
     signal.throwIfAborted();
-    return [];
+    return { personal: new Set<string>(), examples: [] };
   }
 }
 
@@ -157,14 +159,12 @@ export async function readDemoGuidedFields(
   );
   const parsed = parseEventKey(eventKey);
   const eventName = parsed?.system ? eventKey : parsed?.name;
-  const personal = new Set<string>();
-  const examples = await readExamples(
+  const { personal, examples } = await readExamples(
     siteId,
     eventKey,
     eventName,
     window,
     signal,
-    (path) => personal.add(path),
   );
   const fields = await Promise.all(
     eventFields(

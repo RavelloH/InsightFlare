@@ -1,5 +1,5 @@
 /** What to look at in an event, and what has to be known for it. */
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
 import { Clickable } from "@insightflare/ui/clickable";
@@ -96,10 +96,12 @@ function Ask({
   design,
   copy,
   focused,
+  onFocused,
   onTouch,
 }: Asked & {
-  /** It takes the place of what was pressed to change it. */
+  /** It takes the place of what was pressed to change it, once. */
   readonly focused: boolean;
+  readonly onFocused: () => void;
   readonly onTouch: () => void;
 }) {
   const hint = useId();
@@ -115,7 +117,8 @@ function Ask({
       inputs.find((input) => input.getAttribute("aria-checked") === "true") ??
       inputs[0]
     )?.focus();
-  }, [focused]);
+    onFocused();
+  }, [focused, onFocused]);
   const answer = answerTo(question, design.answers);
   const chosen =
     answer.state === "known"
@@ -256,6 +259,7 @@ function Questions({
 }) {
   const [touched, setTouched] = useState<string>();
   const [edited, setEdited] = useState<string>();
+  const focusGiven = useCallback(() => setEdited(undefined), []);
   const [all, setAll] = useState(false);
   const { asked, questions } = design.plan!;
   const open = questions.filter(({ id }) => id !== touched);
@@ -294,10 +298,8 @@ function Questions({
             design={design}
             copy={copy}
             focused={question.id === edited}
-            onTouch={() => {
-              setTouched(question.id);
-              setEdited(undefined);
-            }}
+            onFocused={focusGiven}
+            onTouch={() => setTouched(question.id)}
           />
         ))}
       {more > 0 && (

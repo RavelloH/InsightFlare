@@ -7,6 +7,7 @@ import {
   MASK,
   maskedExample,
   maskedExamples,
+  personalPaths,
   personalText,
 } from "./examples";
 import { type GuidedField, sensitiveField, withheldField } from "./guided";
@@ -78,18 +79,20 @@ describe("one record", () => {
   });
 
   it("tells which fields hold something personal", () => {
-    const found: string[] = [];
-    maskedExample(
-      JSON.stringify({
-        plan: "pro",
-        note: "someone@example.com",
-        server: "10.0.12.7",
-        calls: [13800138000],
-      }),
-      sensitive,
-      (path) => found.push(path),
+    const many = Object.fromEntries(
+      Array.from({ length: EXAMPLE_LIMITS.keys }, (_, at) => ["k" + at, at]),
     );
-    expect(found).toEqual(["/note", "/calls/*"]);
+    const records = [
+      { plan: "pro", server: "10.0.12.7", calls: [1, 2, 3, 4, 5, 13800138000] },
+      { a: 1 },
+      { b: 1 },
+      // Neither this record nor the end of it is shown.
+      { ...many, note: "someone@example.com" },
+    ].map((record) => JSON.stringify(record));
+    expect([...personalPaths([...records, null, "[", "[1]"])].sort()).toEqual([
+      "/calls/*",
+      "/note",
+    ]);
   });
 
   it("looks at each value by itself, at any depth", () => {

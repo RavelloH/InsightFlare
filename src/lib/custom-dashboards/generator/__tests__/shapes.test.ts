@@ -346,6 +346,45 @@ describe("what is measured", () => {
       );
     }
 
+    // Two fields that always name the same one are no difference.
+    const paid = (target: string) =>
+      readOf(
+        stores.map(({ sales }) => ({
+          actual: { amount: sales, currency: "EUR" },
+          amount_goal: { target_amount: 60.5, currency: target },
+        })),
+      );
+    const two = {
+      "role:/amount_goal/target_amount": ["goal"],
+      "goalOf:/amount_goal/target_amount": ["/actual/amount"],
+      "unit:/actual/amount": ["by:/actual/currency"],
+      "unit:/amount_goal/target_amount": ["by:/amount_goal/currency"],
+    };
+    expect(hasKind(planOf(paid("EUR"), two).cards, "goal:")).toBe(true);
+    expect(hasKind(planOf(paid("USD"), two).cards, "goal:")).toBe(false);
+    const euros = planOf(
+      readOf(
+        stores.map(({ city, visits, sales }) => ({
+          city,
+          visits,
+          price: sales,
+          currency: "EUR",
+        })),
+      ),
+      {
+        "role:/visits": ["measures"],
+        "unit:/visits": [ONE_UNIT],
+        "role:/price": ["measures"],
+        "unit:/price": ["by:/currency"],
+        "related:/price:/visits": ["show"],
+        "related:/visits:/price": ["show"],
+      },
+      { fields: ["/visits", "/price", "/city"], budget: 40 },
+    ).cards.find(({ key }) => key.startsWith("pair:"))!;
+    expect(JSON.stringify(euros.display.recipe.styles)).toContain(
+      "price (EUR)",
+    );
+
     const beside = {
       "role:/visits": ["measures"],
       "role:/sales": ["measures"],

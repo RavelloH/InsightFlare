@@ -91,6 +91,45 @@ const shortened = (text: string) => {
 const sizeOf = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).length + 2;
 
+function recordOf(payload: string | null): object | null {
+  try {
+    const raw: unknown = JSON.parse(payload ?? "null");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+const inside = (path: string, key: string) =>
+  `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
+
+/** The fields that hold something personal in any of the records, wherever in
+ * them, and however little of them is shown. */
+export function personalPaths(
+  payloads: readonly (string | null)[],
+): ReadonlySet<string> {
+  const found = new Set<string>();
+  const left = payloads.map((payload): [string, unknown] => [
+    "",
+    recordOf(payload),
+  ]);
+  for (let next = left.pop(); next; next = left.pop()) {
+    const [path, value] = next;
+    if (Array.isArray(value))
+      for (const item of value) left.push([`${path}/*`, item]);
+    else if (value && typeof value === "object")
+      for (const [key, item] of Object.entries(value))
+        left.push([inside(path, key), item]);
+    else if (
+      typeof value === "string"
+        ? personalText(value.slice(0, LOOKED_AT))
+        : typeof value === "number" && personalNumber(value)
+    )
+      found.add(path);
+  }
+  return found;
+}
+
 /**
  * One record as it may be shown. Every value is looked at by itself, so that
  * one that most records fill in harmlessly is still hidden here. Null where the
@@ -100,16 +139,9 @@ export function maskedExample(
   payload: string,
   /** Whether a field is personal by its name. */
   sensitive: (path: string) => boolean,
-  /** Is told of each field that holds something personal. */
-  found?: (path: string) => void,
 ): EventExample | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(payload);
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const raw = recordOf(payload);
+  if (!raw) return null;
   let masked = false;
   let cut = false;
   let left: number = EXAMPLE_LIMITS.bytes;
@@ -153,7 +185,7 @@ export function maskedExample(
         Object.entries(value),
         EXAMPLE_LIMITS.keys,
       )) {
-        const inner = `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
+        const inner = inside(path, key);
         const hidden = personalText(key) || unsaid(key);
         const long = !hidden && key.length > EXAMPLE_LIMITS.name;
         if (long) cut = true;
@@ -176,16 +208,11 @@ export function maskedExample(
       return { value: Object.fromEntries(entries) };
     }
     let plain = value;
-    if (typeof value === "number" && personalNumber(value)) {
-      found?.(path);
-      plain = mask();
-    }
+    if (typeof value === "number" && personalNumber(value)) plain = mask();
     if (typeof value === "string") {
       // The rest is not shown, whatever it says.
       const text = value.slice(0, LOOKED_AT);
-      const personal = personalText(text);
-      if (personal) found?.(path);
-      if (personal || unsaid(text)) plain = mask();
+      if (personalText(text) || unsaid(text)) plain = mask();
       else {
         const address = plainAddress(text);
         if (address !== text) masked = true;
@@ -212,13 +239,11 @@ const outline = (value: unknown, path = ""): string =>
 export function maskedExamples(
   payloads: readonly (string | null)[],
   sensitive: (path: string) => boolean,
-  found?: (path: string) => void,
 ): EventExample[] {
   const seen = new Map<string, EventExample>();
   for (const payload of payloads) {
     if (seen.size === EXAMPLE_LIMITS.examples) break;
-    const example =
-      payload === null ? null : maskedExample(payload, sensitive, found);
+    const example = payload === null ? null : maskedExample(payload, sensitive);
     const fields = example && outline(example.value);
     if (example && !seen.has(fields!)) seen.set(fields!, example);
   }

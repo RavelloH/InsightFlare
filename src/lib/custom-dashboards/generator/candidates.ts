@@ -7,11 +7,12 @@ import {
   named,
 } from "@/lib/custom-dashboards/presets/field-hints";
 import { daily } from "@/lib/custom-dashboards/presets/metric-groups";
-import type {
-  Metric,
-  MetricCondition,
-  MetricGroup,
-  MetricUnit,
+import {
+  isShaped,
+  type Metric,
+  type MetricCondition,
+  type MetricGroup,
+  type MetricUnit,
 } from "@/lib/custom-dashboards/presets/metrics";
 import { MAX_SPREAD } from "@/lib/custom-dashboards/presets/shaped-metrics";
 
@@ -156,6 +157,33 @@ export function collectCandidates(
     ...metric,
     conditions: [...(metric.conditions ?? []), ...real],
   });
+  /** The one unit that a field names for every record with this number. */
+  const soleUnit = (split: string | undefined, number: string) => {
+    const field = read.fields.find(({ path }) => path === split);
+    const [only, ...more] = field?.values ?? [];
+    const events = read.fields.find(({ path }) => path === number)?.events;
+    return only?.value && !more.length && only.events >= (events ?? Infinity)
+      ? String(only.value)
+      : undefined;
+  };
+  const coded = (unit: MetricUnit, number: string): MetricUnit => {
+    const code =
+      unit.kind === "currency" ? soleUnit(unit.path, number) : undefined;
+    return unit.kind === "currency" && code
+      ? { kind: "currency", code, minor: unit.minor }
+      : unit;
+  };
+  /** An axis says which currency it is in, not which field says so. */
+  const withCodes = (metric: Metric): Metric =>
+    isShaped(metric)
+      ? {
+          ...metric,
+          unit: coded(metric.unit, metric.path!),
+          ...(metric.otherUnit
+            ? { otherUnit: coded(metric.otherUnit, metric.other!) }
+            : {}),
+        }
+      : metric;
   const suggest = (
     about: Pick<
       Candidate,
@@ -204,7 +232,9 @@ export function collectCandidates(
           : open
             ? "pending"
             : "ready",
-      ...(made && !open && !skipped && !about.reason ? made : {}),
+      ...(made && !open && !skipped && !about.reason
+        ? { ...made, metric: withCodes(made.metric) }
+        : {}),
     });
   };
   /** A figure about the business has to know which records are real. */
@@ -742,8 +772,13 @@ export function collectCandidates(
       const has = unitOf(profile.at(actual)!, ask);
       const wants = unitOf(entry, ask);
       if (!has || !wants) return null;
+      // Two fields may name the same one.
+      const unitText = ({ unit, split }: typeof has, number: string) => {
+        const only = soleUnit(split, number);
+        return JSON.stringify([coded(unit, number), only ? [only] : split]);
+      };
       // Seconds against milliseconds would be a share of nothing.
-      if (JSON.stringify(has) !== JSON.stringify(wants))
+      if (unitText(has, actual) !== unitText(wants, path))
         return { unlike: [actual, path] };
       const split = splitOver(wants.split);
       return {
