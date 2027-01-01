@@ -26,7 +26,6 @@ import {
   type DashboardConfigV2,
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { analysisOfCards } from "@/lib/custom-dashboards/editor/metric-cards";
 import {
   ANALYSIS_PRESETS,
   instantiateAnalysisPreset,
@@ -38,7 +37,6 @@ import {
   instantiateLocalizedOfficialAnalysis,
   officialAnalysisText,
 } from "@/lib/custom-dashboards/presets/official-analyses";
-import { isAnswered } from "@/lib/custom-dashboards/presets/suggestions";
 import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
@@ -52,7 +50,7 @@ import Link, { useSearchParams } from "@/lib/router";
 
 import { useCanvasCardSelection } from "./canvas-card";
 import { canvasHeaderIcon } from "./canvas-preset-glyph";
-import type { CanvasReadHost } from "./canvas-read-host";
+import { type CanvasReadHost, draftCacheScope } from "./canvas-read-host";
 import { CardPresetForm, presetResourceWindow } from "./card-preset-form";
 import {
   type CustomAnalysisPageProps,
@@ -60,7 +58,9 @@ import {
 } from "./custom-analysis-pages";
 import { DashboardBody } from "./dashboard-page";
 import { guidedFieldsQuery } from "./metric-dialog";
-import { MetricPlanSection, useMetricPlan } from "./metric-plan";
+import { PlanPreview } from "./plan-preview";
+import { PlanQuestions } from "./plan-questions";
+import { useAnalysisPlan } from "./use-analysis-plan";
 import { useShownPeriod } from "./use-saved-defaults";
 
 const blank = dashboardConfigV2Schema.parse({
@@ -88,7 +88,7 @@ export function NewCustomAnalysisPage(props: CustomAnalysisPageProps) {
   const host = useMemo<CanvasReadHost | null>(
     () =>
       draft && {
-        cacheScope: ["project-draft", viewer, site.id, draft.id],
+        cacheScope: draftCacheScope(viewer, site.id),
         read: (cardId, selection, options) =>
           readCustomAnalysisDraft(
             site.id,
@@ -113,6 +113,7 @@ export function NewCustomAnalysisPage(props: CustomAnalysisPageProps) {
       <div hidden={Boolean(draft)}>
         <AnalysisDraftForm
           {...props}
+          active={!draft}
           onApply={(next) =>
             swapPageWithTransition(() =>
               setDraft({ ...next, id: crypto.randomUUID() }),
@@ -166,8 +167,13 @@ function AnalysisDraftForm({
   base,
   messages,
   locale,
+  active,
   onApply,
-}: CustomAnalysisPageProps & { onApply: (draft: Omit<Draft, "id">) => void }) {
+}: CustomAnalysisPageProps & {
+  /** Whether it is on the screen, and not behind its draft. */
+  active: boolean;
+  onApply: (draft: Omit<Draft, "id">) => void;
+}) {
   const hydrated = useHydrated();
   const copy = messages.customAnalyses;
   const common = messages.customDashboards;
@@ -246,7 +252,7 @@ function AnalysisDraftForm({
   const guidedFields = useQuery(
     guidedFieldsQuery(viewer, site.id, eventKeyChosen, window),
   );
-  const plan = useMetricPlan({
+  const design = useAnalysisPlan({
     siteId: site.id,
     eventKey: eventKeyChosen,
     read: guidedFields.data,
@@ -290,13 +296,14 @@ function AnalysisDraftForm({
       : null;
   const sample =
     mode === "preset" ? sampleAnalysisPreset(presetId, names) : null;
-  // The chosen events' own cards once they can be built, before that the outline.
-  const generated =
-    mode === "generate" && plan.cards.length
-      ? analysisOfCards(site.id, plan.cards)
-      : null;
+  const generated = mode === "generate" ? (design.plan?.config ?? null) : null;
   const built = result?.ok ? result.config : generated;
-  const sampleConfig = built ? built : sample?.ok ? sample.config : null;
+  // The chosen events' own cards once they can be built, before that the outline.
+  const sampleConfig = result?.ok
+    ? result.config
+    : sample?.ok
+      ? sample.config
+      : null;
   const config =
     mode === "official" && official
       ? () =>
@@ -552,7 +559,7 @@ function AnalysisDraftForm({
         {mode === "generate" && eventKeyChosen && (
           <AutoResizer className="mb-0!" duration={0.2}>
             <AutoTransition
-              className="p-px pb-4"
+              className="p-px pb-6"
               duration={0.15}
               initial={false}
               transitionKey={
@@ -564,15 +571,7 @@ function AnalysisDraftForm({
               }
             >
               {guidedFields.data ? (
-                <MetricPlanSection
-                  key={eventKeyChosen}
-                  plan={plan}
-                  siteId={site.id}
-                  viewer={viewer}
-                  selection={selection}
-                  locale={locale}
-                  messages={messages}
-                />
+                <PlanQuestions design={design} messages={messages} />
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
                   <p role="status" className="text-sm text-muted-foreground">
@@ -595,6 +594,18 @@ function AnalysisDraftForm({
               )}
             </AutoTransition>
           </AutoResizer>
+        )}
+        {mode === "generate" && design.plan && (
+          <PlanPreview
+            key={eventKeyChosen}
+            design={design}
+            active={active}
+            siteId={site.id}
+            viewer={viewer}
+            selection={selection}
+            locale={locale}
+            messages={messages}
+          />
         )}
         <AutoResizer className="mb-0!" duration={0.2}>
           <AutoTransition
@@ -668,12 +679,10 @@ function AnalysisDraftForm({
           </AutoTransition>
         </AutoResizer>
         <div className="flex items-center justify-end gap-2 border-t pt-4">
-          {mode === "generate" && plan.rows.some(({ open }) => open) && (
+          {mode === "generate" && Boolean(design.plan?.questions.length) && (
             <p role="status" className="mr-auto text-xs text-muted-foreground">
               {formatI18nTemplate(copy.metric.remaining, {
-                count: plan.questions.filter(
-                  (question) => !isAnswered(question, plan.answers),
-                ).length,
+                count: design.plan!.questions.length,
               })}
             </p>
           )}
