@@ -134,7 +134,14 @@ function ChangeDetails({
       </>
     );
   }
-  const window = change.conversionWindowMs;
+  const hours = (change.conversionWindowMs ?? 0) / 3_600_000;
+  const inDays = hours >= 24 && hours % 24 === 0;
+  const amount = inDays ? hours / 24 : hours;
+  const { naturalDescription, advancedEditor } = messages.filterBuilder;
+  const unit =
+    amount === 1
+      ? naturalDescription.singularUnits[inDays ? "d" : "h"]
+      : advancedEditor.timeUnits[inDays ? "days" : "hours"];
   return (
     <>
       <ol className="space-y-1.5">
@@ -161,7 +168,10 @@ function ChangeDetails({
           {
             range,
             rate: share(counts.at(-1) ?? 0, counts[0] ?? 0),
-            hours: count((window ?? 0) / 3_600_000),
+            duration: formatI18nTemplate(naturalDescription.duration, {
+              amount: count(amount),
+              unit,
+            }),
           },
         )}
       </p>

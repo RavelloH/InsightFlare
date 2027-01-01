@@ -296,6 +296,7 @@ type InsightData = Pick<
   | "series"
   | "live"
   | "hourly"
+  | "cause"
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
@@ -405,6 +406,7 @@ function foundInsightStatements(
               series,
               live,
               hourly,
+              cause,
               handling: _handling,
               ...columns
             } = insight;
@@ -417,6 +419,7 @@ function foundInsightStatements(
               series,
               live,
               hourly,
+              cause,
             };
             return { ...columns, data: JSON.stringify(data) };
           }),

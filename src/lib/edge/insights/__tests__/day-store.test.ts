@@ -10,6 +10,7 @@ import {
   findMissingInsightDays,
   insightDayChunkSize,
   readInsightDays,
+  readInsightSplits,
 } from "@/lib/edge/insights/day-store";
 import {
   createSubrequestBudget,
@@ -211,6 +212,39 @@ describe("insight days", () => {
     expect(next).toMatchObject({
       visitors: 1,
       counts: { event: { signup: 1 } },
+    });
+  });
+
+  it("keeps which visitors had both names, by what brought them", async () => {
+    visit("2026-12-10T10:00:00Z", {
+      referrer_host: "news.example",
+      utm_campaign: "launch",
+    });
+    // A later page view of the session has the own host as its referrer.
+    visit("2026-12-10T10:01:00Z", {
+      referrer_host: "example.com",
+      pathname: "/docs",
+    });
+    visit("2026-12-10T11:00:00Z", { visitor_id: "visitor-2" });
+
+    const [day] = await count("2026-12-10");
+    expect(day!.splits).toBeUndefined();
+    const splits = await readInsightSplits(
+      env,
+      { siteId: SITE, timeZone: TIME_ZONE },
+      [dayOf("2026-12-10")],
+    );
+    expect(splits.get(dayOf("2026-12-10"))).toMatchObject({
+      "visitors>source": { "": { "news.example": 1, "": 1 } },
+      "source>page": {
+        "news.example": { "/": 1, "/docs": 1 },
+        "": { "/": 1 },
+      },
+      "page>source": {
+        "/": { "news.example": 1, "": 1 },
+        "/docs": { "news.example": 1 },
+      },
+      "campaign>source": { launch: { "news.example": 1 } },
     });
   });
 
@@ -619,6 +653,11 @@ describe("insight days", () => {
       firstDay: day,
       lastDay: day,
     });
+    const jsSplits = await readInsightSplits(
+      env,
+      { siteId: SITE, timeZone: TIME_ZONE },
+      [day],
+    );
     const fromSql = await countDayBySqlBatch(env, SITE, TIME_ZONE, day);
 
     expect(fromSql.localHosts).toEqual(["localhost"]);
@@ -631,6 +670,7 @@ describe("insight days", () => {
       counts: fromJs!.counts,
       clients: fromJs!.clients,
       windows: fromJs!.windows,
+      splits: jsSplits.get(day),
     });
   });
 

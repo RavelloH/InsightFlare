@@ -626,6 +626,9 @@ filterBuilder:
     without_type_mismatch: "行为序列中的步骤或排除项必须是页面或事件集合。"
     invalid_condition_entity_domain: "当前筛选条件不能用于此实体的作用域。"
   naturalDescription:
+    orderEvent: "订单 (@purchase)"
+    refundEvent: "退款 (@refund)"
+    systemEvent: "{name}（系统事件）"
     namedEvent: "名为 {name} 的事件"
     singularUnits:
       ms: "毫秒"
@@ -1863,7 +1866,14 @@ insights:
     live: "今天，进行中"
   lasted: "持续"
   days: "{count} 天"
-  mainSource: "主要来源"
+  cause:
+    title: "主要来自"
+    source: "主要来源"
+    page: "主要页面"
+    country: "主要国家/地区"
+    mostly: "大多发生在"
+    visitors: "{value} 人，往常约 {expected} 人"
+    events: "{value} 次，当天共 {total} 次"
   filters:
     category: "类别"
     importance: "重要程度"
@@ -4732,13 +4742,14 @@ conversations:
     cards: "{count} 张卡片"
     goalResult: "{range}：{total} 次会话中有 {count} 次达成（{rate}）"
     funnelSessions: "{range}：{rate} 的会话完成了全部步骤"
-    funnelVisitors: "{range}：{rate} 的访客在 {hours} 小时内完成了全部步骤"
+    funnelVisitors: "{range}：{rate} 的访客在 {duration}内完成了全部步骤"
   cards:
     add: "添加到仪表盘"
     addAll: "将全部卡片添加到仪表盘"
   states:
     stopped: "已停止"
     paused: "智能体已经进行了 {count} 轮，还没有完成。要继续吗？"
+    usedTokens: "智能体已经用了很多 token，还没有完成。要继续吗？"
     cut: "回答过长，没有写完。"
   tokens: "输入 {input} token，其中 {cached} 命中缓存 · 输出 {output} token"
   tokenCount: "{count} token"

@@ -628,6 +628,9 @@ filterBuilder:
     without_type_mismatch: "シーケンスのステップや除外にはページまたはイベントの集合が必要です。"
     invalid_condition_entity_domain: "この条件はエンティティのスコープに適合しません。"
   naturalDescription:
+    orderEvent: "注文 (@purchase)"
+    refundEvent: "返金 (@refund)"
+    systemEvent: "{name}（システムイベント）"
     namedEvent: "名前が{name}のイベント"
     singularUnits:
       ms: "ミリ秒"
@@ -1867,7 +1870,14 @@ insights:
     live: "本日継続中"
   lasted: "継続期間"
   days: "{count}日間"
-  mainSource: "主な参照元"
+  cause:
+    title: "主な内訳"
+    source: "主な参照元"
+    page: "主なページ"
+    country: "主な国/地域"
+    mostly: "主な発生ページ"
+    visitors: "{value} 人（通常は約 {expected} 人）"
+    events: "{value} 回（当日の合計 {total} 回）"
   filters:
     category: "カテゴリ"
     importance: "重要度"
@@ -4746,13 +4756,14 @@ conversations:
     cards: "カード {count} 枚"
     goalResult: "{range}：{total} セッション中 {count} 件が達成（{rate}）"
     funnelSessions: "{range}：セッションの {rate} が全ステップを完了"
-    funnelVisitors: "{range}：訪問者の {rate} が {hours} 時間以内に全ステップを完了"
+    funnelVisitors: "{range}：訪問者の {rate} が {duration}以内に全ステップを完了"
   cards:
     add: "ダッシュボードに追加"
     addAll: "すべてのカードをダッシュボードに追加"
   states:
     stopped: "停止しました"
     paused: "{count} 回のやり取りでも完了していません。続けますか？"
+    usedTokens: "多くのトークンを使いましたが、まだ完了していません。続けますか？"
     cut: "回答が長すぎたため、途中で終わっています。"
   tokens: "入力 {input} トークン（うちキャッシュ {cached}）・出力 {output} トークン"
   tokenCount: "{count} トークン"

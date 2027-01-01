@@ -74,21 +74,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Full typed lint (UI components and routes)
+      - name: Full typed lint
         env:
-          NODE_OPTIONS: --max-old-space-size=8192
+          NODE_OPTIONS: --max-old-space-size=12288
         # Typed lint depends on other files and their types. Never reuse per-file results across CI snapshots.
         # Two lint threads were slower on the hosted 4-core runner and duplicated TypeScript programs.
-        # Partitioning into three disjoint passes covers 100% of `.` while freeing TypeScript projectService memory between passes so single-process ESLint does not exceed the 8192 MB heap limit.
-        run: /usr/bin/time -v pnpm exec eslint --no-cache --concurrency off --max-warnings 0 src/components src/routes
-      - name: Full typed lint (application core)
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-        run: /usr/bin/time -v pnpm exec eslint --no-cache --concurrency off --max-warnings 0 --ignore-pattern 'src/components/**' --ignore-pattern 'src/routes/**' src
-      - name: Full typed lint (workspace packages, scripts, and tests)
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-        run: /usr/bin/time -v pnpm exec eslint --no-cache --concurrency off --max-warnings 0 --ignore-pattern 'src/**' .
+        run: /usr/bin/time -v pnpm exec eslint --no-cache --concurrency off --max-warnings 0 .
 
   contracts:
     name: Contracts and generated specifications

@@ -25,13 +25,18 @@ import type { Env } from "@/lib/edge/types";
 import { parseFilterDsl } from "@/lib/filter-contract";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 import { insightDayAt, insightDayStartMs } from "@/lib/insights/calendar";
+import { CAUSE_DAYS_READ } from "@/lib/insights/cause";
 import {
   INSIGHT_DAY_VERSION,
+  INSIGHT_SPLIT_PAIRS,
   type InsightCounts,
   type InsightDay,
   type InsightDaySummary,
   type InsightGoalCounts,
+  type InsightSplits,
   MAX_INSIGHT_NAMES,
+  MAX_SPLIT_NAMES,
+  MAX_SPLIT_PARTS,
 } from "@/lib/insights/day-summary";
 import {
   HALF_HOUR_MS,
@@ -42,6 +47,7 @@ import {
 } from "@/lib/insights/live";
 
 import { IS_LOCAL_HOST_SQL, LOCAL_HOST } from "./local-host";
+import { type SplitVisit, splitVisits } from "./splits";
 
 /** Days that are counted together; more would make one request too large. */
 export const INSIGHT_DAY_CHUNK = 7;
@@ -176,6 +182,67 @@ const NOT_LOCAL_HOST_SQL = `(hostname IS NULL OR NOT ${IS_LOCAL_HOST_SQL})`;
 const LOCAL_HOST_ONLY_SQL = `(hostname IS NOT NULL AND ${IS_LOCAL_HOST_SQL})`;
 const SITE_PK_PARAM1_SQL =
   "(SELECT site_pk FROM site_identities WHERE site_id = ?1)";
+const SPLIT_DAY_VISITS_CTE = `
+  own_hosts AS (
+    SELECT DISTINCT COALESCE(hostname, '') AS host
+    FROM visits
+    WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+      AND started_at >= ?2 AND started_at < ?4
+      AND ${NOT_LOCAL_HOST_SQL}
+  ),
+  session_ref AS (
+    SELECT session_id, referrer FROM (
+      SELECT session_id, COALESCE(referrer_host, '') AS referrer,
+        ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at, rowid) AS rn
+      FROM visits
+      WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+        AND started_at >= ?3 AND started_at < ?4
+        AND ${NOT_LOCAL_HOST_SQL}
+    ) WHERE rn = 1
+  ),
+  dv AS (
+    SELECT v.visitor_id,
+      CASE
+        WHEN sr.referrer <> '' AND sr.referrer IN (SELECT host FROM own_hosts)
+        THEN '' ELSE sr.referrer
+      END AS source,
+      COALESCE(v.pathname, '') AS page,
+      COALESCE(v.country, '') AS country,
+      COALESCE(v.utm_campaign, '') AS campaign
+    FROM visits v
+    JOIN session_ref sr ON sr.session_id = v.session_id
+    WHERE v.site_pk = ${SITE_PK_PARAM1_SQL}
+      AND v.started_at >= ?2 AND v.started_at < ?4
+      AND ${NOT_LOCAL_HOST_SQL}
+  )`;
+
+function splitPairSql(
+  ofCol: (typeof INSIGHT_SPLIT_PAIRS)[number][0],
+  byCol: (typeof INSIGHT_SPLIT_PAIRS)[number][1],
+): string {
+  return `WITH ${SPLIT_DAY_VISITS_CTE},
+  top_of AS (
+    SELECT ${ofCol} AS of_name, COUNT(DISTINCT visitor_id) AS total
+    FROM dv
+    ${ofCol === "campaign" ? "WHERE campaign <> ''" : ""}
+    GROUP BY 1 ORDER BY total DESC, of_name LIMIT ${MAX_SPLIT_NAMES}
+  ),
+  paired AS (
+    SELECT dv.${ofCol} AS of_name, dv.${byCol} AS by_name,
+      COUNT(DISTINCT dv.visitor_id) AS amount
+    FROM dv
+    JOIN top_of ON top_of.of_name = dv.${ofCol}
+    GROUP BY 1, 2
+  ),
+  ranked AS (
+    SELECT of_name, by_name, amount,
+      ROW_NUMBER() OVER (PARTITION BY of_name ORDER BY amount DESC, by_name) AS rn
+    FROM paired
+  )
+  SELECT of_name AS ofName, by_name AS byName, amount
+  FROM ranked WHERE rn <= ${MAX_SPLIT_PARTS}
+  ORDER BY of_name, amount DESC, by_name`;
+}
 
 /**
  * Bounded SQL fact aggregation fallback for a single day whose visit pagination
@@ -334,6 +401,19 @@ export async function countDayBySqlBatch(
       bindings: [siteId, startMs, lookbackStartMs, endMs],
       tag: "insights.days.sql_window_slots",
     },
+    ...INSIGHT_SPLIT_PAIRS.map(([ofCol, byCol]) => ({
+      sql: splitPairSql(ofCol, byCol),
+      bindings: [siteId, startMs, lookbackStartMs, endMs],
+      tag: `insights.days.sql_split_${ofCol}_${byCol}`,
+    })),
+    {
+      sql: `WITH ${SPLIT_DAY_VISITS_CTE}
+        SELECT source AS name, COUNT(DISTINCT visitor_id) AS amount
+        FROM dv
+        GROUP BY 1 ORDER BY amount DESC, name LIMIT ${MAX_SPLIT_PARTS}`,
+      bindings: [siteId, startMs, lookbackStartMs, endMs],
+      tag: "insights.days.sql_split_visitors_source",
+    },
   ]);
 
   let rowsRead = priorRowsRead;
@@ -388,6 +468,28 @@ export async function countDayBySqlBatch(
     return diff.slice(0, slots).map((delta) => (count += delta));
   });
 
+  const splits: Record<string, Record<string, Record<string, number>>> = {};
+  const splitBatchOffset = 10;
+  for (const [index, [ofCol, byCol]] of INSIGHT_SPLIT_PAIRS.entries()) {
+    const pairRows = (batchResults[splitBatchOffset + index]?.results ??
+      []) as {
+      ofName: string;
+      byName: string;
+      amount: number;
+    }[];
+    const grouped: Record<string, Record<string, number>> = {};
+    for (const { ofName, byName, amount } of pairRows) {
+      grouped[ofName] ??= {};
+      grouped[ofName][byName] = Number(amount);
+    }
+    splits[`${ofCol}>${byCol}`] = grouped;
+  }
+  splits["visitors>source"] = {
+    "": toCounts(
+      batchResults[splitBatchOffset + INSIGHT_SPLIT_PAIRS.length]?.results,
+    ),
+  };
+
   const hasLocalHosts = allLocalHosts.length > 0;
   const events = await database.all<{ event: string }>({
     sql: eventsSql(hasLocalHosts),
@@ -423,6 +525,7 @@ export async function countDayBySqlBatch(
         last: bounds.last ?? null,
         gap: Number(bounds.gap ?? 0),
       },
+      splits,
     },
     localHosts: allLocalHosts.slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -448,6 +551,8 @@ async function countDay(
   const countries = new VisitorCounter();
   const campaigns = new VisitorCounter();
   const clients = new VisitorCounter();
+  const referrers = new Map<string, string>();
+  const splitRows = new Map<string, SplitVisit>();
   const windows = new WindowCounter(startMs, endMs);
   let visits = 0;
   let durationMs = 0;
@@ -484,7 +589,12 @@ async function countDay(
     for (const row of results) {
       const { at, visitor, host, country } = row;
       const isLocal = LOCAL_HOST.test(host);
-      if (!isLocal) windows.add(at, visitor);
+      if (!isLocal) {
+        windows.add(at, visitor);
+        // Later pages of a session do not have the referrer that brought it.
+        if (!referrers.has(row.session))
+          referrers.set(row.session, row.referrer);
+      }
       // Those of the evening before only have a part in the first windows.
       if (at < startMs) continue;
       if (isLocal) {
@@ -500,6 +610,14 @@ async function countDay(
       pages.add(row.page, visitor);
       countries.add(country, visitor);
       if (row.campaign) campaigns.add(row.campaign, visitor);
+      const split = {
+        visitor,
+        source: referrers.get(row.session)!,
+        page: row.page,
+        country,
+        campaign: row.campaign,
+      };
+      splitRows.set(JSON.stringify(Object.values(split)), split);
       clients.add(
         JSON.stringify([row.browser, row.os, country, row.timeZone]),
         visitor,
@@ -542,6 +660,7 @@ async function countDay(
       },
       clients: clients.top(MAX_CLIENTS),
       windows: windows.windows(),
+      splits: splitVisits([...splitRows.values()], hosts),
     },
     localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -857,8 +976,8 @@ export async function readFirstInsightDay(
 
 /**
  * Days of a range that have to be counted before they can be read. `outdated`
- * days only miss a goal that is new or has another condition, or the times of
- * day that what happens now is compared with.
+ * days only miss a goal that is new or has another condition, the times of day
+ * that what happens now is compared with, or what causes are found in.
  */
 export async function findMissingInsightDays(
   env: Env,
@@ -870,18 +989,24 @@ export async function findMissingInsightDays(
   goalCallsPerDay: number;
 }> {
   const [stored, goals] = await Promise.all([
-    readStoredDays<{ day: number; goals: string; hasWindows: number }>(
+    readStoredDays<{
+      day: number;
+      goals: string;
+      hasWindows: number;
+      hasSplits: number;
+    }>(
       env,
       range,
       `day, goals_json AS goals,
-        json_type(data_json, '$.windows') IS NOT NULL AS hasWindows`,
+        json_type(data_json, '$.windows') IS NOT NULL AS hasWindows,
+        json_type(data_json, '$.splits') IS NOT NULL AS hasSplits`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
   const byDay = new Map(
-    stored.map(({ day, goals: json, hasWindows }) => [
+    stored.map(({ day, goals: json, hasWindows, hasSplits }) => [
       day,
-      { goals: JSON.parse(json) as StoredGoals, hasWindows },
+      { goals: JSON.parse(json) as StoredGoals, hasWindows, hasSplits },
     ]),
   );
   const missing: number[] = [];
@@ -891,6 +1016,7 @@ export async function findMissingInsightDays(
     if (!known) missing.push(day);
     else if (
       (!known.hasWindows && day > range.lastDay - LIVE_DAYS_READ) ||
+      (!known.hasSplits && day > range.lastDay - CAUSE_DAYS_READ) ||
       goals.items.some(
         (goal) =>
           known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,
@@ -961,7 +1087,7 @@ export async function readInsightDays(
     readStoredDays<{ day: number; data: string; goals: string }>(
       env,
       range,
-      "day, data_json AS data, goals_json AS goals",
+      "day, json_remove(data_json, '$.splits') AS data, goals_json AS goals",
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -977,6 +1103,36 @@ export async function readInsightDays(
       ),
     ),
   }));
+}
+
+/** The splits of some days, by day; days without them are left out. */
+export async function readInsightSplits(
+  env: Env,
+  range: Pick<InsightDayRange, "siteId" | "timeZone">,
+  days: readonly number[],
+): Promise<Map<number, InsightSplits>> {
+  if (days.length === 0) return new Map();
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    day: number;
+    splits: string | null;
+  }>({
+    sql: `SELECT day, json_extract(data_json, '$.splits') AS splits
+      FROM site_insight_days
+      WHERE site_id = ? AND day IN (SELECT value FROM json_each(?))
+        AND time_zone = ? AND schema_version = ?`,
+    bindings: [
+      range.siteId,
+      JSON.stringify(days),
+      range.timeZone,
+      INSIGHT_DAY_VERSION,
+    ],
+    tag: "insights.days.read_splits",
+  });
+  return new Map(
+    results.flatMap(({ day, splits }) =>
+      splits ? [[day, JSON.parse(splits) as InsightSplits]] : [],
+    ),
+  );
 }
 
 /** What is usual at each time of day, for the days before a given one. */

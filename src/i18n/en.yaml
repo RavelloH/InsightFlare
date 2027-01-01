@@ -630,6 +630,9 @@ filterBuilder:
     without_type_mismatch: "Sequence steps and exclusions must select pages or events."
     invalid_condition_entity_domain: "This condition is incompatible with the entity scope."
   naturalDescription:
+    orderEvent: "Order (@purchase)"
+    refundEvent: "Refund (@refund)"
+    systemEvent: "{name} (system event)"
     namedEvent: "events named {name}"
     singularUnits:
       ms: "millisecond"
@@ -1876,7 +1879,14 @@ insights:
     live: "Ongoing today"
   lasted: "Lasted"
   days: "{count} days"
-  mainSource: "Main source"
+  cause:
+    title: "Mostly from"
+    source: "Main source"
+    page: "Main page"
+    country: "Main country"
+    mostly: "Mostly on"
+    visitors: "{value} visitors, usually about {expected}"
+    events: "{value} of {total} that day"
   filters:
     category: "Category"
     importance: "Importance"
@@ -4836,13 +4846,14 @@ conversations:
     cards: "Cards ({count})"
     goalResult: "{range}: {count} of {total} sessions reach it ({rate})"
     funnelSessions: "{range}: {rate} of sessions complete all steps"
-    funnelVisitors: "{range}: {rate} of visitors complete all steps within {hours} hours"
+    funnelVisitors: "{range}: {rate} of visitors complete all steps within {duration}"
   cards:
     add: "Add to a dashboard"
     addAll: "Add all cards to a dashboard"
   states:
     stopped: "Stopped"
     paused: "The agent has worked for {count} rounds and is not done. Continue?"
+    usedTokens: "The agent has used a lot of tokens and is not done. Continue?"
     cut: "The answer was too long and ends early."
   tokens: "{input} input tokens, {cached} of them cached · {output} output tokens"
   tokenCount: "{count} tokens"

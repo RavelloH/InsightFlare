@@ -23,6 +23,7 @@ import {
 } from "@/lib/insights/lifecycle";
 import { sendLiveInsightsWithProgress } from "@/lib/notifications/edge/notification-task";
 
+import { explainInsights } from "./causes";
 import {
   buildInsightDays,
   findMissingInsightDays,
@@ -71,9 +72,9 @@ function dueDay(settings: InsightSettingsRow, now: number): number | null {
 const urgency = ({ pending, lastDay }: InsightSettingsRow) =>
   pending === "run" ? 0 : lastDay !== null && pending === null ? 1 : 2;
 
-/** Subrequests needed after day chunks to read recent insights, read days, and store results. */
-const ANALYSIS_FINISH_SUBREQUESTS = 4;
-const ANALYSIS_FINISH_WITH_CHARTS_SUBREQUESTS = 7;
+/** Subrequests needed after day chunks to read recent insights, read days, explain causes, and store results. */
+const ANALYSIS_FINISH_SUBREQUESTS = 5;
+const ANALYSIS_FINISH_WITH_CHARTS_SUBREQUESTS = 8;
 
 /**
  * Maximum interval between live insight + live notification refreshes while a
@@ -451,18 +452,22 @@ async function analyzeSite(
   const before = new Map(
     known.map((insight) => [insight.id, JSON.stringify(insight)]),
   );
+  const days =
+    from <= lastDay || settings.pending === "run"
+      ? withoutGaps(
+          await readInsightDays(env, {
+            siteId,
+            timeZone,
+            firstDay: Math.min(from, lastDay) - DAYS_READ,
+            lastDay,
+          }),
+          lastDay,
+        )
+      : [];
   const analysis =
     from <= lastDay
       ? analyzeInsightDays({
-          days: withoutGaps(
-            await readInsightDays(env, {
-              siteId,
-              timeZone,
-              firstDay: from - DAYS_READ,
-              lastDay,
-            }),
-            lastDay,
-          ),
+          days,
           firstDay: from,
           insights: known,
           levels,
@@ -477,6 +482,27 @@ async function analyzeSite(
           ({ id }) => !analysis.insights.some((insight) => insight.id === id),
         )
       : [];
+  const isChanged = (insight: InsightRecord) =>
+    before.get(insight.id) !== JSON.stringify(insight);
+  // Someone who asks for an analysis also gets causes that were not found yet,
+  // also when there is no new day to judge.
+  const judged = [...analysis.insights, ...withCharts];
+  const results =
+    settings.pending === "run"
+      ? [
+          ...judged,
+          ...known.filter(({ id }) => !judged.some((each) => each.id === id)),
+        ]
+      : judged;
+  await explainInsights(
+    env,
+    settings,
+    days,
+    results.filter(
+      (insight) =>
+        isChanged(insight) || (settings.pending === "run" && !insight.cause),
+    ),
+  );
   const open = new Set(
     analysis.insights
       .filter(({ status }) => status === "open")
@@ -488,9 +514,7 @@ async function analyzeSite(
     settings,
     firstDay,
     lastDay: Math.max(lastDay, after),
-    insights: [...analysis.insights, ...withCharts].filter(
-      (insight) => before.get(insight.id) !== JSON.stringify(insight),
-    ),
+    insights: results.filter(isChanged),
     reopened: known
       .filter(({ id, handling }) => handling && isReopened(id))
       .map(({ id }) => id),

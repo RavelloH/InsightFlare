@@ -629,6 +629,9 @@ filterBuilder:
     without_type_mismatch: "行為序列中的步驟或排除項必須是頁面或事件集合。"
     invalid_condition_entity_domain: "目前篩選條件不能用於此實體的作用域。"
   naturalDescription:
+    orderEvent: "訂單 (@purchase)"
+    refundEvent: "退款 (@refund)"
+    systemEvent: "{name}（系統事件）"
     namedEvent: "名為 {name} 的事件"
     singularUnits:
       ms: "毫秒"
@@ -1866,7 +1869,14 @@ insights:
     live: "今天，進行中"
   lasted: "持續"
   days: "{count} 天"
-  mainSource: "主要來源"
+  cause:
+    title: "主要來自"
+    source: "主要來源"
+    page: "主要頁面"
+    country: "主要國家/地區"
+    mostly: "大多發生在"
+    visitors: "{value} 人，往常約 {expected} 人"
+    events: "{value} 次，當天共 {total} 次"
   filters:
     category: "類別"
     importance: "重要程度"
@@ -4735,13 +4745,14 @@ conversations:
     cards: "{count} 張卡片"
     goalResult: "{range}：{total} 次工作階段中有 {count} 次達成（{rate}）"
     funnelSessions: "{range}：{rate} 的工作階段完成了全部步驟"
-    funnelVisitors: "{range}：{rate} 的訪客在 {hours} 小時內完成了全部步驟"
+    funnelVisitors: "{range}：{rate} 的訪客在 {duration}內完成了全部步驟"
   cards:
     add: "新增到儀表板"
     addAll: "將全部卡片新增到儀表板"
   states:
     stopped: "已停止"
     paused: "智慧代理已經進行了 {count} 輪，還沒有完成。要繼續嗎？"
+    usedTokens: "智慧代理已經用了很多 token，還沒有完成。要繼續嗎？"
     cut: "回答過長，沒有寫完。"
   tokens: "輸入 {input} token，其中 {cached} 命中快取 · 輸出 {output} token"
   tokenCount: "{count} token"

@@ -481,7 +481,9 @@ export const Turn = memo(function Turn({
     status === "failed"
       ? copy.failures[failureText(turn.failure)]
       : status === "paused"
-        ? formatI18nTemplate(copy.states.paused, { count: ROUNDS_PER_ANSWER })
+        ? turn.usedTokens
+          ? copy.states.usedTokens
+          : formatI18nTemplate(copy.states.paused, { count: ROUNDS_PER_ANSWER })
         : status === "stopped"
           ? copy.states.stopped
           : turn.cut

@@ -770,8 +770,15 @@ describe("what an answer proposes", () => {
 
   it("begins the editor of a funnel with it", async () => {
     saving.createFunnel.mockResolvedValue({ data: { funnel: { id: "f1" } } });
+    for (const [hours, text] of [
+      [36, "within 36 hours"],
+      [168, "within 7 days"],
+    ] as const) {
+      await show({ ...funnel, conversionWindowMs: hours * 3_600_000 });
+      expect(host.textContent).toContain(text);
+    }
     await show(funnel);
-    expect(host.textContent).toContain("within 24 hours");
+    expect(host.textContent).toContain("within 1 day");
     await click(button(text.edit));
     const name = () =>
       Array.from(document.querySelectorAll("input")).find(
