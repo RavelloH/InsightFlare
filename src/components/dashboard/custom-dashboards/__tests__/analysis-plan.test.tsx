@@ -209,6 +209,30 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("goes on at the answer where somebody wants to change it", async () => {
+  await show("payment");
+  await press("An amount that each record adds", "amount");
+  expect(document.activeElement).toBe(document.body);
+  // Another one is answered, so that the first is only told in short.
+  const next = design.plan!.questions[0]!;
+  await act(async () => design.answer(next.id, [next.options[0]!.value]));
+  await act(async () =>
+    host
+      .querySelector<HTMLElement>("fieldset[data-open] [role=radio]")!
+      .click(),
+  );
+  const edit = Array.from(
+    host.querySelectorAll<HTMLElement>("button, [role=button]"),
+  ).find((item) =>
+    item.getAttribute("aria-label")?.startsWith(copy.plan.edit + ": "),
+  )!;
+  const question = edit.closest("li")!.querySelector("p")!.textContent!;
+  await act(async () => edit.click());
+  const active = document.activeElement!;
+  expect(active.closest("fieldset")?.textContent).toContain(question);
+  expect(active.getAttribute("aria-checked")).toBe("true");
+});
+
 it("starts with what needs no answer, and grows with each one", async () => {
   await show("payment");
   expect(shown()).toEqual(titles());
@@ -254,9 +278,10 @@ it("starts with what needs no answer, and grows with each one", async () => {
 it("leaves out a direction with its questions, and keeps what was said", async () => {
   await show("payment");
   await press("An amount that each record adds", "amount");
-  await press("Numbers");
+  const { numbers, states } = copy.plan.directions;
+  for (const { name } of [numbers, states]) await press(name);
   expect(host.textContent).not.toContain("What does amount hold");
-  await press("Numbers");
+  for (const { name } of [numbers, states]) await press(name);
   expect(host.textContent).toContain("In which unit is amount");
   for (const direction of design.directions) {
     const { name } = copy.plan.directions[direction];

@@ -133,6 +133,24 @@ describe("reading an event for the generator", () => {
     },
   );
 
+  it("holds back a field that one record shows to be personal", async () => {
+    // Twenty harmless values are more frequent than the last one.
+    recordEvents(db, "note", [
+      ...Array.from({ length: 60 }, (_, index) => ({
+        note: "n" + (index % 20),
+        plan: "pro",
+      })),
+      { note: "someone@example.com", plan: "pro" },
+    ]);
+    const { fields, examples } = await readFields("note");
+    expect(JSON.stringify({ fields, examples })).not.toContain("someone@");
+    expect(fields.find(({ path }) => path === "/note")).toMatchObject({
+      values: [],
+      personal: true,
+    });
+    expect(fields.find(({ path }) => path === "/plan")?.values).toHaveLength(1);
+  });
+
   it("answers what one read per field answers, whatever the names", async () => {
     const rows = Array.from({ length: 60 }, (_, index) => ({
       amount: index % 7 ? index / 7 : index,

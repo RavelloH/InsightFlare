@@ -208,6 +208,8 @@ export interface Metric {
   /** At most two. */
   readonly groups: readonly MetricGroup[];
   readonly unit: MetricUnit;
+  /** Of a pair, the unit of the number beside the first one. */
+  readonly otherUnit?: MetricUnit;
 }
 
 type FieldProblem =

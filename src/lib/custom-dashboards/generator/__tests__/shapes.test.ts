@@ -18,6 +18,7 @@ import {
 } from "@/lib/custom-dashboards/presets/__tests__/business-events";
 import { openPresetDatabase } from "@/lib/custom-dashboards/presets/__tests__/real-data";
 import { assembleAnalysis } from "@/lib/custom-dashboards/presets/analyses";
+import type { Metric } from "@/lib/custom-dashboards/presets/metrics";
 
 import { planOf, readOf } from "./support";
 
@@ -260,6 +261,8 @@ describe("what is measured", () => {
     const goal: Answers = {
       "role:/target_sales": ["goal"],
       "goalOf:/target_sales": ["/sales"],
+      "unit:/target_sales": [ONE_UNIT],
+      "unit:/sales": [ONE_UNIT],
     };
     const against = planOf(readOf(stores), goal);
     const both = stores.filter((row) => "target_sales" in row);
@@ -281,6 +284,170 @@ describe("what is measured", () => {
       "goalOf:/target_sales": [NO_OBJECT],
     });
     expect(none.cards.some(({ key }) => key.startsWith("goal:"))).toBe(false);
+    // What ruled it out can still be changed.
+    expect(none.answered.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(["role:/target_sales", "goalOf:/target_sales"]),
+    );
+  });
+
+  it("puts only numbers of one and the same unit together", async () => {
+    const hasKind = (cards: readonly { key: string }[], kind: string) =>
+      cards.some(({ key }) => key.startsWith(kind));
+    const goal = {
+      "role:/target_sales": ["goal"],
+      "goalOf:/target_sales": ["/sales"],
+    };
+    const open = planOf(readOf(stores), goal);
+    expect(hasKind(open.cards, "goal:")).toBe(false);
+    expect(open.questions.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(["unit:/sales", "unit:/target_sales"]),
+    );
+    const unlike = planOf(readOf(stores), {
+      ...goal,
+      "unit:/sales": ["ms"],
+      "unit:/target_sales": ["s"],
+    });
+    expect(hasKind(unlike.cards, "goal:")).toBe(false);
+    expect(
+      unlike.candidates.flatMap((entry) => (entry.unlike ? [entry] : [])),
+    ).toEqual([
+      expect.objectContaining({
+        key: "goal:/target_sales",
+        unlike: ["/sales", "/target_sales"],
+      }),
+    ]);
+
+    // Each currency is held against the targets in it.
+    const rows = stores.map((row, i) => ({
+      ...row,
+      currency: i % 3 ? "EUR" : "USD",
+    }));
+    const apart = planOf(readOf(rows), {
+      ...goal,
+      "unit:/sales": ["by:/currency"],
+      "unit:/target_sales": ["by:/currency"],
+      "minor:/target_sales": ["major"],
+      "minor:/sales": ["major"],
+    });
+    expect(
+      apart.cards.filter(({ key }) => key.startsWith("goal:")),
+    ).toHaveLength(1);
+    const shares = await shownBy(rows, apart)("goal:/target_sales");
+    for (const currency of ["EUR", "USD"]) {
+      const both = rows.filter(
+        (row) => "target_sales" in row && row.currency === currency,
+      );
+      expect(shares).toContainEqual(
+        expect.objectContaining({
+          value: close(
+            total(both.map(({ sales }) => sales)) / (both.length * 60),
+          ),
+        }),
+      );
+    }
+
+    // Two fields that always name the same one are no difference.
+    const paid = (target: string) =>
+      readOf(
+        stores.map(({ sales }) => ({
+          actual: { amount: sales, currency: "EUR" },
+          amount_goal: { target_amount: 60.5, currency: target },
+        })),
+      );
+    const two = {
+      "role:/amount_goal/target_amount": ["goal"],
+      "goalOf:/amount_goal/target_amount": ["/actual/amount"],
+      "unit:/actual/amount": ["by:/actual/currency"],
+      "unit:/amount_goal/target_amount": ["by:/amount_goal/currency"],
+    };
+    expect(hasKind(planOf(paid("EUR"), two).cards, "goal:")).toBe(true);
+    expect(hasKind(planOf(paid("USD"), two).cards, "goal:")).toBe(false);
+    const euros = planOf(
+      readOf(
+        stores.map(({ city, visits, sales }) => ({
+          city,
+          visits,
+          price: sales,
+          currency: "EUR",
+        })),
+      ),
+      {
+        "role:/visits": ["measures"],
+        "unit:/visits": [ONE_UNIT],
+        "role:/price": ["measures"],
+        "unit:/price": ["by:/currency"],
+        "related:/price:/visits": ["show"],
+        "related:/visits:/price": ["show"],
+      },
+      { fields: ["/visits", "/price", "/city"], budget: 40 },
+    ).cards.find(({ key }) => key.startsWith("pair:"))!;
+    expect(JSON.stringify(euros.display.recipe.styles)).toContain(
+      "price (EUR)",
+    );
+
+    const beside = {
+      "role:/visits": ["measures"],
+      "role:/sales": ["measures"],
+      [pair]: ["show"],
+    };
+    expect(hasKind(planOf(readOf(rows), beside, wishes).cards, "pair:")).toBe(
+      false,
+    );
+    const mixed = planOf(
+      readOf(rows),
+      {
+        ...beside,
+        "unit:/visits": [ONE_UNIT],
+        "unit:/sales": ["by:/currency"],
+      },
+      wishes,
+    );
+    expect(hasKind(mixed.cards, "pair:")).toBe(false);
+    expect(mixed.candidates.some(({ unlike }) => unlike)).toBe(true);
+    const timed = planOf(
+      readOf(rows),
+      { ...beside, "unit:/visits": ["s"], "unit:/sales": ["bytes"] },
+      { ...wishes, kept: ["spread:/visits:by"] },
+    );
+    const stylesOf = (kind: string) =>
+      JSON.stringify(
+        timed.cards.find(({ key }) => key.startsWith(kind))!.display.recipe
+          .styles,
+      );
+    expect(stylesOf("pair:")).toContain("sales (B)");
+    expect(stylesOf("pair:")).toContain("visits (s)");
+    // A box plot names its axis with the unit as well.
+    expect(stylesOf("spread:/visits:by")).toContain("visits (s)");
+  });
+
+  it("draws a target only for a share of two figures read together", () => {
+    const actual = { operation: "sum", path: "/sales" } as const;
+    const target = { operation: "sum", path: "/target_sales" } as const;
+    const ratio: Metric = {
+      operation: "ratio",
+      unit: { kind: "percent", recorded: "percent" },
+      parts: [actual, target],
+      conditions: [],
+      groups: [],
+    };
+    const displays = (metric: Metric) =>
+      planOf(readOf(stores), {}, { own: [{ id: "a", metric }] }).cards.find(
+        ({ key }) => key === "own:a",
+      )!.displays.length;
+    expect(displays(ratio)).toBe(3);
+    expect(displays({ ...ratio, operation: "difference" })).toBe(1);
+    expect(
+      displays({
+        ...ratio,
+        parts: [
+          {
+            ...actual,
+            conditions: [{ path: "/city", operator: "is", values: ["a"] }],
+          },
+          target,
+        ],
+      }),
+    ).toBe(1);
   });
 
   it("draws one currency at a time", () => {
@@ -309,6 +476,7 @@ it("offers only charts that can be saved, at every size", () => {
     carrier: ["/runId"],
     "role:/target_sales": ["goal"],
     "goalOf:/target_sales": ["/sales"],
+    "unit:/target_sales": [ONE_UNIT],
     "role:/sales": ["measures"],
     "unit:/sales": [ONE_UNIT],
     "role:/visits": ["measures"],

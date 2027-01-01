@@ -49,6 +49,14 @@ describe("where the cards go", () => {
     }
   });
 
+  it("does not go on looking for what cannot be filled", () => {
+    const cards = Array.from({ length: 38 }, (_, index) =>
+      card(`k${index}`, 0, NUMBER),
+    );
+    // Thirty-eight of them, and two cells more where two are wider.
+    expect(empties(cards)[0]).toBe(2);
+  });
+
   it("leaves no cell empty at any width", () => {
     const day = (key: string) => card(key, 1, TREND);
     const by = (key: string) => card(key, 2, BARS);

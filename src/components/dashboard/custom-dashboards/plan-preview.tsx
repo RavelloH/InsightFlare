@@ -165,7 +165,7 @@ function LeftOut({ design, messages, onEdit }: Shared) {
   const plan = design.plan!;
   const reasons = new Map(plan.omitted.map(({ key, reason }) => [key, reason]));
   const rows = plan.candidates.flatMap((candidate) => {
-    const { key, metric, reason, problem, subject } = candidate;
+    const { key, metric, reason, problem, subject, unlike } = candidate;
     const own = design.ownOf(key);
     if (reason) {
       // Said only to those who take it for something that stands.
@@ -181,6 +181,16 @@ function LeftOut({ design, messages, onEdit }: Shared) {
           }
         : [];
     }
+    if (unlike)
+      return {
+        key,
+        title: undefined,
+        own,
+        text: formatI18nTemplate(copy.plan.unlike, {
+          field: fieldName(unlike[0]),
+          other: fieldName(unlike[1]),
+        }),
+      };
     if (!metric) return [];
     const title = plannedTitle(metric, copy);
     if (problem)

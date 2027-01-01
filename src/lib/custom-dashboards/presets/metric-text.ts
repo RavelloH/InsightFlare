@@ -331,8 +331,9 @@ function recordedUnit({ unit, conditions }: Metric) {
 /** What stands at the axes of a figure that is no single number. */
 function axisText(metric: Metric, copy: Copy): MetricLabels["axis"] {
   const { operation, path = "", other, each, groups } = metric;
-  const unit = recordedUnit(metric);
-  const field = unit ? `${fieldName(path)} (${unit})` : fieldName(path);
+  const named = (of: string, unit: string) =>
+    unit ? `${fieldName(of)} (${unit})` : fieldName(of);
+  const field = named(path, recordedUnit(metric));
   const [group] = groups;
   const objects =
     each &&
@@ -341,7 +342,17 @@ function axisText(metric: Metric, copy: Copy): MetricLabels["axis"] {
     });
   return {
     value: operation === "reach" ? copy.titles.share : field,
-    ...(other ? { other: fieldName(other) } : {}),
+    ...(other
+      ? {
+          other: named(
+            other,
+            recordedUnit({
+              ...metric,
+              unit: metric.otherUnit ?? { kind: "none" },
+            }),
+          ),
+        }
+      : {}),
     count: objects ?? copy.titles.count,
     ...(group ? { group: groupText(group, copy) } : {}),
   };

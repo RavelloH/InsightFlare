@@ -222,6 +222,7 @@ function check(read: EventRead, answers: Answers, plan: AnalysisPlan) {
       const [actual, goal] = metric.parts!.map((part) => part.path!);
       expect(said(`role:${goal}`)).toBe("goal");
       expect(said(`goalOf:${goal}`)).toBe(actual);
+      expect(said(`unit:${goal}`)).toBe(said(`unit:${actual}`));
     } else if (role === "grows") {
       // What was counted up so far is never added up record by record.
       expect(["median", "avg", "sum", "histogram"]).toContain(operation);
@@ -237,6 +238,8 @@ function check(read: EventRead, answers: Answers, plan: AnalysisPlan) {
       expect(role).toBe("measures");
       expect(said(`role:${metric.other}`)).toBe("measures");
       expect(said(`related:${path}:${metric.other}`)).toBe("show");
+      expect(said(`unit:${path}`)).toBeDefined();
+      expect(said(`unit:${metric.other}`)).toBeDefined();
     } else if (operation === "quartiles") expect(role).toBe("measures");
     else if (operation === "histogram")
       expect(["measures", "adds"]).toContain(role);

@@ -1,4 +1,7 @@
-import { maskedExamples } from "@/lib/custom-dashboards/presets/examples";
+import {
+  maskedExamples,
+  personalPaths,
+} from "@/lib/custom-dashboards/presets/examples";
 import {
   answerable,
   coverage,
@@ -61,8 +64,12 @@ export async function readGuidedAnalysisFields(
   signal.throwIfAborted();
   const samples = found?.samples;
   if (!samples) return { ok: false, code: "data_unavailable" };
+  // What the most frequent values do not show, a single record may.
+  const payloads = latest?.payloads?.map(({ payload }) => payload) ?? [];
+  const personal = personalPaths(payloads);
   const fields = eventFields(samples.fields).map((field) => {
-    if (answerable(field)) return withheldField(eventKey, field);
+    if (answerable(field))
+      return withheldField(eventKey, field, personal.has(field.path));
     // Neither the elements of a list nor two types make one set of values.
     const { distinct: _, ...counted } = field;
     return { ...counted, values: [], moreValues: false };
@@ -100,9 +107,8 @@ export async function readGuidedAnalysisFields(
         records: samples.sources.reduce((sum, row) => sum + row.events, 0),
         twins: fieldPairs.filter((_, index) => same[index] === true),
       },
-      examples: maskedExamples(
-        latest?.payloads?.map(({ payload }) => payload) ?? [],
-        (path) => sensitiveField(eventKey, path),
+      examples: maskedExamples(payloads, (path) =>
+        sensitiveField(eventKey, path),
       ),
       open: samples.moreFields,
     },

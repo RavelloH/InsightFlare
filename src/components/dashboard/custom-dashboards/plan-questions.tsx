@@ -1,5 +1,5 @@
 /** What to look at in an event, and what has to be known for it. */
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
 import { Clickable } from "@insightflare/ui/clickable";
@@ -95,9 +95,30 @@ function Ask({
   question,
   design,
   copy,
+  focused,
+  onFocused,
   onTouch,
-}: Asked & { readonly onTouch: () => void }) {
+}: Asked & {
+  /** It takes the place of what was pressed to change it, once. */
+  readonly focused: boolean;
+  readonly onFocused: () => void;
+  readonly onTouch: () => void;
+}) {
   const hint = useId();
+  const field = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    const inputs = Array.from(
+      field.current!.querySelectorAll<HTMLElement>(
+        "[role=radio], [role=checkbox]",
+      ),
+    );
+    (
+      inputs.find((input) => input.getAttribute("aria-checked") === "true") ??
+      inputs[0]
+    )?.focus();
+    onFocused();
+  }, [focused, onFocused]);
   const answer = answerTo(question, design.answers);
   const chosen =
     answer.state === "known"
@@ -112,6 +133,7 @@ function Ask({
   const text = formatI18nTemplate(copy.ask[question.kind], valuesOf(question));
   return (
     <fieldset
+      ref={field}
       data-open={answer.state === "open" || undefined}
       aria-describedby={question.hint ? hint : undefined}
       className="min-w-0 border p-3 data-open:bg-primary/10"
@@ -236,6 +258,8 @@ function Questions({
   readonly copy: Copy;
 }) {
   const [touched, setTouched] = useState<string>();
+  const [edited, setEdited] = useState<string>();
+  const focusGiven = useCallback(() => setEdited(undefined), []);
   const [all, setAll] = useState(false);
   const { asked, questions } = design.plan!;
   const open = questions.filter(({ id }) => id !== touched);
@@ -257,7 +281,10 @@ function Questions({
               question={question}
               design={design}
               copy={copy}
-              onEdit={() => setTouched(question.id)}
+              onEdit={() => {
+                setTouched(question.id);
+                setEdited(question.id);
+              }}
             />
           ))}
         </ul>
@@ -270,6 +297,8 @@ function Questions({
             question={question}
             design={design}
             copy={copy}
+            focused={question.id === edited}
+            onFocused={focusGiven}
             onTouch={() => setTouched(question.id)}
           />
         ))}

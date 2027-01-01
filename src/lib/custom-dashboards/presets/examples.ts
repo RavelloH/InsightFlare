@@ -66,9 +66,12 @@ export const personalText = (text: string) =>
   PERSONAL.some((pattern) => pattern.test(text)) ||
   (text.match(CARD) ?? []).some(checksOut);
 
-/** The same of a number, which may be that of a phone. */
+/** The same of a number, which may be that of a phone or of a person. */
 export const personalNumber = (value: number) =>
-  PERSONAL[1].test(String(value));
+  [PERSONAL[1], PERSONAL[3]].some((pattern) => pattern.test(String(value)));
+
+/** What tells a reader nothing, or too much, without being about a person. */
+const unsaid = (text: string) => NETWORK.test(text) || opaque(text);
 
 /** An address without what a visitor carried in it. */
 const plainAddress = (text: string) =>
@@ -88,6 +91,45 @@ const shortened = (text: string) => {
 const sizeOf = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).length + 2;
 
+function recordOf(payload: string | null): object | null {
+  try {
+    const raw: unknown = JSON.parse(payload ?? "null");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+const inside = (path: string, key: string) =>
+  `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
+
+/** The fields that hold something personal in any of the records, wherever in
+ * them, and however little of them is shown. */
+export function personalPaths(
+  payloads: readonly (string | null)[],
+): ReadonlySet<string> {
+  const found = new Set<string>();
+  const left = payloads.map((payload): [string, unknown] => [
+    "",
+    recordOf(payload),
+  ]);
+  for (let next = left.pop(); next; next = left.pop()) {
+    const [path, value] = next;
+    if (Array.isArray(value))
+      for (const item of value) left.push([`${path}/*`, item]);
+    else if (value && typeof value === "object")
+      for (const [key, item] of Object.entries(value))
+        left.push([inside(path, key), item]);
+    else if (
+      typeof value === "string"
+        ? personalText(value.slice(0, LOOKED_AT))
+        : typeof value === "number" && personalNumber(value)
+    )
+      found.add(path);
+  }
+  return found;
+}
+
 /**
  * One record as it may be shown. Every value is looked at by itself, so that
  * one that most records fill in harmlessly is still hidden here. Null where the
@@ -98,13 +140,8 @@ export function maskedExample(
   /** Whether a field is personal by its name. */
   sensitive: (path: string) => boolean,
 ): EventExample | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(payload);
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const raw = recordOf(payload);
+  if (!raw) return null;
   let masked = false;
   let cut = false;
   let left: number = EXAMPLE_LIMITS.bytes;
@@ -143,21 +180,29 @@ export function maskedExample(
         }
         return { value: items };
       }
-      const entries: [string, unknown][] = [];
+      const entries = new Map<string, unknown>();
       for (const [key, item] of shown(
         Object.entries(value),
         EXAMPLE_LIMITS.keys,
       )) {
-        const inner = `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
-        const name = personalText(key)
+        const inner = inside(path, key);
+        const hidden = personalText(key) || unsaid(key);
+        const long = !hidden && key.length > EXAMPLE_LIMITS.name;
+        if (long) cut = true;
+        const short = hidden
           ? mask()
-          : key.slice(0, EXAMPLE_LIMITS.name);
+          : long
+            ? key.slice(0, EXAMPLE_LIMITS.name) + "…"
+            : key;
+        // Two that look alike now are still two.
+        let name = short;
+        for (let nth = 2; entries.has(name); nth++) name = `${short} (${nth})`;
         if (!fits(name)) break;
         const next = sensitive(inner)
           ? { value: mask() }
           : show(item, inner, depth + 1);
         if (!next) break;
-        entries.push([name, next.value]);
+        entries.set(name, next.value);
       }
       // Defines each key, "__proto__" as well, and never sets one.
       return { value: Object.fromEntries(entries) };
@@ -167,8 +212,7 @@ export function maskedExample(
     if (typeof value === "string") {
       // The rest is not shown, whatever it says.
       const text = value.slice(0, LOOKED_AT);
-      if (personalText(text) || NETWORK.test(text) || opaque(text))
-        plain = mask();
+      if (personalText(text) || unsaid(text)) plain = mask();
       else {
         const address = plainAddress(text);
         if (address !== text) masked = true;

@@ -7583,6 +7583,7 @@ customAnalyses:
       put: "Add"
       asOf: "How {field} stood on earlier days is not recorded, so it has no trend."
       noObject: "No field tells what {field} belongs to, so its latest value cannot be read."
+      unlike: "{field} and {other} are not put together, because their units differ or are mixed."
       reasons:
         budget: "No room among the first cards"
         minor: "Says little that is new"

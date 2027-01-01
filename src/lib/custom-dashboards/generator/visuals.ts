@@ -159,7 +159,12 @@ export function displaysOf(
     );
     const [actual, target] = metric.parts ?? [];
     // Only what somebody called a goal is one: no figure is its own target.
-    return actual?.path && target?.path && metric.unit.kind === "percent"
+    return metric.operation === "ratio" &&
+      actual?.path &&
+      target?.path &&
+      metric.unit.kind === "percent" &&
+      // One with conditions of its own is read apart from the other.
+      recipe.queries.length === 1
       ? [
           ...number,
           ...(["progress", "bullet"] as const).flatMap((chart) =>

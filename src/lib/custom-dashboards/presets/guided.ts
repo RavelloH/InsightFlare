@@ -122,12 +122,16 @@ export function sensitiveField(eventKey: string, path: string) {
 export function withheldField(
   eventKey: string,
   field: GuidedField,
+  /** A record was seen to hold something personal there. */
+  found = false,
 ): GuidedField {
-  const personal = field.values.some(({ value }) =>
-    typeof value === "string"
-      ? personalText(value)
-      : typeof value === "number" && personalNumber(value),
-  );
+  const personal =
+    found ||
+    field.values.some(({ value }) =>
+      typeof value === "string"
+        ? personalText(value)
+        : typeof value === "number" && personalNumber(value),
+    );
   return personal || sensitiveField(eventKey, field.path)
     ? {
         ...field,

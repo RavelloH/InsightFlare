@@ -8,6 +8,7 @@ import {
 import {
   EXAMPLE_LIMITS,
   maskedExamples,
+  personalPaths,
 } from "@/lib/custom-dashboards/presets/examples";
 import {
   answerable,
@@ -126,15 +127,18 @@ async function readExamples(
         fetchEventRecordDetail(siteId, eventId, window, { signal }),
       ),
     );
-    return maskedExamples(
-      details.map(({ data: detail }) =>
-        JSON.stringify(detail?.eventData ?? null),
-      ),
-      (path) => sensitiveField(eventKey, path),
+    const payloads = details.map(({ data: detail }) =>
+      JSON.stringify(detail?.eventData ?? null),
     );
+    return {
+      personal: personalPaths(payloads),
+      examples: maskedExamples(payloads, (path) =>
+        sensitiveField(eventKey, path),
+      ),
+    };
   } catch {
     signal.throwIfAborted();
-    return [];
+    return { personal: new Set<string>(), examples: [] };
   }
 }
 
@@ -155,6 +159,13 @@ export async function readDemoGuidedFields(
   );
   const parsed = parseEventKey(eventKey);
   const eventName = parsed?.system ? eventKey : parsed?.name;
+  const { personal, examples } = await readExamples(
+    siteId,
+    eventKey,
+    eventName,
+    window,
+    signal,
+  );
   const fields = await Promise.all(
     eventFields(
       data.items.map(({ path, valueType, events }) => ({
@@ -177,11 +188,15 @@ export async function readDemoGuidedFields(
         undefined,
         { limit: 20, signal, strict: true },
       );
-      return withheldField(eventKey, {
-        ...field,
-        values: values.items,
-        moreValues: values.pagination.hasMore,
-      });
+      return withheldField(
+        eventKey,
+        {
+          ...field,
+          values: values.items,
+          moreValues: values.pagination.hasMore,
+        },
+        personal.has(field.path),
+      );
     }),
   );
   const pairs = pairCandidates(eventKey, fields);
@@ -233,7 +248,7 @@ export async function readDemoGuidedFields(
         oneToOne(paired[index]!) ? [[first.path, second.path]] : [],
       ),
     },
-    examples: await readExamples(siteId, eventKey, eventName, window, signal),
+    examples,
     open: data.pagination.hasMore,
   };
 }
