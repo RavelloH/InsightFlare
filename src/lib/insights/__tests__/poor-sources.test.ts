@@ -46,6 +46,7 @@ describe("findPoorSources", () => {
       {
         name: "junk.example",
         host: "www.junk.example",
+        hosts: ["www.junk.example"],
         value: 0,
         expected: 60,
       },

@@ -52,7 +52,7 @@ import { insightBars, insightHourBars } from "@/lib/insights/bars";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import { causeOfSignal } from "@/lib/insights/cause";
 import type { InsightMetric } from "@/lib/insights/detect";
-import { type InsightEvidence, isLiveOnly } from "@/lib/insights/lifecycle";
+import { isLiveOnly } from "@/lib/insights/lifecycle";
 import {
   insightActual,
   insightCauseTexts,
@@ -75,6 +75,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { InsightDecision, InsightReason } from "./insight-actions";
+import type { InsightViewSignal } from "./insight-data-target";
 
 const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   visitors: RiUserLine,
@@ -106,7 +107,7 @@ interface InsightCardProps {
   /** Where several sites are listed together. */
   readonly siteName?: string;
   readonly text: InsightTextContext;
-  readonly onView: (signal: InsightEvidence, timeZone: string) => void;
+  readonly onView: (signal: InsightViewSignal, timeZone: string) => void;
 }
 
 /** One change with its size and course; opening it shows how it was found. */
@@ -538,7 +539,11 @@ function InsightDetails({
                       // Filters match the host, not the site of a source.
                       onView(
                         item.family === "poorSource" && item.referrer
-                          ? { ...signal, name: item.referrer.host }
+                          ? {
+                              ...signal,
+                              name: item.referrer.host,
+                              hosts: item.referrer.hosts,
+                            }
                           : signal,
                         timeZone,
                       )

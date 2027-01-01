@@ -12,7 +12,7 @@ import type { FilterFieldId } from "@/lib/filter-contract";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightMetric } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
-import { HALF_HOUR_MS, HOUR_MS } from "@/lib/insights/live";
+import { halfHourEnd, HOUR_MS } from "@/lib/insights/live";
 import { isPerfMetric } from "@/lib/insights/performance";
 
 const FILTER_FIELDS: Partial<Record<InsightMetric, string>> = {
@@ -41,9 +41,25 @@ const SECTIONS: Partial<Record<InsightMetric, string>> = {
 };
 const WINDOW_DAYS = { day: 1, week: 7, month: 28, hours: 1 };
 
+export type InsightViewSignal = InsightEvidence & {
+  /** All hosts of a source site; `name` is the one with the most visits. */
+  readonly hosts?: readonly string[];
+};
+
+/** A spike was counted up to a half hour; a silence lasts up to now. */
+function lastHours(
+  metric: InsightMetric,
+  hours: number,
+  at: number,
+  timeZone: string,
+) {
+  const to = metric === "stopped" ? at : halfHourEnd(at, timeZone);
+  return { from: to - hours * HOUR_MS, to };
+}
+
 /** Where the numbers of a signal can be seen, and the time they are from. */
 export function insightDataTarget(
-  { metric, name, window, day, hours, at }: InsightEvidence,
+  { metric, name, hosts, window, day, hours, at }: InsightViewSignal,
   timeZone: string,
 ): { path: string; range: { from: number; to: number } } {
   const field = FILTER_FIELDS[metric];
@@ -65,18 +81,17 @@ export function insightDataTarget(
       root: {
         kind: "condition",
         target: { kind: "field", field: field as FilterFieldId },
-        operator: "eq",
-        value: name || DIRECT_REFERRER_FILTER_VALUE,
+        ...(hosts && hosts.length > 1
+          ? { operator: "in", value: [...hosts] }
+          : { operator: "eq", value: name || DIRECT_REFERRER_FILTER_VALUE }),
       },
     });
   const query = serializeDashboardSearchParams(params);
   return {
     path: (SECTIONS[metric] ?? "") + (query ? `?${query}` : ""),
-    // The last hours may have begun on the day before. They are full half
-    // hours, so they ended up to one before they were looked at.
     range:
       window === "hours" && hours && at
-        ? { from: at - hours * HOUR_MS - HALF_HOUR_MS, to: at }
+        ? lastHours(metric, hours, at, timeZone)
         : {
             from: insightDayStartMs(day - WINDOW_DAYS[window] + 1, timeZone),
             to: insightDayStartMs(day + 1, timeZone),

@@ -3,6 +3,7 @@ import { classifyReferrerSite } from "@/lib/analytics/traffic-channel-rules";
 import type { InsightDay } from "./day-summary";
 import type { InsightSignal } from "./detect";
 import type { InsightChangeKind, InsightRecord } from "./lifecycle";
+import { largestFirst } from "./referrers";
 
 const WINDOW_DAYS = 7;
 /** Fewer sessions, of a source or of the others, tell nothing. */
@@ -20,6 +21,7 @@ export interface PoorSource {
   readonly name: string;
   /** The host that most of its sessions came from. */
   readonly host: string;
+  readonly hosts: readonly string[];
   /** Percent of its sessions that did more than arrive. */
   readonly value: number;
   /** The same of all other sources of elsewhere together. */
@@ -77,8 +79,8 @@ export function findPoorSources(days: readonly InsightDay[]): PoorSource[] {
       const value = (100 * engaged) / sessions;
       const expected = (100 * (allEngaged - engaged)) / others;
       if (value >= POOR_SHARE || value >= expected / 2) return [];
-      const [host] = [...hosts].sort(([, left], [, right]) => right - left)[0]!;
-      return [{ name, host, value, expected }];
+      const ordered = largestFirst(hosts);
+      return [{ name, host: ordered[0]!, hosts: ordered, value, expected }];
     });
 }
 
@@ -141,7 +143,11 @@ export function followPoorSources(input: {
         rebased: false,
         handling: null,
         handledPeak: null,
-        referrer: { host: found.host, days: days.length },
+        referrer: {
+          host: found.host,
+          hosts: found.hosts,
+          days: days.length,
+        },
       };
       insights.push(record);
       records.push(record);
@@ -149,6 +155,12 @@ export function followPoorSources(input: {
       continue;
     }
     if (known.status !== "open") log(known, "returned", signal);
+    known.referrer = {
+      days: days.length,
+      ...known.referrer,
+      host: found.host,
+      hosts: found.hosts,
+    };
     known.signals = [{ ...signal, day: today }];
     known.status = "open";
     known.lastDay = Math.max(known.lastDay, today);

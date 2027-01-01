@@ -9,6 +9,7 @@ import {
   detectSpike,
   followLiveInsights,
   HALF_HOUR_MS,
+  halfHourEnd,
   HOUR_MS,
   LEAST_SILENCE_MS,
   LEAST_SPIKE,
@@ -50,8 +51,7 @@ interface LiveSite {
 /** Half hours are counted from midnight, like those of the days before. */
 function liveSiteOf(settings: InsightSettingsRow, now: number): LiveSite {
   const { timeZone } = settings;
-  const today = insightDayStartMs(insightDayAt(now, timeZone), timeZone);
-  const endMs = today + Math.floor((now - today) / HALF_HOUR_MS) * HALF_HOUR_MS;
+  const endMs = halfHourEnd(now, timeZone);
   // At midnight that is the last one of the day before.
   const day = insightDayAt(endMs - 1, timeZone);
   const startMs = insightDayStartMs(day, timeZone);
