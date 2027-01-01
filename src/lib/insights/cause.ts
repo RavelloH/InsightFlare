@@ -96,7 +96,7 @@ export function causeSplitDays(
   days: readonly InsightDay[],
   signal: CausedSignal,
 ): number[] {
-  if (!isCaused(signal) || signal.metric === "visitors") return [];
+  if (!isCaused(signal)) return [];
   const compared = comparedDays(
     new Map(days.map((day) => [day.day, day])),
     signal,
@@ -126,13 +126,9 @@ export function findInsightCause(
     signal,
   );
   if (!compared) return null;
-  if (
-    metric !== "visitors" &&
-    compared.some(({ day, before }) =>
-      [day, ...before].some((each) => !splits.has(each.day)),
-    )
-  )
-    return null;
+  const hasSplits = compared.every(({ day, before }) =>
+    [day, ...before].every((each) => splits.has(each.day)),
+  );
 
   /** Sums of the days of the change and of what was usual for them. */
   const sum = (value: (day: InsightDay, isUpper: boolean) => number) => {
@@ -154,14 +150,16 @@ export function findInsightCause(
 
   const items: (InsightCauseItem & { readonly share: number })[] = [];
   for (const dimension of CAUSE_DIMENSIONS[metric]) {
+    // Only the splits know what brought a visit.
+    const isSplit = metric !== "visitors" || dimension === "source";
+    if (isSplit && !hasSplits) continue;
     const pair = `${metric}>${dimension}`;
     const partsOf = (day: InsightDay) => splits.get(day.day)?.[pair]?.[name];
     const names = new Set<string>();
     for (const { day, before } of compared)
       for (const each of isUp ? [day] : before)
         for (const other of Object.keys(
-          (metric === "visitors" ? each.counts[dimension] : partsOf(each)) ??
-            {},
+          (isSplit ? partsOf(each) : each.counts[dimension]) ?? {},
         ))
           names.add(other);
     let best: (typeof items)[number] | undefined;
@@ -170,25 +168,24 @@ export function findInsightCause(
       if (dimension === "source" && other && isLeftOut(other)) continue;
       // A name that was not kept lies between none and the least that was, and
       // it is counted the way that makes the change smaller.
-      const value =
-        metric === "visitors"
-          ? (day: InsightDay) => countOf(day, dimension, other)
-          : (day: InsightDay, isUpper: boolean) => {
-              const parts = partsOf(day);
-              if (parts) {
-                if (Object.hasOwn(parts, other)) return parts[other]!;
-                const kept = Object.values(parts);
-                return isUpper && kept.length >= MAX_SPLIT_PARTS
-                  ? Math.min(...kept)
-                  : 0;
-              }
-              return isUpper
-                ? Math.min(
-                    countOf(day, metric, name),
-                    countOf(day, dimension, other),
-                  )
+      const value = !isSplit
+        ? (day: InsightDay) => countOf(day, dimension, other)
+        : (day: InsightDay, isUpper: boolean) => {
+            const parts = partsOf(day);
+            if (parts) {
+              if (Object.hasOwn(parts, other)) return parts[other]!;
+              const kept = Object.values(parts);
+              return isUpper && kept.length >= MAX_SPLIT_PARTS
+                ? Math.min(...kept)
                 : 0;
-            };
+            }
+            return isUpper
+              ? Math.min(
+                  countOf(day, metric, name),
+                  countOf(day, dimension, other),
+                )
+              : 0;
+          };
       const found = sum(value)(isUp);
       const share = found.change / total.change;
       const usualShare = total.usual > 0 ? found.usual / total.usual : 0;

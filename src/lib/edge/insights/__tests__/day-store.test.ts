@@ -228,6 +228,7 @@ describe("insight days", () => {
       [dayOf("2026-12-10")],
     );
     expect(splits.get(dayOf("2026-12-10"))).toMatchObject({
+      "visitors>source": { "": { "news.example": 1, "": 1 } },
       "source>page": {
         "news.example": { "/": 1, "/docs": 1 },
         "": { "/": 1 },

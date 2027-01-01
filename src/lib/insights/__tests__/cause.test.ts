@@ -65,7 +65,13 @@ describe("the cause of a change", () => {
         page: { "/": 100, "/post": 185 },
       }),
     );
-    expect(findInsightCause(days, new Map(), visitors)).toEqual({
+    const splits = new Map(
+      days.map((each) => [
+        each.day,
+        { "visitors>source": { "": each.counts.source } },
+      ]),
+    );
+    expect(findInsightCause(days, splits, visitors)).toEqual({
       metric: "visitors",
       name: "",
       day: DAY,
@@ -75,11 +81,35 @@ describe("the cause of a change", () => {
         { metric: "page", name: "/post", value: 185, expected: 5 },
       ],
     });
-    expect(causeSplitDays(days, visitors)).toEqual([]);
+    expect(causeSplitDays(days, visitors)).toHaveLength(days.length);
+    const page = [{ metric: "page", name: "/post", value: 185, expected: 5 }];
     expect(
-      findInsightCause(days, new Map(), visitors, (name) => name === "a.com")
+      findInsightCause(days, splits, visitors, (name) => name === "a.com")
         ?.items,
-    ).toEqual([{ metric: "page", name: "/post", value: 185, expected: 5 }]);
+    ).toEqual(page);
+    // Without splits nothing is known of what brought the visitors.
+    expect(findInsightCause(days, new Map(), visitors)?.items).toEqual(page);
+  });
+
+  it("does not take later pages of visits for direct ones", () => {
+    const days = history(
+      usual,
+      day(DAY, 320, { source: { "": 300, "a.com": 100, "b.com": 100 } }),
+    );
+    const splits = new Map(
+      days.map((each) => [
+        each.day,
+        {
+          "visitors>source": {
+            "":
+              each.day === DAY
+                ? { "": 100, "a.com": 100, "b.com": 100 }
+                : { "": 60, "a.com": 10 },
+          },
+        },
+      ]),
+    );
+    expect(findInsightCause(days, splits, visitors)).toBeNull();
   });
 
   it("says nothing when the change is like any day", () => {

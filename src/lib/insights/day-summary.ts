@@ -42,7 +42,8 @@ export const MAX_SPLIT_PARTS = 5;
 
 /**
  * Visitors with both names, as in `splits["source>page"]["a.com"]["/docs"]`.
- * The source is the one that brought the session.
+ * The source is the one that brought the session. Those of all visitors are in
+ * `splits["visitors>source"][""]`.
  */
 export type InsightSplits = Readonly<
   Record<string, Readonly<Record<string, InsightCounts>>>

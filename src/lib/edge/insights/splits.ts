@@ -73,5 +73,16 @@ export function splitVisits(
       ]),
     );
   }
+  // The counts of a day also take the later pages of a visit for direct ones.
+  const sources = new Map<string, Set<string>>();
+  for (const row of rows)
+    addTo(sources, row.source, () => new Set<string>()).add(row.visitor);
+  splits["visitors>source"] = {
+    "": Object.fromEntries(
+      most(sources, (visitors) => visitors.size, MAX_SPLIT_PARTS).map(
+        ([source, visitors]) => [source, visitors.size],
+      ),
+    ),
+  };
   return splits;
 }
