@@ -28,7 +28,9 @@ export function revenueOfDay(day: InsightDay, currency: string): number | null {
 
 /** The last days in a row that revenue was counted for. */
 function countedDays(days: readonly InsightDay[]): readonly InsightDay[] {
-  return days.slice(days.findLastIndex((day) => !day.revenue) + 1);
+  let start = days.length;
+  while (start > 0 && days[start - 1]!.revenue) start -= 1;
+  return days.slice(start);
 }
 
 export interface RevenueChange {

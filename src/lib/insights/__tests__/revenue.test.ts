@@ -19,9 +19,10 @@ function daysOf(
   length: number,
   sales: (index: number) => Sales = () => USUAL,
 ): InsightDay[] {
-  return site(length).map((day, index) => {
+  return site(length).map((day, index): InsightDay => {
     const found = sales(index);
-    return { ...day, revenue: found[0] ? { USD: found } : {} };
+    const revenue: InsightDay["revenue"] = found[0] ? { USD: found } : {};
+    return { ...day, revenue };
   });
 }
 
