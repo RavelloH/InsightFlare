@@ -57,8 +57,9 @@ import {
 import {
   advanceNotificationRuleSchedule,
   applyNotificationRuleManualRunResult,
+  backfillInsightRuleType,
   listDueNotificationRules,
-  listEnabledHealthRules,
+  listEnabledInsightRules,
   type NotificationRecipient,
   type NotificationRule,
   resolveNotificationRecipients,
@@ -356,6 +357,7 @@ export async function runNotificationTick(
   await logger.info("notification_tick_start", "Notification tick started", {
     now,
   });
+  await backfillInsightRuleType(env);
   const rules = await listDueNotificationRules(env, now);
   summary.rulesScanned = rules.length;
   await logger.info(
@@ -490,7 +492,7 @@ export async function sendLiveInsights(
 ): Promise<number> {
   const { env, logger } = context;
   const now = Math.floor(appNow() / 1000);
-  const rules = await listEnabledHealthRules(env);
+  const rules = await listEnabledInsightRules(env);
   const summary = emptySummary(Date.now());
   let failed = 0;
   for (const { rule, items, liveUpTo, since } of await readLiveInsights(

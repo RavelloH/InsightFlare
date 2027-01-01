@@ -52,6 +52,7 @@ import { safeJsonStringify, safeParseRecord } from "@/lib/notifications/json";
 import {
   normalizeNotificationRuleType,
   type NotificationRuleType,
+  type StoredNotificationRuleType,
 } from "@/lib/notifications/message-types";
 import {
   isMetricRuleType,
@@ -73,14 +74,16 @@ export type NotificationRecipientConfig =
   | { mode: "creator" }
   | { mode: "team_admins" }
   | { mode: "all_team_members" }
-  | { mode: "users"; userIds: string[] };
+  | { mode: "users"; userIds: string[] }
+  /** Saved by a version that knows more; nobody is told. */
+  | { mode: "unsupported" };
 export interface NotificationRule {
   id: string;
   teamId: string;
   siteId: string | null;
   name: string;
   description: string;
-  type: NotificationRuleType;
+  type: StoredNotificationRuleType;
   enabled: boolean;
   schedule: NotificationScheduleConfig;
   condition: Record<string, unknown>;
@@ -218,15 +221,37 @@ export function normalizeNotificationRecipientConfig(
   input: unknown,
 ): NotificationRecipientConfig {
   const raw = safeParseRecord(input);
-  if (raw.mode === "creator") return { mode: "creator" };
+  if (raw.version !== undefined) return { mode: "unsupported" };
+  if (raw.mode === undefined || raw.mode === "creator") {
+    return { mode: "creator" };
+  }
   if (raw.mode === "team_admins") return { mode: "team_admins" };
   if (raw.mode === "all_team_members") return { mode: "all_team_members" };
   if (raw.mode === "users") {
     return { mode: "users", userIds: cleanUserIds(raw.userIds) };
   }
-  return { mode: "creator" };
+  return { mode: "unsupported" };
+}
+function recipientForWrite(input: unknown): NotificationRecipientConfig {
+  const recipient = normalizeNotificationRecipientConfig(input);
+  if (recipient.mode === "unsupported") {
+    throw new Error("Invalid notification recipient");
+  }
+  return recipient;
+}
+function ruleTypeForWrite(
+  input: unknown,
+  condition: Record<string, unknown>,
+): NotificationRuleType {
+  const type = normalizeNotificationRuleType(input);
+  if (type === "unsupported") {
+    throw new Error("Invalid notification rule type");
+  }
+  return isInsightRule(type, condition) ? "insight" : type;
 }
 export function mapNotificationRule(row: RuleRow): NotificationRule {
+  const type = normalizeNotificationRuleType(row.type);
+  const condition = safeParseRecord(row.conditionJson);
   return {
     id: String(row.id ?? ""),
     teamId: String(row.teamId ?? ""),
@@ -236,10 +261,10 @@ export function mapNotificationRule(row: RuleRow): NotificationRule {
         : String(row.siteId),
     name: String(row.name ?? ""),
     description: String(row.description ?? ""),
-    type: normalizeNotificationRuleType(row.type),
+    type: isInsightRule(type, condition) ? "insight" : type,
     enabled: Number(row.enabled ?? 0) === 1,
     schedule: normalizeNotificationSchedule(row.scheduleJson),
-    condition: safeParseRecord(row.conditionJson),
+    condition,
     recipient: normalizeNotificationRecipientConfig(row.recipientJson),
     state: safeParseRecord(row.stateJson),
     lastCheckedAt:
@@ -377,15 +402,13 @@ export async function createNotificationRule(
   const id = crypto.randomUUID();
   const schedule = normalizeNotificationSchedule(input.schedule);
   const nextRunAt = computeNextNotificationRunAt(schedule, now);
-  const type = normalizeNotificationRuleType(input.type ?? "test");
+  const type = ruleTypeForWrite(input.type ?? "test", input.condition ?? {});
   const condition = notificationConditionForWrite(
     type,
     input.condition ?? {},
     schedule,
   );
-  const recipient = normalizeNotificationRecipientConfig(
-    input.recipient ?? { mode: "creator" },
-  );
+  const recipient = recipientForWrite(input.recipient ?? { mode: "creator" });
   if (
     recipient.mode === "users" &&
     recipient.userIds.length > 0 &&
@@ -681,7 +704,7 @@ export async function updateNotificationRule(
   const now = Math.floor(appNow() / 1000);
   const nextType =
     input.type !== undefined
-      ? normalizeNotificationRuleType(input.type)
+      ? ruleTypeForWrite(input.type, input.condition ?? current.condition)
       : current.type;
   const schedule =
     input.schedule !== undefined
@@ -702,6 +725,10 @@ export async function updateNotificationRule(
     Object.prototype.hasOwnProperty.call(input, "siteId");
   const writesCondition =
     input.condition !== undefined || nextType !== current.type;
+  // Writing the condition writes the type too, which would lose the saved one.
+  if (writesCondition && nextType === "unsupported") {
+    throw new Error("Invalid notification rule type");
+  }
   const nextCondition = writesCondition
     ? notificationConditionForWrite(
         nextType,
@@ -711,7 +738,7 @@ export async function updateNotificationRule(
     : current.condition;
   const recipient =
     input.recipient !== undefined
-      ? normalizeNotificationRecipientConfig(input.recipient)
+      ? recipientForWrite(input.recipient)
       : current.recipient;
   if (
     !disableOnlyMismatched &&
@@ -849,19 +876,66 @@ export async function listDueNotificationRules(
   );
 }
 const RULES_PER_PAGE = 200;
-/** Insight rules are stored as health rules, among others. */
-export async function listEnabledHealthRules(
+/**
+ * Gives insight rules that an older version saved their own type. Not a
+ * migration: those run before the new Worker does, and the old one takes a
+ * type it does not know for a test rule.
+ */
+export async function backfillInsightRuleType(env: Env): Promise<void> {
+  const database = notificationRuleDatabase(env);
+  const rules = notificationRuleRows();
+  let after = "";
+  for (;;) {
+    const matching = filter(
+      rules,
+      and(
+        eq(rules.columns.type, param("health")),
+        gt(rules.columns.id, param(after)),
+      ),
+    );
+    const ordered = sort(matching, [
+      { expression: matching.columns.id, direction: "ASC" },
+    ]);
+    const { results } = await database.all(
+      compileD1Query(limit(ordered, RULES_PER_PAGE), {
+        tag: "notifications.notification_rules.health",
+      }),
+    );
+    const rows = results.map(requireNotificationRuleRow);
+    for (const row of rows) {
+      const condition = safeParseRecord(row.conditionJson);
+      if (!isInsightRule("health", condition)) continue;
+      await database.run(
+        compileD1Mutation(
+          update(schema.notification_rules, (columns) => ({
+            set: { type: "insight" },
+            where: and(
+              eq(columns.id, param(row.id)),
+              eq(columns.type, param("health")),
+              eq(columns.condition_json, param(row.conditionJson)),
+            ),
+          })),
+          { tag: "notifications.rules.backfill_type" },
+        ),
+      );
+    }
+    if (rows.length < RULES_PER_PAGE) return;
+    after = rows.at(-1)!.id;
+  }
+}
+export async function listEnabledInsightRules(
   env: Env,
 ): Promise<NotificationRule[]> {
   const rules = notificationRuleRows();
   const found: NotificationRule[] = [];
+  let after = "";
   for (;;) {
     const matching = filter(
       rules,
       and(
         eq(rules.columns.enabled, param(1)),
-        eq(rules.columns.type, param("health")),
-        gt(rules.columns.id, param(found.at(-1)?.id ?? "")),
+        inList(rules.columns.type, ["insight", "health"]),
+        gt(rules.columns.id, param(after)),
       ),
     );
     const ordered = sort(matching, [
@@ -869,15 +943,15 @@ export async function listEnabledHealthRules(
     ]);
     const { results } = await notificationRuleDatabase(env).all(
       compileD1Query(limit(ordered, RULES_PER_PAGE), {
-        tag: "notifications.notification_rules.health",
+        tag: "notifications.notification_rules.insight",
       }),
     );
-    found.push(
-      ...results.map((row) =>
-        mapNotificationRule(requireNotificationRuleRow(row)),
-      ),
+    const page = results.map((row) =>
+      mapNotificationRule(requireNotificationRuleRow(row)),
     );
-    if (results.length < RULES_PER_PAGE) return found;
+    found.push(...page.filter((rule) => rule.type === "insight"));
+    if (page.length < RULES_PER_PAGE) return found;
+    after = page.at(-1)!.id;
   }
 }
 export async function advanceNotificationRuleSchedule(
@@ -969,6 +1043,7 @@ async function chosenRecipients(
   env: Env,
   rule: NotificationRule,
 ): Promise<NotificationRecipient[]> {
+  if (rule.recipient.mode === "unsupported") return [];
   const database = notificationRuleDatabase(env);
   if (rule.recipient.mode === "creator") {
     if (!rule.createdByUserId) return [];

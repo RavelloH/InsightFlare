@@ -25,6 +25,7 @@ afterEach(() => {
 });
 vi.mock("@/lib/notifications/edge/rule-store", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  backfillInsightRuleType: vi.fn(),
   listDueNotificationRules,
   resolveNotificationRecipients,
   advanceNotificationRuleSchedule,

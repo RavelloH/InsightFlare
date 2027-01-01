@@ -388,7 +388,6 @@ export function scheduleKindFromReportType(
 ): ScheduleKind {
   return reportType;
 }
-/** Insight rules are saved as health rules, so that older versions skip them. */
 export const isInsightRuleData = (
   rule: Pick<NotificationRuleData, "type" | "condition">,
 ) => isInsightRule(rule.type, rule.condition);
@@ -987,7 +986,7 @@ export function buildRulePayload(
   return {
     name,
     siteId: form.siteId || null,
-    type: form.type === "insight" ? ("health" as const) : form.type,
+    type: form.type,
     enabled: form.enabled,
     schedule,
     condition,

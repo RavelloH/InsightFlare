@@ -16,9 +16,11 @@ import type { NotificationRule } from "@/lib/notifications/edge/rule-store";
 import {
   advanceNotificationRuleSchedule,
   applyNotificationRuleManualRunResult,
+  backfillInsightRuleType,
   createNotificationRule,
   deleteNotificationRule,
   listDueNotificationRules,
+  listEnabledInsightRules,
   listNotificationRules,
   mapNotificationRule,
   normalizeNotificationRecipientConfig,
@@ -89,6 +91,14 @@ describe("notification rule store", () => {
     expect(normalizeNotificationRecipientConfig("not-json")).toEqual({
       mode: "creator",
     });
+    for (const unknown of [
+      { mode: "channels" },
+      { version: 2, members: { mode: "team_admins" }, channels: [] },
+    ]) {
+      expect(normalizeNotificationRecipientConfig(unknown)).toEqual({
+        mode: "unsupported",
+      });
+    }
 
     expect(
       mapNotificationRule({
@@ -118,7 +128,7 @@ describe("notification rule store", () => {
       teamId: "2",
       siteId: null,
       name: "",
-      type: "test",
+      type: "unsupported",
       enabled: false,
       condition: { metric: "visitors" },
       recipient: { mode: "all_team_members" },
@@ -1955,5 +1965,110 @@ describe("notification rule scope, site ownership, and recipient authorization",
       .prepare("SELECT COUNT(*) AS count FROM notification_messages")
       .get() as { count: number };
     expect(messageCount.count).toBe(0);
+  });
+});
+
+describe("notification rule types saved by other versions", () => {
+  const insight = JSON.stringify({ check: "insight" });
+
+  it("gives old insight rules their own type and leaves the rest alone", async () => {
+    const database = createMigratedDatabase();
+    const env = { DB: createSqliteD1Database(database) } as unknown as Env;
+    database.exec(
+      "INSERT INTO users (id, username, email, password_hash, created_at, updated_at) VALUES ('u', 'u', 'u@example.com', 'x', 1, 1);" +
+        "INSERT INTO teams (id, name, slug, owner_user_id, created_at, updated_at) VALUES ('t', 'T', 't', 'u', 1, 1);",
+    );
+    const add = database.prepare(
+      "INSERT INTO notification_rules (id, team_id, name, type, condition_json, state_json, created_at, updated_at) VALUES (?, 't', 'r', ?, ?, ?, 1, 1)",
+    );
+    add.run("a", "health", insight, '{"insight":{"cursor":3}}');
+    add.run("b", "health", '{"check":"no_data"}', "{}");
+    add.run("c", "health", "{broken", "{}");
+    add.run("d", "insight", insight, "{}");
+    add.run("e", "later", "{}", "{}");
+
+    const listed = async () =>
+      (await listEnabledInsightRules(env)).map(({ id, type }) => [id, type]);
+    const both = [
+      ["a", "insight"],
+      ["d", "insight"],
+    ];
+    expect(await listed()).toEqual(both);
+
+    await backfillInsightRuleType(env);
+    await backfillInsightRuleType(env);
+
+    expect(
+      database
+        .prepare(
+          "SELECT id, type, state_json, updated_at FROM notification_rules ORDER BY id",
+        )
+        .all()
+        .map((row) => ({ ...row })),
+    ).toEqual([
+      {
+        id: "a",
+        type: "insight",
+        state_json: '{"insight":{"cursor":3}}',
+        updated_at: 1,
+      },
+      { id: "b", type: "health", state_json: "{}", updated_at: 1 },
+      { id: "c", type: "health", state_json: "{}", updated_at: 1 },
+      { id: "d", type: "insight", state_json: "{}", updated_at: 1 },
+      { id: "e", type: "later", state_json: "{}", updated_at: 1 },
+    ]);
+    expect(await listed()).toEqual(both);
+    database.close();
+  });
+});
+
+describe("notification rule writes from other versions", () => {
+  it("takes the old form of an insight rule and refuses unknown values", async () => {
+    const database = createMigratedDatabase();
+    const env = { DB: createSqliteD1Database(database) } as unknown as Env;
+    database.exec(
+      "INSERT INTO users (id, username, email, password_hash, created_at, updated_at) VALUES ('u', 'u', 'u@example.com', 'x', 1, 1);" +
+        "INSERT INTO teams (id, name, slug, owner_user_id, created_at, updated_at) VALUES ('t', 'T', 't', 'u', 1, 1);",
+    );
+    const actor = { user: { id: "u" }, isAdmin: true } as never;
+    const input = { teamId: "t", name: "Rule" };
+
+    const saved = await createNotificationRule(env, actor, {
+      ...input,
+      type: "health",
+      condition: {
+        check: "insight",
+        categories: ["traffic"],
+        direction: "both",
+        moments: ["new"],
+      },
+    });
+    expect(saved.type).toBe("insight");
+    await expect(
+      createNotificationRule(env, actor, {
+        ...input,
+        type: "later" as never,
+      }),
+    ).rejects.toThrow("Invalid notification rule type");
+    await expect(
+      createNotificationRule(env, actor, {
+        ...input,
+        recipient: { mode: "channels" } as never,
+      }),
+    ).rejects.toThrow("Invalid notification recipient");
+
+    database.exec("UPDATE notification_rules SET type = 'later'");
+    const disabled = await updateNotificationRule(env, actor, {
+      ruleId: saved.id,
+      enabled: false,
+    });
+    expect(disabled).toMatchObject({ type: "unsupported", enabled: false });
+    await expect(
+      updateNotificationRule(env, actor, { ruleId: saved.id, condition: {} }),
+    ).rejects.toThrow("Invalid notification rule type");
+    expect(
+      database.prepare("SELECT type FROM notification_rules").get(),
+    ).toMatchObject({ type: "later" });
+    database.close();
   });
 });
