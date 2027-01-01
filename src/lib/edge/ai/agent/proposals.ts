@@ -16,7 +16,7 @@ import { annotationTimeCandidates } from "@/lib/site-annotations/annotation-time
 import { agentPrincipal, type AgentSite } from "./access";
 import { isObject, type Json, listOf } from "./card-query";
 import type { CliPage } from "./cli";
-import { filterHelp } from "./cli-help";
+import { filterErrorHelp } from "./cli-help";
 import { round } from "./cli-read";
 import { createLookup } from "./lookup";
 import { CliUsageError, Ranges } from "./ranges";
@@ -74,7 +74,7 @@ export function createProposals(input: ProposalInput) {
   const filterOf = (value: unknown): string =>
     typeof value === "string" && value.trim()
       ? conditionOf(value, details)
-      : refuse(`It needs a "filter".\n${filterHelp(details)}`);
+      : refuse(`It needs a "filter".\n${filterErrorHelp(details)}`);
 
   /** People often ask again for what they already have. */
   const assertNew = async (

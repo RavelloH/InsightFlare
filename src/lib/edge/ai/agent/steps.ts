@@ -22,7 +22,7 @@ import {
 } from "@/lib/filter-contract/index";
 
 import { agentPrincipal } from "./access";
-import { filterHelp } from "./cli-help";
+import { filterErrorHelp } from "./cli-help";
 import {
   assertShared,
   isAboutWhole,
@@ -51,7 +51,7 @@ function explained<T>(text: string, details: boolean, read: () => T): T {
     const cause =
       error instanceof GoalConfigValidationError ? error.cause : error;
     throw new CliUsageError(
-      `The condition ${text} does not work here. ${cause instanceof Error ? cause.message : ""}\n${filterHelp(details)}`,
+      `The condition ${text} does not work here. ${cause instanceof Error ? cause.message : ""}\n${filterErrorHelp(details)}`,
     );
   }
 }

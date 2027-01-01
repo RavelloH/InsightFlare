@@ -156,6 +156,11 @@ export const filterHelp = (details: boolean) =>
   `${filterSyntax(details)}
   ${WHOLE_FILTER_HELP}`;
 
+/** What an error about a condition carries. */
+export const filterErrorHelp = (details: boolean) =>
+  `${filterSyntax(details)}
+  More: get_help topic filter (item whole for conditions about sessions and visitors).`;
+
 const usageOf = (details: boolean): Record<CommandName, string> => ({
   sites: "sites — each site side by side.",
   traffic: `traffic [--by X] [--and Y] — views, sessions, visitors; totals also bounce rate and average time. X: ${trafficBy(details).join(", ")}. source is the referring domain, channel groups them.`,

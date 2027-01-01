@@ -46,7 +46,7 @@ import {
   textsOf,
 } from "./card-query";
 import type { ResultData } from "./card-results";
-import { filterHelp } from "./cli-help";
+import { filterErrorHelp } from "./cli-help";
 
 const COMPARISONS: Readonly<Record<string, string>> = {
   "=": "eq",
@@ -726,7 +726,7 @@ export async function buildCard(
       [
         ...issues.slice(0, 5),
         ...(issues.some((detail) => detail.includes("filterDsl"))
-          ? [filterHelp(lookup.details)]
+          ? [filterErrorHelp(lookup.details)]
           : []),
         `Roles of ${preset.id}: ${describeRoles(preset) || "none"}. ${describeFields()}.`,
       ].join("\n"),

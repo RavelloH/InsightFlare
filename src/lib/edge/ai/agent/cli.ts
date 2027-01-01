@@ -8,6 +8,7 @@ import {
   type CommandName,
   DIMENSIONS,
   FILTERED,
+  filterErrorHelp,
   filterHelp,
   MAX_FILTERED_VALUES,
   SESSION_FIELDS,
@@ -366,6 +367,7 @@ export function createCli(input: CliInput) {
   const { env, userId, sites, details, page, now, signal, results } = input;
   const COMMANDS = commandHelp(details);
   const FILTER_HELP = filterHelp(details);
+  const FILTER_ERROR_HELP = filterErrorHelp(details);
   const ranges = new Ranges(now, input.timeZone);
   const limited = limitConcurrency(MAX_CONCURRENT_QUERIES);
   const cores = new Map<string, ReturnType<typeof toolsFor>>();
@@ -902,7 +904,7 @@ export function createCli(input: CliInput) {
       : "";
     const advice = recovery && recovery !== message ? ` ${recovery}` : "";
     return code === "invalid_filter" || /--filter|^goal/.test(line)
-      ? `${message}${details}\nCheck the condition.\n${FILTER_HELP}`
+      ? `${message}${details}\nCheck the condition.\n${FILTER_ERROR_HELP}`
       : `${message}${details}${advice}`;
   }
 

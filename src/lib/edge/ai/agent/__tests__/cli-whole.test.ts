@@ -115,7 +115,8 @@ describe("conditions about whole sessions and visitors", () => {
     // The help of MCP is not there for this assistant.
     const wrong = await said("count(VISIT) gte 2");
     expect(wrong).toContain("Error:");
-    expect(wrong).not.toMatch(/get_help|discover/);
+    expect(wrong).not.toMatch(/discover|process_filter|query_/);
+    expect(wrong).toContain("get_help topic filter");
   });
 
   it.each([
