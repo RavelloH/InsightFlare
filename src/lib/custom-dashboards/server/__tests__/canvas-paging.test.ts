@@ -960,7 +960,11 @@ describe("Independent Canvas queries", () => {
       },
     };
     /** Which periods each query asks for, and the result. */
-    const readWith = async (names: readonly string[], ...steps: object[]) => {
+    const readWith = async (
+      names: readonly string[],
+      steps: readonly object[],
+      others: readonly object[] = [],
+    ) => {
       const fixture = compared(names);
       const [original] = fixture.cards;
       const reads: string[] = [];
@@ -968,7 +972,11 @@ describe("Independent Canvas queries", () => {
         dashboardConfigV2Schema.parse({
           ...fixture,
           cards: [
-            { ...original, transforms: [...original!.transforms, ...steps] },
+            {
+              ...original,
+              queries: [...original!.queries, ...others],
+              transforms: [...original!.transforms, ...steps],
+            },
           ],
         }),
         async (_id, input, filters) => {
@@ -992,7 +1000,7 @@ describe("Independent Canvas queries", () => {
       result.referenceDatasets?.map(({ id }) => id);
 
     it("reads each period of theirs on its own, and no other query's", async () => {
-      const { reads, result } = await readWith(["a", "b"], grouped);
+      const { reads, result } = await readWith(["a", "b"], [grouped]);
       expect(reads).toEqual(["a current", "a reference", "b both"]);
       expect(result.status).toBe("ok");
       expect(references(result)).toEqual(
@@ -1001,18 +1009,24 @@ describe("Independent Canvas queries", () => {
     });
 
     it("reads what is joined to them the same way", async () => {
-      const { reads, result } = await readWith(["a", "b"], grouped, {
-        id: "joined",
-        kind: "align",
-        inputs: ["b", "total-a"],
-        params: {
-          mode: "left",
-          keys: [{ left: "path", right: "path" }],
-          matchAbsent: "tagged",
-          broadcast: "none",
-          rightFields: [{ fieldId: "total", as: "total" }],
-        },
-      });
+      const { reads, result } = await readWith(
+        ["a", "b"],
+        [
+          grouped,
+          {
+            id: "joined",
+            kind: "align",
+            inputs: ["b", "total-a"],
+            params: {
+              mode: "left",
+              keys: [{ left: "path", right: "path" }],
+              matchAbsent: "tagged",
+              broadcast: "none",
+              rightFields: [{ fieldId: "total", as: "total" }],
+            },
+          },
+        ],
+      );
       expect(reads).toEqual([
         "a current",
         "a reference",
@@ -1024,10 +1038,28 @@ describe("Independent Canvas queries", () => {
 
     it("never gives up a query for it", async () => {
       const names = ["a", "b", "c", "d"];
-      const { reads, result } = await readWith(names, grouped);
+      const { reads, result } = await readWith(names, [grouped]);
       expect(reads).toEqual(names.map((name) => `${name} both`));
       expect(result.queries.map(({ status }) => status)).not.toContain("error");
       expect(result.datasets.map(({ id }) => id)).toContain("total-a");
+    });
+
+    it("leaves the reads to a report that takes one for each site", async () => {
+      const { reads } = await readWith(
+        ["a"],
+        [grouped],
+        [
+          {
+            id: "sessions",
+            kind: "fixed",
+            source: { type: "sites", siteIds: [siteId, "demo-site-003"] },
+            context: { filterMode: "inherit", comparison: "off" },
+            definitionId: "traffic.sessions",
+            shape: "scalar",
+          },
+        ],
+      );
+      expect(reads).toEqual(["a both"]);
     });
   });
 

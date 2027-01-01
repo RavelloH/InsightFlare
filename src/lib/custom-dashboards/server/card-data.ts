@@ -2753,9 +2753,15 @@ async function readCanvasCardQueries(
   const mostReads = (reads: ReturnType<typeof referenceReads>) =>
     requested.length + reads.reduce((sum, { most }) => sum + most, 0);
   // Groups added up again need the same, but never at the cost of a query that
-  // the card's budget would no longer reach.
+  // the card's budget would no longer reach. A report over several sites may
+  // take a read for each of them.
   let separate = groupedQueries(steps);
-  if (mostReads(referenceReads(separate)) > DASHBOARD_CARD_QUERY_LIMIT)
+  if (
+    mostReads(referenceReads(separate)) > DASHBOARD_CARD_QUERY_LIMIT ||
+    requested.some(
+      ({ kind, source }) => kind !== "explore" && source.type !== "site",
+    )
+  )
     separate = new Set();
   const references = referenceReads(separate);
   // Every query reads at most itself and one reference before continuing to
