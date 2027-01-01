@@ -7430,6 +7430,14 @@ customAnalyses:
     questionsHint: "這些答案會改變數字，紀錄本身看不出來。跳過的部分不會產生。"
     skip: "不確定，先不算"
     nameSuggests: "從名稱看可能是：{answer}"
+    memory:
+      title: "已記住的回答"
+      hint: "保留這些回答，下次分析該事件時直接使用。所有能管理此網站的人都會用到，也可以修改。"
+      kept: "已為該事件記住這些回答。"
+      save: "記住回答"
+      update: "更新已記住的回答"
+      forget: "不再記住"
+      failed: "未能變更已記住的回答，請再試一次。"
     plan:
       look: "想看什麼"
       lookHint: "每一項都會加入這個事件有資料支持的卡片。"

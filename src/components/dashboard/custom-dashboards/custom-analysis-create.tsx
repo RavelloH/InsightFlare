@@ -60,6 +60,7 @@ import {
 import { DashboardBody } from "./dashboard-page";
 import { EventExample } from "./event-example";
 import { guidedFieldsQuery, guidedWindow } from "./metric-dialog";
+import { PlanMemory } from "./plan-memory";
 import { PlanPreview } from "./plan-preview";
 import { PlanQuestions } from "./plan-questions";
 import { useAnalysisPlan } from "./use-analysis-plan";
@@ -634,7 +635,16 @@ function AnalysisDraftForm({
               }
             >
               {guidedFields.data ? (
-                <PlanQuestions design={design} messages={messages} />
+                <div className="space-y-6">
+                  <PlanQuestions design={design} messages={messages} />
+                  <PlanMemory
+                    key={eventKeyChosen}
+                    design={design}
+                    siteId={site.id}
+                    viewer={viewer}
+                    messages={messages}
+                  />
+                </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
                   <p role="status" className="text-sm text-muted-foreground">

@@ -5,6 +5,11 @@ import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { Direction } from "@/lib/custom-dashboards/generator/candidates";
 import {
+  type MeaningChange,
+  meaningChange,
+  recall,
+} from "@/lib/custom-dashboards/generator/meaning";
+import {
   type AnalysisPlan,
   planAnalysis,
   type PlanWishes,
@@ -50,12 +55,19 @@ export interface AnalysisDesign {
   readonly eventKey: string;
   /** Null until the event was read. */
   readonly plan: AnalysisPlan | null;
+  /** What was said here, and else what was kept from before. */
   readonly answers: Answers;
+  /** What was answered here and is not kept like that. */
+  readonly unsaved: MeaningChange;
+  /** Whether anything is kept about the event. */
+  readonly remembers: boolean;
   readonly directions: readonly Direction[];
   readonly core: readonly string[];
   readonly removed: readonly string[];
   readonly ownOf: (key: string) => WrittenMetric | undefined;
   readonly answer: (id: string, values: readonly string[]) => void;
+  /** Makes what was kept an answer of its own, before it is forgotten. */
+  readonly keepAnswers: () => void;
   readonly toggleDirection: (direction: Direction) => void;
   readonly toggleField: (kind: "numbers" | "splits", path: string) => void;
   readonly toggleFirst: (key: string) => void;
@@ -96,13 +108,17 @@ export function useAnalysisPlan({
     () => planText(messages.customAnalyses.metric),
     [messages],
   );
+  const answers = useMemo(
+    () => ({ ...recall(read?.meaning, read?.fields ?? []), ...said.answers }),
+    [read, said.answers],
+  );
   const plan = useMemo(
     () =>
       read && eventKey
         ? planAnalysis({
             siteId,
             read: { ...read, eventKey },
-            answers: said.answers,
+            answers,
             wishes: {
               directions: said.directions,
               fields: [...said.numbers, ...said.splits],
@@ -119,13 +135,22 @@ export function useAnalysisPlan({
             days,
           })
         : null,
-    [siteId, eventKey, read, days, said, text],
+    [siteId, eventKey, read, days, said, answers, text],
+  );
+  const unsaved = useMemo(
+    () =>
+      read && plan
+        ? meaningChange(plan.asked, answers, read.meaning, read.fields)
+        : {},
+    [read, plan, answers],
   );
   const directions = said.directions ?? plan?.suggested ?? [];
   return {
     eventKey,
     plan,
-    answers: said.answers,
+    answers,
+    unsaved,
+    remembers: Object.keys(read?.meaning ?? {}).length > 0,
     directions,
     core: said.core,
     removed: said.removed,
@@ -133,6 +158,7 @@ export function useAnalysisPlan({
       key.startsWith(OWN) ? said.own[key.slice(OWN.length)] : undefined,
     answer: (id, values) =>
       say(({ answers }) => ({ answers: { ...answers, [id]: values } })),
+    keepAnswers: () => say(() => ({ answers })),
     toggleDirection: (direction) =>
       say((before) => ({
         directions: toggled(

@@ -151,6 +151,137 @@ describe("private project analysis transport over migrated SQLite", () => {
     },
   );
 
+  it(
+    "keeps what an event means for its site, and only for who manages it",
+    { timeout: 15_000 },
+    async () => {
+      const eventKey = "custom:checkout";
+      const kept = (...values: string[]) => ({
+        values,
+        types: [["/plan", "string"]],
+        seen: [],
+      });
+      const save = (
+        change: unknown,
+        site = "site-a",
+        headers?: Record<string, string>,
+      ) =>
+        call(`/meaning?siteId=${site}`, "POST", { eventKey, change }, headers);
+      const now = Date.now();
+      const read = async (site: string) =>
+        (
+          (await (
+            await call(`/fields?siteId=${site}`, "POST", {
+              eventKey,
+              timeRange: {
+                kind: "absolute",
+                from: new Date(now - 1000).toISOString(),
+                to: new Date(now).toISOString(),
+                timeZone: "UTC",
+              },
+            })
+          ).json()) as { data: { meaning: unknown } }
+        ).data.meaning;
+      const viewer = { "x-fixture-user": "viewer" };
+      const role = { "role:/plan": kept("names") };
+      expect((await save(role, "site-a", viewer)).status).toBe(403);
+      expect(
+        (await save(role, "site-a", { origin: "https://elsewhere.test" }))
+          .status,
+      ).toBe(403);
+      for (const wrong of [
+        {},
+        { "base:/plan": kept("all") },
+        { "role:plan": kept("names") },
+        { "role:/plan": { ...kept("names"), sample: "x" } },
+        { "reached:/plan": kept("someone@example.com") },
+        { "reached:/plan": kept() },
+      ])
+        expect((await save(wrong)).status).toBe(400);
+      expect(await read("site-a")).toEqual({});
+
+      const saved = await save(role);
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toEqual({ data: role });
+      // Other answers stay, a later one replaces the whole of an earlier one.
+      await save({ object: kept("/plan") });
+      await save({ "role:/plan": { ...kept("stage"), types: [] } });
+      const both = {
+        object: kept("/plan"),
+        "role:/plan": { ...kept("stage"), types: [] },
+      };
+      expect(await read("site-a")).toEqual(both);
+      expect(await read("site-b")).toEqual({});
+      await save({ object: null, carrier: null });
+      expect(await read("site-a")).toEqual({
+        "role:/plan": both["role:/plan"],
+      });
+      // It is no analysis, and is never listed as one.
+      expect(await (await call("?siteId=site-a")).json()).toMatchObject({
+        data: { items: [] },
+      });
+
+      await save(role, "site-b");
+      const forget = (headers?: Record<string, string>) =>
+        call(
+          "/meaning?siteId=site-a&eventKey=" + encodeURIComponent(eventKey),
+          "DELETE",
+          undefined,
+          headers,
+        );
+      expect((await forget(viewer)).status).toBe(403);
+      expect((await forget()).status).toBe(200);
+      expect(await read("site-a")).toEqual({});
+      expect(await read("site-b")).toEqual(role);
+      expect((await call("/meaning?siteId=site-a", "DELETE")).status).toBe(400);
+    },
+  );
+
+  it(
+    "bounds what is kept, and reads nothing that it does not know",
+    { timeout: 15_000 },
+    async () => {
+      const save = (eventKey: string, id: string, size = 1, values = 1) =>
+        call("/meaning?siteId=site-a", "POST", {
+          eventKey,
+          change: Object.fromEntries(
+            Array.from({ length: size }, (_, index) => [
+              `${id}${index}`,
+              {
+                values: Array.from({ length: values }, () => "x".repeat(400)),
+                types: [],
+                seen: [],
+              },
+            ]),
+          ),
+        });
+      expect((await save("custom:wide", "reached:/a", 64, 3)).status).toBe(429);
+      expect((await save("custom:checkout", "reached:/a", 64)).status).toBe(
+        200,
+      );
+      expect((await save("custom:checkout", "reached:/b", 65)).status).toBe(
+        400,
+      );
+      expect((await save("custom:checkout", "reached:/b", 64)).status).toBe(
+        200,
+      );
+      expect((await save("custom:checkout", "reached:/c", 64)).status).toBe(
+        429,
+      );
+      db.exec(`
+      UPDATE analysis_definitions SET config_version = 2;
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 499)
+      INSERT INTO analysis_definitions(id, site_id, kind, name)
+        SELECT 'e' || i, 'site-a', 'event-meaning', 'e' || i FROM n;
+    `);
+      // What a later version wrote is neither read nor written over.
+      expect((await save("custom:checkout", "reached:/a")).status).toBe(429);
+      expect((await save("custom:one-more", "reached:/a")).status).toBe(429);
+      db.exec("DELETE FROM analysis_definitions WHERE id = 'e1'");
+      expect((await save("custom:one-more", "reached:/a")).status).toBe(200);
+    },
+  );
+
   it("returns metadata from only the requested site and keeps previews read-only", async () => {
     const clock = Date.now() - 60_000;
     const event = db.prepare(`INSERT INTO events
@@ -216,6 +347,7 @@ describe("private project analysis transport over migrated SQLite", () => {
         // The record of its own site only.
         examples: [{ value: { plan: "basic" }, masked: false, cut: false }],
         open: false,
+        meaning: {},
       },
     });
     const wide = { ...range, from: "2020-01-01T00:00:00.000Z" };
