@@ -66,6 +66,8 @@ export interface InsightDaySummary {
   readonly counts: Readonly<Record<InsightDimension, InsightCounts>>;
   /** Visitors per browser, system, country and time zone, as a JSON array. */
   readonly clients: InsightCounts;
+  /** Visitors that an AI assistant brought. Older days do not have it. */
+  readonly ai?: number;
   /** Days that were counted before this was added do not have it. */
   readonly windows?: InsightWindows;
   /**

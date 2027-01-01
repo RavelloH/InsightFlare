@@ -399,6 +399,25 @@ describe("detectTrends", () => {
     );
   });
 
+  it("finds a rise of AI visitors that is small for the site", () => {
+    const days = (counted: number) =>
+      site(70, (n) => ({
+        visitors: 1000,
+        ...(n < counted ? { ai: n < 28 ? 3 : 0 } : {}),
+      }));
+    expect(detectTrends(days(70))).toEqual([
+      {
+        metric: "ai",
+        name: "ai_assistant",
+        direction: "up",
+        value: 84,
+        expected: 0,
+      },
+    ]);
+    // Days before they were counted are not days without any.
+    expect(detectTrends(days(28))).toEqual([]);
+  });
+
   it("ignores one spike, a steady site and a short history", () => {
     expect(
       detectTrends(site(70, (n) => (n === 3 ? { visitors: 2000 } : {}))),

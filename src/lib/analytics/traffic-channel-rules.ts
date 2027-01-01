@@ -417,3 +417,15 @@ export function classifyTrafficChannel(
     if (isFrom(domains)) return channel;
   return "referral";
 }
+
+/** The same answer as the classification, cheap for the many other visits. */
+export function isAiAssistantVisit(input: TrafficChannelInput): boolean {
+  const host = `.${normalized(input.referrerHost)}`;
+  return (
+    (AI_UTM_SOURCES.includes(normalized(input.utmSource)) ||
+      REFERRER_DOMAINS.ai_assistant.some((domain) =>
+        host.endsWith(`.${domain}`),
+      )) &&
+    classifyTrafficChannel(input) === "ai_assistant"
+  );
+}

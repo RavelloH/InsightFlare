@@ -1935,6 +1935,7 @@ insights:
     event: "Count of event {name}"
     goal: "Conversion rate of goal {name}"
     revenue: "{name} revenue"
+    ai: "Visitors from AI assistants"
     bounceRate: "Bounce rate"
     duration: "Average duration"
     unknownCountry: "Share of visitors from unknown countries"
