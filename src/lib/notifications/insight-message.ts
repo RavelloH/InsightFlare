@@ -14,6 +14,7 @@ import {
   insightCauseTexts,
   insightChange,
   insightDayRange,
+  insightGoalText,
   insightName,
   insightNumbers,
   insightOrdersText,
@@ -99,6 +100,7 @@ export function insightItemText(
   const segment =
     insightSegmentText([item.signal], context) ??
     insightOrdersText(item.signal, context);
+  const goalText = insightGoalText(item.signal, context);
   return {
     title: itemTitle(locale, item),
     labels: [
@@ -112,6 +114,7 @@ export function insightItemText(
     change: insightChange(item.signal, context),
     details: [
       insightDayRange(locale, item),
+      ...(goalText ? [goalText] : []),
       ...(item.source === undefined
         ? []
         : [

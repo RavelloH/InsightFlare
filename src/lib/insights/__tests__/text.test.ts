@@ -7,6 +7,7 @@ import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import {
   insightChange,
   insightDayLabel,
+  insightGoalText,
   insightMainSource,
   insightNumbers,
   insightOrdersText,
@@ -117,6 +118,28 @@ describe("insight texts", () => {
       ),
     ).toBeUndefined();
     expect(insightOrdersText(signal("visitors"), context)).toBeUndefined();
+  });
+
+  it("tells how many visitors a goal rate is made of", () => {
+    const goalCounts = {
+      visitors: 12_500,
+      converted: 40,
+      baselineVisitors: 28_000,
+      baselineConverted: 14,
+      baselineDays: 28,
+    };
+    expect(insightGoalText(signal("goal", "a", { goalCounts }), context)).toBe(
+      "40 of 12,500 visitors converted, usually about <1 of 1,000",
+    );
+    expect(
+      insightGoalText(
+        signal("goal", "a", { goalCounts, window: "week" }),
+        context,
+      ),
+    ).toBe(
+      "40 of 12,500 daily visitors converted (counted once a day), usually about 4 of 7,000",
+    );
+    expect(insightGoalText(signal("goal", "a"), context)).toBeUndefined();
   });
 
   it("gives no percentage of next to nothing", () => {

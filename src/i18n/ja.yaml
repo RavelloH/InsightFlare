@@ -1945,6 +1945,8 @@ insights:
     silent: "訪問を受信していません"
     referrer: "新しい参照元：{subject}"
   numbers:
+    goalDay: "訪問者 {visitors} 人のうち {converted} 人がコンバージョン（通常は約 {usualVisitors} 人中 {usualConverted} 人）"
+    goalWeek: "延べ訪問者 {visitors} 人のうち {converted} 人がコンバージョン（1 日単位で重複除外、通常は約 {usualVisitors} 人中 {usualConverted} 人）"
     p75: "p75 {value}、以前は {expected}"
     others: "有効訪問 {value}、他の参照元 {expected}"
     day: "{value}、普段は約{expected}"

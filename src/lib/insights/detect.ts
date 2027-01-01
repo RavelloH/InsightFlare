@@ -63,6 +63,8 @@ export interface InsightSignal {
   };
   /** The condition of a goal when it was judged. */
   readonly goalFingerprint?: string;
+  /** Missing in older insights. */
+  readonly goalCounts?: InsightGoalVisitors;
 }
 
 export interface InsightFinding {
@@ -106,12 +108,23 @@ export interface InsightTrend {
   readonly expected: number;
 }
 
+/** The visitors behind the rates of a goal, before any sampling. */
+export interface InsightGoalVisitors {
+  readonly visitors: number;
+  readonly converted: number;
+  /** Summed over `baselineDays` days. */
+  readonly baselineVisitors: number;
+  readonly baselineConverted: number;
+  readonly baselineDays: number;
+}
+
 interface Hit {
   readonly window: "day" | "week";
   readonly value: number;
   readonly expected: number;
   readonly score: number;
   readonly goalFingerprint?: string;
+  readonly goalCounts?: InsightGoalVisitors;
 }
 
 const DIMENSIONS = ["source", "page", "country", "campaign", "event"] as const;
@@ -326,6 +339,13 @@ function testGoal(
         ? converted >= 1.15 * usual
         : converted <= 0.85 * usual;
     const enough = moved && Math.abs(converted - visitors * rate) >= 5;
+    const goalCounts = {
+      visitors,
+      converted,
+      baselineVisitors: usualVisitors,
+      baselineConverted: usualConverted,
+      baselineDays: before.length,
+    };
     // Larger samples do not change the result, only the work.
     if (visitors > 4000) {
       converted = Math.round((converted * 4000) / visitors);
@@ -344,6 +364,7 @@ function testGoal(
         expected: 100 * rate,
         score,
         goalFingerprint: days.at(-1)!.goals[goalId]!.fingerprint,
+        goalCounts,
       });
   }
   return hits;
@@ -565,6 +586,7 @@ export function detectInsights(
       expected,
       score,
       goalFingerprint,
+      goalCounts,
     } of byDirection.values())
       signals.push({
         metric,
@@ -582,6 +604,7 @@ export function detectInsights(
             ? 0.001
             : 0.0002),
         ...(goalFingerprint ? { goalFingerprint } : {}),
+        ...(goalCounts ? { goalCounts } : {}),
       });
   };
 

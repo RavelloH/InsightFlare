@@ -58,6 +58,7 @@ import {
   insightChange,
   insightDayLabel,
   insightDayRange,
+  insightGoalText,
   insightMainSource,
   insightName,
   insightNumbers,
@@ -125,6 +126,7 @@ export function InsightCard({
   const segment =
     insightSegmentText(item.signals.slice(0, 1), text) ??
     insightOrdersText(lead, text);
+  const goalText = insightGoalText(lead, text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -243,6 +245,12 @@ export function InsightCard({
           >
             {insightValue(lead, lead.expected, locale)}
           </Fact>
+          {goalText ? (
+            <div className="text-muted-foreground tabular-nums sm:col-span-2">
+              <dt className="sr-only">{copy.categories.goal}</dt>
+              <dd>{goalText}</dd>
+            </div>
+          ) : null}
           {/* The day before is shown, but it still goes on. */}
           {item.live?.active && !isLiveOnly(item) ? (
             <Fact label={copy.detail.now}>

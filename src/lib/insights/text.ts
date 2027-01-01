@@ -207,6 +207,30 @@ export function insightNumbers(
   });
 }
 
+/** How many visitors the rates of a goal are made of. */
+export function insightGoalText(
+  { window, goalCounts }: InsightSignal,
+  { locale, messages }: TextContext,
+): string | undefined {
+  if (!goalCounts) return undefined;
+  const { numbers } = messages.insights;
+  const { baselineVisitors, baselineConverted, baselineDays } = goalCounts;
+  const length = window === "week" ? 7 : 1;
+  const count = (value: number) =>
+    value > 0 && value < 1
+      ? `<${numberFormat(locale, 1)}`
+      : numberFormat(locale, Math.round(value));
+  return formatI18nTemplate(
+    window === "week" ? numbers.goalWeek : numbers.goalDay,
+    {
+      visitors: count(goalCounts.visitors),
+      converted: count(goalCounts.converted),
+      usualVisitors: count((baselineVisitors * length) / baselineDays),
+      usualConverted: count((baselineConverted * length) / baselineDays),
+    },
+  );
+}
+
 /** The time that a signal is about; null for a single day. */
 export function insightWindow(
   { window, hours = 1 }: InsightSignal,

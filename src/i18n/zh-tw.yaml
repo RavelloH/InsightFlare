@@ -1944,6 +1944,8 @@ insights:
     silent: "沒有收到造訪"
     referrer: "新引薦來源：{subject}"
   numbers:
+    goalDay: "{visitors} 位訪客中有 {converted} 位轉換，往常約 {usualVisitors} 位中有 {usualConverted} 位"
+    goalWeek: "{visitors} 訪客人次中有 {converted} 轉換人次（按日去重），往常約 {usualVisitors} 中有 {usualConverted}"
     p75: "p75 {value}，之前 {expected}"
     others: "有效造訪 {value}，其他來源 {expected}"
     day: "{value}，往常約 {expected}"

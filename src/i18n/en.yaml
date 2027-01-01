@@ -1954,6 +1954,8 @@ insights:
     silent: "No visits arriving"
     referrer: "New referrer: {subject}"
   numbers:
+    goalDay: "{converted} of {visitors} visitors converted, usually about {usualConverted} of {usualVisitors}"
+    goalWeek: "{converted} of {visitors} daily visitors converted (counted once a day), usually about {usualConverted} of {usualVisitors}"
     p75: "p75 {value}, before {expected}"
     others: "Engaged {value}, other sources {expected}"
     day: "{value}, usually about {expected}"
