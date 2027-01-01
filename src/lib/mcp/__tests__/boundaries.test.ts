@@ -1559,6 +1559,77 @@ describe("MCP site resource operations", () => {
     }
   });
 
+  it("reports consistent visitor counts, preserved visit attributes, and direct-event spans in get_record", async () => {
+    const { db, run } = harness();
+    const now = Date.now();
+    const visitAt = now - 600_000;
+    const directStartAt = now - 360_000;
+    const directEndAt = now - 60_000;
+    db.exec(`INSERT OR IGNORE INTO site_identities(site_pk,site_id) VALUES(1,'s');
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,ended_at,duration_ms,status,pathname,hostname,referrer_host,country,device_type)
+        VALUES(1,'s','visit-1','session-visit','visitor-mixed',${visitAt},${visitAt + 10_000},${visitAt + 10_000},10000,'complete','/home','site.example.org','search.example','JP','mobile');
+      INSERT INTO event_names(id,site_pk,name) VALUES(1,1,'renewed');
+      INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,session_id,visitor_id,node_count,payload_bytes)
+        VALUES(1,'direct-1',1,${directStartAt},${directStartAt},'server','session-direct','visitor-mixed',1,2),
+              (1,'direct-2',1,${directEndAt},${directEndAt},'server','session-direct','visitor-mixed',1,2)`);
+    const request = {
+      subject,
+      timeRange: { kind: "preset", preset: "last_7_days" },
+    };
+
+    const visitor = await run("get_record", {
+      ...request,
+      type: "visitor",
+      id: "visitor-mixed",
+    });
+    expect(visitor.data).toEqual({
+      visitorId: "visitor-mixed",
+      firstSeenAt: visitAt,
+      lastSeenAt: directEndAt,
+      sessions: 2,
+      views: 1,
+      referrerHost: "search.example",
+      country: "JP",
+      deviceType: "mobile",
+    });
+
+    const directSession = await run("get_record", {
+      ...request,
+      type: "session",
+      id: "session-direct",
+    });
+    expect(directSession.data).toEqual({
+      sessionId: "session-direct",
+      startedAt: directStartAt,
+      endedAt: directEndAt,
+      durationMs: 300_000,
+      views: 0,
+      events: 2,
+      entryPath: null,
+      referrerHost: null,
+      country: null,
+      deviceType: null,
+    });
+
+    const visitSession = await run("get_record", {
+      ...request,
+      type: "session",
+      id: "session-visit",
+    });
+    expect(visitSession.data).toEqual({
+      sessionId: "session-visit",
+      startedAt: visitAt,
+      endedAt: visitAt + 10_000,
+      durationMs: 10_000,
+      views: 1,
+      events: 0,
+      entryPath: "/home",
+      referrerHost: "search.example",
+      country: "JP",
+      deviceType: "mobile",
+    });
+  });
+
   it("requires journey access for visitor records", async () => {
     const { run } = harness(["analytics_detail:read"]);
     await expect(
