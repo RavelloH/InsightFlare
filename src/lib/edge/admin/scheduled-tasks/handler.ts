@@ -8,6 +8,7 @@ import {
   na,
   parseJson,
 } from "@/lib/edge/admin/response";
+import { registerMissingTasks } from "@/lib/edge/scheduled-tasks/execution";
 import {
   getScheduledTaskDefinition,
   SCHEDULED_TASKS,
@@ -680,6 +681,11 @@ export async function handleScheduledTasksAdmin(
           },
           503,
         );
+      if (action === "run") {
+        await registerMissingTasks(env, [], Math.floor(Date.now() / 1000), [
+          task.key as ScheduledTaskKey,
+        ]);
+      }
       const runner = taskRunner(env, task.key as ScheduledTaskKey);
       const accepted =
         action === "run"
@@ -724,11 +730,19 @@ export async function handleScheduledTasksAdmin(
       (timeChanged || enabled === 1)
     ) {
       const db = createDatabaseRuntime(env.DB);
-      const state = await db.first<ScheduleStateRow>({
-        sql: "SELECT task_key AS taskKey, enabled, next_run_at AS nextRunAt, schedule_json AS scheduleJson, schedule_anchor_at AS scheduleAnchorAt FROM scheduled_task_schedule_state WHERE task_key = ?",
-        bindings: [task.key],
-        tag: "admin.scheduled_tasks.read_anchor",
-      });
+      const readState = () =>
+        db.first<ScheduleStateRow>({
+          sql: "SELECT task_key AS taskKey, enabled, next_run_at AS nextRunAt, schedule_json AS scheduleJson, schedule_anchor_at AS scheduleAnchorAt FROM scheduled_task_schedule_state WHERE task_key = ?",
+          bindings: [task.key],
+          tag: "admin.scheduled_tasks.read_anchor",
+        });
+      let state = await readState();
+      if (!state) {
+        await registerMissingTasks(env, [], Math.floor(Date.now() / 1000), [
+          task.key as ScheduledTaskKey,
+        ]);
+        state = await readState();
+      }
       if (!state)
         return badRequest("Task schedule is unavailable", undefined, req);
       if (timeChanged || state.enabled === 0) {
@@ -786,15 +800,23 @@ export async function handleScheduledTasksAdmin(
     }
     if (enabled !== undefined && !scheduleUpdated) {
       if (!task) return badRequest("Unknown scheduled task", undefined, req);
-      await createDatabaseRuntime(env.DB).run({
-        sql: `
-          UPDATE scheduled_task_schedule_state
-          SET enabled = ?, updated_at = unixepoch()
-          WHERE task_key = ?
-        `,
-        bindings: [enabled, task.key],
-        tag: "admin.scheduled_tasks.update_enabled",
-      });
+      const updateEnabled = () =>
+        createDatabaseRuntime(env.DB).run({
+          sql: `
+            UPDATE scheduled_task_schedule_state
+            SET enabled = ?, updated_at = unixepoch()
+            WHERE task_key = ?
+          `,
+          bindings: [enabled, task.key],
+          tag: "admin.scheduled_tasks.update_enabled",
+        });
+      const result = await updateEnabled();
+      if (result?.meta && Number(result.meta.changes) === 0) {
+        await registerMissingTasks(env, [], Math.floor(Date.now() / 1000), [
+          task.key as ScheduledTaskKey,
+        ]);
+        await updateEnabled();
+      }
     }
 
     const retentionPatch =
