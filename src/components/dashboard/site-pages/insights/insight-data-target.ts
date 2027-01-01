@@ -8,8 +8,9 @@ import {
   withDashboardFilterSearchParams,
 } from "@/lib/dashboard/filter-state";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
-import type { FilterFieldId } from "@/lib/filter-contract";
+import type { FilterCondition, FilterFieldId } from "@/lib/filter-contract";
 import { insightDayStartMs } from "@/lib/insights/calendar";
+import type { InsightCauseView } from "@/lib/insights/cause";
 import type { InsightMetric } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import { halfHourEnd, HOUR_MS } from "@/lib/insights/live";
@@ -44,6 +45,8 @@ const WINDOW_DAYS = { day: 1, week: 7, month: 28, hours: 1 };
 export type InsightViewSignal = InsightEvidence & {
   /** All hosts of a source site; `name` is the one with the most visits. */
   readonly hosts?: readonly string[];
+  /** A cause of the change, to be seen together with it. */
+  readonly also?: InsightCauseView;
 };
 
 /** A spike was counted up to a half hour; a silence lasts up to now. */
@@ -57,9 +60,16 @@ function lastHours(
   return { from: to - hours * HOUR_MS, to };
 }
 
+const condition = (field: string, name: string): FilterCondition => ({
+  kind: "condition",
+  target: { kind: "field", field: field as FilterFieldId },
+  operator: "eq",
+  value: name || DIRECT_REFERRER_FILTER_VALUE,
+});
+
 /** Where the numbers of a signal can be seen, and the time they are from. */
 export function insightDataTarget(
-  { metric, name, hosts, window, day, hours, at }: InsightViewSignal,
+  { metric, name, hosts, also, window, day, hours, at }: InsightViewSignal,
   timeZone: string,
 ): { path: string; range: { from: number; to: number } } {
   const field = FILTER_FIELDS[metric];
@@ -74,18 +84,32 @@ export function insightDataTarget(
       DETAIL_QUERY_PARAM,
       systemEventRegistry.get(name) ? eventKey(name, true) : name,
     );
+
+  const conditions: FilterCondition[] = [];
   // Without a name, the speed of the whole site is meant.
-  else if (field && (name || !isPerfMetric(metric)))
+  if (field && (name || !isPerfMetric(metric)))
+    conditions.push(
+      hosts && hosts.length > 1
+        ? { ...condition(field, name), operator: "in", value: [...hosts] }
+        : condition(field, name),
+    );
+  if (also) conditions.push(condition(FILTER_FIELDS[also.metric]!, also.name));
+  if (conditions.length > 0) {
+    // Only the first page of a session has its referrer.
+    if (
+      also &&
+      conditions.length > 1 &&
+      [metric, also.metric].includes("source")
+    )
+      params.set("scope", "session");
     params = withDashboardFilterSearchParams(params, {
       ...EMPTY_DASHBOARD_FILTER_DOCUMENT,
-      root: {
-        kind: "condition",
-        target: { kind: "field", field: field as FilterFieldId },
-        ...(hosts && hosts.length > 1
-          ? { operator: "in", value: [...hosts] }
-          : { operator: "eq", value: name || DIRECT_REFERRER_FILTER_VALUE }),
-      },
+      root:
+        conditions.length > 1
+          ? { kind: "and", children: conditions }
+          : conditions[0]!,
     });
+  }
   const query = serializeDashboardSearchParams(params);
   return {
     path: (SECTIONS[metric] ?? "") + (query ? `?${query}` : ""),
