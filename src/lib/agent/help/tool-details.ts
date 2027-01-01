@@ -266,7 +266,7 @@ export const toolDetails = {
     result:
       "Preview reports normalized changed settings; execution returns updated settings and version.",
     limitations: [
-      "KV version checks are best effort. Privacy euMode and trackingStrength are coupled; do not infer all readable fields are writable.",
+      "KV version checks are best effort. Privacy euMode and trackingStrength are coupled: euMode=true sets weak, euMode=false transitions weak to smart without changing smart or strong, and conflicting euMode/trackingStrength pairs are rejected. visitorTokenMode and dataRetentionDays are deprecated legacy fields; D1 traffic retention is indefinite.",
     ],
   },
   get_tracking_setup: {

@@ -1,9 +1,5 @@
 import type { AiFailure } from "@/lib/ai/chart-explanation";
-import {
-  AI_BACKGROUND_USER_ID,
-  AI_REPORT_FEATURE,
-  aiBackgroundDailyLimit,
-} from "@/lib/ai/config";
+import { AI_BACKGROUND_USER_ID, AI_REPORT_FEATURE } from "@/lib/ai/config";
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
 import { notificationChartOf } from "@/lib/notifications/chart";
@@ -16,10 +12,11 @@ import {
   reportPeriod,
 } from "@/lib/notifications/report-content";
 
+import { askAssist } from "./assist";
 import { findUnknownNumbers, parseFindings } from "./chart-answer";
 import { cleanName, dateFormatter } from "./chart-facts";
 import { AI_LANGUAGE } from "./explain-chart";
-import { type AiMessage, askWorkersAi, readAiConfig } from "./workers-ai";
+import type { AiMessage } from "./workers-ai";
 
 const MAX_OUTPUT_TOKENS = 300;
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -248,26 +245,25 @@ async function writeSummary(
     { role: "user", content: facts },
   ];
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-    const config = await readAiConfig(env);
     const leftMs = endsAt - Date.now();
     if (leftMs <= 0) return { ok: false, reason: "no_time_left" };
-    const answer = await askWorkersAi(
-      env,
-      {
-        ...config,
-        // All reports count as one user, with a limit of their own, so that
-        // enough is left for people who ask for something.
-        userDailyLimit: aiBackgroundDailyLimit(config),
-      },
-      {
-        userId: AI_BACKGROUND_USER_ID,
-        feature: AI_REPORT_FEATURE,
-        messages,
-        maxTokens: MAX_OUTPUT_TOKENS,
-        timeoutMs: Math.min(REQUEST_TIMEOUT_MS, leftMs),
-      },
-    );
-    if (!answer.ok) return answer;
+    // All reports count as one user, with a limit of their own, so that enough
+    // is left for people who ask for something.
+    const answer = await askAssist(env, {
+      userId: AI_BACKGROUND_USER_ID,
+      feature: AI_REPORT_FEATURE,
+      messages,
+      maxTokens: MAX_OUTPUT_TOKENS,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      leftMs,
+      background: true,
+    });
+    if (!answer.ok)
+      // A report has nothing that needs to be shared.
+      return {
+        ok: false,
+        reason: answer.reason === "not_shared" ? "failed" : answer.reason,
+      };
     const sentences = parseFindings(answer.text)
       .slice(0, MAX_SENTENCES)
       .map(withoutQuotedNumbers);

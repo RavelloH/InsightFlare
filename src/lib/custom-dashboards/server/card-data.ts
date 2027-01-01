@@ -17,8 +17,8 @@ import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-valu
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import {
-  type SiteExploreQueryDto,
-  SiteExploreQueryDtoSchema,
+  type CanvasExploreQueryDto,
+  CanvasExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   calculatedParamsSchema,
@@ -118,6 +118,7 @@ import {
   formatFilterDsl,
 } from "@/lib/filter-contract";
 
+import { type CanvasDomainRead, canvasDomainRequest } from "./canvas-domain";
 import type {
   CanvasExplorePage,
   CanvasScopedExploreSource,
@@ -137,6 +138,10 @@ export type DashboardQueryInput = {
     | "realtime"
     | "performance"
     | "retention"
+    | "revenue_report"
+    | "revenue_currency_breakdown"
+    | "attribution_report"
+    | "session_paths"
     | "breakdown"
     | "event_types"
     | "team_sites";
@@ -151,7 +156,10 @@ function fixedReadFailure(error: unknown): string {
   const code = error instanceof Error ? error.message : undefined;
   return code === "query_too_expensive" || code === "query-cost-exceeded"
     ? "query_budget_exceeded"
-    : code === "capability-denied" || code === "temporarily_unavailable"
+    : code === "capability-denied" ||
+        code === "temporarily_unavailable" ||
+        code === "revenue_rates_unavailable" ||
+        code === "range-not-supported"
       ? code
       : isD1Overload(error)
         ? "temporarily_unavailable"
@@ -1519,7 +1527,7 @@ export type CanvasQueryIntent =
   | {
       readonly kind: "explore";
       readonly siteId: string;
-      readonly input: SiteExploreQueryDto;
+      readonly input: CanvasExploreQueryDto;
       readonly pageSeriesLimit?: number;
       readonly filters: FilterDocument;
       readonly factBrush?: ExploreFactBrush;
@@ -1578,7 +1586,7 @@ export interface CanvasCardReadOptions {
   ) => Promise<ResolvedCanvasScopedExplore | null>;
   readonly executeExplore?: (
     siteId: string,
-    input: SiteExploreQueryDto,
+    input: CanvasExploreQueryDto,
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
@@ -1789,7 +1797,7 @@ function prepareCanvasExplorePage(
       status: "error",
       code: "invalid_reference_range",
     };
-  const parsed = SiteExploreQueryDtoSchema.safeParse({
+  const parsed = CanvasExploreQueryDtoSchema.safeParse({
     ...rankedDefinition(query.definition),
     timeRange: { kind: "absolute", ...absoluteCanvasRange(window) },
     scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
@@ -1992,7 +2000,7 @@ async function exploreCanvasQuery(
   if (plan.status === "error") return plan;
   const { input, compare, filters, factBrush } = plan;
   const readPage = (
-    pageInput: SiteExploreQueryDto,
+    pageInput: CanvasExploreQueryDto,
     pageFilters = filters,
   ): Promise<CanvasExploreResult> => {
     if (scoped)
@@ -2245,11 +2253,14 @@ async function fixedCanvasQuery(
     options = { ...options, interval: "day" };
   const { context } = query;
   const header = headerReference(query, options);
+  const domainReport = query.kind === "fixed" && query.domain !== undefined;
   const comparability =
-    NATIVE_COMPARISON_SHAPES.includes(query.shape) && query.kind !== "realtime";
+    NATIVE_COMPARISON_SHAPES.includes(query.shape) &&
+    query.kind !== "realtime" &&
+    !domainReport;
   const reread =
     header ??
-    (REREAD_COMPARISON_SHAPES.includes(query.shape) &&
+    ((domainReport || REREAD_COMPARISON_SHAPES.includes(query.shape)) &&
     comparisonMode(config, query) === "previous"
       ? { mode: "previous" as const }
       : undefined);
@@ -2312,6 +2323,59 @@ async function fixedCanvasQuery(
   const expression = [context.filterDsl, context.operandFilterDsl].filter(
     (item) => item?.trim(),
   );
+  if (query.kind === "fixed" && domainReport) {
+    const global = parseBindingFilter(config.defaults.filterDsl);
+    if (!global)
+      return { queryId: query.id, status: "error", code: "invalid_filter" };
+    const effective = effectiveBindingFilters(
+      global,
+      config.defaults.scopePreference,
+      {
+        ...context,
+        filterDsl:
+          expression.length > 1
+            ? expression.map((value) => "(" + value + ")").join(" AND ")
+            : (expression[0] ?? ""),
+      },
+    );
+    if (!effective.ok)
+      return { queryId: query.id, status: "error", code: effective.reason };
+    const window = bindingWindow(
+      canvasGlobalWindow(config, options),
+      context.range,
+      options.nowMs,
+    );
+    if (window.from >= window.to || window.to - window.from > 366 * 86_400_000)
+      return { queryId: query.id, status: "error", code: "invalid_range" };
+    const request = canvasDomainRequest(
+      query,
+      { kind: "absolute", ...absoluteCanvasRange(window) },
+      window.interval,
+      effective.filters,
+    );
+    if (!request)
+      return { queryId: query.id, status: "error", code: "capability-denied" };
+    try {
+      const { dataset, demoSampled } = (await run(
+        { kind: "fixed", input: request },
+        (signal) => options.executeFixed(request, signal),
+      )) as CanvasDomainRead;
+      options.signal?.throwIfAborted();
+      return {
+        queryId: query.id,
+        status: dataset.metadata.completeness === "partial" ? "partial" : "ok",
+        current: { ...dataset, id: query.id },
+        ...(demoSampled ? { demoSampled: true } : {}),
+      };
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      return {
+        queryId: query.id,
+        status: "error",
+        code: fixedReadFailure(error),
+      };
+    }
+  }
   const provider: DashboardConfig = {
     defaults: {
       ...config.defaults,

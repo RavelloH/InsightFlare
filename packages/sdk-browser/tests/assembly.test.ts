@@ -383,6 +383,14 @@ describe("assembly", () => {
     expect(outboundModules).toContain("elementsText");
     expect(outboundModules).not.toContain("elementsName");
     expect(outboundModules).not.toContain("privacyIdentifier");
+
+    const fileSelectionModules = trackerModules(["fileSelection"], true);
+    expect(fileSelectionModules).toContain("forms");
+    expect(fileSelectionModules).toContain("listen");
+    expect(fileSelectionModules).toContain("record");
+    expect(fileSelectionModules).not.toContain("formTrack");
+    expect(fileSelectionModules).not.toContain("leave");
+    expect(fileSelectionModules).not.toContain("hide");
   });
 
   it("keeps partial plugin bundles and fullSdk within incremental raw and gzip size ceilings", () => {
@@ -444,6 +452,10 @@ describe("assembly", () => {
     const printTracking = measureDelta([...default8, "printTracking"]);
     expect(printTracking.raw).toBeLessThanOrEqual(1_700);
     expect(printTracking.gzip).toBeLessThanOrEqual(820);
+
+    const fileSelection = measureDelta([...default8, "fileSelection"]);
+    expect(fileSelection.raw).toBeLessThanOrEqual(3_950);
+    expect(fileSelection.gzip).toBeLessThanOrEqual(1_850);
 
     const fullSdk = measureDelta([...TRACKER_FEATURES]);
     expect(fullSdk.raw).toBeLessThanOrEqual(39_000);

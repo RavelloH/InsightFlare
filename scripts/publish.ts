@@ -41,6 +41,12 @@ export function buildArgs(options: CommonOptions): string[] {
   if (options.allowRemote) {
     args.push("--allow-remote");
   }
+  if (options.skipPrebuild) {
+    args.push("--skip-prebuild");
+  }
+  if (options.skipSdk) {
+    args.push("--skip-sdk");
+  }
   return args;
 }
 

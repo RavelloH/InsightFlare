@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
 import {
   analyticsFilterRegistry,
+  attachScopedFilterMetadata,
+  createQueryTime,
+  createScopedFilterPlan,
   type FunnelConfigV2,
 } from "@/lib/edge/analytics/contract";
 import {
@@ -18,6 +22,7 @@ import { buildFunnelTrailPlan } from "@/lib/edge/analytics/providers/d1/internal
 import {
   applyObservationFilterToScopedDataset,
   assertSafeScopedObservationCtePrefix,
+  scopedDatasetFor,
   type ScopedDatasetSql,
 } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import { parseFilterDsl } from "@/lib/filter-contract";
@@ -1183,5 +1188,102 @@ scope_final_events_values(event_pk, event_id, site_pk, session_id, visitor_id, o
         db.close();
       }
     }
+  });
+
+  it.each([
+    ["page.path global filter", 'page.path eq "/pricing"'],
+    ["unlinked server-event global filter", 'event.name eq "signup"'],
+  ] as const)(
+    "evaluates funnel step session boundaries against scope_raw_visits under %s",
+    (_label, globalDsl) => {
+      const db = new DatabaseSync(":memory:");
+      try {
+        db.exec(readFileSync("docs/schema.sql", "utf8"));
+        db.exec(`
+          INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-1');
+          INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'signup');
+          INSERT INTO visits(
+            visit_id, site_id, site_pk, visitor_id, session_id, status,
+            started_at, last_activity_at, pathname, hostname
+          ) VALUES
+            ('v1', 'site-1', 1, 'u1', 's1', 'finalized', 10000, 10000, '/landing', 'example.com'),
+            ('v2', 'site-1', 1, 'u1', 's1', 'finalized', 20000, 20000, '/pricing', 'example.com'),
+            ('v3', 'site-1', 1, 'u1', 's1', 'finalized', 30000, 30000, '/thank-you', 'example.com');
+          INSERT INTO events(
+            site_pk, event_id, event_name_id, occurred_at, received_at, sequence,
+            source, visit_id, session_id, visitor_id, properties_json, node_count, payload_bytes
+          ) VALUES
+            (1, 'e1', 1, 25000, 25000, 0, 'server', NULL, 's1', 'u1', '{}', 1, 2);
+        `);
+
+        const parsed = parseFilterDsl(globalDsl, analyticsFilterRegistry);
+        const plan = createScopedFilterPlan(
+          "funnel-analysis",
+          parsed,
+          "event",
+        )!;
+        const scoped = scopedDatasetFor(
+          "site-1",
+          {
+            startMs: 0,
+            endExclusiveMs: 60_000,
+            nowMs: 60_000,
+            timeZone: "UTC",
+          },
+          attachScopedFilterMetadata(parsed, {
+            requestedScope: "event",
+            resolvedScope: "event",
+            plan,
+            time: createQueryTime(0, 60_000, "UTC", 60_000),
+            siteIds: ["site-1"],
+          }),
+        )!;
+        expect(scoped.sessionVisitRelation).toBe("scope_raw_visits");
+
+        const runSingleStep = (stepDsl: string) => {
+          const sqlPlan = buildFunnelSqlPlan(
+            config([step("target", stepDsl)]),
+            scoped,
+          );
+          return db
+            .prepare(sqlPlan.sql)
+            .all(...sqlPlan.bindings.map((binding) => binding.value));
+        };
+
+        expect(runSingleStep('session.entryPath eq "/landing"')).toEqual([
+          { stepIndex: 0, stepId: "target", sessions: 1, visitors: 1 },
+        ]);
+        expect(runSingleStep('session.exitPath eq "/thank-you"')).toEqual([
+          { stepIndex: 0, stepId: "target", sessions: 1, visitors: 1 },
+        ]);
+        expect(runSingleStep('session.entryPath eq "/pricing"')).toEqual([
+          { stepIndex: 0, stepId: "target", sessions: 0, visitors: 0 },
+        ]);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it("falls back to visitRelation for synthetic datasets without sessionVisitRelation", () => {
+    expect(dataset.sessionVisitRelation).toBeUndefined();
+    const bundle = applyObservationFilterToScopedDataset(
+      dataset,
+      parseFilterDsl(
+        'session.entryPath eq "/landing"',
+        analyticsFilterRegistry,
+      ),
+      "step_boundary",
+    );
+    expect(bundle.ctes).toContain("FROM scope_final_visits edge");
+    expect(bundle.ctes).not.toContain("scope_raw_visits");
+    expect(
+      runPlan(
+        buildFunnelSqlPlan(
+          config([step("entry", 'session.entryPath eq "/landing"')]),
+          dataset,
+        ),
+      ),
+    ).toEqual([{ stepIndex: 0, stepId: "entry", sessions: 2, visitors: 2 }]);
   });
 });

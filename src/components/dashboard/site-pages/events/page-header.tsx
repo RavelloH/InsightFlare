@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { Button } from "@insightflare/ui/button";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { RiArrowLeftLine } from "@remixicon/react";
@@ -14,6 +14,7 @@ export const EventPageHeader = memo(function EventPageHeader({
   backHref,
   backLabel,
   onBack,
+  extraActions,
 }: {
   messages: AppMessages;
   title: string;
@@ -21,6 +22,7 @@ export const EventPageHeader = memo(function EventPageHeader({
   backHref?: string;
   backLabel?: string;
   onBack?: () => void;
+  extraActions?: ReactNode;
 }) {
   const router = useRouter();
   const handleBack = onBack
@@ -34,17 +36,20 @@ export const EventPageHeader = memo(function EventPageHeader({
       title={title}
       subtitle={subtitle}
       actions={
-        handleBack ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleBack}
-          >
-            <RiArrowLeftLine data-icon="inline-start" />
-            {backLabel || messages.common.backToTeam}
-          </Button>
-        ) : null
+        <>
+          {extraActions}
+          {handleBack ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleBack}
+            >
+              <RiArrowLeftLine data-icon="inline-start" />
+              {backLabel || messages.common.backToTeam}
+            </Button>
+          ) : null}
+        </>
       }
     />
   );

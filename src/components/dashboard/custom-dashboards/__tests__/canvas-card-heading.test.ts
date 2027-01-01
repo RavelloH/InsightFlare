@@ -7,7 +7,6 @@ import {
   canvasSeriesLabels,
 } from "@/components/dashboard/custom-dashboards/canvas-card-heading";
 import { CanvasBasicPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-basic";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
 import {
   dashboardConfigSchema,
@@ -18,6 +17,7 @@ import {
   dashboardCardV2Schema,
   migrateDashboardConfigV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { getMessages } from "@/lib/i18n/messages";
 
 const messages = getMessages("zh");

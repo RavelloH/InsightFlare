@@ -274,4 +274,20 @@ describe("event field catalog reader", () => {
       "cataloged",
     );
   });
+
+  it("reads the fields of a busy event without a sample ceiling", async () => {
+    db.exec("BEGIN");
+    for (let index = 0; index < 1_500; index += 1)
+      add(click, 17 * H + index, { busy: true });
+    db.exec("COMMIT");
+    const page = await queryEventFieldsPageFromD1(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      "click",
+      50,
+    );
+    expect(page.items.find((row) => row.path === "/busy")?.events).toBe(1_500);
+  });
 });

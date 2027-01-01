@@ -14,6 +14,9 @@ export function resolveUiLabels(locale: Locale): UiLabels | undefined {
       loading: uiPrimitives.loading,
       breadcrumb: uiPrimitives.breadcrumb,
       more: uiPrimitives.more,
+      copy: uiPrimitives.copy,
+      copied: uiPrimitives.copied,
+      copyFailed: uiPrimitives.copyFailed,
     };
   } catch {
     return undefined;

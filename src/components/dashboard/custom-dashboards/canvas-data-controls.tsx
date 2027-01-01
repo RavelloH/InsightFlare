@@ -23,6 +23,10 @@ import {
   type DataDefinition,
 } from "@/lib/custom-dashboards/contract/definitions";
 import {
+  canvasDomainKind,
+  initialCanvasDomain,
+} from "@/lib/custom-dashboards/contract/domain-reports";
+import {
   PERFORMANCE_STATISTICS,
   performanceStatistic,
 } from "@/lib/custom-dashboards/query/domains";
@@ -42,6 +46,7 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import { CanvasDomainControls } from "./canvas-domain-controls";
 import {
   canvasCopy,
   canvasShapeLabel,
@@ -74,6 +79,9 @@ const DEFINITION_GROUPS: readonly DataDefinition["category"][] = [
   "funnels",
   "performance",
   "retention",
+  "revenue",
+  "attribution",
+  "path",
 ];
 
 export const dataKind = (query: DashboardQueryV2): DataKind =>
@@ -689,10 +697,21 @@ function FixedControls({
               Object.fromEntries(
                 Object.entries(from).filter(([key]) => keys.includes(key)),
               );
+            const domainKind = canvasDomainKind(next.id);
+            const canReuse =
+              query.domain?.kind === domainKind &&
+              (next.id !== "attribution.revenue" ||
+                (query.domain?.kind === "attribution" &&
+                  query.domain.conversion.kind === "purchase"));
             onChange({
               ...query,
               definitionId: next.id,
               shape,
+              domain: domainKind
+                ? canReuse
+                  ? query.domain
+                  : initialCanvasDomain(domainKind, next.id)
+                : undefined,
               semanticParams: keep(query.semanticParams, [
                 ...(shape === "category-series" ? ["dimension"] : []),
                 ...(nextParams.includes("goal-basis") ? ["basis"] : []),
@@ -734,6 +753,21 @@ function FixedControls({
           if (shape) onChange({ ...query, shape });
         }}
       />
+      {query.domain && siteId ? (
+        <CanvasDomainControls
+          key={query.domain.kind}
+          value={query.domain}
+          definitionId={query.definitionId}
+          shape={
+            query.shape === "time-series" || query.shape === "category-series"
+              ? query.shape
+              : "scalar"
+          }
+          siteId={siteId}
+          locale={locale}
+          onChange={(domain) => onChange({ ...query, domain })}
+        />
+      ) : null}
       {params.map((param) => {
         if (param !== "goal" && param !== "funnel") return null;
         const key = param === "goal" ? "goalId" : "funnelId";

@@ -98,6 +98,9 @@
     "check:changed": "node scripts/check-changed.mjs",
     "lint:fast": "eslint --config scripts/eslint-fast.config.mjs --max-warnings 0"
   },
+  "imports": {
+    "#quickjs.wasm": "@jitl/quickjs-wasmfile-release-sync/wasm"
+  },
   "dependencies": {
     "@deck.gl/core": "^9.4.2",
     "@deck.gl/layers": "^9.4.2",
@@ -111,6 +114,7 @@
     "@insightflare/sdk-core": "workspace:*",
     "@insightflare/server": "workspace:*",
     "@insightflare/ui": "0.8.0",
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "@modelcontextprotocol/server": "2.5.0",
     "@noble/hashes": "^2.5.0",
     "@number-flow/react": "^0.6.2",
@@ -129,6 +133,7 @@
     "maplibre-gl": "^6.22.0",
     "motion": "^12.43.0",
     "opencc-js": "1.4.2",
+    "quickjs-emscripten-core": "^0.32.0",
     "radix-ui": "^1.8.4",
     "react": "^19.3.1",
     "react-day-picker": "^9.14.0",
@@ -196,6 +201,9 @@
       },
       "INGEST_DO": {
         "description": "Durable Object namespace used for ingest buffering, realtime state, and batched D1 writes."
+      },
+      "AI_AGENT_DO": {
+        "description": "Durable Object namespace that answers questions of users with a language model and keeps their conversations."
       },
       "TASK_RUNNER_DO": {
         "description": "Durable Object namespace that runs scheduled tasks in the background."

@@ -1,3 +1,6 @@
+import { RiBarChartBoxLine } from "@remixicon/react";
+
+import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   P3_PRESET_IDS,
   type PresetId,
@@ -98,4 +101,14 @@ export function CanvasPresetGlyph({
       <path d={paths[preset]} />
     </svg>
   );
+}
+
+/** The card's chart glyph, the same one the chart list shows. */
+export function canvasHeaderIcon(card: Pick<DashboardCardV2, "visualization">) {
+  const id =
+    card.visualization.mode === "preset"
+      ? card.visualization.presetId
+      : card.visualization.presetHint;
+  if (id === "metric" || id === "metric-list" || id === "text") return null;
+  return (id && canvasPresetHeaderGlyph(id)) || RiBarChartBoxLine;
 }

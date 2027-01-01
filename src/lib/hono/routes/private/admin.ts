@@ -55,6 +55,11 @@ privateAdminRoutes.all(
 privateAdminRoutes.all("/smart-index", adminServiceRoute("smart-index"));
 privateAdminRoutes.all("/ai-config", adminServiceRoute("ai-config"));
 privateAdminRoutes.all(
+  "/ai-chat-provider",
+  adminServiceRoute("ai-chat-provider"),
+);
+privateAdminRoutes.all("/ai-usage", adminServiceRoute("ai-usage"));
+privateAdminRoutes.all(
   "/request-observation",
   adminServiceRoute("request-observation"),
 );
