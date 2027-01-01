@@ -319,4 +319,27 @@ describe("TaskRunner", () => {
     expect(storage.values.get("state")).toEqual({});
     expect(runScheduledTask).not.toHaveBeenCalled();
   });
+
+  it("lazily registers and executes a manual run for an unseeded known task", async () => {
+    const { runner } = runners.instance("site_insights");
+    await runner.start({
+      taskKey: "site_insights",
+      trigger: "manual",
+      requestedBy: "admin-1",
+    });
+    await runners.settle();
+    expect(runs()).toHaveLength(1);
+    expect(runs()[0]![1]).toMatchObject({
+      key: "site_insights",
+      triggerType: "manual",
+      requestedBy: "admin-1",
+    });
+    expect(d1.state("site_insights")).toMatchObject({
+      task_key: "site_insights",
+      enabled: 1,
+      last_run_at: SECONDS,
+      claim_token: null,
+      claim_expires_at: null,
+    });
+  });
 });

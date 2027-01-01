@@ -11,6 +11,7 @@ import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Clickable } from "@insightflare/ui/clickable";
 import { Disclosure } from "@insightflare/ui/disclosure";
+import { Input } from "@insightflare/ui/input";
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -25,15 +26,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@insightflare/ui/tooltip";
-import { RiSparkling2Line } from "@remixicon/react";
+import { RiArrowUpLine, RiSparkling2Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import type {
-  AiFailure,
+  AssistFailure,
   ChartExplainInput,
   ChartExplainResult,
   ChartExplainStatus,
 } from "@/lib/ai/chart-explanation";
+import { chartOf, chartQuestions } from "@/lib/ai/chart-questions";
+import { MAX_QUESTION_LENGTH, type PlaceChart } from "@/lib/ai/conversations";
 import { demoChartFindings } from "@/lib/ai/demo-findings";
 import {
   fetchPrivateJson,
@@ -51,6 +54,11 @@ interface ChartExplainer {
   siteId: string;
   locale: Locale;
   messages: AppMessages;
+  /** False when only questions can be asked. */
+  explains: boolean;
+  /** Whether charts with `detailed` rows can be explained too. */
+  explainsDetailed: boolean;
+  ask: ((question: string, chart: PlaceChart) => void) | null;
 }
 
 const ChartExplainerContext = createContext<ChartExplainer | null>(null);
@@ -60,8 +68,12 @@ export function ChartExplainerProvider({
   siteId,
   locale,
   messages,
+  ask,
   children,
-}: ChartExplainer & { children: ReactNode }) {
+}: Pick<ChartExplainer, "siteId" | "locale" | "messages"> & {
+  ask?: ChartExplainer["ask"];
+  children: ReactNode;
+}) {
   const status = useQuery({
     queryKey: ["dashboard", "ai-chart-status", siteId],
     queryFn: async ({ signal }) =>
@@ -76,10 +88,22 @@ export function ChartExplainerProvider({
     staleTime: 5 * 60_000,
     retry: false,
   });
-  const available = isDemo || status.data?.available === true;
+  const explains = isDemo || status.data?.available === true;
+  const asks = isDemo || status.data?.conversations === true;
+  const explainsDetailed = status.data?.detailed !== false;
   const value = useMemo(
-    () => (available ? { siteId, locale, messages } : null),
-    [available, siteId, locale, messages],
+    () =>
+      explains || (asks && ask)
+        ? {
+            siteId,
+            locale,
+            messages,
+            explains,
+            explainsDetailed,
+            ask: (asks && ask) || null,
+          }
+        : null,
+    [explains, explainsDetailed, asks, ask, siteId, locale, messages],
   );
   return (
     <ChartExplainerContext.Provider value={value}>
@@ -94,7 +118,7 @@ export function useChartExplainer(): ChartExplainer | null {
 }
 
 class ExplainError extends Error {
-  constructor(readonly reason: AiFailure) {
+  constructor(readonly reason: AssistFailure) {
     super(reason);
   }
 }
@@ -236,18 +260,85 @@ function SourceData({
   );
 }
 
-function ExplainDialogBody({
+/** Goes on in a conversation, which reads the data for itself. */
+function AskForm({
   input,
-  explainer,
+  explainer: { messages },
+  detailed,
+  onAsk,
 }: {
   input: ChartExplainInput;
   explainer: ChartExplainer;
+  detailed: boolean;
+  onAsk: (question: string) => void;
+}) {
+  const [text, setText] = useState("");
+  const label = messages.aiCharts.ask;
+  // The demo only knows the answers to its own questions.
+  const questions = isDemo
+    ? [messages.conversations.examples.compare]
+    : chartQuestions(input, messages, detailed);
+  return (
+    <div className="grid gap-2">
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (text.trim()) onAsk(text);
+        }}
+      >
+        <Input
+          aria-label={label}
+          placeholder={label}
+          value={text}
+          maxLength={MAX_QUESTION_LENGTH}
+          onChange={(event) => setText(event.target.value)}
+        />
+        <Button
+          type="submit"
+          size="icon"
+          aria-label={messages.conversations.send}
+          title={messages.conversations.send}
+          disabled={!text.trim()}
+        >
+          <RiArrowUpLine />
+        </Button>
+      </form>
+      <div className="flex flex-wrap gap-2">
+        {questions.map((question) => (
+          <Button
+            key={question}
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-auto min-h-7 max-w-full whitespace-normal text-start"
+            onClick={() => onAsk(question)}
+          >
+            {question}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ExplainDialogBody({
+  input,
+  explainer,
+  detailed,
+  onAsk,
+}: {
+  input: ChartExplainInput;
+  explainer: ChartExplainer;
+  detailed: boolean;
+  onAsk: (question: string, chart: PlaceChart) => void;
 }) {
   const { messages } = explainer;
   const t = messages.aiCharts;
   const query = useQuery({
     queryKey: ["dashboard", "ai-chart", explainer.siteId, input],
     queryFn: () => requestFindings(explainer, input),
+    enabled: explainer.explains,
     // Every request costs quota: only reopening after a failure asks again.
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 30 * 60_000,
@@ -265,54 +356,68 @@ function ExplainDialogBody({
   const state = query.data ? "ready" : query.isFetching ? "loading" : "error";
   return (
     <div className="grid gap-4">
-      <AutoResizer initial={false}>
-        <AutoTransition initial={false} transitionKey={state} duration={0.2}>
-          {query.data ? (
-            <ul className="grid gap-3 text-sm leading-relaxed">
-              {query.data.map((finding, index) => (
-                <li
-                  key={index}
-                  className="border-s-2 border-foreground/20 ps-3"
-                >
-                  {finding}
-                </li>
-              ))}
-            </ul>
-          ) : state === "loading" ? (
-            <div
-              role="status"
-              className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground"
-            >
-              <Spinner />
-              {t.loading}
-            </div>
-          ) : (
-            <div
-              role="alert"
-              className="flex h-28 flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground"
-            >
-              {t.errors[failure ?? "failed"]}
-              {canRetry ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void query.refetch()}
-                >
-                  {t.retry}
-                </Button>
-              ) : null}
-            </div>
-          )}
-        </AutoTransition>
-      </AutoResizer>
+      {explainer.explains ? (
+        <AutoResizer initial={false}>
+          <AutoTransition initial={false} transitionKey={state} duration={0.2}>
+            {query.data ? (
+              <ul className="grid gap-3 text-sm leading-relaxed">
+                {query.data.map((finding, index) => (
+                  <li
+                    key={index}
+                    className="border-s-2 border-foreground/20 ps-3"
+                  >
+                    {finding}
+                  </li>
+                ))}
+              </ul>
+            ) : state === "loading" ? (
+              <div
+                role="status"
+                className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground"
+              >
+                <Spinner />
+                {t.loading}
+              </div>
+            ) : (
+              <div
+                role="alert"
+                className="flex h-28 flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground"
+              >
+                {t.errors[failure ?? "failed"]}
+                {canRetry ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void query.refetch()}
+                  >
+                    {t.retry}
+                  </Button>
+                ) : null}
+              </div>
+            )}
+          </AutoTransition>
+        </AutoResizer>
+      ) : null}
+      {explainer.ask ? (
+        <AskForm
+          input={input}
+          explainer={explainer}
+          detailed={detailed}
+          onAsk={(question) =>
+            onAsk(question, chartOf(input, detailed, query.data))
+          }
+        />
+      ) : null}
       <div>
         <Disclosure title={t.sourceData}>
           <SourceData input={input} explainer={explainer} />
         </Disclosure>
-        <p className="pt-3 text-xs text-muted-foreground">
-          {isDemo ? t.demoNotice : t.notice}
-        </p>
+        {explainer.explains ? (
+          <p className="pt-3 text-xs text-muted-foreground">
+            {isDemo ? t.demoNotice : t.notice}
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -324,38 +429,48 @@ function ExplainDialogBody({
  */
 export function ExplainChartButton({
   getInput,
+  detailed = false,
   disabled = false,
 }: {
   getInput: () => ChartExplainInput | null | Promise<ChartExplainInput | null>;
+  /** The chart names what conversations may only read when it is shared. */
+  detailed?: boolean;
   disabled?: boolean;
 }) {
-  const explainer = useChartExplainer();
+  const context = useChartExplainer();
   const latestClick = useRef(0);
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState<ChartExplainInput | null>(null);
-  if (!explainer) return null;
+  if (!context) return null;
+  // What is not shared is not sent to be explained, but can be asked about.
+  const explainer =
+    detailed && !context.explainsDetailed
+      ? { ...context, explains: false }
+      : context;
+  if (!explainer.explains && !explainer.ask) return null;
   const { messages } = explainer;
   const t = messages.aiCharts;
+  const action = explainer.explains ? t.action : t.ask;
   return (
     <>
       <Tooltip>
         <TooltipTrigger asChild>
           <Clickable
             className="size-6 text-muted-foreground hover:text-foreground"
-            aria-label={t.action}
+            aria-label={action}
             disabled={disabled}
             onClick={async () => {
               const click = (latestClick.current += 1);
               const next = await getInput();
               if (!next || click !== latestClick.current) return;
-              setInput(next);
+              setInput({ ...next, detailed });
               setOpen(true);
             }}
           >
             <RiSparkling2Line className="size-4" />
           </Clickable>
         </TooltipTrigger>
-        <TooltipContent>{t.action}</TooltipContent>
+        <TooltipContent>{action}</TooltipContent>
       </Tooltip>
       {input ? (
         <ResponsiveDialog open={open} onOpenChange={setOpen}>
@@ -369,7 +484,15 @@ export function ExplainChartButton({
               </ResponsiveDialogDescription>
             </ResponsiveDialogHeader>
             <ResponsiveDialogBody>
-              <ExplainDialogBody input={input} explainer={explainer} />
+              <ExplainDialogBody
+                input={input}
+                explainer={explainer}
+                detailed={detailed}
+                onAsk={(question, chart) => {
+                  setOpen(false);
+                  explainer.ask?.(question, chart);
+                }}
+              />
             </ResponsiveDialogBody>
           </ResponsiveDialogContent>
         </ResponsiveDialog>

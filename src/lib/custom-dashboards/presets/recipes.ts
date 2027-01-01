@@ -1,9 +1,12 @@
+import type { z } from "zod";
+
 import type {
   DataShape,
   DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
+import type { canvasDomainReportSchema } from "@/lib/custom-dashboards/contract/domain-reports";
 import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
 import type {
   SESSION_EXPLORE_DIMENSIONS,
@@ -47,6 +50,7 @@ export function fixed(
   extra: WithContext & {
     readonly semanticParams?: Readonly<Record<string, string>>;
     readonly sourceParams?: Readonly<Record<string, string>>;
+    readonly domain?: z.input<typeof canvasDomainReportSchema>;
   } = {},
 ): RecipeQuery {
   return {
@@ -57,6 +61,7 @@ export function fixed(
     shape,
     sourceParams: extra.sourceParams ?? {},
     semanticParams: extra.semanticParams ?? {},
+    ...(extra.domain ? { domain: extra.domain } : {}),
     context: contextOf(extra),
   };
 }
@@ -76,6 +81,9 @@ export function explore(
     /** Rows come most first by this field. */
     readonly top?: string;
     readonly event?: string;
+    readonly eventTargets?: readonly string[];
+    /** One value for each object first; see the event contract. */
+    readonly perObject?: object;
   },
 ): RecipeQuery {
   const named = (fields: Fields = {}) =>
@@ -93,9 +101,14 @@ export function explore(
       ),
       measures: named(shape.measures),
       ...(shape.statistics ? { statistics: named(shape.statistics) } : {}),
+      ...(shape.perObject ? { perObject: shape.perObject } : {}),
       ...(shape.interval ? { interval: shape.interval } : {}),
       ...(shape.top ? { sort: { id: shape.top, direction: "desc" } } : {}),
-      ...(shape.event ? { eventTargets: [shape.event] } : {}),
+      ...(shape.eventTargets
+        ? { eventTargets: shape.eventTargets }
+        : shape.event
+          ? { eventTargets: [shape.event] }
+          : {}),
     },
   };
 }
@@ -238,21 +251,24 @@ export function byCategory(
       });
 }
 
-/** Rows of two datasets with the same key, side by side. */
+/** Rows of two datasets with the same keys, side by side. A left join keeps the
+ * first one's rows, those without a value included. Without a key, both have
+ * one row. */
 export const align = (
   id: string,
   inputs: readonly [string, string],
-  key: string,
+  key: string | readonly string[],
   rightFields: Readonly<Record<string, string>>,
+  mode: "inner" | "left" | "full" = "inner",
 ): RecipeStep => ({
   id,
   kind: "align",
   inputs,
   params: {
-    mode: "inner",
-    keys: [{ left: key, right: key }],
-    matchAbsent: "never",
-    broadcast: "none",
+    mode: key.length ? mode : "inner",
+    keys: [key].flat().map((name) => ({ left: name, right: name })),
+    matchAbsent: key.length && mode !== "inner" ? "tagged" : "never",
+    broadcast: key.length ? "none" : "right",
     rightFields: Object.entries(rightFields).map(([fieldId, as]) => ({
       fieldId,
       as,

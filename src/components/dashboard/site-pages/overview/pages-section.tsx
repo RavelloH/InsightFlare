@@ -8,9 +8,14 @@ import {
 import { RiArrowRightUpLine, RiSearchLine } from "@remixicon/react";
 
 import {
+  filterRowAction,
+  openRowAction,
+} from "@/components/dashboard/common/row-actions";
+import {
   TabbedDataTableCard,
   type TabbedDataTableColumn,
   type TabbedDataTableLoader,
+  type TabbedDataTableRowAction,
   type TabbedDataTableRowAdapter,
   type TabbedDataTableTab,
 } from "@/components/dashboard/common/tabbed-data-table-card";
@@ -1420,7 +1425,7 @@ export function OverviewPagesSection({
     [messages.common.search, messages.overview.searchInTab],
   );
   const rowActionClassName =
-    "inline-flex shrink-0 items-center justify-center rounded-sm min-h-6 min-w-6 p-1 -my-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 pointer-coarse:min-h-8 pointer-coarse:min-w-8 pointer-coarse:p-1.5 pointer-coarse:-my-1.5 hover:text-foreground";
+    "inline-flex shrink-0 items-center justify-center rounded-sm min-h-6 min-w-6 p-1 -my-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden hover:text-foreground";
   const pageCardLabel = useCallback(
     (item: PageCardRow, tab: PageCardTab) => {
       const displayLabel = item.displayLabel ?? item.label;
@@ -1609,6 +1614,49 @@ export function OverviewPagesSection({
     () => ({ labels: messages.common.tableExport }),
     [messages.common.tableExport],
   );
+  const pageCardRowTargetUrl = useCallback(
+    (row: PageCardRow, tab: PageCardTab) =>
+      resolvedPageCardNavigableTabs.has(tab as PageCardNavigableTab)
+        ? (pageCardTargetUrlResolvers?.[tab] ?? resolvePageCardTargetUrl)({
+            tab,
+            value: row.label,
+            unknownLabel: messages.common.unknown,
+            fallbackHostname: pageCardDefaultHostname,
+          })
+        : null,
+    [
+      messages.common.unknown,
+      pageCardDefaultHostname,
+      pageCardTargetUrlResolvers,
+      resolvedPageCardNavigableTabs,
+    ],
+  );
+  const pageCardRowDetailOpener = useCallback(
+    (row: PageCardRow, tab: PageCardTab) => {
+      if (!isPageCardDetailTab(tab) || !resolvedPageCardDetailTabs.has(tab)) {
+        return null;
+      }
+      const params = {
+        tab,
+        basePath: pageDetailBasePath,
+        value: row.label,
+        unknownLabel: messages.common.unknown,
+      };
+      const action = pageCardDetailClickResolvers?.[tab];
+      if (action) return () => action(params);
+      const path = (
+        pageCardDetailPathResolvers?.[tab] ?? resolvePageCardDetailPath
+      )(params);
+      return path ? () => setPageDetailPath(normalizePagePath(path)) : null;
+    },
+    [
+      messages.common.unknown,
+      pageCardDetailClickResolvers,
+      pageCardDetailPathResolvers,
+      pageDetailBasePath,
+      resolvedPageCardDetailTabs,
+    ],
+  );
   const pageCardRowAdapter = useMemo<
     TabbedDataTableRowAdapter<PageCardRow, PageCardTab, PageCardSortKey>
   >(
@@ -1638,21 +1686,11 @@ export function OverviewPagesSection({
         pageCardFilterValue(tab) === (row.filterValue ?? row.label),
       getInteractive: (row, tab) =>
         pageCardFilterEnabledByTab[tab] ||
-        Boolean(
-          resolvedPageCardNavigableTabs.has(tab as PageCardNavigableTab)
-            ? (pageCardTargetUrlResolvers?.[tab] ?? resolvePageCardTargetUrl)({
-                tab,
-                value: row.label,
-                unknownLabel: messages.common.unknown,
-                fallbackHostname: pageCardDefaultHostname,
-              })
-            : null,
-        ) ||
+        Boolean(pageCardRowTargetUrl(row, tab)) ||
         (isPageCardDetailTab(tab) && resolvedPageCardDetailTabs.has(tab)),
       onClick: (row, { tab }) => {
-        const rowFilterValue = row.filterValue ?? row.label;
         if (pageCardFilterEnabledByTab[tab]) {
-          const normalized = rowFilterValue.trim();
+          const normalized = (row.filterValue ?? row.label).trim();
           setPageCardFilter(
             tab,
             pageCardFilterValue(tab) === normalized ? null : normalized,
@@ -1660,64 +1698,50 @@ export function OverviewPagesSection({
           return;
         }
 
-        const rowTargetUrl = resolvedPageCardNavigableTabs.has(
-          tab as PageCardNavigableTab,
-        )
-          ? (pageCardTargetUrlResolvers?.[tab] ?? resolvePageCardTargetUrl)({
-              tab,
-              value: row.label,
-              unknownLabel: messages.common.unknown,
-              fallbackHostname: pageCardDefaultHostname,
-            })
-          : null;
+        const rowTargetUrl = pageCardRowTargetUrl(row, tab);
         if (rowTargetUrl) {
           globalThis.window.open(rowTargetUrl, "_blank", "noopener,noreferrer");
           return;
         }
 
-        const rowDetailAction =
-          isPageCardDetailTab(tab) && resolvedPageCardDetailTabs.has(tab)
-            ? (pageCardDetailClickResolvers?.[tab] ?? null)
-            : null;
-        if (rowDetailAction && isPageCardDetailTab(tab)) {
-          rowDetailAction({
-            tab,
-            basePath: pageDetailBasePath,
-            value: row.label,
-            unknownLabel: messages.common.unknown,
+        pageCardRowDetailOpener(row, tab)?.();
+      },
+      getActions: (row, { tab }) => {
+        const actions: TabbedDataTableRowAction[] = [];
+        if (pageCardFilterEnabledByTab[tab]) {
+          const normalized = (row.filterValue ?? row.label).trim();
+          const active = pageCardFilterValue(tab) === normalized;
+          actions.push(
+            filterRowAction(messages, active, () =>
+              setPageCardFilter(tab, active ? null : normalized),
+            ),
+          );
+        }
+        const rowTargetUrl = pageCardRowTargetUrl(row, tab);
+        if (rowTargetUrl) {
+          actions.push(openRowAction(messages, rowTargetUrl));
+        }
+        const openDetail = pageCardRowDetailOpener(row, tab);
+        if (openDetail) {
+          actions.push({
+            key: "details",
+            label: messages.common.rowActions.details,
+            icon: <RiSearchLine />,
+            onSelect: openDetail,
           });
-          return;
         }
-
-        const rowDetailPath =
-          isPageCardDetailTab(tab) && resolvedPageCardDetailTabs.has(tab)
-            ? (pageCardDetailPathResolvers?.[tab] ?? resolvePageCardDetailPath)(
-                {
-                  tab,
-                  basePath: pageDetailBasePath,
-                  value: row.label,
-                  unknownLabel: messages.common.unknown,
-                },
-              )
-            : null;
-        if (rowDetailPath) {
-          setPageDetailPath(normalizePagePath(rowDetailPath));
-        }
+        return actions;
       },
     }),
     [
-      messages.common.unknown,
-      pageCardDefaultHostname,
-      pageCardDetailClickResolvers,
-      pageCardDetailPathResolvers,
+      messages,
       pageCardFilterEnabledByTab,
       pageCardLabel,
       pageCardTabMeta,
-      pageCardTargetUrlResolvers,
-      pageDetailBasePath,
       pageCardFilterValue,
+      pageCardRowDetailOpener,
+      pageCardRowTargetUrl,
       resolvedPageCardDetailTabs,
-      resolvedPageCardNavigableTabs,
       setPageCardFilter,
     ],
   );
@@ -1776,9 +1800,19 @@ export function OverviewPagesSection({
           sourceCardFilterValue(tab) === normalized ? null : normalized,
         );
       },
+      getActions: (row, { tab }) => {
+        const normalized = row.filterValue.trim();
+        const active = sourceCardFilterValue(tab) === normalized;
+        return [
+          filterRowAction(messages, active, () =>
+            setSourceCardFilter(tab, active ? null : normalized),
+          ),
+          ...(row.targetUrl ? [openRowAction(messages, row.targetUrl)] : []),
+        ];
+      },
     }),
     [
-      messages.common.open,
+      messages,
       openPageCardRowTarget,
       setSourceCardFilter,
       sourceCardFilterValue,
@@ -1828,13 +1862,17 @@ export function OverviewPagesSection({
             : normalized,
         );
       },
+      getActions: (row, { tab }) => {
+        const normalized = (row.filterValue ?? row.label).trim();
+        const active = clientDimensionCardFilterValue(tab) === normalized;
+        return [
+          filterRowAction(messages, active, () =>
+            setClientDimensionCardFilter(tab, active ? null : normalized),
+          ),
+        ];
+      },
     }),
-    [
-      clientDimensionCardFilterValue,
-      messages.common.deviceLabels,
-      messages.common.unknown,
-      setClientDimensionCardFilter,
-    ],
+    [clientDimensionCardFilterValue, messages, setClientDimensionCardFilter],
   );
   const geoDimensionCardRowAdapter = useMemo<
     TabbedDataTableRowAdapter<PageCardRow, GeoDimensionCardTab, PageCardSortKey>
@@ -1928,14 +1966,34 @@ export function OverviewPagesSection({
           geoDimensionCardFilterValue(tab) === normalized ? null : normalized,
         );
       },
+      getActions: (row, { tab }) => {
+        const normalized = (row.filterValue ?? row.label).trim();
+        const active = geoDimensionCardFilterValue(tab) === normalized;
+        const location = geoDimensionRowLocationTarget(tab, row);
+        return [
+          filterRowAction(messages, active, () =>
+            setGeoDimensionCardFilter(tab, active ? null : normalized),
+          ),
+          ...(location
+            ? [
+                {
+                  key: "location",
+                  label: messages.common.rowActions.location,
+                  icon: <RiSearchLine />,
+                  onSelect: () => router.push(location),
+                },
+              ]
+            : []),
+        ];
+      },
     }),
     [
       geoDimensionRowLocationTarget,
       geoDimensionCardFilterValue,
       locale,
-      messages.common.search,
-      messages.common.unknown,
+      messages,
       openGeoDimensionLocationTarget,
+      router,
       setGeoDimensionCardFilter,
     ],
   );

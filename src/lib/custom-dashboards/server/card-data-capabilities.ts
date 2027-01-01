@@ -5,6 +5,7 @@ import {
   type DataSourceKind,
   definitionsForShape,
 } from "@/lib/custom-dashboards/contract/definitions";
+import { canvasDomainKind } from "@/lib/custom-dashboards/contract/domain-reports";
 import {
   categoryMeasure,
   dimensionsFor,
@@ -100,6 +101,11 @@ export function supportsCanvasFixedCardData(
   source: DataSourceKind,
   privateDashboard = false,
 ) {
+  if (canvasDomainKind(definitionId))
+    return (
+      source === "site" &&
+      definitionsForShape(shape, source).some(({ id }) => id === definitionId)
+    );
   return (
     supportsCardData(definitionId, shape, source) ||
     (privateDashboard &&
@@ -134,7 +140,9 @@ export const CARD_DATA_LIMITS = {
 export function describeCardDefinition(
   definition: DataDefinition,
   fields?: ReadonlySet<string>,
+  allowDomainReads = true,
 ) {
+  const domain = canvasDomainKind(definition.id);
   const shapesBySource = Object.fromEntries(
     definition.sources.map((source) => [
       source,
@@ -147,12 +155,15 @@ export function describeCardDefinition(
   );
   return {
     ...definition,
+    ...(domain ? { domain } : {}),
     shapesBySource,
     canvasDataRead: Object.fromEntries(
       definition.sources.map((source) => [
         source,
-        definition.shapes.filter((shape) =>
-          supportsCanvasFixedCardData(definition.id, shape, source, true),
+        definition.shapes.filter(
+          (shape) =>
+            (!domain || allowDomainReads) &&
+            supportsCanvasFixedCardData(definition.id, shape, source, true),
         ),
       ]),
     ),

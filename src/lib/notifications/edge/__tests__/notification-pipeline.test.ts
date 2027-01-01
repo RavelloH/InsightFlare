@@ -577,15 +577,18 @@ describe("notification pipeline integration (real SQLite + DurableSqlHarness)", 
     // (background daily limit = min(2000, 200 / 4) = 50; first settled 45 neurons, second estimate exceeds remaining 5).
     expect(aiRun).toHaveBeenCalledTimes(1);
 
-    const usageToday = await ledger.today("neurons");
-    expect(usageToday.usedNeurons).toBe(45);
-    expect(usageToday.reservedNeurons).toBe(0);
+    const usageToday = await ledger.history("neurons", 1);
+    expect(usageToday.used).toBe(45);
+    expect(usageToday.reserved).toBe(0);
     expect(usageToday.entries).toEqual([
       {
         userId: AI_BACKGROUND_USER_ID,
         feature: AI_REPORT_FEATURE,
         model: AI_MODELS[0].id,
-        neurons: 45,
+        amount: 45,
+        inputTokens: 600,
+        cachedTokens: 0,
+        outputTokens: 40,
         requests: 1,
       },
     ]);

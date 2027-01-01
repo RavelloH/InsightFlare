@@ -38,6 +38,12 @@ vi.hoisted(() => {
   Reflect.deleteProperty(Element.prototype, "animate");
 });
 
+// The search also leads to conversations, which have their own tests.
+vi.mock("@/components/dashboard/conversations/conversations-provider", () => ({
+  useConversations: () => ({ begin: vi.fn() }),
+  useConversationList: () => ({ data: undefined }),
+}));
+
 let container: HTMLDivElement;
 let root: Root;
 

@@ -4534,6 +4534,26 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
           )
         ).value.rows;
       const pair = ["site-1", "site-99"];
+      // "pro" of one site is another object than "pro" of the other one,
+      // whether one statement reads both sites or two do.
+      for (const ids of [pair, selected(local.ids, 60)])
+        for (const [by, n, sum] of [
+          [plan, 3, "43"],
+          [{ kind: "visitor" }, 3, "43"],
+        ] as const)
+          expect(
+            (
+              await read(ids, {
+                dimensions: [],
+                sort: undefined,
+                measures: [
+                  { id: "n", operation: "count", entity: "event" },
+                  { id: "sum", operation: "sum", field: score },
+                ],
+                perObject: { by, operation: "last", field: score },
+              })
+            )[0]?.measures,
+          ).toEqual({ n, sum });
       const numeric = [
         { id: "n", operation: "count", entity: "event" },
         { id: "sum", operation: "sum", field: score },

@@ -17,6 +17,7 @@ import {
   TabbedDataTableView,
 } from "@insightflare/ui/tabbed-table";
 
+import { filterRowAction } from "@/components/dashboard/common/row-actions";
 import {
   arithmeticCanvasNumeric,
   canvasNumericValue,
@@ -30,6 +31,21 @@ import {
   readDatasetValue,
 } from "@/lib/analytics/dataset";
 import type { CanvasPresetOptions } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  boundCanvasField,
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasFieldValue,
+  canvasNumber,
+  canvasRawNumericLabel,
+  canvasScalar,
+  canvasShownValue,
+  canvasUnitText,
+  durationValueHasUnit,
+  formatCanvasFieldCell,
+  hasCanvasCompletePartition,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -60,20 +76,7 @@ import {
 import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
-  boundCanvasField,
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasFieldValue,
-  canvasNumber,
-  canvasRawNumericLabel,
-  canvasScalar,
-  canvasShownValue,
-  durationValueHasUnit,
-  formatCanvasFieldCell,
-  hasCanvasCompletePartition,
-  sameCanvasDataset,
-} from "./canvas-view-model";
-import {
+  canvasOmittedText,
   canvasValueDisplay,
   canvasValueText,
   CategoryLabel,
@@ -235,11 +238,9 @@ function MetricPlot(props: CanvasPlotProps) {
       ) : null;
     const fieldDescription = [
       canvasFieldOverride(lead, model.visual)?.label ?? lead.column.label,
-      lead.column.unit &&
-      !durationValueHasUnit(lead, model.visual) &&
-      !["decimal", "ratio", "count"].includes(lead.column.unit)
-        ? lead.column.unit
-        : null,
+      durationValueHasUnit(lead, model.visual)
+        ? null
+        : canvasUnitText(lead.column.unit),
     ]
       .filter((part): part is string => Boolean(part))
       .join(" · ");
@@ -371,9 +372,20 @@ function MetricPlot(props: CanvasPlotProps) {
       props.seriesLabels?.[field.ref.datasetId] ??
       field.column.label;
     const sameUnit = ref?.column.unit === field.column.unit;
+    const previousCell = ref ? canvasScalar(ref) : undefined;
+    const exactMoney = field.column.unit?.startsWith("currency-minor:");
     const change =
       curNum !== undefined && prevNum !== undefined && prevNum !== 0 && sameUnit
-        ? (curNum - prevNum) / Math.abs(prevNum)
+        ? exactMoney &&
+          value.kind === "value" &&
+          typeof value.value === "string" &&
+          previousCell?.kind === "value" &&
+          typeof previousCell.value === "string" &&
+          /^-?\d+$/.test(value.value) &&
+          /^-?\d+$/.test(previousCell.value)
+          ? Number(BigInt(value.value) - BigInt(previousCell.value)) /
+            Math.abs(prevNum)
+          : (curNum - prevNum) / Math.abs(prevNum)
         : null;
     return {
       key: `${field.ref.datasetId}/${field.ref.fieldId}`,
@@ -1058,6 +1070,15 @@ function CanvasTableText({
 }) {
   const cell = canvasFieldValue(field, row);
   const shown = canvasShownValue(field, row);
+  const omitted = canvasOmittedText(field, shown, locale, row);
+  if (omitted)
+    return (
+      <HoverHint content={omitted} whenTruncated>
+        <span data-value-state={shown.kind} className="block truncate">
+          {omitted}
+        </span>
+      </HoverHint>
+    );
   const display = canvasValueDisplay(field, model.visual);
   // Queries return exact decimals as text, which still format as numbers.
   const numeric = /^(integer|number|decimal)$/.test(field.column.type);
@@ -1360,6 +1381,22 @@ export function CanvasDataTable({
                   values: [canvasFieldValue(labelField, row.row)],
                 })
             : undefined
+        }
+        getRowCopyText={(row) =>
+          String(canvasFieldValue(labelField, row.row) ?? "")
+        }
+        getRowActions={(row) =>
+          filterable
+            ? [
+                filterRowAction(messages, false, () =>
+                  filterable({
+                    kind: "category",
+                    field: labelField.ref,
+                    values: [canvasFieldValue(labelField, row.row)],
+                  }),
+                ),
+              ]
+            : []
         }
         renderLabel={(row) => (
           <CanvasTableText

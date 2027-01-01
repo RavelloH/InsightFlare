@@ -48,6 +48,158 @@ describe("isolated demo Event Explore", () => {
       },
     });
   });
+  it("reduces events per object like the database does", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const runs = buildDemoCanvasEvents(
+      siteId,
+      buildDemoFactDataset(siteId, from, now).visits,
+      from,
+      now,
+    )
+      .filter(({ eventName }) => eventName === "analytics-model-run")
+      .sort(
+        (a, b) =>
+          a.occurredAt - b.occurredAt || (a.eventId < b.eventId ? -1 : 1),
+      )
+      .map(({ properties, visit }) => ({
+        model: String(properties.model),
+        took: Number(properties.durationMs),
+        ok: Boolean(properties.successful),
+        visitor: visit?.visitorId,
+      }));
+    const field = (path: string, valueType: string) => ({
+      kind: "property",
+      path,
+      valueType,
+    });
+    const took = field("/durationMs", "number");
+    const read = (
+      perObject: {
+        by: object;
+        operation: string;
+        field: object;
+        having?: object;
+      },
+      dimensions: object[] = [],
+    ) => {
+      const { status, payload } = executeDemoEventExplore(
+        siteId,
+        {
+          ...base,
+          eventTargets: ["custom:analytics-model-run"],
+          measures: [
+            { id: "objects", operation: "count", entity: "event" },
+            ...(perObject.field === took
+              ? [{ id: "total", operation: "sum", field: took }]
+              : []),
+          ],
+          dimensions,
+          perObject,
+        },
+        now,
+      );
+      if (!payload.ok) throw new Error(status + JSON.stringify(payload));
+      return payload.data.rows.map(({ dimensions, measures }) => ({
+        ...Object.fromEntries(
+          Object.entries(dimensions).map(([id, cell]) => [
+            id,
+            cell.kind === "value" ? cell.value : cell.kind,
+          ]),
+        ),
+        objects: measures.objects,
+        total: Number(measures.total),
+      }));
+    };
+    const grouped = <T>(list: readonly T[], key: (item: T) => string) => {
+      const groups = new Map<string, T[]>();
+      for (const item of list)
+        groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+      return [...groups.values()];
+    };
+    const sum = (list: readonly number[]) =>
+      list.reduce((total, value) => total + value, 0);
+    const models = grouped(runs, ({ model }) => model);
+    expect(models.length).toBeGreaterThan(1);
+    const by = field("/model", "string");
+    const reducers = {
+      last: (list: number[]) => list.at(-1)!,
+      first: (list: number[]) => list[0]!,
+      min: (list: number[]) => Math.min(...list),
+      max: (list: number[]) => Math.max(...list),
+      sum,
+      count: (list: number[]) => list.length,
+    };
+    for (const [operation, reduce] of Object.entries(reducers))
+      expect(read({ by, operation, field: took }), operation).toEqual([
+        {
+          objects: models.length,
+          total: sum(models.map((list) => reduce(list.map((run) => run.took)))),
+        },
+      ]);
+
+    // What a model said last can be a yes or no.
+    const ended = (value: boolean) =>
+      read({
+        by,
+        operation: "last",
+        field: field("/successful", "boolean"),
+        having: { operator: "eq", value },
+      })[0]?.objects ?? 0;
+    const last = models.map((list) => list.at(-1)!);
+    for (const value of [true, false])
+      expect(ended(value)).toBe(last.filter(({ ok }) => ok === value).length);
+
+    // One that is kept whole stands in the group of its last event.
+    const states = grouped(
+      models.map((list) => list.at(-1)!),
+      ({ ok }) => String(ok),
+    );
+    const byState = read({ by, operation: "last", field: took }, [
+      { id: "ok", field: field("/successful", "boolean") },
+    ]);
+    expect(byState).toHaveLength(states.length);
+    for (const list of states)
+      expect(byState).toContainEqual({
+        ok: list[0]!.ok,
+        objects: list.length,
+        total: sum(list.map((run) => run.took)),
+      });
+
+    // What an object is grouped by keeps its own value.
+    const counts: Record<string, unknown>[] = read(
+      { by, operation: "count", field: took },
+      [{ id: "took", field: took }],
+    );
+    const durations = new Set(runs.map((run) => run.took));
+    expect(counts).toHaveLength(Math.min(50, durations.size));
+    expect(new Set(counts.map((row) => row.took)).size).toBe(counts.length);
+
+    const visitors = grouped(
+      runs.filter(({ visitor }) => visitor),
+      ({ visitor }) => visitor!,
+    ).map((list) => sum(list.map((run) => run.took)));
+    const limit = [...visitors].sort((a, b) => a - b)[
+      Math.floor(visitors.length / 2)
+    ]!;
+    const compared = {
+      eq: (value: number) => value === limit,
+      gt: (value: number) => value > limit,
+      gte: (value: number) => value >= limit,
+      lt: (value: number) => value < limit,
+      lte: (value: number) => value <= limit,
+    };
+    for (const [operator, keeps] of Object.entries(compared))
+      expect(
+        read({
+          by: { kind: "visitor" },
+          operation: "sum",
+          field: took,
+          having: { operator, value: limit },
+        }),
+        operator,
+      ).toMatchObject([{ objects: visitors.filter(keeps).length }]);
+  });
   it("refuses a malformed query before building any facts", () => {
     expect(
       executeDemoEventExplore(siteId, { ...base, measures: [] }, now),
@@ -221,6 +373,23 @@ describe("demo Event Explore rejections", () => {
     expect(count({ fromMs: from, toMs: from + 86400000 })).toBeLessThan(
       count(),
     );
+    const sessions = (brush: { fromMs: number; toMs: number }) => {
+      const result = executeDemoEventExplore(
+        siteId,
+        {
+          ...base,
+          grain: "visit",
+          measures: [{ id: "n", operation: "count", entity: "session" }],
+        },
+        now,
+        { source: "event", ...brush },
+      );
+      if (!result.payload.ok) throw new Error("Event fixture did not run");
+      return result.payload.data.rows[0]?.measures.n as number;
+    };
+    const oneDay = sessions({ fromMs: from, toMs: from + 86400000 });
+    expect(oneDay).toBeGreaterThan(0);
+    expect(oneDay).toBeLessThan(sessions({ fromMs: from, toMs: now }));
   });
 
   it("names the statistic a field cannot answer", () => {

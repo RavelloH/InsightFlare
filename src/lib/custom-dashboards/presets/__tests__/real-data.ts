@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
   type DashboardCardV2,
+  type DashboardConfigV2,
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -42,9 +44,17 @@ function insert(db: DatabaseSync, table: string, row: object) {
   ).run(...Object.values(row));
 }
 
-export function openPresetDatabase() {
+export function openPresetDatabase({ migrate = false } = {}) {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync("docs/schema.sql", "utf8"));
+  if (migrate) {
+    const migrations = readdirSync("migrations")
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    for (const file of migrations)
+      db.exec(readFileSync(join("migrations", file), "utf8"));
+  } else {
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+  }
   db.exec(`INSERT INTO users(id,email,username,system_role)
       VALUES ('owner','owner@example.test','owner','user');
     INSERT INTO teams(id,name,slug,owner_user_id)
@@ -149,8 +159,26 @@ export function openPresetDatabase() {
   const env = {
     DB: createSqliteD1Database(db),
     MAIN_SECRET: "local-canvas-test-only",
-  } as Env;
+    SITE_SETTINGS_KV: { get: async () => null },
+  } as unknown as Env;
   return { db, env };
+}
+
+const fixtureSession = {
+  userId: "owner",
+  username: "owner",
+  displayName: "owner",
+  systemRole: "user",
+  exp: 9_999_999_999,
+} as const;
+
+function fixtureRange(report: typeof REPORT) {
+  return {
+    kind: "absolute",
+    from: new Date(report.from).toISOString(),
+    to: new Date(report.to).toISOString(),
+    timeZone: "UTC",
+  } as const;
 }
 
 /** Reads the card as a team dashboard does, compared with the period before. */
@@ -164,13 +192,7 @@ export function readPresetCard(
     new Request("https://app.test/api/private/dashboards"),
     env,
     {
-      session: {
-        userId: "owner",
-        username: "owner",
-        displayName: "owner",
-        systemRole: "user",
-        exp: 9_999_999_999,
-      },
+      session: fixtureSession,
       dashboardTeamId: "team-a",
       allowScopedExplore: true,
       visibleOnly: true,
@@ -181,12 +203,31 @@ export function readPresetCard(
         layout: { baseColumns: 6, items: [{ cardId: card.id, size }] },
       }),
       card,
-      timeRange: {
-        kind: "absolute",
-        from: new Date(report.from).toISOString(),
-        to: new Date(report.to).toISOString(),
-        timeZone: "UTC",
-      },
+      timeRange: fixtureRange(report),
+      nowMs: NOW,
+    },
+  );
+}
+
+/** Same site-bound Canvas host used by private official and custom analysis reads. */
+export function readProjectPresetCard(
+  env: Env,
+  config: DashboardConfigV2,
+  card: DashboardCardV2,
+  report = REPORT,
+) {
+  return readPrivateCanvasCardData(
+    new Request("https://app.test/api/private/custom-analyses?siteId=site-a"),
+    env,
+    {
+      session: fixtureSession,
+      dashboardTeamId: null,
+      project: { kind: "site", siteId: "site-a", revision: "preset-fixture" },
+      config,
+      card,
+      visibleOnly: true,
+      timeRange: fixtureRange(report),
+      reference: { mode: "previous" },
       nowMs: NOW,
     },
   );

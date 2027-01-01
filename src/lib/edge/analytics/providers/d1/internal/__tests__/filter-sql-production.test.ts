@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { executePrivateQuery } from "@/lib/edge/analytics/interfaces/dashboard/private";
+import { handleAttributionContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/attribution";
 import { executePublicQuery } from "@/lib/edge/analytics/interfaces/dashboard/public";
 import { queryWidgetData } from "@/lib/edge/analytics/interfaces/dashboard/widget-query";
 import { createComparisonProviders } from "@/lib/edge/analytics/providers/d1/comparison";
@@ -38,7 +40,11 @@ import {
   buildTimeBuckets,
   timeBucketCase,
 } from "@/lib/edge/analytics/providers/d1/internal/core-time";
-import { DEFAULT_EVENT_RECORD_SORT } from "@/lib/edge/analytics/providers/d1/internal/core-types";
+import {
+  DEFAULT_EVENT_RECORD_SORT,
+  DEFAULT_SESSION_LIST_SORT,
+  DEFAULT_VISITOR_LIST_SORT,
+} from "@/lib/edge/analytics/providers/d1/internal/core-types";
 import {
   decodeDimensionCursor,
   type DimensionAggregateCursor,
@@ -74,7 +80,9 @@ import { runWithGoalBatch } from "@/lib/edge/analytics/providers/d1/internal/goa
 import { queryGoalSummaryFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-summary";
 import { queryGoalTimeseriesFromD1 } from "@/lib/edge/analytics/providers/d1/internal/goal-timeseries";
 import {
+  querySessionListPageFromD1,
   querySessionsFromD1,
+  queryVisitorListPageFromD1,
   queryVisitorsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
 import { queryJourneyEventsPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
@@ -113,7 +121,11 @@ import {
   createInvocationLogger,
   runWithInvocationLogger,
 } from "@/lib/edge/observability/logger";
-import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
+import {
+  analyticsFilterRegistry,
+  parseFilterDsl,
+  serializeFilterParams,
+} from "@/lib/filter-contract";
 import { applyFiltersToUrl } from "@/lib/filter-contract/filter-codec";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 import { widgetConfigSchema } from "@/lib/widgets/contract";
@@ -6685,6 +6697,315 @@ describe("System preset end-to-end SQLite smoke matrix", () => {
             events: expect.any(Number),
           });
         }
+      } finally {
+        db.close();
+      }
+    },
+  );
+});
+
+describe("Observation session boundaries against docs/schema.sql", () => {
+  const TEST_FROM = Date.parse("2026-08-10T00:00:00.000Z");
+  const TEST_TO = TEST_FROM + 3_600_000;
+  const TEST_WINDOW = {
+    startMs: TEST_FROM,
+    endExclusiveMs: TEST_TO,
+    nowMs: TEST_TO,
+    timeZone: "UTC",
+  };
+
+  function seedBoundaryDb(): DatabaseSync {
+    const db = new DatabaseSync(":memory:");
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-a');
+      INSERT INTO sites(id, team_id, name, domain, created_at)
+        VALUES ('site-a', 'team-1', 'Test Site', 'example.com', ${TEST_FROM / 1000 - 30_000_000});
+      INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'signup');
+      INSERT INTO visits(
+        visit_id, site_id, site_pk, visitor_id, session_id, status,
+        started_at, last_activity_at, pathname, hostname, referrer_host
+      ) VALUES
+        ('v1', 'site-a', 1, 'u1', 's1', 'finalized', ${TEST_FROM + 10_000}, ${TEST_FROM + 10_000}, '/landing', 'example.com', 'google.com'),
+        ('v2', 'site-a', 1, 'u1', 's1', 'finalized', ${TEST_FROM + 20_000}, ${TEST_FROM + 20_000}, '/pricing', 'example.com', 'google.com'),
+        ('v3', 'site-a', 1, 'u1', 's1', 'finalized', ${TEST_FROM + 30_000}, ${TEST_FROM + 30_000}, '/thank-you', 'example.com', 'google.com');
+      INSERT INTO events(
+        site_pk, event_id, event_name_id, occurred_at, received_at, sequence,
+        source, visit_id, session_id, visitor_id, properties_json, node_count, payload_bytes
+      ) VALUES
+        (1, 'e1', 1, ${TEST_FROM + 25_000}, ${TEST_FROM + 25_000}, 0, 'server', NULL, 's1', 'u1', '{}', 1, 2);
+      INSERT INTO analysis_definitions(
+        id, site_id, kind, name, config_json, config_version, created_at, updated_at
+      ) VALUES
+        ('goal-entry', 'site-a', 'goal', 'Entry Landing', '{"filterDslVersion":1,"filterDsl":"session.entryPath eq \\"/landing\\""}', 1, 1, 1),
+        ('goal-exit', 'site-a', 'goal', 'Exit Thank You', '{"filterDslVersion":1,"filterDsl":"session.exitPath eq \\"/thank-you\\""}', 1, 1, 1),
+        ('goal-middle', 'site-a', 'goal', 'False Entry Pricing', '{"filterDslVersion":1,"filterDsl":"session.entryPath eq \\"/pricing\\""}', 1, 1, 1);
+    `);
+    return db;
+  }
+
+  function scopedFor(
+    operation: Parameters<typeof createScopedFilterPlan>[0],
+    dslSource: string,
+  ) {
+    const parsed = parseFilterDsl(dslSource, analyticsFilterRegistry);
+    const plan = createScopedFilterPlan(operation, parsed, "event")!;
+    return attachScopedFilterMetadata(parsed, {
+      requestedScope: "event",
+      resolvedScope: "event",
+      plan,
+      time: createQueryTime(TEST_FROM, TEST_TO, "UTC", TEST_TO),
+      siteIds: ["site-a"],
+    });
+  }
+
+  async function readAttributionConversions(
+    env: Parameters<typeof handleAttributionContract>[0],
+    conversion: string,
+    globalDsl: string,
+  ): Promise<number> {
+    const url = new URL("https://app.test/api/private/attribution-report");
+    url.searchParams.set("from", String(TEST_FROM));
+    url.searchParams.set("to", String(TEST_TO));
+    url.searchParams.set("timeZone", "UTC");
+    url.searchParams.set("conversion", conversion);
+    url.searchParams.set("dimension", "channel");
+    url.searchParams.set("lookbackDays", "30");
+    url.searchParams.set("scope", "event");
+    for (const [key, value] of serializeFilterParams(
+      parseFilterDsl(globalDsl, analyticsFilterRegistry),
+      analyticsFilterRegistry,
+    )) {
+      url.searchParams.append(key, value);
+    }
+    const response = await handleAttributionContract(
+      env,
+      "site-a",
+      "attribution-report",
+      url,
+      { request: new Request("https://app.test/") } as never,
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      data: { groups: Array<{ conversions: number }> };
+    };
+    return body.data.groups[0]?.conversions ?? 0;
+  }
+
+  it.each([
+    ["page.path global filter", 'page.path eq "/pricing"'],
+    ["unlinked server-event global filter", 'event.name eq "signup"'],
+  ] as const)(
+    "preserves true session.entryPath and session.exitPath across Goals, Funnels, Journey Lists, and Attribution under %s",
+    async (_label, globalDsl) => {
+      const db = seedBoundaryDb();
+      try {
+        const env = {
+          DB: createSqliteD1Database(db),
+          DAILY_SALT_SECRET: "test-secret",
+          SITE_SETTINGS_KV: { get: async () => null },
+        } as unknown as Parameters<typeof handleAttributionContract>[0];
+
+        const entryFilter = parseFilterDsl(
+          'session.entryPath eq "/landing"',
+          analyticsFilterRegistry,
+        );
+        const exitFilter = parseFilterDsl(
+          'session.exitPath eq "/thank-you"',
+          analyticsFilterRegistry,
+        );
+        const middleFilter = parseFilterDsl(
+          'session.entryPath eq "/pricing"',
+          analyticsFilterRegistry,
+        );
+
+        // Goal Summary
+        const goalGlobal = scopedFor("goal-summary", globalDsl);
+        await expect(
+          queryGoalSummaryFromD1(
+            env,
+            "site-a",
+            TEST_WINDOW,
+            goalGlobal,
+            entryFilter,
+          ),
+        ).resolves.toMatchObject({
+          convertedSessions: 1,
+          convertedVisitors: 1,
+        });
+        await expect(
+          queryGoalSummaryFromD1(
+            env,
+            "site-a",
+            TEST_WINDOW,
+            goalGlobal,
+            exitFilter,
+          ),
+        ).resolves.toMatchObject({
+          convertedSessions: 1,
+          convertedVisitors: 1,
+        });
+        await expect(
+          queryGoalSummaryFromD1(
+            env,
+            "site-a",
+            TEST_WINDOW,
+            goalGlobal,
+            middleFilter,
+          ),
+        ).resolves.toMatchObject({
+          convertedSessions: 0,
+          convertedVisitors: 0,
+        });
+
+        // Goal Timeseries
+        const seriesGlobal = scopedFor("goal-timeseries", globalDsl);
+        const entrySeries = await queryGoalTimeseriesFromD1(
+          env,
+          "site-a",
+          TEST_WINDOW,
+          "hour",
+          seriesGlobal,
+          entryFilter,
+        );
+        expect(entrySeries[0]?.convertedSessions).toBe(1);
+        const middleSeries = await queryGoalTimeseriesFromD1(
+          env,
+          "site-a",
+          TEST_WINDOW,
+          "hour",
+          seriesGlobal,
+          middleFilter,
+        );
+        expect(middleSeries[0]?.convertedSessions).toBe(0);
+
+        // Funnel Analysis
+        const funnelGlobal = scopedFor("funnel-analysis", globalDsl);
+        const makeFunnel = (filterDsl: string): FunnelConfigV2 => ({
+          filterDslVersion: 1,
+          progressionScope: "session",
+          conversionWindowMs: null,
+          steps: [{ id: "step-0", filterDsl }],
+        });
+        await expect(
+          queryFunnelAnalysis(
+            env,
+            "site-a",
+            TEST_WINDOW,
+            funnelGlobal,
+            makeFunnel('session.entryPath eq "/landing"'),
+          ),
+        ).resolves.toMatchObject({
+          steps: [{ sessions: 1, visitors: 1 }],
+        });
+        await expect(
+          queryFunnelAnalysis(
+            env,
+            "site-a",
+            TEST_WINDOW,
+            funnelGlobal,
+            makeFunnel('session.exitPath eq "/thank-you"'),
+          ),
+        ).resolves.toMatchObject({
+          steps: [{ sessions: 1, visitors: 1 }],
+        });
+        await expect(
+          queryFunnelAnalysis(
+            env,
+            "site-a",
+            TEST_WINDOW,
+            funnelGlobal,
+            makeFunnel('session.entryPath eq "/pricing"'),
+          ),
+        ).resolves.toMatchObject({
+          steps: [{ sessions: 0, visitors: 0 }],
+        });
+
+        // Journey Lists (Sessions & Visitors with goal analysis)
+        const sessionsGlobal = scopedFor("sessions", globalDsl);
+        const visitorsGlobal = scopedFor("visitors", globalDsl);
+        const entrySessions = await querySessionListPageFromD1(
+          env,
+          "site-a",
+          TEST_WINDOW,
+          sessionsGlobal,
+          {
+            limit: 10,
+            sort: DEFAULT_SESSION_LIST_SORT,
+            analysis: { type: "goal", filter: entryFilter },
+          },
+        );
+        expect(entrySessions.rows.map((row) => row.sessionId)).toEqual(["s1"]);
+        const middleSessions = await querySessionListPageFromD1(
+          env,
+          "site-a",
+          TEST_WINDOW,
+          sessionsGlobal,
+          {
+            limit: 10,
+            sort: DEFAULT_SESSION_LIST_SORT,
+            analysis: { type: "goal", filter: middleFilter },
+          },
+        );
+        expect(middleSessions.rows).toEqual([]);
+
+        const exitVisitors = await queryVisitorListPageFromD1(
+          env,
+          "site-a",
+          TEST_WINDOW,
+          visitorsGlobal,
+          {
+            limit: 10,
+            sort: DEFAULT_VISITOR_LIST_SORT,
+            analysis: { type: "goal", filter: exitFilter },
+          },
+        );
+        expect(exitVisitors.rows.map((row) => row.visitorId)).toEqual(["u1"]);
+        const middleVisitors = await queryVisitorListPageFromD1(
+          env,
+          "site-a",
+          TEST_WINDOW,
+          visitorsGlobal,
+          {
+            limit: 10,
+            sort: DEFAULT_VISITOR_LIST_SORT,
+            analysis: { type: "goal", filter: middleFilter },
+          },
+        );
+        expect(middleVisitors.rows).toEqual([]);
+
+        // Attribution (goal: and filter: targets)
+        expect(
+          await readAttributionConversions(env, "goal:goal-entry", globalDsl),
+        ).toBe(1);
+        expect(
+          await readAttributionConversions(env, "goal:goal-exit", globalDsl),
+        ).toBe(1);
+        expect(
+          await readAttributionConversions(env, "goal:goal-middle", globalDsl),
+        ).toBe(0);
+        expect(
+          await readAttributionConversions(
+            env,
+            'filter:session.entryPath eq "/landing"',
+            globalDsl,
+          ),
+        ).toBe(1);
+        expect(
+          await readAttributionConversions(
+            env,
+            'filter:session.exitPath eq "/thank-you"',
+            globalDsl,
+          ),
+        ).toBe(1);
+        expect(
+          await readAttributionConversions(
+            env,
+            'filter:session.entryPath eq "/pricing"',
+            globalDsl,
+          ),
+        ).toBe(0);
       } finally {
         db.close();
       }

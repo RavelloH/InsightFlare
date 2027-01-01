@@ -1,7 +1,6 @@
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 
-import { AiSettingsClient } from "@/components/dashboard/system-settings/ai-settings-client";
 import { AnalyticsEngineSettingsClient } from "@/components/dashboard/system-settings/analytics-engine-settings-client";
 import { AutomaticIssueFeedbackSettingsClient } from "@/components/dashboard/system-settings/automatic-issue-feedback-settings-client";
 import { InstanceSettingsClient } from "@/components/dashboard/system-settings/instance-settings-client";
@@ -89,11 +88,6 @@ function Page() {
         messages={messages}
         userId={dashboardRoot.user.id}
         deferredData={data.analyticsEngine}
-      />
-      <AiSettingsClient
-        locale={locale}
-        messages={messages}
-        userId={dashboardRoot.user.id}
       />
       <LoginTurnstileSettingsClient
         messages={messages}

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { canvasReadyStatus } from "@/components/dashboard/custom-dashboards/canvas-render";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { isCanvasUiTestDashboard } from "@/lib/custom-dashboards/demo/canvas-dev-fixtures";
 import { demoCanvasShowcases } from "@/lib/custom-dashboards/demo/canvas-showcases";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { readDemoCanvasCardData } from "@/lib/demo/runtime/canvas-card-data";
 
 const NOW_MS = Date.UTC(2026, 11, 16, 19, 0);

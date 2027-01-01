@@ -61,6 +61,63 @@ describe("request-local D1 binding identity", () => {
     expect(observed.DB).not.toBe(first);
     expect(observed.DB).toBe(observed.DB);
   });
+
+  it("returns unbound DB and INGEST_DO without throwing when either or both are missing", () => {
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+
+    const rawNamespace = {} as DurableObjectNamespace;
+    const withoutDb = instrumentEnv(
+      { INGEST_DO: rawNamespace } as Parameters<typeof instrumentEnv>[0],
+      logger,
+    );
+    expect(withoutDb.DB).toBeUndefined();
+    expect(Boolean(withoutDb.DB)).toBe(false);
+    expect(withoutDb.INGEST_DO).toBeDefined();
+    expect(withoutDb.INGEST_DO).not.toBe(rawNamespace);
+
+    const db = mockDatabase([]);
+    const withoutDo = instrumentEnv(
+      { DB: db } as Parameters<typeof instrumentEnv>[0],
+      logger,
+    );
+    expect(withoutDo.INGEST_DO).toBeUndefined();
+    expect(Boolean(withoutDo.INGEST_DO)).toBe(false);
+    expect(withoutDo.DB).toBeDefined();
+    expect(withoutDo.DB).not.toBe(db);
+
+    const demoEnv = instrumentEnv(
+      { DEMO_MODE: "1" } as unknown as Parameters<typeof instrumentEnv>[0],
+      logger,
+    );
+    expect(demoEnv.DB).toBeUndefined();
+    expect(demoEnv.INGEST_DO).toBeUndefined();
+    expect(demoEnv.DEMO_MODE).toBe("1");
+  });
+
+  it("clears cached D1 proxy when raw.DB changes from a bound object to undefined", () => {
+    const db = mockDatabase([]);
+    const raw = { DB: db } as Parameters<typeof instrumentEnv>[0];
+    const logger = createInvocationLogger({
+      source: "worker",
+      trigger: "request",
+    });
+    const observed = instrumentEnv(raw, logger);
+    const first = observed.DB;
+    expect(first).toBeDefined();
+    expect(first).not.toBe(db);
+
+    raw.DB = undefined as unknown as D1Database;
+    expect(observed.DB).toBeUndefined();
+
+    raw.DB = db;
+    const rebound = observed.DB;
+    expect(rebound).toBeDefined();
+    expect(rebound).not.toBe(db);
+    expect(rebound).not.toBe(first);
+  });
 });
 describe("minimal invocation SQL cost snapshot", () => {
   it("is an allowlisted, deeply frozen projection and never exposes identity or raw values", () => {

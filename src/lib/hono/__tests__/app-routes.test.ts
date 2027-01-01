@@ -236,6 +236,71 @@ describe("Hono API app routing", () => {
     });
   });
 
+  it("serves healthz in Demo mode when DB and INGEST_DO are unbound", async () => {
+    const response = await apiApp.fetch(
+      request("/healthz"),
+      { DEMO_MODE: "1" } as any,
+      executionCtx,
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      service: "insightflare",
+      bindings: {
+        d1: false,
+        durableObject: false,
+        taskRunner: false,
+        r2Archive: false,
+      },
+    });
+  });
+
+  it("serves healthz when DB is unbound", async () => {
+    const { DB: _db, ...envWithoutDb } = env;
+    const response = await apiApp.fetch(
+      request("/healthz"),
+      envWithoutDb as any,
+      executionCtx,
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      service: "insightflare",
+      bindings: {
+        d1: false,
+        durableObject: true,
+        taskRunner: false,
+        r2Archive: true,
+      },
+    });
+  });
+
+  it("serves healthz when INGEST_DO is unbound", async () => {
+    const { INGEST_DO: _ingestDo, ...envWithoutDo } = env;
+    const response = await apiApp.fetch(
+      request("/healthz"),
+      envWithoutDo as any,
+      executionCtx,
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      service: "insightflare",
+      bindings: {
+        d1: true,
+        durableObject: false,
+        taskRunner: false,
+        r2Archive: true,
+      },
+    });
+  });
+
   it("serves dynamic well-known OpenAPI using canonical request origin and ignoring forwarded headers", async () => {
     const response = await apiApp.fetch(
       request("/.well-known/openapi.json", {

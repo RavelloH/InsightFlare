@@ -23,6 +23,8 @@ export type AdminServiceRoute =
   | "analytics-engine-config"
   | "smart-index"
   | "ai-config"
+  | "ai-chat-provider"
+  | "ai-usage"
   | "request-observation"
   | "notification-email-preview"
   | "notification-rules"
@@ -57,6 +59,8 @@ const STATIC_ADMIN_SERVICE_ROUTES = new Set<AdminServiceRoute>([
   "analytics-engine-config",
   "smart-index",
   "ai-config",
+  "ai-chat-provider",
+  "ai-usage",
   "request-observation",
   "notification-email-preview",
   "notification-rules",

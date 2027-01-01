@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { canvasReadyStatus } from "@/components/dashboard/custom-dashboards/canvas-render";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { presetAnswers } from "@/lib/custom-dashboards/presets/__tests__/answers";
 import { CARD_PRESETS } from "@/lib/custom-dashboards/presets/cards";
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import { sampleCardData } from "@/lib/custom-dashboards/presets/sample";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 
 describe("card preset samples", () => {
   it.each(CARD_PRESETS.map((preset) => [preset.id, preset] as const))(

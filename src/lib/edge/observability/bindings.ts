@@ -458,6 +458,9 @@ function wrapD1Database<T extends D1Database | D1DatabaseSession>(
   database: T,
   logger: InvocationLogger,
 ): T {
+  if (!database || typeof database !== "object") {
+    return database;
+  }
   return new Proxy(database, {
     get(target, property, receiver) {
       if (property === "prepare" || property === PREPARE_TAGGED) {
@@ -615,6 +618,9 @@ function wrapDurableObjectNamespace(
   namespace: DurableObjectNamespace,
   logger: InvocationLogger,
 ): DurableObjectNamespace {
+  if (!namespace || typeof namespace !== "object") {
+    return namespace;
+  }
   return new Proxy(namespace, {
     get(target, property, receiver) {
       if (property !== "get") {
@@ -675,6 +681,11 @@ export function instrumentEnv(env: Env, logger: InvocationLogger): Env {
       if (property === INVOCATION_LOGGER) return logger;
       if (property === "DB") {
         const database = target.DB;
+        if (!database || typeof database !== "object") {
+          rawDb = undefined;
+          observedDb = undefined;
+          return database;
+        }
         if (!observedDb || rawDb !== database) {
           observedDb = wrapD1Database(database, logger);
           OBSERVED_D1.set(observedDb, { database, logger });
@@ -683,7 +694,11 @@ export function instrumentEnv(env: Env, logger: InvocationLogger): Env {
         return observedDb;
       }
       if (property === "INGEST_DO") {
-        return wrapDurableObjectNamespace(target.INGEST_DO, logger);
+        const namespace = target.INGEST_DO;
+        if (!namespace || typeof namespace !== "object") {
+          return namespace;
+        }
+        return wrapDurableObjectNamespace(namespace, logger);
       }
       if (property === "SITE_SETTINGS_KV" && target.SITE_SETTINGS_KV) {
         return wrapAsyncBinding(target.SITE_SETTINGS_KV, logger, "kv");

@@ -2,12 +2,12 @@ import { createApiV1SiteQueryContext } from "@/lib/api-v1/analytics/query-contex
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
+  type CanvasExploreQueryDto,
   SCOPED_EXPLORE_CAPABILITIES,
   scopedExploreEventTarget,
   type ScopedExploreRequest,
   ScopedExploreRequestSchema,
   type ScopedPageObservations,
-  type SiteExploreQueryDto,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   type ApiV1ErrorCode,
@@ -147,7 +147,7 @@ export interface AuthorizedExploreRequest {
   /** Internal Canvas consumer, never a wire parameter. */
   readonly canvasGroups?: boolean;
   readonly pageSeriesLimit?: number;
-  readonly input: SiteExploreQueryDto;
+  readonly input: CanvasExploreQueryDto;
   readonly context: QueryContext;
   /** Server-side identity, including credential/grant, tenant and ACL revision.
    * Each transport re-authorizes the request before supplying this identity. */
@@ -371,11 +371,9 @@ async function executeExplore(
     if (!scopePreference) return invalid("scope", "scope_narrower_than_rows");
     const query: ExploreQuery = {
       ...canonicalParams,
+      canvasGroups: options.canvasGroups === true,
       ...(canonicalParams.source !== "event"
-        ? {
-            canvasGroups: options.canvasGroups === true,
-            pageSeriesLimit: options.pageSeriesLimit,
-          }
+        ? { pageSeriesLimit: options.pageSeriesLimit }
         : {}),
       context,
       authorizationFingerprint,

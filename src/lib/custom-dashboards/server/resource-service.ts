@@ -27,7 +27,6 @@ import {
   CARD_SIZES,
   LAYOUT_COLUMN_COUNTS,
 } from "@/lib/custom-dashboards/contract/sizes";
-import type { VisualIssue } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   cardIssues,
   VISUALIZATIONS,
@@ -43,6 +42,7 @@ import {
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
 import {
+  type CanvasConfigIssue,
   canvasConfigProblem,
   configProblem,
   configSources,
@@ -564,7 +564,7 @@ export async function runDashboardResource(
     previous?: DashboardConfigV2,
   ) {
     const isV2 = isDashboardConfigV2(config);
-    const visualIssues: VisualIssue[] = [];
+    const visualIssues: CanvasConfigIssue[] = [];
     if (isV2 && canvasConfigProblem(config, previous, { visualIssues }))
       throw new AgentValidationError(
         visualIssues.length
@@ -686,15 +686,7 @@ export async function runDashboardResource(
             ]
           : null;
       },
-      // The online trend is the dashboard page's own extra.
-      executeFixed: (request, signal) => {
-        const { includeOnlineTrend, ...params } = (request.params ??
-          {}) as Record<string, unknown>;
-        return executeFixed(
-          includeOnlineTrend === undefined ? request : { ...request, params },
-          signal,
-        );
-      },
+      executeFixed,
       mergeFixed: mergeCanvasFixed("api-v1", access.signal),
       executeExplore: access.executeCanvasExplore,
       ...(access.resolveCanvasScopedExplore && {

@@ -12,6 +12,7 @@ import type {
 export type {
   TabbedDataTableColumn,
   TabbedDataTableLabelKind,
+  TabbedDataTableRowAction,
   TabbedDataTableRowAdapter,
   TabbedDataTableRowBase,
   TabbedDataTableRowContext,

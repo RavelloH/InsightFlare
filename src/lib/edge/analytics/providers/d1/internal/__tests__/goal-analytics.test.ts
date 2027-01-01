@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   analyticsFilterRegistry,
   attachScopedFilterMetadata,
@@ -830,3 +832,184 @@ base_visitors AS (
     scope: "event",
   };
 }
+
+describe("Goal D1 observation session boundaries against docs/schema.sql", () => {
+  function seedSessionBoundaryDb(): DatabaseSync {
+    const db = new DatabaseSync(":memory:");
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    db.exec(`
+      INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-1');
+      INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'signup');
+      INSERT INTO visits(
+        visit_id, site_id, site_pk, visitor_id, session_id, status,
+        started_at, last_activity_at, pathname, hostname
+      ) VALUES
+        ('v1', 'site-1', 1, 'u1', 's1', 'finalized', 10000, 10000, '/landing', 'example.com'),
+        ('v2', 'site-1', 1, 'u1', 's1', 'finalized', 20000, 20000, '/pricing', 'example.com'),
+        ('v3', 'site-1', 1, 'u1', 's1', 'finalized', 30000, 30000, '/thank-you', 'example.com');
+      INSERT INTO events(
+        site_pk, event_id, event_name_id, occurred_at, received_at, sequence,
+        source, visit_id, session_id, visitor_id, properties_json, node_count, payload_bytes
+      ) VALUES
+        (1, 'e1', 1, 25000, 25000, 0, 'server', NULL, 's1', 'u1', '{}', 1, 2);
+    `);
+    return db;
+  }
+
+  function scopedEventFilter(
+    operation: "goal-summary" | "goal-timeseries",
+    source: string,
+  ): FilterDocument {
+    const parsed = dsl(source);
+    const plan = createScopedFilterPlan(operation, parsed, "event")!;
+    return attachScopedFilterMetadata(parsed, {
+      requestedScope: "event",
+      resolvedScope: "event",
+      plan,
+      time: createQueryTime(0, 180_000, "UTC", 180_000),
+      siteIds: ["site-1"],
+    });
+  }
+
+  it.each([
+    ["page.path global filter", 'page.path eq "/pricing"'],
+    ["unlinked server-event global filter", 'event.name eq "signup"'],
+  ] as const)(
+    "evaluates session.entryPath and session.exitPath against scope_raw_visits under %s",
+    async (_label, globalDsl) => {
+      const db = seedSessionBoundaryDb();
+      try {
+        const env = { DB: createSqliteD1Database(db) } as never;
+        const summaryGlobal = scopedEventFilter("goal-summary", globalDsl);
+        const seriesGlobal = scopedEventFilter("goal-timeseries", globalDsl);
+
+        const entryGoal = dsl('session.entryPath eq "/landing"');
+        const exitGoal = dsl('session.exitPath eq "/thank-you"');
+        const middleGoal = dsl('session.entryPath eq "/pricing"');
+
+        await expect(
+          queryGoalSummaryFromD1(
+            env,
+            "site-1",
+            window,
+            summaryGlobal,
+            entryGoal,
+          ),
+        ).resolves.toEqual({
+          totalSessions: 1,
+          convertedSessions: 1,
+          totalVisitors: 1,
+          convertedVisitors: 1,
+        });
+        await expect(
+          queryGoalSummaryFromD1(
+            env,
+            "site-1",
+            window,
+            summaryGlobal,
+            exitGoal,
+          ),
+        ).resolves.toEqual({
+          totalSessions: 1,
+          convertedSessions: 1,
+          totalVisitors: 1,
+          convertedVisitors: 1,
+        });
+        await expect(
+          queryGoalSummaryFromD1(
+            env,
+            "site-1",
+            window,
+            summaryGlobal,
+            middleGoal,
+          ),
+        ).resolves.toEqual({
+          totalSessions: 1,
+          convertedSessions: 0,
+          totalVisitors: 1,
+          convertedVisitors: 0,
+        });
+
+        const entrySeries = await queryGoalTimeseriesFromD1(
+          env,
+          "site-1",
+          window,
+          "minute",
+          seriesGlobal,
+          entryGoal,
+        );
+        expect(entrySeries[0]).toEqual({
+          bucket: 0,
+          totalSessions: 1,
+          convertedSessions: 1,
+          totalVisitors: 1,
+          convertedVisitors: 1,
+        });
+
+        const exitSeries = await queryGoalTimeseriesFromD1(
+          env,
+          "site-1",
+          window,
+          "minute",
+          seriesGlobal,
+          exitGoal,
+        );
+        expect(exitSeries[0]).toEqual({
+          bucket: 0,
+          totalSessions: 1,
+          convertedSessions: 1,
+          totalVisitors: 1,
+          convertedVisitors: 1,
+        });
+
+        const middleSeries = await queryGoalTimeseriesFromD1(
+          env,
+          "site-1",
+          window,
+          "minute",
+          seriesGlobal,
+          middleGoal,
+        );
+        expect(middleSeries[0]).toEqual({
+          bucket: 0,
+          totalSessions: 1,
+          convertedSessions: 0,
+          totalVisitors: 1,
+          convertedVisitors: 0,
+        });
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it("falls back to visitRelation for synthetic ScopedDatasetSql fixtures without sessionVisitRelation", async () => {
+    const db = new SqliteD1Database();
+    const synthetic = dataset();
+    expect(synthetic.sessionVisitRelation).toBeUndefined();
+
+    const marked = compileMarkedObservationSource(
+      synthetic,
+      dsl('session.entryPath eq "/home"'),
+      true,
+    );
+    expect(marked.cte).toContain("FROM base_visits edge");
+    expect(marked.cte).not.toContain("scope_raw_visits");
+
+    await expect(
+      queryGoalSummaryFromD1(
+        { DB: db } as never,
+        "site-1",
+        window,
+        emptyFilter,
+        dsl('session.entryPath eq "/home"'),
+        synthetic,
+      ),
+    ).resolves.toEqual({
+      totalSessions: 2,
+      convertedSessions: 1,
+      totalVisitors: 2,
+      convertedVisitors: 1,
+    });
+  });
+});

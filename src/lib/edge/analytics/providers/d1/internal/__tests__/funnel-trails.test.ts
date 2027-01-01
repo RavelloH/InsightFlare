@@ -1,8 +1,15 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
-import type { FunnelConfigV2 } from "@/lib/edge/analytics/contract";
+import {
+  analyticsFilterRegistry,
+  attachScopedFilterMetadata,
+  createQueryTime,
+  createScopedFilterPlan,
+  type FunnelConfigV2,
+} from "@/lib/edge/analytics/contract";
 import {
   buildFunnelMembershipSqlPlan,
   buildFunnelSqlPlan,
@@ -11,7 +18,11 @@ import {
   buildFunnelTrailMembership,
   buildFunnelTrailPlan,
 } from "@/lib/edge/analytics/providers/d1/internal/funnel-trails";
-import type { ScopedDatasetSql } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
+import {
+  scopedDatasetFor,
+  type ScopedDatasetSql,
+} from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
+import { parseFilterDsl } from "@/lib/filter-contract";
 
 type Value = string | number | null;
 /** site, session, visitor, time, id, path */
@@ -334,5 +345,119 @@ describe("funnel trails", () => {
     expect(buildFunnelTrailPlan(tens(5), source)).not.toBeNull();
     expect(buildFunnelTrailPlan(tens(6), source)).toBeNull();
     expect(buildFunnelTrailPlan(tens(7), source)).toBeNull();
+  });
+
+  it.each([
+    ["page.path global filter", 'page.path eq "/pricing"'],
+    ["unlinked server-event global filter", 'event.name eq "signup"'],
+  ] as const)(
+    "evaluates funnel trail session boundaries against scope_raw_visits under %s",
+    (_label, globalDsl) => {
+      withDatabase((database) => {
+        database.exec(readFileSync("docs/schema.sql", "utf8"));
+        database.exec(`
+          INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-1');
+          INSERT INTO event_names(id, site_pk, name) VALUES (1, 1, 'signup');
+          INSERT INTO visits(
+            visit_id, site_id, site_pk, visitor_id, session_id, status,
+            started_at, last_activity_at, pathname, hostname
+          ) VALUES
+            ('v1', 'site-1', 1, 'u1', 's1', 'finalized', 10000, 10000, '/landing', 'example.com'),
+            ('v2', 'site-1', 1, 'u1', 's1', 'finalized', 20000, 20000, '/pricing', 'example.com'),
+            ('v3', 'site-1', 1, 'u1', 's1', 'finalized', 30000, 30000, '/thank-you', 'example.com');
+          INSERT INTO events(
+            site_pk, event_id, event_name_id, occurred_at, received_at, sequence,
+            source, visit_id, session_id, visitor_id, properties_json, node_count, payload_bytes
+          ) VALUES
+            (1, 'e1', 1, 25000, 25000, 0, 'server', NULL, 's1', 'u1', '{}', 1, 2);
+        `);
+
+        const parsed = parseFilterDsl(globalDsl, analyticsFilterRegistry);
+        const plan = createScopedFilterPlan(
+          "funnel-analysis",
+          parsed,
+          "event",
+        )!;
+        const scoped = scopedDatasetFor(
+          "site-1",
+          {
+            startMs: 0,
+            endExclusiveMs: 60_000,
+            nowMs: 60_000,
+            timeZone: "UTC",
+          },
+          attachScopedFilterMetadata(parsed, {
+            requestedScope: "event",
+            resolvedScope: "event",
+            plan,
+            time: createQueryTime(0, 60_000, "UTC", 60_000),
+            siteIds: ["site-1"],
+          }),
+        )!;
+
+        const configs = [
+          funnel(['session.entryPath eq "/landing"']),
+          funnel(['session.exitPath eq "/thank-you"']),
+          funnel(['session.entryPath eq "/pricing"']),
+        ];
+        const trailPlan = buildFunnelTrailPlan(configs, scoped)!;
+        const counts = trailPlan.counts(
+          database
+            .prepare(trailPlan.sql)
+            .get(...trailPlan.bindings.map((binding) => binding.value)),
+        );
+        expect(counts).toEqual([
+          [{ stepId: "s0", stepIndex: 0, sessions: 1, visitors: 1 }],
+          [{ stepId: "s0", stepIndex: 0, sessions: 1, visitors: 1 }],
+          [{ stepId: "s0", stepIndex: 0, sessions: 0, visitors: 0 }],
+        ]);
+
+        const trailMemberIds = (stepDsl: string) => {
+          const membership = buildFunnelTrailMembership(
+            funnel([stepDsl]),
+            scoped,
+            0,
+          )!;
+          return database
+            .prepare(
+              `WITH ${scoped.ctes}, ${membership.ctes}
+               SELECT ${membership.identity} AS id FROM ${membership.relation} ORDER BY 1`,
+            )
+            .all(
+              ...[...scoped.bindings, ...membership.bindings].map(
+                (binding) => binding.value,
+              ),
+            )
+            .map((row) => row.id);
+        };
+        expect(trailMemberIds('session.entryPath eq "/landing"')).toEqual([
+          "s1",
+        ]);
+        expect(trailMemberIds('session.exitPath eq "/thank-you"')).toEqual([
+          "s1",
+        ]);
+        expect(trailMemberIds('session.entryPath eq "/pricing"')).toEqual([]);
+      });
+    },
+  );
+
+  it("falls back to visitRelation for synthetic datasets without sessionVisitRelation", () => {
+    const source = dataset(
+      [
+        [1, "s1", "v1", 100, "visit-1", "/a"],
+        [1, "s1", "v1", 200, "visit-2", "/b"],
+      ],
+      [[1, "s1", "v1", 150, "event-1", "/a", null, "other"]],
+    );
+    expect(source.sessionVisitRelation).toBeUndefined();
+    const plan = buildFunnelTrailPlan(
+      [funnel(['session.entryPath eq "/a"'])],
+      source,
+    )!;
+    expect(plan.sql).toContain("FROM scope_final_visits edge");
+    expect(plan.sql).not.toContain("scope_raw_visits");
+    expect(
+      trailCounts([funnel(['session.entryPath eq "/a"'])], source),
+    ).toEqual([[{ stepId: "s0", stepIndex: 0, sessions: 1, visitors: 1 }]]);
   });
 });

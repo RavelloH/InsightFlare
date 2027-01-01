@@ -16,6 +16,18 @@ import {
   datasetValue,
 } from "@/lib/analytics/dataset";
 import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
+import {
+  boundCanvasField,
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasFieldValue,
+  canvasPreviousShareWhole,
+  canvasShareWhole,
+  canvasUnitText,
+  formatCanvasFieldCell,
+  hasCanvasCompletePartition,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 
 import {
   type ChartLegendItem,
@@ -59,18 +71,7 @@ import {
   plotValueAxis,
 } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  boundCanvasField,
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasFieldValue,
-  canvasPreviousShareWhole,
-  canvasShareWhole,
-  formatCanvasFieldCell,
-  hasCanvasCompletePartition,
-  sameCanvasDataset,
-} from "./canvas-view-model";
-import { canvasValueContent } from "./category-labels";
+import { canvasOmittedText, canvasValueContent } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 
 export type {
@@ -278,7 +279,12 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     const fieldCat = within(measured[0]!, cat)!;
     const fieldSeries = series && within(measured[0]!, series);
     const catCell = canvasFieldValue(fieldCat, row);
-    if (catCell.kind !== "value") continue;
+    // Records that left an event property out have a bar of their own.
+    if (
+      catCell.kind !== "value" &&
+      !canvasOmittedText(fieldCat, catCell, props.locale, row)
+    )
+      continue;
     const groupKey = createDatasetKey([catCell]);
     let group = groups.get(groupKey);
     if (!group) {
@@ -312,9 +318,14 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     if (!rows || !twin || !twinCat || (series && !twinSeries)) continue;
     compared = true;
     for (const row of rows) {
-      const group = groups.get(
-        createDatasetKey([canvasFieldValue(twinCat, row)]),
-      );
+      const cell = canvasFieldValue(twinCat, row);
+      // The smaller groups of a split are not the records without a value.
+      if (
+        cell.kind !== "value" &&
+        !canvasOmittedText(twinCat, cell, props.locale, row)
+      )
+        continue;
+      const group = groups.get(createDatasetKey([cell]));
       const value = number(twin, row);
       if (!group || value === null) continue;
       const id = partId(
@@ -863,7 +874,7 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
     // Several measures share the axis, so it names no single one.
     unitName: single
       ? axisUnit(value, props.model.visual)
-      : (value.column.unit ?? undefined),
+      : canvasUnitText(value.column.unit),
     primary: PRIMARY,
     shareColor: SHARE,
     comparison: COMPARISON,
