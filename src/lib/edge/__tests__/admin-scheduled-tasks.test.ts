@@ -1025,6 +1025,10 @@ describe("handleScheduledTasksAdmin", () => {
     });
 
     it("registers an unseeded daily task before updating its daily schedule", async () => {
+      // The default time follows the registration, here away from 09:30.
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.UTC(2026, 0, 1, 12));
       const d1 = new FakeD1Database();
       const basePrepare = d1.prepare.bind(d1);
       const env = {
@@ -1053,6 +1057,7 @@ describe("handleScheduledTasksAdmin", () => {
         });
       } finally {
         d1.close();
+        clock.mockRestore();
       }
     });
 
