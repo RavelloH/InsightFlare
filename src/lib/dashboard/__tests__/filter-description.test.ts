@@ -38,6 +38,23 @@ describe("filter descriptions", () => {
     expect(text).not.toMatch(/(?:system|custom):/);
   });
 
+  it("keeps the key where the name alone would say something else", () => {
+    const describeDsl = (dsl: string) =>
+      describeFilterExpression(
+        parseFilterDsl(dsl, analyticsFilterRegistry).root,
+        analyticsFilterRegistry,
+        messages,
+      );
+    expect(describeDsl('event.key contains "custom:add"')).toBe(
+      'Event key contains "custom:add"',
+    );
+    const [first, last] = ["first", "last"].map((which) =>
+      describeDsl(`${which}(EVENT).key eq "custom:add"`),
+    );
+    expect(first).toContain("custom:add");
+    expect(first).not.toBe(last);
+  });
+
   it("describes nested filters with typed list and range values", () => {
     expect(
       describeFilterExpression(

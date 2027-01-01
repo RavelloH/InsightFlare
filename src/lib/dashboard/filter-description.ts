@@ -402,9 +402,17 @@ export function describeFilterExpression(
   ): string => {
     const { target, operator, value: operand } = condition;
     const id = targetField(target, context);
-    // Events are named by what they are, never by their identity key.
+    // Events are named by what they are, not by their identity key, where the
+    // condition is about the whole key of the event itself.
+    const isOwn =
+      target.kind === "field" ||
+      (target.kind === "member" &&
+        target.object.kind === "context-root" &&
+        target.object.context === "current");
     const isEventKey =
       id === "event.key" &&
+      isOwn &&
+      ["eq", "neq", "in", "notIn"].includes(operator) &&
       operand !== undefined &&
       [operand]
         .flat()
