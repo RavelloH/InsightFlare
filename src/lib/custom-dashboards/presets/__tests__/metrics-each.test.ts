@@ -170,6 +170,107 @@ describe("one value of each object", () => {
     ).toEqual({ "": 1 });
   });
 
+  it("counts the orders by the state they are in now", async () => {
+    const { orderStatus } = BUSINESS;
+    recordEvents(db, "first", orderStatus);
+    const now = (
+      reach: Partial<NonNullable<MetricEach["reach"]>>,
+      groups: Metric["groups"] = [],
+      keep: MetricEach["keep"] = "latest",
+    ): Asked => ({
+      operation: "count",
+      each: {
+        by: "/orderId",
+        keep,
+        reach: { path: "/to", operator: "present", value: "", ...reach },
+      },
+      groups,
+    });
+    // o1 went on to be delivered, o2 to be shipped, o4 was only paid.
+    expect(
+      await figures(orderStatus, now({}, [{ kind: "field", path: "/to" }])),
+    ).toEqual({ delivered: 1, shipped: 1, cancelled: 1, paid: 1 });
+    expect(await figures(orderStatus, now({}))).toEqual({ "": 4 });
+    const paidNow = { operator: "is", value: "paid" } as const;
+    expect(await figures(orderStatus, now(paidNow))).toEqual({ "": 1 });
+    expect(await figures(orderStatus, now(paidNow, [], "first"))).toEqual({
+      "": 3,
+    });
+    const missing = { code: "incomplete", part: "each" };
+    expect(refused(now({ operator: "is" }), orderStatus)).toEqual(missing);
+    expect(
+      refused(now({ operator: "is", value: "x".repeat(513) }), orderStatus),
+    ).toEqual(missing);
+    expect(refused(now({}, [], "max"), orderStatus)).toEqual(missing);
+    expect(refused(now({ operator: "gt", value: "1" }), orderStatus)).toEqual(
+      missing,
+    );
+  });
+
+  it("reads a yes or no that an object had last", async () => {
+    const rows = [
+      { service: "api", up: true },
+      { service: "web", up: true },
+      { service: "api", up: false },
+    ];
+    recordEvents(db, "first", rows);
+    const up = (value: string): Asked => ({
+      operation: "count",
+      each: {
+        by: "/service",
+        keep: "latest",
+        reach: { path: "/up", operator: "is", value },
+      },
+    });
+    expect(await figures(rows, up("true"))).toEqual({ "": 1 });
+    expect(await figures(rows, up("false"))).toEqual({ "": 1 });
+    expect(refused(up("yes"), rows)).toEqual({
+      code: "incomplete",
+      part: "each",
+    });
+  });
+
+  it("lists the text that every object had last", async () => {
+    const rows = [
+      { service: "api", version: "1.9", region: "eu" },
+      { service: "web", version: "3.0", region: "eu" },
+      { service: "api", version: "1.10", region: "us" },
+      { service: "job", region: "us" },
+    ];
+    recordEvents(db, "first", rows);
+    const latest = (groups: Metric["groups"]): Asked => ({
+      operation: "latest",
+      path: "/version",
+      groups,
+      // Left from a number that was chosen before.
+      unit: { kind: "currency" },
+    });
+    const byService = [{ kind: "field", path: "/service" }] as const;
+    const made = compile(rows, latest(byService));
+    if (!made.ok) throw new Error(JSON.stringify(made.problem));
+    expect(made.card.recipe.chart).toBe("table");
+    const config = analysisOfCards("site-a", [made.card])!;
+    const shown = await shownRows(env, config, made.card.title);
+    expect(
+      shown.map(({ category, series }) => [category, series]).sort(),
+    ).toEqual([
+      ["api", "1.10"],
+      ["web", "3.0"],
+    ]);
+    const object = { code: "incomplete", part: "object" };
+    expect(refused(latest([]), rows)).toEqual(object);
+    expect(refused(latest([{ kind: "page" }]), rows)).toEqual(object);
+    expect(
+      refused(
+        latest([{ kind: "field", path: "/live" }]),
+        rows.map((row, index) => ({ ...row, live: index % 2 === 0 })),
+      ),
+    ).toEqual(object);
+    expect(
+      refused(latest([...byService, { kind: "field", path: "/region" }]), rows),
+    ).toEqual(object);
+  });
+
   it("converts what is kept, and never the highest of two units", async () => {
     const rows = [
       { parcel: "a", weight: 2, unit: "kg" },
@@ -221,10 +322,13 @@ describe("one value of each object", () => {
       expect(refused(asked)).toEqual(missing);
     // Amounts of four currencies are not held against one number.
     expect(refused(count({ reach }))).toMatchObject({ code: "mixedUnits" });
-    expect(refused(count({ reach: { ...reach, path: "/status" } }))).toEqual({
-      code: "notNumber",
-      path: "/status",
-    });
+    expect(
+      refused(count({ keep: "max", reach: { ...reach, path: "/status" } })),
+    ).toEqual({ code: "notNumber", path: "/status" });
+    // A text can only be the same or not.
+    expect(refused(count({ reach: { ...reach, path: "/status" } }))).toEqual(
+      missing,
+    );
     expect(refused(count({ by: "/gone", reach }))).toMatchObject({
       code: "unknownField",
       path: "/gone",

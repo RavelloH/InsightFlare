@@ -31,6 +31,7 @@ import {
   countsEach,
   EACH_KEEPS,
   fieldProblem,
+  keepsText,
   type Metric,
   METRIC_OPERATIONS,
   type MetricCondition,
@@ -41,7 +42,7 @@ import {
   type MetricUnit,
   needsField,
   needsNumber,
-  REACHES,
+  reachesOf,
   readsLevel,
   splitsAlike,
   suggestedUnit,
@@ -528,8 +529,31 @@ function Each({
   const { each, operation } = metric;
   const counts = operation === "count";
   const reach = each?.reach;
+  const { fields } = shared;
+  const fieldOf = (path: string) => fields.find((item) => item.path === path);
+  /** Changes a part, and starts the comparison over where it no longer fits. */
+  const set = (next: MetricEach) => {
+    const now = next.reach;
+    const allowed = now && reachesOf(next.keep, fieldOf(now.path));
+    onChange(
+      now && !allowed!.includes(now.operator)
+        ? { ...next, reach: { ...now, operator: "is", value: "" } }
+        : next,
+    );
+  };
   const setReach = (next: Partial<NonNullable<MetricEach["reach"]>>) =>
-    onChange({ ...each!, reach: { ...reach!, ...next } });
+    set({ ...each!, reach: { ...reach!, ...next } });
+  const reached = reach && fieldOf(reach.path);
+  const operators = reach && each ? reachesOf(each.keep, reached) : [];
+  // The values of a text, or yes and no.
+  const choices =
+    reached &&
+    each!.keep !== "count" &&
+    !operators.includes("gt") &&
+    !reached.moreValues &&
+    !privateField(shared.eventKey, reached)
+      ? choicesOf(reached)
+      : [];
   return (
     <>
       <FieldChoice
@@ -572,7 +596,7 @@ function Each({
           options={EACH_KEEPS.filter(
             (keep) => keep !== "count" || each.by.startsWith("/"),
           ).map((keep) => [keep, copy.keepsLong[keep]] as const)}
-          onChange={(keep) => onChange({ ...each, keep })}
+          onChange={(keep) => set({ ...each, keep })}
         />
       )}
       {each && counts && reach && (
@@ -583,26 +607,39 @@ function Each({
               {...shared}
               label={copy.field}
               value={reach.path}
-              use="number"
-              onChange={(path) => setReach({ path })}
+              use={
+                each.keep === "latest" || each.keep === "first"
+                  ? "any"
+                  : "number"
+              }
+              onChange={(path) => setReach({ path, value: "" })}
             />
           )}
           <Choice
             label={copy.condition}
             value={reach.operator}
-            options={CONDITION_OPERATORS.filter((id) => REACHES[id]).map(
-              (id) => [id, copy.operators[id]] as const,
-            )}
+            options={operators.map((id) => [id, copy.operators[id]] as const)}
             onChange={(operator) => setReach({ operator })}
           />
-          <Input
-            className="w-32"
-            aria-label={copy.value}
-            placeholder={copy.value}
-            inputMode="decimal"
-            value={reach.value}
-            onChange={(event) => setReach({ value: event.target.value.trim() })}
-          />
+          {reach.operator === "present" ? null : choices.length ? (
+            <Choice
+              label={copy.value}
+              value={reach.value}
+              options={choices.map((value) => [value, value] as const)}
+              onChange={(value) => setReach({ value })}
+            />
+          ) : (
+            <Input
+              className="w-32"
+              aria-label={copy.value}
+              placeholder={copy.value}
+              inputMode={operators.includes("gt") ? "decimal" : undefined}
+              value={reach.value}
+              onChange={(event) =>
+                setReach({ value: event.target.value.trim() })
+              }
+            />
+          )}
         </div>
       )}
       <p role="note" className="w-full text-xs text-muted-foreground">
@@ -873,8 +910,10 @@ export function MetricForm({
   const copy = messages.customAnalyses.metric;
   const { operation, groups } = metric;
   const field = fields.find(({ path }) => path === metric.path);
+  // What an object had last may be a text, which is in no unit.
+  const text = keepsText(metric, fields);
   const measured =
-    needsNumber(operation) ||
+    (needsNumber(operation) && !text) ||
     (operation === "difference" && metric.parts?.some(readsNumber));
   const general = [
     { value: "none", label: copy.groups.none },
@@ -921,14 +960,22 @@ export function MetricForm({
             {...shared}
             label={copy.field}
             value={metric.path ?? ""}
-            use={needsNumber(operation) ? "number" : "value"}
+            use={
+              operation === "latest"
+                ? "any"
+                : needsNumber(operation)
+                  ? "number"
+                  : "value"
+            }
             onChange={(path) =>
               onChange({
                 ...metric,
                 path,
-                unit: needsNumber(operation)
-                  ? suggestedUnit(path, fields)
-                  : metric.unit,
+                unit: keepsText({ operation, path }, fields)
+                  ? { kind: "none" }
+                  : needsNumber(operation)
+                    ? suggestedUnit(path, fields)
+                    : metric.unit,
               })
             }
           />
@@ -943,7 +990,7 @@ export function MetricForm({
               })}
             </p>
           )}
-        {needsNumber(operation) && field?.mixed && (
+        {needsNumber(operation) && !text && field?.mixed && (
           <p role="note" className="w-full text-xs text-muted-foreground">
             {formatI18nTemplate(copy.skipped, { count: field.others ?? 0 })}
           </p>
@@ -1054,7 +1101,7 @@ export function MetricForm({
       </Row>
       <Row label={copy.groupBy}>
         {[copy.groupBy, copy.groupThen]
-          .slice(0, groups.length ? 2 : 1)
+          .slice(0, groups.length > (text ? 1 : 0) ? 2 : 1)
           .map((label, index) => (
             <FieldChoice
               {...shared}
@@ -1062,7 +1109,15 @@ export function MetricForm({
               label={label}
               value={groupValue(groups[index]) || "none"}
               use="value"
-              first={general}
+              // A text is told of an object, which a field names.
+              types={text ? ["string", "number"] : undefined}
+              first={
+                text
+                  ? general.filter(({ value }) =>
+                      ["none", groupValue(groups[index])].includes(value),
+                    )
+                  : general
+              }
               taken={(value) => {
                 const [group] = groupOf(value);
                 const other = groups[1 - index];

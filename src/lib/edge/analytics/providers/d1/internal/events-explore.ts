@@ -149,13 +149,14 @@ function queryWindow(time: EventExploreQuery["time"]) {
 /** The payload fields that reducing per object reads. */
 function objectFields({ perObject }: EventExploreQuery): EventFieldRef[] {
   if (!perObject) return [];
-  const { by, field } = perObject;
+  const { by, field, operation } = perObject;
   return [
     ...(by.kind === "property" ? [by] : []),
     field,
-    ...(field.valueType === "number"
-      ? []
-      : [{ ...field, valueType: "number" as const }]),
+    // How often a text was recorded is measured as a number.
+    ...(operation === "count" && field.valueType !== "number"
+      ? [{ ...field, valueType: "number" as const }]
+      : []),
   ];
 }
 
@@ -518,8 +519,10 @@ async function readEventRowsFromSource(
     having,
   }: NonNullable<EventExploreQuery["perObject"]>) => {
     const value = scalarField(field);
-    // What is measured is always a number, also where text was counted.
-    const result = scalarField({ ...field, valueType: "number" });
+    const result =
+      operation === "count"
+        ? scalarField({ ...field, valueType: "number" })
+        : value;
     const tag = (name: string) => `json_extract(${name},'$.t')`;
     const content = (name: string) => `json_extract(${name},'$.v')`;
     const object =
@@ -541,7 +544,14 @@ async function readEventRowsFromSource(
     const symbol = { eq: "=", gt: ">", gte: ">=", lt: "<", lte: "<=" };
     const compared = (sql: string) =>
       having ? `${sql}${symbol[having.operator]}?` : "";
-    const bindings = having ? [having.value] : [];
+    // A yes is read as 1.
+    const bindings = having
+      ? [
+          typeof having.value === "boolean"
+            ? Number(having.value)
+            : having.value,
+        ]
+      : [];
     if (operation === "last" || operation === "first") {
       const period = dimensions.flatMap(({ field }, i) =>
         field?.kind === "event" && field.field === "occurredAt"

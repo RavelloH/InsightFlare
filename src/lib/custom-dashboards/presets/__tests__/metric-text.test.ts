@@ -164,6 +164,32 @@ it.each<[string, Partial<Metric> & Pick<Metric, "operation">]>([
     },
   ],
   [
+    "Different orderId by Latest status and Day",
+    {
+      operation: "count",
+      each: {
+        by: "/orderId",
+        keep: "latest",
+        reach: { path: "/status", operator: "present", value: "" },
+      },
+      groups: [
+        { kind: "field", path: "/status" },
+        { kind: "time", interval: "day" },
+      ],
+    },
+  ],
+  [
+    "Different orderId, only First status set",
+    {
+      operation: "count",
+      each: {
+        by: "/orderId",
+        keep: "first",
+        reach: { path: "/status", operator: "present", value: "" },
+      },
+    },
+  ],
+  [
     "Different orderId, only records per orderId ≥ …",
     { operation: "count", each: { by: "/orderId", keep: "count" } },
   ],

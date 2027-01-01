@@ -385,6 +385,37 @@ describe("writing out a figure", () => {
     expect(metric().each).toBeUndefined();
   });
 
+  it("counts the orders in a state, or lists the state of each", async () => {
+    await open(BUSINESS.orderStatus, "custom:orderStatus");
+    await choose(copy.each, "/orderId");
+    await choose(copy.field, "/to");
+    // A text has no order to compare it in.
+    expect(
+      Array.from(at(copy.condition).options).map(({ value }) => value),
+    ).toEqual(expect.not.arrayContaining(["gt"]));
+    expect(metric().each!.reach!.operator).toBe("is");
+    await choose(copy.value, "paid");
+    expect(said().textContent).toBe("Different orderId, only Latest to = paid");
+    await choose(copy.condition, "present");
+    expect(all(`[aria-label="${copy.value}"]`)).toHaveLength(0);
+    await choose(copy.groupBy, "/to");
+    expect(said().textContent).toBe("Different orderId by Latest to");
+    // The highest of texts is nothing to choose.
+    await choose(copy.keep, "max");
+    expect(metric().each!.reach!.operator).toBe("is");
+    expect(said().textContent).toBe(copy.incomplete.each);
+
+    await choose(copy.operation, "latest");
+    await choose(copy.field, "/to");
+    expect(all(`[aria-label="${copy.unit}"]`)).toHaveLength(0);
+    // It is told of an object, which neither a day nor a source is.
+    expect(option(copy.groupBy, "day")).toBeUndefined();
+    expect(option(copy.groupBy, "source")).toBeUndefined();
+    await choose(copy.groupBy, "/orderId");
+    expect(all(`[aria-label="${copy.groupThen}"]`)).toHaveLength(0);
+    expect(said().textContent).toBe("Latest to by orderId");
+  });
+
   it("writes two figures with conditions of their own", async () => {
     await open(BUSINESS.account, "custom:account");
     await choose(copy.operation, "difference");
