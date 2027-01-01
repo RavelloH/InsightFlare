@@ -53,8 +53,14 @@ export interface InsightSignal {
   readonly strong: boolean;
   /** The device or browser that a slowdown is mostly in. */
   readonly segment?: PerfSegment;
-  /** How many orders made up a revenue, and how many usually do. */
-  readonly orders?: { readonly value: number; readonly expected: number };
+  /** The orders behind a revenue. */
+  readonly orders?: {
+    readonly value: number;
+    /** The expected amount in orders of the usual value, not a count. */
+    readonly expected: number;
+    /** How many orders there usually are; missing in older insights. */
+    readonly usual?: number;
+  };
   /** The condition of a goal when it was judged. */
   readonly goalFingerprint?: string;
 }

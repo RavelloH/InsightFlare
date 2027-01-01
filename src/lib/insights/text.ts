@@ -279,7 +279,8 @@ export function insightOrdersText(
   { locale, messages }: TextContext,
 ): { readonly label: string; readonly name: string } | undefined {
   const { orders, value, expected } = signal;
-  if (!orders) return undefined;
+  // Without a count of the usual orders nothing can be said about them.
+  if (orders?.usual === undefined) return undefined;
   const { mainly, orderCount, orderValue } = messages.insights.cause;
   const isCount = isMostlyOrders(signal);
   const text = (amount: number, count: number) =>
@@ -290,7 +291,10 @@ export function insightOrdersText(
     label: mainly,
     name: formatI18nTemplate(isCount ? orderCount : orderValue, {
       value: text(value, orders.value),
-      expected: text(expected, orders.expected),
+      // The usual value of one order is the amount by its equivalent orders.
+      expected: isCount
+        ? numberFormat(locale, Math.round(orders.usual))
+        : insightValue(signal, expected / orders.expected, locale),
     }),
   };
 }

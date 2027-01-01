@@ -7,6 +7,7 @@ import {
   weekdayOf,
 } from "./detect";
 import type { InsightChangeKind, InsightRecord } from "./lifecycle";
+import { fitBaseline } from "./statistics";
 
 const WEEK = 7;
 const LONG_BASELINE_DAYS = 56;
@@ -31,6 +32,20 @@ function countedDays(days: readonly InsightDay[]): readonly InsightDay[] {
   let start = days.length;
   while (start > 0 && days[start - 1]!.revenue) start -= 1;
   return days.slice(start);
+}
+
+/** What the last `size` days usually count, as testCounts expects it. */
+function usualOf(
+  values: readonly number[],
+  weekdays: readonly number[],
+  baselineDays: number,
+  size: number,
+): number {
+  const { level, weekday } = fitBaseline(
+    values.slice(-baselineDays - size, -size),
+    weekdays.slice(-baselineDays - size, -size),
+  );
+  return sum(weekdays.slice(-size).map((day) => level * weekday[day]!));
 }
 
 export interface RevenueChange {
@@ -66,9 +81,10 @@ export function findRevenueChange(
   if (usualOrders === 0 || usualAmount <= 0) return null;
   const orderValue = usualAmount / usualOrders;
 
+  const weekdays = window.map(({ day }) => weekdayOf(day));
   const hits = testCounts(
     amounts.map((amount) => Math.round(amount / orderValue)),
-    window.map(({ day }) => weekdayOf(day)),
+    weekdays,
     baselineDays,
     0,
   );
@@ -92,7 +108,11 @@ export function findRevenueChange(
         expected,
         change: (value - expected) / Math.max(expected, 1),
         strong: hit.score < 0.0002,
-        orders: { value: had, expected: hit.expected },
+        orders: {
+          value: had,
+          expected: hit.expected,
+          usual: usualOf(orders, weekdays, baselineDays, size),
+        },
       },
     };
   }
@@ -105,9 +125,9 @@ export function isMostlyOrders({
   expected,
   orders,
 }: InsightSignal): boolean {
-  if (!orders || orders.value === 0) return true;
-  const count = orders.value / orders.expected;
-  const each = value / expected / count;
+  if (!orders?.usual || orders.value === 0) return true;
+  const count = orders.value / orders.usual;
+  const each = value / orders.value / (expected / orders.expected);
   return Math.abs(Math.log(count)) >= Math.abs(Math.log(each));
 }
 

@@ -97,7 +97,7 @@ describe("insight texts", () => {
         signal("revenue", "USD", {
           value,
           expected: 10_000,
-          orders: { value: count, expected: 10 },
+          orders: { value: count, expected: 10, usual: 10 },
         }),
         context,
       )?.name;
@@ -105,6 +105,17 @@ describe("insight texts", () => {
     expect(text(40_000, 10)).toBe(
       "Order value: $40.00 on average, usually about $10.00",
     );
+    // Older insights did not count the usual orders.
+    expect(
+      insightOrdersText(
+        signal("revenue", "USD", {
+          value: 40_000,
+          expected: 10_000,
+          orders: { value: 40, expected: 10 },
+        }),
+        context,
+      ),
+    ).toBeUndefined();
     expect(insightOrdersText(signal("visitors"), context)).toBeUndefined();
   });
 
