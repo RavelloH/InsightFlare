@@ -65,6 +65,7 @@ import {
   insightNumbers,
   insightOrdersText,
   insightSegmentText,
+  insightShapeText,
   insightSubject,
   type InsightTextContext,
   insightTitle,
@@ -130,6 +131,7 @@ export function InsightCard({
     insightSegmentText(item.signals.slice(0, 1), text) ??
     insightOrdersText(lead, text);
   const goalText = insightGoalText(lead, text);
+  const shape = insightShapeText(item, text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -272,6 +274,7 @@ export function InsightCard({
               {insightName(source, text)}
             </Fact>
           ) : null}
+          {shape ? <Fact label={shape.label}>{shape.name}</Fact> : null}
           {cause ? <Fact label={cause.label}>{cause.name}</Fact> : null}
           {segment ? <Fact label={segment.label}>{segment.name}</Fact> : null}
           {/* Sums of 7 days do not tell how long it lasted. */}

@@ -1866,6 +1866,14 @@ insights:
     stopped: "仍几乎没有数据"
     live: "今天，进行中"
   lasted: "持续"
+  shape:
+    label: "走势"
+    briefUp: "短暂上升，已回到平时"
+    briefDown: "短暂下降，已回到平时"
+    stepUp: "上了一个台阶并保持"
+    stepDown: "下了一个台阶并保持"
+    gradualUp: "此前几周一直在上升"
+    gradualDown: "此前几周一直在下降"
   days: "{count} 天"
   cause:
     devices:

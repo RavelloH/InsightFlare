@@ -19,6 +19,7 @@ import {
   insightNumbers,
   insightOrdersText,
   insightSegmentText,
+  insightShapeText,
   insightSubject,
   type InsightTextContext,
   type InsightTextMessages,
@@ -101,6 +102,7 @@ export function insightItemText(
     insightSegmentText([item.signal], context) ??
     insightOrdersText(item.signal, context);
   const goalText = insightGoalText(item.signal, context);
+  const shape = insightShapeText({ ...item, signals: [item.signal] }, context);
   return {
     title: itemTitle(locale, item),
     labels: [
@@ -129,6 +131,7 @@ export function insightItemText(
               context,
             )}`,
           ]),
+      ...(shape ? [`${shape.label}${colon}${shape.name}`] : []),
       ...(cause ? [`${cause.label}${colon}${cause.name}`] : []),
       ...(segment ? [`${segment.label}${colon}${segment.name}`] : []),
     ],

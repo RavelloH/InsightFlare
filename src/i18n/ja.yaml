@@ -1870,6 +1870,14 @@ insights:
     stopped: "引き続きデータがほとんどなし"
     live: "本日継続中"
   lasted: "継続期間"
+  shape:
+    label: "推移"
+    briefUp: "一時的に増えて通常に戻った"
+    briefDown: "一時的に減って通常に戻った"
+    stepUp: "一段増えた水準が続いている"
+    stepDown: "一段減った水準が続いている"
+    gradualUp: "数週間前から増え続けていた"
+    gradualDown: "数週間前から減り続けていた"
   days: "{count}日間"
   cause:
     devices:
