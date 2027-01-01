@@ -4759,6 +4759,7 @@ conversations:
     result: "結果"
     resultFailed: "讀取結果失敗。"
     proposals: "待建立內容"
+    help: "說明"
   proposals:
     goal: "目標"
     funnel: "漏斗"

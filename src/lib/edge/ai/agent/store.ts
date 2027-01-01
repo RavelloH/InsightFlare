@@ -20,6 +20,7 @@ import type {
 
 import type { CliResults } from "./cli";
 import type { CliResult } from "./table";
+import { callKey, isAgentTool, toolInput } from "./tool-registry";
 
 /**
  * Tokens of one answer before the user is asked whether to go on. Most take
@@ -91,13 +92,6 @@ const enum Kept {
   None = 2,
 }
 
-/** The argument of each tool that says what to do. */
-export const TOOL_INPUTS = {
-  cli: "commands",
-  run_js: "code",
-  cards: "cards",
-  propose: "proposals",
-} as const;
 /** What cannot be expected to work when it is tried again. */
 export interface Failures {
   calls: ReadonlySet<string>;
@@ -106,59 +100,10 @@ export interface Failures {
   /** Calls without any result, one after the other. */
   inRow: number;
 }
-export const callKey = ({
-  function: { name, arguments: given },
-}: ChatToolCall) => `${name} ${given}`;
-
-export const isAgentTool = (name: string): name is keyof typeof TOOL_INPUTS =>
-  Object.hasOwn(TOOL_INPUTS, name);
-
-/** The cards or proposals of a call. */
-export function listIn(input: string): unknown {
-  try {
-    const list: unknown = JSON.parse(input);
-    return list;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The cards that an answer shows, in the order of its text. */
 const cardIdsOf = (text: string) => [
   ...new Set([...text.matchAll(CARD_MARK)].map(([, id]) => id!)),
 ];
-
-/** Reads what the model wrote as arguments, which can be anything. */
-export function toolInput(call: ChatToolCall): {
-  why: string;
-  input: string;
-  valid: boolean;
-} {
-  let args: Record<string, unknown> = {};
-  let valid = false;
-  try {
-    const parsed: unknown = JSON.parse(call.function.arguments || "{}");
-    if (parsed && typeof parsed === "object") {
-      args = parsed as Record<string, unknown>;
-      valid = true;
-    }
-  } catch {
-    // Cut off, or not JSON at all.
-  }
-  const { name } = call.function;
-  const given = args[isAgentTool(name) ? TOOL_INPUTS[name] : "commands"];
-  const input =
-    (name === "cards" || name === "propose") &&
-    typeof given === "object" &&
-    given !== null
-      ? JSON.stringify(given)
-      : given;
-  return {
-    why: typeof args.why === "string" ? args.why.trim().slice(0, 200) : "",
-    input: typeof input === "string" ? input : "",
-    valid: valid && typeof input === "string",
-  };
-}
 
 /** The conversations of one user, in the storage of their Durable Object. */
 export class ConversationStore {

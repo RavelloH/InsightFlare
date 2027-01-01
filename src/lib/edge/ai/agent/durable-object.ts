@@ -39,7 +39,8 @@ import {
 } from "./prompt";
 import { proposalQueries } from "./proposals";
 import { AGENT_SOCKET_LEASE_HEADER, AGENT_SOCKET_LEASE_MS } from "./socket";
-import { ConversationStore, listIn, toolInput } from "./store";
+import { ConversationStore } from "./store";
+import { listIn, toolInput } from "./tool-registry";
 import { runTool } from "./tools";
 
 /** An alarm may run for 15 minutes, and one step can take 9 of them. */

@@ -92,10 +92,10 @@ describe("runTool", () => {
     expect(await after(3)).toContain("4 calls in a row failed");
     expect(runJs).toHaveBeenCalledTimes(2);
     expect(await after(8)).toContain("was not run");
-    expect(await after(0, ['run_js {"code":"1","why":""}'])).toContain(
+    expect(await after(0, ['run_js {"code":"1"}'])).toContain(
       "exactly the same failed before",
     );
-    expect(await after(3, ['run_js {"code":"1","why":""}'])).toContain(
+    expect(await after(3, ['run_js {"code":"1"}'])).toContain(
       "4 calls in a row failed",
     );
     expect(runJs).toHaveBeenCalledTimes(2);
