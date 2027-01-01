@@ -55,6 +55,8 @@ export interface InsightSignal {
   readonly segment?: PerfSegment;
   /** How many orders made up a revenue, and how many usually do. */
   readonly orders?: { readonly value: number; readonly expected: number };
+  /** The condition of a goal when it was judged. */
+  readonly goalFingerprint?: string;
 }
 
 export interface InsightFinding {
@@ -103,6 +105,7 @@ interface Hit {
   readonly value: number;
   readonly expected: number;
   readonly score: number;
+  readonly goalFingerprint?: string;
 }
 
 const DIMENSIONS = ["source", "page", "country", "campaign", "event"] as const;
@@ -329,7 +332,13 @@ function testGoal(
       Math.max((1 - rate) * certainty, 0.001),
     );
     if (score < 0.001 && enough && Math.abs(value / 100 / rate - 1) >= 0.3)
-      hits.push({ window, value, expected: 100 * rate, score });
+      hits.push({
+        window,
+        value,
+        expected: 100 * rate,
+        score,
+        goalFingerprint: days.at(-1)!.goals[goalId]!.fingerprint,
+      });
   }
   return hits;
 }
@@ -549,6 +558,7 @@ export function detectInsights(
       value,
       expected,
       score,
+      goalFingerprint,
     } of byDirection.values())
       signals.push({
         metric,
@@ -565,6 +575,7 @@ export function detectInsights(
           (metric === "visitors" || familyOf(metric) === "quality"
             ? 0.001
             : 0.0002),
+        ...(goalFingerprint ? { goalFingerprint } : {}),
       });
   };
 

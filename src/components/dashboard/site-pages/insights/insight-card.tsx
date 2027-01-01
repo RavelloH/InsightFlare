@@ -136,9 +136,11 @@ export function InsightCard({
       ? null
       : item.family === "stopped" && item.status === "level"
         ? copy.status.stopped
-        : item.live?.active
-          ? copy.status.live
-          : copy.status[item.status];
+        : item.untracked
+          ? copy.status.untracked
+          : item.live?.active
+            ? copy.status.live
+            : copy.status[item.status];
   const badges = [
     isNew && <Badge key="new">{copy.new}</Badge>,
     isPressing && (

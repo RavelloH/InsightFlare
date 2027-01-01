@@ -58,6 +58,7 @@ export interface InsightItem extends Pick<
   | "hourly"
   | "cause"
   | "referrer"
+  | "untracked"
 > {
   /** Days are counted from 1970-01-01 on the calendar of this time zone. */
   readonly timeZone: string;

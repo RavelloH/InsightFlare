@@ -126,6 +126,8 @@ export interface InsightRecord {
   cause?: InsightCause;
   /** Of a new or poor source: its main host and the days that were read. */
   referrer?: InsightReferrer;
+  /** Closed because its goal was removed or changed, or has no numbers. */
+  untracked?: true;
 }
 
 export interface InsightReferrer {
@@ -155,6 +157,8 @@ const MAX_SIGNALS = 20;
 const LEAST_NEW_CAUSE = 20;
 /** An ended change that is seen again this soon is still the same one. */
 const RETURN_DAYS = 9;
+/** A goal without numbers for this long is not waited for any longer. */
+const UNMEASURED_DAYS = 28;
 /** Days before an analyzed day whose insights still have a say. */
 export const INSIGHT_MEMORY_DAYS = 63;
 
@@ -365,6 +369,55 @@ function isStillThere(
   });
 }
 
+/** Without visitors of a goal there is no rate to compare with the usual one. */
+function canMeasureGoal(
+  days: readonly InsightDay[],
+  { startDay, signals }: InsightRecord,
+): boolean {
+  const { name } = signals[0]!;
+  const visitors = (some: readonly InsightDay[]) =>
+    some.reduce((sum, day) => sum + (day.goals[name]?.visitors ?? 0), 0);
+  const before = days.filter(
+    ({ day }) => day >= startDay - 28 && day < startDay,
+  );
+  return (
+    days.slice(-7).every((day) => day.goals[name]) &&
+    [2, 7].every((length) => {
+      const now = days.slice(-length);
+      const weekdays = new Set(now.map(({ day }) => weekdayOf(day)));
+      return (
+        visitors(now) > 0 &&
+        (before.length < 7 ||
+          visitors(before.filter(({ day }) => weekdays.has(weekdayOf(day)))) >
+            0)
+      );
+    })
+  );
+}
+
+function stopTracking(record: InsightRecord): void {
+  record.status = "level";
+  record.untracked = true;
+  record.rebased = true;
+}
+
+/** A goal that was removed or changed cannot be followed as it was. */
+function dropChangedGoals(
+  insights: readonly InsightRecord[],
+  goals: ReadonlyMap<string, string>,
+): void {
+  for (const record of insights) {
+    if (record.family !== "goal") continue;
+    const { name, goalFingerprint } = record.signals[0]!;
+    const current = goals.get(name);
+    if (current !== undefined && (goalFingerprint ?? current) === current)
+      continue;
+    if (record.status === "open") stopTracking(record);
+    // What the new condition counts is a new matter.
+    else record.rebased = true;
+  }
+}
+
 /** The middle of the days, if the last one and most others were close to it. */
 function steadyMiddle(
   days: readonly InsightDay[],
@@ -474,6 +527,8 @@ export function analyzeInsightDays(input: {
   readonly insights: readonly InsightRecord[];
   readonly levels: readonly InsightLevel[];
   readonly createId: () => string;
+  /** The fingerprint of each goal that there is now, by ID. */
+  readonly goals?: ReadonlyMap<string, string>;
 }): {
   readonly insights: InsightRecord[];
   readonly levels: InsightLevel[];
@@ -485,6 +540,7 @@ export function analyzeInsightDays(input: {
   let newReferrers = 0;
   let newSlowPages = 0;
   let newPoorSources = 0;
+  if (input.goals) dropChangedGoals(insights, input.goals);
 
   for (let end = 1; end <= input.days.length; end += 1) {
     const days = input.days.slice(0, end);
@@ -634,6 +690,11 @@ export function analyzeInsightDays(input: {
         continue;
       }
       if (today - record.lastDay >= 2) {
+        // Missing numbers say nothing about whether it is over.
+        if (record.family === "goal" && !canMeasureGoal(days, record)) {
+          if (today - record.lastDay >= UNMEASURED_DAYS) stopTracking(record);
+          continue;
+        }
         record.status = isStillThere(days, record) ? "level" : "recovered";
         log(record, record.status);
         continue;

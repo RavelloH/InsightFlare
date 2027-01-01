@@ -1861,6 +1861,7 @@ insights:
     open: "进行中"
     recovered: "已恢复"
     level: "已成为新的常态"
+    untracked: "无法继续跟踪"
     handled: "已处理"
     stopped: "仍几乎没有数据"
     live: "今天，进行中"

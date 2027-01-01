@@ -1874,6 +1874,7 @@ insights:
     open: "Ongoing"
     recovered: "Back to usual"
     level: "New normal"
+    untracked: "No longer tracked"
     handled: "Decided"
     stopped: "Still almost no data"
     live: "Ongoing today"

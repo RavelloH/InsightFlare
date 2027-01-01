@@ -1865,6 +1865,7 @@ insights:
     open: "継続中"
     recovered: "普段の水準に回復"
     level: "新しい通常水準"
+    untracked: "追跡できません"
     handled: "対応済み"
     stopped: "引き続きデータがほとんどなし"
     live: "本日継続中"

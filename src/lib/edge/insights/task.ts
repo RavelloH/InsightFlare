@@ -1,4 +1,5 @@
 import { createDatabaseRuntime } from "@/lib/db";
+import { queryGoalDefinitionsPage } from "@/lib/edge/analytics/providers/d1/internal/goals";
 import type {
   ScheduledTaskContext,
   ScheduledTaskOutcome,
@@ -22,6 +23,7 @@ import {
   buildInsightDays,
   findMissingInsightDays,
   INSIGHT_DAY_CHUNK,
+  MAX_INSIGHT_GOALS,
   readFirstInsightDay,
   readInsightDays,
   readInsightPerf,
@@ -234,6 +236,9 @@ async function analyzeSite(
     from <= lastDay || settings.pending === "run"
       ? await readDaysWithPerf(env, settings, Math.min(from, lastDay), lastDay)
       : [];
+  const goals = known.some(({ family }) => family === "goal")
+    ? await queryGoalDefinitionsPage(env, siteId, MAX_INSIGHT_GOALS)
+    : null;
   const analysis =
     from <= lastDay
       ? analyzeInsightDays({
@@ -242,6 +247,11 @@ async function analyzeSite(
           insights: known,
           levels,
           createId: () => crypto.randomUUID(),
+          ...(goals && {
+            goals: new Map(
+              goals.items.map((goal) => [goal.id, goal.semanticFingerprint]),
+            ),
+          }),
         })
       : { insights: [], levels, changes: [] };
   // Someone who asks for an analysis also gets the charts of insights from

@@ -79,7 +79,7 @@ export async function readNotes(
             })
             .join("; "),
           causeText(causeOfSignal(item.cause, item.signals[0]!)),
-          item.status,
+          item.untracked ? "no longer tracked" : item.status,
           item.automated ? "looks automated" : "",
           item.handling ? `marked as ${item.handling} by the team` : "",
         ]
