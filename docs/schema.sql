@@ -957,6 +957,8 @@ INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('performance_report', 1, ((unixepoch() / 1800) + 1) * 1800, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('site_insights', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
+
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('visit_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
 CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);
@@ -1029,4 +1031,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0067_site_insight_days.sql'),
   ('0068_site_insights.sql'),
   ('0069_site_insight_handling.sql'),
-  ('0070_expand_dashboard_config_limit.sql');
+  ('0070_expand_dashboard_config_limit.sql'),
+  ('0071_seed_site_insights_schedule_state.sql');

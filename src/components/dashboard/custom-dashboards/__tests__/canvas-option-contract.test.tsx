@@ -39,7 +39,6 @@ import { CanvasBasicPlot } from "@/components/dashboard/custom-dashboards/canvas
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
 import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import type { CanvasPlotProps } from "@/components/dashboard/custom-dashboards/canvas-render";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
@@ -53,6 +52,7 @@ import {
   presetSupportsOption,
   type RenderFamily,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { readDemoCanvasCardData } from "@/lib/demo/runtime/canvas-card-data";
 import { getMessages } from "@/lib/i18n/messages";
 

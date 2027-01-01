@@ -15,6 +15,7 @@ import {
   claimTask,
   loadScheduleStates,
   nextRegularRunAt,
+  registerMissingTasks,
   releaseTask,
   runClaimedTask,
 } from "./execution";
@@ -171,9 +172,16 @@ export class TaskRunner extends DurableObject<Env> {
     }
 
     const { taskKey, trigger, scheduledTime = 0 } = job;
-    const row = (await loadScheduleStates(env)).find(
-      (item) => item.taskKey === taskKey,
-    );
+    let states = await loadScheduleStates(env);
+    if (
+      trigger === "manual" &&
+      !states.some((item) => item.taskKey === taskKey) &&
+      getScheduledTaskDefinition(taskKey)
+    ) {
+      await registerMissingTasks(env, states, undefined, [taskKey]);
+      states = await loadScheduleStates(env);
+    }
+    const row = states.find((item) => item.taskKey === taskKey);
     const onSchedule = trigger === "cron" && !job.followUp;
     const claimToken = crypto.randomUUID();
     const allowed = row && (trigger === "manual" || row.enabled !== 0);

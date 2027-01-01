@@ -36,9 +36,14 @@ export function guardEventExploreExecution(
  * Filter expression authorization remains the application/filter boundary. */
 export function eventExploreProjectionDenied(
   context: QueryContext,
-  input: Pick<EventExploreQuery, "dimensions" | "measures" | "statistics">,
+  input: Pick<
+    EventExploreQuery,
+    "dimensions" | "measures" | "statistics" | "perObject"
+  >,
 ): "event.payload" | "event.context" | null {
   const fields = [
+    // It is always reduced from a field of the payload.
+    ...(input.perObject ? [input.perObject.field] : []),
     ...exploreStatisticFields(input.statistics),
     ...(input.dimensions ?? []).map((d) => d.field),
     ...input.measures.flatMap((m) =>

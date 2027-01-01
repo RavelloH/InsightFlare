@@ -58,6 +58,10 @@ vi.mock("@insightflare/ui/select", async () => {
     }) => <option value={value}>{children}</option>,
   };
 });
+vi.mock(
+  "@/components/dashboard/custom-dashboards/canvas-event-pickers",
+  () => ({ EventPicker: () => null, PropertyPicker: () => null }),
+);
 vi.mock("@insightflare/ui/auto-resizer", () => ({
   AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));

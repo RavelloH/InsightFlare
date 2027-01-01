@@ -46,33 +46,47 @@ export interface AiConfig {
   updatedAt: number;
 }
 
+export const AI_UNITS = ["neurons", "tokens"] as const;
+/** Workers AI counts neurons, a connected model service counts tokens. */
+export type AiUnit = (typeof AI_UNITS)[number];
+
 export interface AiUsageEntry {
   userId: string;
   feature: string;
   model: string;
-  neurons: number;
+  amount: number;
+  inputTokens: number;
+  /** Part of the input that the provider read from its cache. */
+  cachedTokens: number;
+  outputTokens: number;
   requests: number;
 }
 
-export interface AiUsageDay {
-  /** UTC date, YYYY-MM-DD. Cloudflare resets its allowance at the same time. */
-  day: string;
-  usedNeurons: number;
-  /** Held by requests that are still running. */
-  reservedNeurons: number;
-  /** Cloudflare refused further requests today. */
-  providerExhausted: boolean;
-  entries: AiUsageEntry[];
-}
+/** Longest range that is shown, however long usage is kept. */
+export const AI_USAGE_MAX_DAYS = 90;
 
-/** Longest range of the usage trend, however long usage is kept. */
-export const AI_USAGE_TREND_DAYS = 90;
-
-/** Settled usage of one UTC day. Days without a request are left out. */
+/** Neurons or tokens, depending on the account.
+ * Settled usage of one feature on one UTC day. Days without a request are left out. */
 export interface AiUsagePoint {
   day: string;
-  neurons: number;
+  feature: string;
+  amount: number;
   requests: number;
+}
+
+export interface AiUsageReport {
+  /** Can be fewer than asked for, as older usage is deleted. */
+  days: number;
+  /** The last UTC day, YYYY-MM-DD, by the clock of the server. */
+  lastDay: string;
+  /** Of the last day, with what running requests hold. */
+  used: number;
+  reserved: number;
+  /** The provider refused further requests on that day. */
+  providerExhausted: boolean;
+  points: AiUsagePoint[];
+  /** Of all days together, largest first. */
+  entries: AiUsageEntry[];
 }
 
 export interface PublicAiConfig extends AiConfig {
@@ -84,14 +98,6 @@ export interface PublicAiConfig extends AiConfig {
     /** Null when Cloudflare's catalogue could not be read. */
     available: boolean | null;
   }>;
-  usage: AiUsageDay | null;
-  /** Null when the ledger could not be read. */
-  trend: {
-    days: number;
-    /** The last UTC day of the trend, by the clock of the server. */
-    today: string;
-    points: AiUsagePoint[];
-  } | null;
 }
 
 export type AiConfigUpdate = Partial<

@@ -33,6 +33,25 @@ export function isDemoDashboardPreviewPost(
   method?: DemoMutationMethod,
 ): boolean {
   if (
+    method === "POST" &&
+    /^\/api\/private\/custom-analyses\/preview\?/.test(url) &&
+    url.length <= 1400
+  ) {
+    const target = new URL(url, "https://demo.invalid");
+    const { searchParams: params } = target;
+    const ids = params.getAll("cardId");
+    return (
+      !target.hash &&
+      params.getAll("siteId").length === 1 &&
+      /^demo-site-[A-Za-z0-9_-]{1,90}$/.test(params.get("siteId") ?? "") &&
+      ids.length > 0 &&
+      ids.length <= 12 &&
+      ids.length === new Set(ids).size &&
+      ids.every((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id)) &&
+      [...params].length === ids.length + 1
+    );
+  }
+  if (
     method !== "POST" ||
     url.length > 512 ||
     !/^\/api\/private\/dashboards\/[A-Za-z0-9_-]{1,64}\?/.test(url)

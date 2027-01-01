@@ -1,13 +1,18 @@
 import { PluginSettingsError } from "@insightflare/sdk-config/plugin-settings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import {
+  GetPrivacySettingsInputSchema,
+  PrivacySettingsSchema,
   UpdateFunnelInputSchema,
+  UpdatePrivacySettingsBodySchema,
   UpdatePrivacySettingsInputSchema,
   UpdateSharingSettingsInputSchema,
   UpdateSiteInputSchema,
   UpdateTrackingSettingsInputSchema,
 } from "@/lib/api-v1/contract/resources";
+import { apiV1SuccessEnvelopeSchema } from "@/lib/api-v1/contract/wire";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { handlePlannedResourceRoute } from "@/lib/api-v1/resources/handler";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
@@ -893,12 +898,382 @@ describe("typed API v1 resource boundary", () => {
       db.env,
       "site-1",
       expect.objectContaining({
-        settings: {
-          respectPrivacySignals: false,
-          trackingStrength: "strong",
-        },
+        siteDomain: "example.test",
+        resolveSettings: expect.any(Function),
       }),
     );
+    const firstPrivacyCall =
+      resourceDependencies.upsertSiteScriptSettings.mock.calls.at(-1)?.[2] as {
+        resolveSettings: (existing: typeof scriptSettings | null) => unknown;
+      };
+    expect(firstPrivacyCall.resolveSettings(null)).toEqual({
+      respectPrivacySignals: false,
+      trackingStrength: "smart",
+    });
+  });
+
+  it("maps euMode: false safely across trackingStrength states, preserves default v1 response compatibility, and supports opt-in includeDetails", async () => {
+    const db = resourceEnv();
+    const service = createResourceApplicationService(db.env);
+    const context = { teamId: "team-1", siteIds: [] };
+    // Exact released v1 strict client response schema (5 fields only, no extra keys).
+    const ReleasedV1StrictPrivacySettingsEnvelopeSchema =
+      apiV1SuccessEnvelopeSchema(
+        z
+          .object({
+            respectDoNotTrack: z.boolean(),
+            anonymizeIp: z.literal(true),
+            euMode: z.boolean(),
+            visitorTokenMode: z.literal("daily"),
+            dataRetentionDays: z.literal(180),
+          })
+          .strict(),
+      );
+    const CurrentStrictPrivacySettingsEnvelopeSchema =
+      apiV1SuccessEnvelopeSchema(PrivacySettingsSchema);
+
+    expect(
+      GetPrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        includeDetails: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdatePrivacySettingsBodySchema.safeParse({
+        trackingStrength: "strong",
+      }).success,
+    ).toBe(true);
+    // Request body schema must not accept query params or read-only response fields.
+    for (const invalidBody of [
+      { respectDoNotTrack: true, includeDetails: true },
+      { respectDoNotTrack: true, anonymizeIp: true },
+      {
+        respectDoNotTrack: true,
+        visitorIdentificationMode: "daily_server_hash",
+      },
+      { respectDoNotTrack: true, trafficRetentionPolicy: "indefinite" },
+    ]) {
+      expect(
+        UpdatePrivacySettingsBodySchema.safeParse(invalidBody).success,
+      ).toBe(false);
+    }
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        trackingStrength: "strong",
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        euMode: true,
+        trackingStrength: "weak",
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        euMode: false,
+        trackingStrength: "smart",
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdatePrivacySettingsInputSchema.safeParse({
+        siteId: "site-1",
+        euMode: false,
+        trackingStrength: "strong",
+      }).success,
+    ).toBe(true);
+    for (const conflicting of [
+      { siteId: "site-1", euMode: true, trackingStrength: "smart" },
+      { siteId: "site-1", euMode: true, trackingStrength: "strong" },
+      { siteId: "site-1", euMode: false, trackingStrength: "weak" },
+    ]) {
+      expect(
+        UpdatePrivacySettingsInputSchema.safeParse(conflicting).success,
+      ).toBe(false);
+    }
+
+    const cases = [
+      {
+        current: "weak" as const,
+        expectedStrength: "smart" as const,
+        expectedMode: "eu_daily_hash_non_eu_local_storage" as const,
+      },
+      {
+        current: "smart" as const,
+        expectedStrength: "smart" as const,
+        expectedMode: "eu_daily_hash_non_eu_local_storage" as const,
+      },
+      {
+        current: "strong" as const,
+        expectedStrength: "strong" as const,
+        expectedMode: "persistent_local_storage" as const,
+      },
+    ];
+
+    // Default v1 responses (no includeDetails) omit additive fields for old strict clients.
+    resourceDependencies.readSiteTrackingConfig.mockClear();
+    for (const testCase of cases) {
+      resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
+        ...scriptSettings,
+        trackingStrength: testCase.expectedStrength,
+      });
+
+      const updated = await service.execute(
+        context,
+        "settings.privacy.update",
+        { siteId: "site-1", euMode: false },
+        {},
+      );
+      expect(updated).toEqual({
+        ok: true,
+        value: {
+          respectDoNotTrack: false,
+          anonymizeIp: true,
+          euMode: false,
+          visitorTokenMode: "daily",
+          dataRetentionDays: 180,
+        },
+      });
+      expect(
+        resourceDependencies.upsertSiteScriptSettings,
+      ).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "site-1",
+        expect.objectContaining({
+          siteDomain: "example.test",
+          resolveSettings: expect.any(Function),
+        }),
+      );
+      const lastCall =
+        resourceDependencies.upsertSiteScriptSettings.mock.calls.at(
+          -1,
+        )?.[2] as {
+          resolveSettings: (
+            existing:
+              | (Omit<typeof scriptSettings, "trackingStrength"> & {
+                  trackingStrength: "strong" | "smart" | "weak";
+                })
+              | null,
+          ) => unknown;
+        };
+      expect(
+        lastCall.resolveSettings({
+          ...scriptSettings,
+          trackingStrength: testCase.current,
+        }),
+      ).toEqual({ trackingStrength: testCase.expectedStrength });
+    }
+    expect(resourceDependencies.readSiteTrackingConfig).not.toHaveBeenCalled();
+
+    // Opt-in includeDetails: true returns trackingStrength, visitorIdentificationMode, and trafficRetentionPolicy.
+    resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "weak",
+    });
+    await expect(
+      service.execute(
+        context,
+        "settings.privacy.get",
+        { siteId: "site-1", includeDetails: true },
+        {},
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        respectDoNotTrack: false,
+        anonymizeIp: true,
+        euMode: true,
+        trackingStrength: "weak",
+        visitorIdentificationMode: "daily_server_hash",
+        trafficRetentionPolicy: "indefinite",
+        visitorTokenMode: "daily",
+        dataRetentionDays: 180,
+      },
+    });
+
+    resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "strong",
+    });
+    await expect(
+      service.execute(
+        context,
+        "settings.privacy.update",
+        { siteId: "site-1", trackingStrength: "strong", includeDetails: true },
+        {},
+      ),
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        respectDoNotTrack: false,
+        anonymizeIp: true,
+        euMode: false,
+        trackingStrength: "strong",
+        visitorIdentificationMode: "persistent_local_storage",
+        trafficRetentionPolicy: "indefinite",
+        visitorTokenMode: "daily",
+        dataRetentionDays: 180,
+      },
+    });
+
+    // HTTP compatibility: old strict v1 client -> new server (default GET and PATCH without includeDetails).
+    resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "smart",
+    });
+    const defaultGetResponse = await handlePlannedResourceRoute({
+      routeId: "settings.privacy.get",
+      request: new Request(
+        "https://api.test/api/v1/sites/site-1/settings/privacy",
+      ),
+      env: db.env,
+      principal: principal(["site_config:read"]),
+      siteId: "site-1",
+    });
+    expect(defaultGetResponse.status).toBe(200);
+    const defaultGetPayload = await defaultGetResponse.json();
+    expect(
+      ReleasedV1StrictPrivacySettingsEnvelopeSchema.safeParse(defaultGetPayload)
+        .success,
+    ).toBe(true);
+    expect(
+      CurrentStrictPrivacySettingsEnvelopeSchema.safeParse(defaultGetPayload)
+        .success,
+    ).toBe(true);
+
+    resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "smart",
+    });
+    const defaultPatchResponse = await handlePlannedResourceRoute({
+      routeId: "settings.privacy.update",
+      request: new Request(
+        "https://api.test/api/v1/sites/site-1/settings/privacy",
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ euMode: false }),
+        },
+      ),
+      env: db.env,
+      principal: principal(["site_config:write"]),
+      siteId: "site-1",
+    });
+    expect(defaultPatchResponse.status).toBe(200);
+    const defaultPatchPayload = await defaultPatchResponse.json();
+    expect(
+      ReleasedV1StrictPrivacySettingsEnvelopeSchema.safeParse(
+        defaultPatchPayload,
+      ).success,
+    ).toBe(true);
+    expect(
+      resourceDependencies.upsertSiteScriptSettings,
+    ).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "site-1",
+      expect.objectContaining({
+        siteDomain: "example.test",
+        resolveSettings: expect.any(Function),
+      }),
+    );
+    const defaultPatchCall =
+      resourceDependencies.upsertSiteScriptSettings.mock.calls.at(-1)?.[2] as {
+        resolveSettings: (existing: typeof scriptSettings | null) => unknown;
+      };
+    expect(
+      defaultPatchCall.resolveSettings({
+        ...scriptSettings,
+        trackingStrength: "smart",
+      }),
+    ).toEqual({ trackingStrength: "smart" });
+
+    // HTTP opt-in: ?includeDetails=true returns extended metadata (accepted by current strict schema, rejected by old strict schema).
+    resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "smart",
+    });
+    const detailedGetResponse = await handlePlannedResourceRoute({
+      routeId: "settings.privacy.get",
+      request: new Request(
+        "https://api.test/api/v1/sites/site-1/settings/privacy?includeDetails=true",
+      ),
+      env: db.env,
+      principal: principal(["site_config:read"]),
+      siteId: "site-1",
+    });
+    expect(detailedGetResponse.status).toBe(200);
+    const detailedGetPayload = await detailedGetResponse.json();
+    expect(
+      CurrentStrictPrivacySettingsEnvelopeSchema.parse(detailedGetPayload).data,
+    ).toEqual({
+      respectDoNotTrack: false,
+      anonymizeIp: true,
+      euMode: false,
+      trackingStrength: "smart",
+      visitorIdentificationMode: "eu_daily_hash_non_eu_local_storage",
+      trafficRetentionPolicy: "indefinite",
+      visitorTokenMode: "daily",
+      dataRetentionDays: 180,
+    });
+    expect(
+      ReleasedV1StrictPrivacySettingsEnvelopeSchema.safeParse(
+        detailedGetPayload,
+      ).success,
+    ).toBe(false);
+
+    // Explicit ?includeDetails=false preserves default 5-field response.
+    resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce({
+      ...scriptSettings,
+      trackingStrength: "smart",
+    });
+    const explicitFalseResponse = await handlePlannedResourceRoute({
+      routeId: "settings.privacy.get",
+      request: new Request(
+        "https://api.test/api/v1/sites/site-1/settings/privacy?includeDetails=false",
+      ),
+      env: db.env,
+      principal: principal(["site_config:read"]),
+      siteId: "site-1",
+    });
+    expect(explicitFalseResponse.status).toBe(200);
+    expect(
+      ReleasedV1StrictPrivacySettingsEnvelopeSchema.safeParse(
+        await explicitFalseResponse.json(),
+      ).success,
+    ).toBe(true);
+
+    // Invalid includeDetails query value and includeDetails inside PATCH JSON body are rejected.
+    const invalidQueryResponse = await handlePlannedResourceRoute({
+      routeId: "settings.privacy.get",
+      request: new Request(
+        "https://api.test/api/v1/sites/site-1/settings/privacy?includeDetails=yes",
+      ),
+      env: db.env,
+      principal: principal(["site_config:read"]),
+      siteId: "site-1",
+    });
+    expect(invalidQueryResponse.status).toBe(400);
+
+    const bodyQueryLeakResponse = await handlePlannedResourceRoute({
+      routeId: "settings.privacy.update",
+      request: new Request(
+        "https://api.test/api/v1/sites/site-1/settings/privacy",
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            respectDoNotTrack: true,
+            includeDetails: true,
+          }),
+        },
+      ),
+      env: db.env,
+      principal: principal(["site_config:write"]),
+      siteId: "site-1",
+    });
+    expect(bodyQueryLeakResponse.status).toBe(400);
   });
 
   it("reports refused settings as invalid input, not a server error", async () => {

@@ -1,5 +1,7 @@
 import { handleAccountLinksAdmin } from "@/lib/edge/admin/account-links";
+import { handleChatProviderAdmin } from "@/lib/edge/admin/ai/chat-provider";
 import { handleAiConfigAdmin } from "@/lib/edge/admin/ai/config";
+import { handleAiUsageAdmin } from "@/lib/edge/admin/ai/usage";
 import { handleAnalyticsEngineConfigAdmin } from "@/lib/edge/admin/analytics-engine/config";
 import { handleSmartIndexAdmin } from "@/lib/edge/admin/analytics-engine/smart-index";
 import { handleApiKeysAdmin } from "@/lib/edge/admin/api-keys/handler";
@@ -91,6 +93,10 @@ export async function executeRealAdminService(
       return handleAutomaticIssueFeedbackConfigAdmin(request, env);
     case "ai-config":
       return handleAiConfigAdmin(request, env);
+    case "ai-chat-provider":
+      return handleChatProviderAdmin(request, env);
+    case "ai-usage":
+      return handleAiUsageAdmin(request, env, url);
     case "analytics-engine-config":
       return handleAnalyticsEngineConfigAdmin(request, env);
     case "smart-index":

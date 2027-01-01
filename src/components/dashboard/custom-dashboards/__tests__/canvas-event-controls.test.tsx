@@ -58,6 +58,10 @@ vi.mock("@insightflare/ui/select", async () => {
     }) => <option value={value}>{children}</option>,
   };
 });
+vi.mock(
+  "@/components/dashboard/custom-dashboards/canvas-event-pickers",
+  () => ({ EventPicker: () => null, PropertyPicker: () => null }),
+);
 vi.mock("@insightflare/ui/auto-resizer", () => ({
   AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
@@ -72,7 +76,7 @@ vi.mock("@insightflare/ui/auto-transition", () => ({
 }));
 
 type Explore = Extract<DashboardQueryV2, { kind: "explore" }>;
-const start = makeCanvasQuery("site", "explore", "q", "event") as Explore;
+const made = makeCanvasQuery("site", "explore", "q", "event") as Explore;
 
 async function harness(
   action: (api: {
@@ -85,6 +89,7 @@ async function harness(
     definition: () => Record<string, unknown>;
     changes: () => number;
   }) => Promise<void>,
+  start: Explore = made,
 ) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -292,5 +297,39 @@ describe("Event analysis controls", () => {
       await blur("Event names");
       expect(definition().eventTargets).toBeUndefined();
     });
+  });
+
+  it("says what is taken of each object, and goes back to every record", async () => {
+    const field = (path: string, valueType: "string" | "number") => ({
+      kind: "property" as const,
+      path,
+      valueType,
+    });
+    const objects: Explore = {
+      ...made,
+      definition: {
+        ...made.definition,
+        perObject: {
+          by: field("/orderId", "string"),
+          operation: "last",
+          field: field("/amount", "number"),
+          having: { operator: "gte", value: 5 },
+        },
+      } as Explore["definition"],
+    };
+    await harness(async ({ click, text, definition }) => {
+      expect(text()).toContain(
+        "One value per: orderId · Its latest value · amount ≥ 5",
+      );
+      // Another change keeps it.
+      await click("Add grouping");
+      expect(definition()).toMatchObject({
+        dimensions: [{ field: { kind: "event" } }],
+        perObject: { operation: "last" },
+      });
+      await click("Every record counts");
+      expect(definition()).not.toHaveProperty("perObject");
+      expect(text()).not.toContain("One value per");
+    }, objects);
   });
 });

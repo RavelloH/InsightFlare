@@ -217,7 +217,7 @@ it("passes the project host's exact draft to the shared real editor and renders 
     );
     expect(
       rootNode.querySelector("[data-canvas-scalar] .sr-only")?.textContent,
-    ).toBe("241 count");
+    ).toBe("241");
     // The exact value shows in the app tooltip on hover, not a native title.
     expect(
       rootNode.querySelector("[data-canvas-scalar]")?.getAttribute("title"),
@@ -274,7 +274,7 @@ it("passes the project host's exact draft to the shared real editor and renders 
     );
     expect(
       rootNode.querySelector("[data-canvas-scalar] .sr-only")?.textContent,
-    ).toBe("732 count");
+    ).toBe("732");
     expect(b.read).toHaveBeenCalledWith(
       "card",
       selection,
@@ -413,13 +413,13 @@ it("shows a realtime card's channel count in place of the read, sharing one subs
     );
   try {
     await render(selection);
-    await shows("7 count");
+    await shows("7");
     expect(live.acquire.mock.calls).toEqual([["authorized-project"]]);
     await push({ status: "connected", snapshotActiveNow: 3, activeNow: 3 });
-    await shows("3 count");
+    await shows("3");
     // A dropped channel hands the card back to its last read.
     await push({ status: "failed", snapshotActiveNow: 3, activeNow: 3 });
-    await shows("7 count");
+    await shows("7");
     // A filter cannot apply to live visitors: no figure, and no channel.
     await render({ ...selection, filterDsl: 'page.path eq "/pricing"' });
     await vi.waitFor(() =>

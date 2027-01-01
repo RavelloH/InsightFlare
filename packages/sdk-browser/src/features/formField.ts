@@ -5,15 +5,8 @@ import { isSensitiveField } from "@insightflare/sdk-core/sensitive-fields";
 import { S, settle, type Visit } from "../kernel";
 import { visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import {
-  formOf,
-  formWatcher,
-  identify,
-  now,
-  onInput,
-  since,
-  type FormIdentity,
-} from "./forms";
+import { formOf, identify, type FormIdentity } from "./forms";
+import { formWatcher, now, onInput, since } from "./formTrack";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
