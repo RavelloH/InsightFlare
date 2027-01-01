@@ -22,8 +22,8 @@ export const chartHelp = (preset: (typeof CHAT_PRESETS)[number]) => {
 /** Charts whose roles every request carries. */
 const COMMON_CHARTS = ["line", "time-bar", "category-bar", "donut", "metric"];
 
-const factsOf = (details: boolean) =>
-  (Object.keys(FACTS) as FactName[])
+const factsOf = (details: boolean, names = Object.keys(FACTS) as FactName[]) =>
+  names
     .map((name) => {
       const { metrics, numbers } = FACTS[name];
       return `${name} — by ${groupsOf(name, details).join(", ")}; measures ${metrics.join(", ")}${numbers.length > 0 ? `; numbers ${numbers.join(", ")}` : ""}`;
@@ -98,10 +98,12 @@ export const cardsDescription = (
 ) => `Makes cards with charts for the answer. Each card is checked and read at once, and you get its numbers as a result (r1, ...); take what you write about it from there. Put [[card:ID]] on a line of its own to show a card; others are not shown. The same id again replaces a card.
 
 A card: {"id":"trend","title":"…","chart":"line","data":[…],"steps":[…],"bind":{…},"options":{…},"styles":{…},"size":"fat"}. Only id, title, chart and data are needed. "site" (a name, a list, or "all"), "range", "filter" (as for cli) and "compare":true (adds the period before) can be set for the card or one entry of data; without them the user's page.
-data is one of:
+Each entry of data is one of these, and nothing else:
 - rows of ${(Object.keys(FACTS) as FactName[]).join(", ")}, such as {"from":"visits","by":["day","referrerHost"],"measures":["views"]}${details ? "" : "; regions, cities and event properties are not shared"}
-- a result of cli or run_js: {"result":"r3"}
+- a result of cli or run_js: {"result":"r3"}; it takes nothing but id, so name its columns in bind
 - ready figures with the field "value": {"from":"traffic.views","by":"day"}; also traffic.sessions, traffic.visitors, and others for speed, goals, funnels, retention and events
+${factsOf(details, ["visits", "sessions"])}
+${OPTIONS_HELP}
 steps: top, sort, formula, share, where, join, window, e.g. [{"top":5}].
 Charts: ${CHAT_PRESETS.filter(({ id }) => COMMON_CHARTS.includes(id))
   .map(chartHelp)

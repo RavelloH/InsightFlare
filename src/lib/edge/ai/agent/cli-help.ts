@@ -162,9 +162,9 @@ export const filterErrorHelp = (details: boolean) =>
   More: get_help topic filter (item whole for conditions about sessions and visitors).`;
 
 const usageOf = (details: boolean): Record<CommandName, string> => ({
-  sites: "sites — each site side by side.",
+  sites: "sites — each site side by side. --site takes one site, never all.",
   traffic: `traffic [--by X] [--and Y] — views, sessions, visitors; totals also bounce rate and average time. X: ${trafficBy(details).join(", ")}. source is the referring domain, channel groups them.`,
-  events: `events [NAME] [--by day|${filteredBy}] — occurrences; @purchase is an order.${details ? " --by prop.X or --metric prop.X reads a property of the event." : ""}`,
+  events: `events [--by day] — occurrences of all events. events NAME [--by day|${filteredBy}] — of one; @purchase is an order.${details ? " --by prop.X or --metric prop.X reads a property of the event." : ""}`,
   props: "props EVENT — properties of an event.",
   goal: `goal [NAME | 'CONDITION'] [--by day|${filteredBy}] — conversion; without a name lists saved goals and funnels.`,
   funnel:
