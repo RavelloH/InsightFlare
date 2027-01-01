@@ -146,6 +146,54 @@ describe("the insight task", () => {
     expect(await readInsightSettings(env, "site-2")).toBeNull();
   });
 
+  it("tells what most of a change came from", async () => {
+    history(60, { 0: 200 });
+    const yesterday = YESTERDAY * DAY_MS;
+    db.prepare(
+      "UPDATE visits SET referrer_host = 'news.example' WHERE started_at >= ?",
+    ).run(yesterday);
+    db.exec(`
+      INSERT INTO event_names (site_pk, name) VALUES (1, 'signup');
+    `);
+    db.prepare(
+      `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at,
+         received_at, source, visit_id, properties_json, node_count,
+         payload_bytes)
+       SELECT 1, 'event-' || visit_id,
+         (SELECT id FROM event_names WHERE name = 'signup'), started_at,
+         started_at, 'browser', visit_id, '{}', 1, 2
+       FROM visits`,
+    ).run();
+    await enable({});
+    await run();
+
+    const found = await insights();
+    expect(
+      found.find(
+        ({ family, direction }) => family === "traffic" && direction === "up",
+      )!.cause,
+    ).toMatchObject({
+      metric: "visitors",
+      items: [{ metric: "source", name: "news.example", value: 200 }],
+    });
+    expect(found.find(({ family }) => family === "event")!.cause).toMatchObject(
+      {
+        metric: "event",
+        page: { name: "/", value: 200, total: 200 },
+      },
+    );
+
+    // Asking again finds causes that are not there, without a new day.
+    db.exec(
+      "UPDATE site_insights SET data_json = json_remove(data_json, '$.cause')",
+    );
+    await requestInsightRun(env, SITE);
+    await expect(run()).resolves.toMatchObject({ summary: { days: 0 } });
+    expect(
+      (await insights()).filter(({ cause }) => cause).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
   it("prefers the time zone of the team owner", async () => {
     visitors(0, 3);
     visitors(0, 3, "site-2");

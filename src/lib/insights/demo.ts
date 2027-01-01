@@ -12,6 +12,7 @@ import {
   type InsightSettings,
 } from "./api";
 import { dueInsightDay, insightDayAt, insightDayStartMs } from "./calendar";
+import type { InsightCause } from "./cause";
 import {
   DEMO_INSIGHT_GOALS,
   DEMO_INSIGHTS,
@@ -153,6 +154,23 @@ function demoLiveItem(siteId: string, timeZone: string, usual: number) {
   };
 }
 
+/** The sources and pages that at least half of a change of visitors came from. */
+function demoCause([lead, ...others]: InsightItem["signals"]):
+  InsightCause | undefined {
+  if (lead?.metric !== "visitors") return undefined;
+  if (lead.window !== "day" && lead.window !== "week") return undefined;
+  const items = others.flatMap(({ metric, name, value, expected }) =>
+    (metric === "source" || metric === "page") &&
+    (value - expected) / (lead.value - lead.expected) >= 0.5
+      ? [{ metric, name, value, expected }]
+      : [],
+  );
+  const { metric, name, day, window } = lead;
+  return items.length
+    ? { metric, name, day, window, items: items.slice(0, 2) }
+    : undefined;
+}
+
 function demoItems(siteId: string, lastDay: number, timeZone: string) {
   const profile = DEMO_SITE_PROFILES.find(({ id }) => id === siteId);
   const usual = (profile?.dailyPvRange[0] ?? 0) / 4;
@@ -201,8 +219,13 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
       ),
     };
     const steps = stepsOf(insight, lastDay);
+    const cause = demoCause(item.signals);
     return {
-      item: { ...item, series: demoSeries(item, steps, lastDay) },
+      item: {
+        ...item,
+        ...(cause ? { cause } : {}),
+        series: demoSeries(item, steps, lastDay),
+      },
       steps,
     };
   });

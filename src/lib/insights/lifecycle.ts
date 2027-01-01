@@ -1,3 +1,4 @@
+import type { InsightCause } from "./cause";
 import { type InsightDay, UNKNOWN_COUNTRY } from "./day-summary";
 import {
   countOf,
@@ -105,6 +106,8 @@ export interface InsightRecord {
   live?: InsightLive;
   /** Until the analysis of a day has days to show. */
   hourly?: InsightHours;
+  /** What the leading signal of a day or a week came from. */
+  cause?: InsightCause;
 }
 
 /** Nothing but some hours were unusual so far. */

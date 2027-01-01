@@ -47,9 +47,11 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightDetail, InsightItem } from "@/lib/insights/api";
 import { insightBars, insightHourBars } from "@/lib/insights/bars";
 import { insightDayStartMs } from "@/lib/insights/calendar";
+import { causeOfSignal } from "@/lib/insights/cause";
 import type { InsightMetric } from "@/lib/insights/detect";
 import { type InsightEvidence, isLiveOnly } from "@/lib/insights/lifecycle";
 import {
+  insightCauseTexts,
   insightChange,
   insightDayLabel,
   insightDayRange,
@@ -105,7 +107,8 @@ export function InsightCard({
   const { locale, messages } = text;
   const copy = messages.insights;
   const lead = item.signals[0]!;
-  const source = insightMainSource(item);
+  const source = lead.window === "hours" ? insightMainSource(item) : undefined;
+  const [cause] = insightCauseTexts(causeOfSignal(item.cause, lead), text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -225,8 +228,11 @@ export function InsightCard({
             </Fact>
           ) : null}
           {source ? (
-            <Fact label={copy.mainSource}>{insightName(source, text)}</Fact>
+            <Fact label={messages.insights.cause.source}>
+              {insightName(source, text)}
+            </Fact>
           ) : null}
+          {cause ? <Fact label={cause.label}>{cause.name}</Fact> : null}
           {/* Sums of 7 days do not tell how long it lasted. */}
           {!item.weekly && item.status !== "trend" && days > 1 ? (
             <Fact label={copy.lasted}>
@@ -416,8 +422,28 @@ function InsightDetails({
     to: insightDayStartMs(item.lastDay + 2, timeZone),
   });
 
+  const causes = insightCauseTexts(
+    causeOfSignal(item.cause, item.signals[0]!),
+    text,
+  );
+
   return (
     <>
+      {causes.length > 0 ? (
+        <DetailSection title={messages.insights.cause.title}>
+          <dl className="space-y-1.5">
+            {causes.map(({ label, name, numbers }) => (
+              <div key={label} className="flex flex-wrap gap-x-2">
+                <dt>{label}</dt>
+                <dd className="min-w-0 font-medium break-all text-foreground">
+                  {name}
+                </dd>
+                <dd className="tabular-nums">{numbers}</dd>
+              </div>
+            ))}
+          </dl>
+        </DetailSection>
+      ) : null}
       <DetailSection title={copy.signals}>
         <Table>
           <TableHeader>

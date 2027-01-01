@@ -1879,7 +1879,14 @@ insights:
     live: "Ongoing today"
   lasted: "Lasted"
   days: "{count} days"
-  mainSource: "Main source"
+  cause:
+    title: "Mostly from"
+    source: "Main source"
+    page: "Main page"
+    country: "Main country"
+    mostly: "Mostly on"
+    visitors: "{value} visitors, usually about {expected}"
+    events: "{value} of {total} that day"
   filters:
     category: "Category"
     importance: "Importance"

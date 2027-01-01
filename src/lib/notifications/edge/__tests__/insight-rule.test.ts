@@ -113,6 +113,7 @@ function insight(
     direction = "up",
     important = 0,
     signals = [signal()],
+    cause = undefined as object | undefined,
   } = {},
 ) {
   db.prepare(
@@ -128,7 +129,7 @@ function insight(
     important,
     YESTERDAY,
     YESTERDAY,
-    JSON.stringify({ signals, peak: 200, automated: false }),
+    JSON.stringify({ signals, peak: 200, automated: false, cause }),
   );
 }
 function change(
@@ -485,10 +486,14 @@ describe("what a rule about insights tells", () => {
   it("is one item for all changes of an insight", async () => {
     const send = await run({ moments: ["new", "bigger", "recovered"] });
     insight("a", {
-      signals: [
-        signal(),
-        signal({ metric: "source", value: 250, expected: 20 }),
-      ],
+      signals: [signal({ value: 900 })],
+      cause: {
+        metric: "visitors",
+        name: "",
+        day: YESTERDAY,
+        window: "day",
+        items: [{ metric: "source", name: "", value: 850, expected: 20 }],
+      },
     });
     change("a", "new", { lead: signal({ value: 200 }) });
     change("a", "bigger", { lead: signal({ value: 900 }) });

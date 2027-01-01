@@ -1866,7 +1866,14 @@ insights:
     live: "今天，进行中"
   lasted: "持续"
   days: "{count} 天"
-  mainSource: "主要来源"
+  cause:
+    title: "主要来自"
+    source: "主要来源"
+    page: "主要页面"
+    country: "主要国家/地区"
+    mostly: "大多发生在"
+    visitors: "{value} 人，往常约 {expected} 人"
+    events: "{value} 次，当天共 {total} 次"
   filters:
     category: "类别"
     importance: "重要程度"

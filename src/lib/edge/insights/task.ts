@@ -15,6 +15,7 @@ import {
 } from "@/lib/insights/lifecycle";
 import { sendLiveInsights } from "@/lib/notifications/edge/notification-task";
 
+import { explainInsights } from "./causes";
 import {
   buildInsightDays,
   findMissingInsightDays,
@@ -196,18 +197,22 @@ async function analyzeSite(
   const before = new Map(
     known.map((insight) => [insight.id, JSON.stringify(insight)]),
   );
+  const days =
+    from <= lastDay || settings.pending === "run"
+      ? withoutGaps(
+          await readInsightDays(env, {
+            siteId,
+            timeZone,
+            firstDay: Math.min(from, lastDay) - DAYS_READ,
+            lastDay,
+          }),
+          lastDay,
+        )
+      : [];
   const analysis =
     from <= lastDay
       ? analyzeInsightDays({
-          days: withoutGaps(
-            await readInsightDays(env, {
-              siteId,
-              timeZone,
-              firstDay: from - DAYS_READ,
-              lastDay,
-            }),
-            lastDay,
-          ),
+          days,
           firstDay: from,
           insights: known,
           levels,
@@ -222,6 +227,27 @@ async function analyzeSite(
           ({ id }) => !analysis.insights.some((insight) => insight.id === id),
         )
       : [];
+  const isChanged = (insight: InsightRecord) =>
+    before.get(insight.id) !== JSON.stringify(insight);
+  // Someone who asks for an analysis also gets causes that were not found yet,
+  // also when there is no new day to judge.
+  const judged = [...analysis.insights, ...withCharts];
+  const results =
+    settings.pending === "run"
+      ? [
+          ...judged,
+          ...known.filter(({ id }) => !judged.some((each) => each.id === id)),
+        ]
+      : judged;
+  await explainInsights(
+    env,
+    settings,
+    days,
+    results.filter(
+      (insight) =>
+        isChanged(insight) || (settings.pending === "run" && !insight.cause),
+    ),
+  );
   const open = new Set(
     analysis.insights
       .filter(({ status }) => status === "open")
@@ -233,9 +259,7 @@ async function analyzeSite(
     settings,
     firstDay,
     lastDay: Math.max(lastDay, after),
-    insights: [...analysis.insights, ...withCharts].filter(
-      (insight) => before.get(insight.id) !== JSON.stringify(insight),
-    ),
+    insights: results.filter(isChanged),
     reopened: known
       .filter(({ id, handling }) => handling && isReopened(id))
       .map(({ id }) => id),

@@ -4,6 +4,7 @@ import {
 } from "@/lib/edge/insights/insight-store";
 import { createSiteAnnotationsStore } from "@/lib/edge/sites/annotations-store";
 import type { Env } from "@/lib/edge/types";
+import { causeOfSignal, type InsightCause } from "@/lib/insights/cause";
 
 import { round } from "./cli-read";
 import type { CliRange, Ranges } from "./ranges";
@@ -12,6 +13,20 @@ import type { CliTable, CliValue } from "./table";
 const DAY_MS = 86_400_000;
 
 const oneLine = (text: string) => text.replace(/[\s|]+/g, " ").trim();
+
+function causeText(cause: InsightCause | undefined): string {
+  if (!cause) return "";
+  const { items, page } = cause;
+  return [
+    ...items.map(
+      ({ metric, name, value, expected }) =>
+        `mostly from ${metric} ${name || "direct"} ${round(value, 1)}, usual ${round(expected, 1)}`,
+    ),
+    ...(page
+      ? [`mostly on page ${page.name} (${page.value} of ${page.total})`]
+      : []),
+  ].join("; ");
+}
 
 /** What people wrote down for a site, and the changes that were found in it. */
 export async function readNotes(
@@ -56,6 +71,7 @@ export async function readNotes(
               return `${metric}${what ? ` ${what}` : ""} ${round(value, 1)}, usual ${round(expected, 1)} (${window})`;
             })
             .join("; "),
+          causeText(causeOfSignal(item.cause, item.signals[0]!)),
           item.status,
           item.automated ? "looks automated" : "",
           item.handling ? `marked as ${item.handling} by the team` : "",

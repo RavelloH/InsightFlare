@@ -1869,7 +1869,14 @@ insights:
     live: "今天，進行中"
   lasted: "持續"
   days: "{count} 天"
-  mainSource: "主要來源"
+  cause:
+    title: "主要來自"
+    source: "主要來源"
+    page: "主要頁面"
+    country: "主要國家/地區"
+    mostly: "大多發生在"
+    visitors: "{value} 人，往常約 {expected} 人"
+    events: "{value} 次，當天共 {total} 次"
   filters:
     category: "類別"
     importance: "重要程度"

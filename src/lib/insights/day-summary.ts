@@ -24,6 +24,31 @@ export interface InsightWindows {
   readonly gap: number;
 }
 
+/** The pairs of dimensions that causes are looked for in. */
+export const INSIGHT_SPLIT_PAIRS = [
+  ["source", "page"],
+  ["source", "country"],
+  ["page", "source"],
+  ["page", "country"],
+  ["country", "source"],
+  ["country", "page"],
+  ["campaign", "source"],
+  ["campaign", "page"],
+] as const;
+/** Names of the first dimension of a pair that are split per day. */
+export const MAX_SPLIT_NAMES = 10;
+/** Names kept of the second dimension; a missing one had at most the least. */
+export const MAX_SPLIT_PARTS = 5;
+
+/**
+ * Visitors with both names, as in `splits["source>page"]["a.com"]["/docs"]`.
+ * The source is the one that brought the session. Those of all visitors are in
+ * `splits["visitors>source"][""]`.
+ */
+export type InsightSplits = Readonly<
+  Record<string, Readonly<Record<string, InsightCounts>>>
+>;
+
 /** What a site had on one calendar day of its time zone. */
 export interface InsightDaySummary {
   readonly visitors: number;
@@ -37,6 +62,8 @@ export interface InsightDaySummary {
   readonly clients: InsightCounts;
   /** Days that were counted before this was added do not have it. */
   readonly windows?: InsightWindows;
+  /** Only read for the days that a cause is looked for in. */
+  readonly splits?: InsightSplits;
 }
 
 export interface InsightDay extends InsightDaySummary {

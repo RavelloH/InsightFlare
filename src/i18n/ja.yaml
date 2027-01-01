@@ -1870,7 +1870,14 @@ insights:
     live: "本日継続中"
   lasted: "継続期間"
   days: "{count}日間"
-  mainSource: "主な参照元"
+  cause:
+    title: "主な内訳"
+    source: "主な参照元"
+    page: "主なページ"
+    country: "主な国/地域"
+    mostly: "主な発生ページ"
+    visitors: "{value} 人（通常は約 {expected} 人）"
+    events: "{value} 回（当日の合計 {total} 回）"
   filters:
     category: "カテゴリ"
     importance: "重要度"
