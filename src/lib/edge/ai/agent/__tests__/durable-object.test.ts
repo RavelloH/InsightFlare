@@ -913,6 +913,71 @@ describe("ConversationAgent", () => {
     });
   });
 
+  it("sends nothing on of a site that the user lost", async () => {
+    const allow = (...sites: string[]) =>
+      world.db
+        .prepare("UPDATE team_members SET site_ids_json = ?")
+        .run(JSON.stringify(sites));
+    const page = { ...PAGE, siteId: BLOG.id };
+    allow(BLOG.id, SHOP.id);
+    askChat
+      .mockResolvedValueOnce(TRAFFIC)
+      .mockResolvedValueOnce(says("Shop had many."))
+      .mockResolvedValue(says("Yes."));
+    try {
+      const { id } = await ask("How many visits?", { userId: "member" });
+      await settle();
+      // As many sites as before, but another one.
+      allow(BLOG.id, "gone");
+      await ask("Sure?", { userId: "member", conversationId: id, page });
+      await settle();
+      const messages = sent(-1);
+      expect(JSON.stringify(messages.slice(1))).not.toMatch(
+        /Shop|traffic|tool_calls/,
+      );
+      expect(
+        messages.slice(1).map(({ role, content }) => [role, content]),
+      ).toEqual([
+        ["user", "How many visits?"],
+        ["assistant", expect.stringContaining("not available anymore")],
+        ["user", expect.stringContaining("Sure?")],
+      ]);
+      // The user still sees what was said.
+      expect((await turnsOf(id))[0]!.text).toBe("Shop had many.");
+    } finally {
+      allow(BLOG.id);
+    }
+  });
+
+  it("begins an answer again when a site is lost in the middle of it", async () => {
+    const allow = (...sites: string[]) =>
+      world.db
+        .prepare("UPDATE team_members SET site_ids_json = ?")
+        .run(JSON.stringify(sites));
+    allow(BLOG.id, SHOP.id);
+    askChat
+      .mockImplementationOnce(async () => {
+        allow(BLOG.id);
+        return TRAFFIC;
+      })
+      .mockResolvedValue(says("Gone."));
+    try {
+      const { id } = await ask("How many visits?", { userId: "member" });
+      await settle();
+      const messages = sent(-1);
+      expect(messages.map(({ role }) => role)).toEqual(["system", "user"]);
+      expect(messages[1]!.content).toContain("page: no site");
+      expect(JSON.stringify(messages.slice(1))).not.toContain("Shop");
+      expect((await turnsOf(id))[0]).toMatchObject({
+        status: "done",
+        text: "Gone.",
+        steps: [{ tool: "cli" }],
+      });
+    } finally {
+      allow(BLOG.id);
+    }
+  });
+
   it("does not take a page that the user cannot read", async () => {
     askChat.mockResolvedValueOnce(says("Which one?"));
     const { id } = await ask("Mine?", { userId: "member" });

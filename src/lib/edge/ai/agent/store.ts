@@ -32,6 +32,8 @@ const MAX_LISTED = 500;
 /** Turns whose questions and answers stay in the history after it was cut. */
 const MAX_BRIEF_TURNS = 20;
 /** Stands for an answer with data that was shared at that time only. */
+const NOT_READABLE_ANYMORE =
+  "(This answer is not available anymore, as what the user may read has changed.)";
 const NOT_SHARED_ANYMORE =
   "(This answer used data that is no longer shared with you.)";
 const STOPPED_RESULT = "Error: stopped by the user before it ran.";
@@ -65,6 +67,7 @@ type TurnRow = {
   cached_tokens: number;
   output_tokens: number;
   progress: string | null;
+  sites: string | null;
 };
 /** What the first commands of a call returned, before the others ran. */
 export interface CallProgress {
@@ -82,6 +85,8 @@ type MessageRow = {
   trimmed: number;
   /** Written while event properties and places were shared. */
   shared: number;
+  /** Not for the model anymore. */
+  hidden: number;
 };
 
 /** How much of a turn the model still gets. */
@@ -171,6 +176,18 @@ export class ConversationStore {
       )`,
     ])
       this.storage.sql.exec(statement);
+    // Added later. Null sites are those of a turn from before they were kept.
+    this.addColumn("turns", "sites TEXT");
+    this.addColumn("messages", "hidden INTEGER NOT NULL DEFAULT 0");
+  }
+
+  private addColumn(table: string, column: string): void {
+    const name = column.split(" ")[0]!;
+    const columns = this.storage.sql
+      .exec<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`)
+      .toArray();
+    if (columns.some((x) => x.name === name)) return;
+    this.storage.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
   }
 
   /** Everything is gone afterwards, as if the object never existed. */
@@ -223,6 +240,8 @@ export class ConversationStore {
     message: string;
     /** The message has something that an administrator shares. */
     shared: boolean;
+    /** What the user could read when the message was made. */
+    siteIds: readonly string[];
     now: number;
     replaces?: number;
   }): number {
@@ -257,6 +276,7 @@ export class ConversationStore {
         { role: "user", content: input.message },
         { shared: input.shared },
       );
+      this.noteSites(row!.id, input.siteIds);
       return row!.id;
     });
   }
@@ -632,17 +652,86 @@ export class ConversationStore {
     this.all("DELETE FROM spent WHERE turn_id = ?", turnId);
   }
 
+  /** Adds to the sites whose data the messages of a turn may hold. */
+  noteSites(turnId: number, siteIds: readonly string[]): void {
+    const known = this.sitesOf(this.turn(turnId)?.sites) ?? [];
+    this.all(
+      "UPDATE turns SET sites = ? WHERE id = ?",
+      JSON.stringify([...new Set([...known, ...siteIds])].sort()),
+      turnId,
+    );
+  }
+
+  private sitesOf(sites: string | null | undefined): string[] | null {
+    return sites ? (JSON.parse(sites) as string[]) : null;
+  }
+
+  /** Whether the user may still read all that a turn was made from. */
+  isReadable(turnId: number, siteIds: readonly string[]): boolean {
+    const noted = this.sitesOf(this.turn(turnId)?.sites);
+    if (!noted) return false;
+    const now = new Set(siteIds);
+    return noted.every((id) => now.has(id));
+  }
+
+  /**
+   * Begins the answer again for the model, after the user lost a site that it
+   * was reading. The steps stay for the user to see.
+   */
+  restart(
+    turnId: number,
+    message: string,
+    siteIds: readonly string[],
+    shared: boolean,
+  ): void {
+    this.storage.transactionSync(() => {
+      const [first] = this.messagesOf(turnId);
+      if (!first) return;
+      this.all(
+        "UPDATE messages SET hidden = 1 WHERE turn_id = ? AND seq > ?",
+        turnId,
+        first.seq,
+      );
+      this.all(
+        "UPDATE messages SET body = ?, shared = ? WHERE seq = ?",
+        JSON.stringify({ role: "user", content: message }),
+        Number(shared),
+        first.seq,
+      );
+      this.all(
+        "UPDATE turns SET sites = ? WHERE id = ?",
+        JSON.stringify([...siteIds].sort()),
+        turnId,
+      );
+    });
+  }
+
   /**
    * What the model gets, without the instructions. What was written while more
    * was shared is left out once it is not shared anymore.
    */
-  history(conversationId: string, details: boolean): ChatMessage[] {
-    return this.all<{ id: number; kept: Kept; status: AnswerStatus }>(
-      "SELECT id, kept, status FROM turns WHERE conversation_id = ? ORDER BY id",
+  history(
+    conversationId: string,
+    details: boolean,
+    siteIds: readonly string[],
+  ): ChatMessage[] {
+    return this.all<{
+      id: number;
+      kept: Kept;
+      status: AnswerStatus;
+      question: string;
+    }>(
+      "SELECT id, kept, status, question FROM turns WHERE conversation_id = ? ORDER BY id",
       conversationId,
-    ).flatMap(({ id, kept, status }): ChatMessage[] => {
+    ).flatMap(({ id, kept, status, question }): ChatMessage[] => {
       if (kept === Kept.None) return [];
-      const all = this.messagesOf(id);
+      // Only the words of the user: the rest may tell of a site they lost.
+      if (status !== "running" && !this.isReadable(id, siteIds))
+        return [
+          { role: "user", content: question },
+          { role: "assistant", content: NOT_READABLE_ANYMORE },
+        ];
+      const all = this.messagesOf(id).filter(({ hidden }) => !hidden);
       const rows = details ? all : withoutShared(all);
       const messages = rows.map((row): ChatMessage => {
         const message = JSON.parse(row.body) as ChatMessage;

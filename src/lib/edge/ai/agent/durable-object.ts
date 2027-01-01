@@ -209,6 +209,7 @@ export class ConversationAgent extends DurableObject<Env> {
       question,
       page,
       message,
+      siteIds: sites.map(({ id }) => id),
       shared: details && pageUsesDetails(page),
       now,
       replaces,
@@ -607,6 +608,10 @@ export class ConversationAgent extends DurableObject<Env> {
           ? result.failed && (before?.failed ?? true)
           : result.failed || Boolean(before?.failed);
       const shared = details || Boolean(before?.shared);
+      this.store.noteSites(
+        turnId,
+        sites.map(({ id }) => id),
+      );
       if (result.next !== undefined) {
         const { next } = result;
         this.store.saveProgress(turnId, {
@@ -637,9 +642,34 @@ export class ConversationAgent extends DurableObject<Env> {
 
     if (this.store.contextTokens(row.conversation_id) > MAX_CONTEXT_TOKENS)
       this.store.shorten(row.conversation_id, turnId);
+    const siteIds = sites.map(({ id }) => id);
+    if (!this.store.isReadable(turnId, siteIds)) {
+      // A turn from before its sites were kept began moments ago.
+      if (row.sites === null) this.store.noteSites(turnId, siteIds);
+      else {
+        const asked = JSON.parse(row.page) as ConversationPage;
+        const page = siteIds.includes(asked.siteId ?? "")
+          ? asked
+          : { ...asked, siteId: null, filter: null, place: null };
+        const message = await questionWithContext(env, {
+          question: row.question,
+          page,
+          sites,
+          details,
+          now: row.created_at,
+        });
+        if (signal.aborted) return;
+        this.store.restart(
+          turnId,
+          message,
+          siteIds,
+          details && pageUsesDetails(page),
+        );
+      }
+    }
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
-      ...this.store.history(row.conversation_id, details),
+      ...this.store.history(row.conversation_id, details, siteIds),
     ];
     let result: MeteredChatResult;
     for (let attempt = 0; ; attempt++) {
