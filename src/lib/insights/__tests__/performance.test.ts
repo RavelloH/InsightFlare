@@ -136,6 +136,50 @@ describe("followSlowdowns", () => {
     expect(changes.map(([, kind]) => kind)).toEqual(["new", "level"]);
   });
 
+  it("tells of what is still slow next to what is not measured", () => {
+    const signal = {
+      name: "",
+      window: "week",
+      value: 5000,
+      expected: 1800,
+      change: 1.8,
+      strong: false,
+      day: 28,
+    } as const;
+    const insights: InsightRecord[] = [
+      {
+        id: "a",
+        family: "performance",
+        direction: "down",
+        status: "open",
+        important: false,
+        startDay: 0,
+        lastDay: 28,
+        // Nothing measured INP.
+        signals: [
+          { ...signal, metric: "inp" },
+          { ...signal, metric: "lcp" },
+        ],
+        peak: 1.8,
+        automated: false,
+        weekly: true,
+        rebased: false,
+        handling: null,
+        handledPeak: null,
+      },
+    ];
+    const changes: string[] = [];
+    followSlowdowns({
+      days: daysOf(60, () => [{ lcp: 5000 }]),
+      insights,
+      newPages: 0,
+      createId: () => "b",
+      log: (_, kind) => changes.push(kind),
+    });
+    expect(insights[0]!.status).toBe("level");
+    expect(changes).toEqual(["level"]);
+  });
+
   it("does not call usual what can no longer be measured", () => {
     const { insights, changes } = follow(
       daysOf(75, (day) => [

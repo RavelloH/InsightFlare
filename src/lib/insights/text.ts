@@ -185,10 +185,27 @@ export function insightValue(
   return numberFormat(locale, Math.round(value));
 }
 
-export function insightNumbers(
+/** What was counted, which may only be known to be no more than that. */
+export function insightActual(
   signal: InsightSignal,
   { locale, messages }: TextContext,
 ): string {
+  const value = insightValue(signal, signal.value, locale);
+  return signal.atMost
+    ? formatI18nTemplate(messages.insights.numbers.atMost, { value })
+    : value;
+}
+
+/** Visitors of several days, who are counted anew on each of them. */
+export const isVisitorDays = ({ metric, window }: InsightSignal) =>
+  (window === "week" || window === "month") &&
+  ["visitors", "source", "page", "country", "campaign", "ai"].includes(metric);
+
+export function insightNumbers(
+  signal: InsightSignal,
+  context: TextContext,
+): string {
+  const { locale, messages } = context;
   // Nothing was usual for a source that is new.
   if (signal.metric === "referrer")
     return formatI18nTemplate(messages.insights.discoveries.visitors, {
@@ -199,12 +216,38 @@ export function insightNumbers(
     ? numbers.p75
     : signal.metric === "engagement"
       ? numbers.others
-      : numbers[signal.window];
+      : isVisitorDays(signal)
+        ? numbers[signal.window === "week" ? "weekVisitors" : "monthVisitors"]
+        : numbers[signal.window];
   return formatI18nTemplate(template, {
     hours: signal.hours ?? 1,
-    value: insightValue(signal, signal.value, locale),
+    value: insightActual(signal, context),
     expected: insightValue(signal, signal.expected, locale),
   });
+}
+
+/** How many visitors the rates of a goal are made of. */
+export function insightGoalText(
+  { window, goalCounts }: InsightSignal,
+  { locale, messages }: TextContext,
+): string | undefined {
+  if (!goalCounts) return undefined;
+  const { numbers } = messages.insights;
+  const { baselineVisitors, baselineConverted, baselineDays } = goalCounts;
+  const length = window === "week" ? 7 : 1;
+  const count = (value: number) =>
+    value > 0 && value < 1
+      ? `<${numberFormat(locale, 1)}`
+      : numberFormat(locale, Math.round(value));
+  return formatI18nTemplate(
+    window === "week" ? numbers.goalWeek : numbers.goalDay,
+    {
+      visitors: count(goalCounts.visitors),
+      converted: count(goalCounts.converted),
+      usualVisitors: count((baselineVisitors * length) / baselineDays),
+      usualConverted: count((baselineConverted * length) / baselineDays),
+    },
+  );
 }
 
 /** The time that a signal is about; null for a single day. */
@@ -279,7 +322,8 @@ export function insightOrdersText(
   { locale, messages }: TextContext,
 ): { readonly label: string; readonly name: string } | undefined {
   const { orders, value, expected } = signal;
-  if (!orders) return undefined;
+  // Without a count of the usual orders nothing can be said about them.
+  if (orders?.usual === undefined) return undefined;
   const { mainly, orderCount, orderValue } = messages.insights.cause;
   const isCount = isMostlyOrders(signal);
   const text = (amount: number, count: number) =>
@@ -290,7 +334,10 @@ export function insightOrdersText(
     label: mainly,
     name: formatI18nTemplate(isCount ? orderCount : orderValue, {
       value: text(value, orders.value),
-      expected: text(expected, orders.expected),
+      // The usual value of one order is the amount by its equivalent orders.
+      expected: isCount
+        ? numberFormat(locale, Math.round(orders.usual))
+        : insightValue(signal, expected / orders.expected, locale),
     }),
   };
 }

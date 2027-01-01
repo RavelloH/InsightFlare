@@ -1,4 +1,5 @@
 import { createDatabaseRuntime } from "@/lib/db";
+import { queryGoalDefinitionsPage } from "@/lib/edge/analytics/providers/d1/internal/goals";
 import type {
   ScheduledTaskContext,
   ScheduledTaskOutcome,
@@ -36,6 +37,7 @@ import {
   findMissingInsightDays,
   INSIGHT_DAY_CHUNK,
   insightDayChunkSize,
+  MAX_INSIGHT_GOALS,
   readFirstInsightDay,
   readInsightDays,
   readInsightPerf,
@@ -82,9 +84,9 @@ function dueDay(settings: InsightSettingsRow, now: number): number | null {
 const urgency = ({ pending, lastDay }: InsightSettingsRow) =>
   pending === "run" ? 0 : lastDay !== null && pending === null ? 1 : 2;
 
-/** Subrequests needed after day chunks to read recent insights, read days + perf, explain causes, and store results. */
-const ANALYSIS_FINISH_SUBREQUESTS = 6;
-const ANALYSIS_FINISH_WITH_CHARTS_SUBREQUESTS = 9;
+/** Subrequests needed after day chunks to read recent insights, read days + perf, read goal definitions, explain causes, and store results. */
+const ANALYSIS_FINISH_SUBREQUESTS = 7;
+const ANALYSIS_FINISH_WITH_CHARTS_SUBREQUESTS = 10;
 
 /**
  * Maximum interval between live insight + live notification refreshes while a
@@ -518,6 +520,9 @@ async function analyzeSite(
     from <= lastDay || settings.pending === "run"
       ? await readDaysWithPerf(env, settings, Math.min(from, lastDay), lastDay)
       : [];
+  const goals = known.some(({ family }) => family === "goal")
+    ? await queryGoalDefinitionsPage(env, siteId, MAX_INSIGHT_GOALS)
+    : null;
   const analysis =
     from <= lastDay
       ? analyzeInsightDays({
@@ -526,6 +531,11 @@ async function analyzeSite(
           insights: known,
           levels,
           createId: () => crypto.randomUUID(),
+          ...(goals && {
+            goals: new Map(
+              goals.items.map((goal) => [goal.id, goal.semanticFingerprint]),
+            ),
+          }),
         })
       : { insights: [], levels, changes: [] };
   // Someone who asks for an analysis also gets the charts of insights from

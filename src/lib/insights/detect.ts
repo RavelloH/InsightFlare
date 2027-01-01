@@ -53,8 +53,20 @@ export interface InsightSignal {
   readonly strong: boolean;
   /** The device or browser that a slowdown is mostly in. */
   readonly segment?: PerfSegment;
-  /** How many orders made up a revenue, and how many usually do. */
-  readonly orders?: { readonly value: number; readonly expected: number };
+  /** The orders behind a revenue. */
+  readonly orders?: {
+    readonly value: number;
+    /** The expected amount in orders of the usual value, not a count. */
+    readonly expected: number;
+    /** How many orders there usually are; missing in older insights. */
+    readonly usual?: number;
+  };
+  /** The condition of a goal when it was judged. */
+  readonly goalFingerprint?: string;
+  /** Missing in older insights. */
+  readonly goalCounts?: InsightGoalVisitors;
+  /** The name was not among those kept, so `value` is only an upper bound. */
+  readonly atMost?: true;
 }
 
 export interface InsightFinding {
@@ -98,11 +110,23 @@ export interface InsightTrend {
   readonly expected: number;
 }
 
+/** The visitors behind the rates of a goal, before any sampling. */
+export interface InsightGoalVisitors {
+  readonly visitors: number;
+  readonly converted: number;
+  /** Summed over `baselineDays` days. */
+  readonly baselineVisitors: number;
+  readonly baselineConverted: number;
+  readonly baselineDays: number;
+}
+
 interface Hit {
   readonly window: "day" | "week";
   readonly value: number;
   readonly expected: number;
   readonly score: number;
+  readonly goalFingerprint?: string;
+  readonly goalCounts?: InsightGoalVisitors;
 }
 
 const DIMENSIONS = ["source", "page", "country", "campaign", "event"] as const;
@@ -317,6 +341,13 @@ function testGoal(
         ? converted >= 1.15 * usual
         : converted <= 0.85 * usual;
     const enough = moved && Math.abs(converted - visitors * rate) >= 5;
+    const goalCounts = {
+      visitors,
+      converted,
+      baselineVisitors: usualVisitors,
+      baselineConverted: usualConverted,
+      baselineDays: before.length,
+    };
     // Larger samples do not change the result, only the work.
     if (visitors > 4000) {
       converted = Math.round((converted * 4000) / visitors);
@@ -329,7 +360,14 @@ function testGoal(
       Math.max((1 - rate) * certainty, 0.001),
     );
     if (score < 0.001 && enough && Math.abs(value / 100 / rate - 1) >= 0.3)
-      hits.push({ window, value, expected: 100 * rate, score });
+      hits.push({
+        window,
+        value,
+        expected: 100 * rate,
+        score,
+        goalFingerprint: days.at(-1)!.goals[goalId]!.fingerprint,
+        goalCounts,
+      });
   }
   return hits;
 }
@@ -536,6 +574,23 @@ export function detectInsights(
       ),
     );
 
+  const isUpperBound = (
+    metric: InsightMetric,
+    name: string,
+    length: Hit["window"],
+  ) =>
+    DIMENSIONS.some(
+      (dimension) =>
+        dimension === metric &&
+        window
+          .slice(length === "day" ? -1 : -WEEK)
+          .some(
+            (day) =>
+              !Object.hasOwn(day.counts[dimension], name) &&
+              missingCount(day.counts[dimension]) > 0,
+          ),
+    );
+
   const signals: InsightSignal[] = [];
   const add = (metric: InsightMetric, name: string, hits: readonly Hit[]) => {
     const byDirection = new Map<InsightDirection, Hit>();
@@ -549,10 +604,13 @@ export function detectInsights(
       value,
       expected,
       score,
+      goalFingerprint,
+      goalCounts,
     } of byDirection.values())
       signals.push({
         metric,
         name,
+        ...(isUpperBound(metric, name, length) ? { atMost: true } : {}),
         window: length,
         value,
         expected,
@@ -565,6 +623,8 @@ export function detectInsights(
           (metric === "visitors" || familyOf(metric) === "quality"
             ? 0.001
             : 0.0002),
+        ...(goalFingerprint ? { goalFingerprint } : {}),
+        ...(goalCounts ? { goalCounts } : {}),
       });
   };
 
