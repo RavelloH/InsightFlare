@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { type Locale, SUPPORTED_LOCALES } from "../src/lib/i18n/config";
 import {
   assertBuildConfigAllowed,
+  assertGeneratedArtifactMatchesSourceConfig,
   clearFailedBuildMarker,
   type CommonOptions,
   createRuntime,
@@ -19,6 +20,7 @@ import {
   resolveViteBuildMode,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
   writeFailedBuildMarker,
   writeGeneratedArtifactProvenance,
 } from "./shared/deploy-runtime";
@@ -185,8 +187,18 @@ async function runViteBuild(
   const mode = resolveViteBuildMode(options.target);
   const resolvedSourceConfig = resolveConfigPath(options.config, root);
   const generatedArtifact = path.join(root, "dist", "server", "wrangler.json");
-  fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
+  // Persist an in-progress marker outside dist/ before removing dist/ or
+  // starting Vite. Fail closed if the marker cannot be created.
+  writeFailedBuildMarker({
+    envName: options.envName,
+    reason: "build did not complete",
+    rootDir: root,
+    sourceConfigPath: resolvedSourceConfig,
+    status: "in-progress",
+    target: options.target,
+  });
   try {
+    fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
     await runtime.runCommand(
       process.execPath,
       [
@@ -222,16 +234,43 @@ async function runViteBuild(
       `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
     );
     if (
-      fs.existsSync(generatedArtifact) &&
-      fs.existsSync(resolvedSourceConfig)
+      !fs.existsSync(generatedArtifact) ||
+      !fs.statSync(generatedArtifact).isFile()
     ) {
-      writeGeneratedArtifactProvenance({
-        artifactPath: generatedArtifact,
-        envName: options.envName,
-        sourceConfigPath: resolvedSourceConfig,
-        target: options.target,
-      });
+      throw new Error(
+        `Expected generated Wrangler config at ${generatedArtifact}, but it was not produced by Vite build.`,
+      );
     }
+    if (
+      !fs.existsSync(resolvedSourceConfig) ||
+      !fs.statSync(resolvedSourceConfig).isFile()
+    ) {
+      throw new Error(
+        `Source Wrangler config not found at ${resolvedSourceConfig}; cannot write build provenance for ${generatedArtifact}.`,
+      );
+    }
+    const generatedEnv = validateEffectiveWranglerEnv(
+      generatedArtifact,
+      options.envName,
+    );
+    if (!generatedEnv.isFlattenedArtifact) {
+      throw new Error(
+        `Generated Wrangler config ${generatedArtifact} is not a flattened build artifact.`,
+      );
+    }
+    writeGeneratedArtifactProvenance({
+      artifactPath: generatedArtifact,
+      envName: options.envName,
+      sourceConfigPath: resolvedSourceConfig,
+      target: options.target,
+    });
+    assertGeneratedArtifactMatchesSourceConfig({
+      artifactPath: generatedArtifact,
+      envName: options.envName,
+      requireProvenance: true,
+      sourceConfigPath: resolvedSourceConfig,
+      target: options.target,
+    });
     clearFailedBuildMarker(root);
   } catch (error) {
     const cleanupTargets = [
@@ -257,6 +296,7 @@ async function runViteBuild(
         reason: error instanceof Error ? error.message : String(error),
         rootDir: root,
         sourceConfigPath: resolvedSourceConfig,
+        status: "failed",
         target: options.target,
       });
     } catch (markerError) {
