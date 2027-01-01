@@ -301,6 +301,38 @@ describe("ConversationAgent", () => {
     });
   });
 
+  it.each([
+    [
+      "counted",
+      { inputTokens: 300_000, cachedTokens: 50_000, outputTokens: 1_000 },
+    ],
+    ["estimated", null],
+  ])("asks whether to go on after many %s tokens", async (_name, used) => {
+    const read = calls(["run_js", { code: "'數'.repeat(5_900)", why: "" }]);
+    if (!read.ok) throw new Error();
+    askChat.mockResolvedValue({
+      ...read,
+      answer: { ...read.answer, usage: used },
+    });
+    // Without an account of the provider the text that was sent counts.
+    const { id, turnId } = await ask();
+    await settle();
+    const rounds = askChat.mock.calls.length;
+    if (used) expect(rounds).toBe(2);
+    expect(rounds).toBeLessThan(20);
+    expect((await turnsOf(id))[0]).toMatchObject({
+      status: "paused",
+      usedTokens: true,
+    });
+    await agent.continue(id, turnId);
+    await settle();
+    expect(askChat.mock.calls.length).toBeGreaterThan(rounds);
+    expect((await turnsOf(id))[0]).toMatchObject({
+      status: "paused",
+      usedTokens: true,
+    });
+  });
+
   it("asks whether to go on after 20 rounds", async () => {
     askChat.mockResolvedValue(
       calls(["run_js", { code: "1 + 1", why: "Counts" }]),
@@ -308,7 +340,10 @@ describe("ConversationAgent", () => {
     const { id, turnId } = await ask();
     await settle();
     expect(askChat).toHaveBeenCalledTimes(20);
-    expect((await turnsOf(id))[0]).toMatchObject({ status: "paused" });
+    expect((await turnsOf(id))[0]).toMatchObject({
+      status: "paused",
+      usedTokens: false,
+    });
     expect((await turnsOf(id))[0]!.steps).toHaveLength(20);
     askChat.mockResolvedValueOnce(says("Two."));
     await agent.continue(id, turnId);

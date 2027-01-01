@@ -4843,6 +4843,7 @@ conversations:
   states:
     stopped: "Stopped"
     paused: "The agent has worked for {count} rounds and is not done. Continue?"
+    usedTokens: "The agent has used a lot of tokens and is not done. Continue?"
     cut: "The answer was too long and ends early."
   tokens: "{input} input tokens, {cached} of them cached · {output} output tokens"
   tokenCount: "{count} tokens"

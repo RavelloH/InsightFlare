@@ -4739,6 +4739,7 @@ conversations:
   states:
     stopped: "已停止"
     paused: "智能体已经进行了 {count} 轮，还没有完成。要继续吗？"
+    usedTokens: "智能体已经用了很多 token，还没有完成。要继续吗？"
     cut: "回答过长，没有写完。"
   tokens: "输入 {input} token，其中 {cached} 命中缓存 · 输出 {output} token"
   tokenCount: "{count} token"
