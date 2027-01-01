@@ -1,3 +1,5 @@
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+
 import { createDatabaseRuntime } from "@/lib/db";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
@@ -27,6 +29,8 @@ async function findEventPage(
   { name, day, window, value, expected }: InsightEvidence,
 ): Promise<InsightCause | null> {
   if (window !== "day" || value <= expected) return null;
+  // An old event of one's own with the name of a system event is not counted.
+  const system = systemEventRegistry.get(name);
   // The plus sign keeps SQLite from reading all events of that name.
   const { results } = await createDatabaseRuntime(env.DB).all<{
     host: string | null;
@@ -41,7 +45,8 @@ async function findEventPage(
       WHERE events.site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
         AND events.occurred_at >= ?2 AND events.occurred_at < ?3
         AND +events.event_name_id IN
-          (SELECT id FROM event_names WHERE name = ?4)
+          (SELECT id FROM event_names WHERE name = ?4
+            ${system ? `AND id = ${system.id}` : ""})
       GROUP BY visits.hostname, visits.pathname`,
     bindings: [
       siteId,

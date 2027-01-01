@@ -9,13 +9,14 @@ import { RiArrowRightUpLine, RiLinksLine } from "@remixicon/react";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem } from "@/lib/insights/api";
 import { insightDayAt } from "@/lib/insights/calendar";
-import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import {
   insightDayLabel,
   insightNumbers,
   type InsightTextContext,
   insightTitle,
 } from "@/lib/insights/text";
+
+import type { InsightViewSignal } from "./insight-data-target";
 
 const SHOWN = 5;
 const RECENT_DAYS = 30;
@@ -44,7 +45,7 @@ export function InsightDiscoveries<Item extends InsightItem>({
   readonly isNew: (item: Item) => boolean;
   readonly onView: (
     item: Item,
-    signal: InsightEvidence,
+    signal: InsightViewSignal,
     timeZone: string,
   ) => void;
 }) {
@@ -98,7 +99,11 @@ export function InsightDiscoveries<Item extends InsightItem>({
                     onClick={() =>
                       onView(
                         item,
-                        { ...lead, name: item.referrer?.host ?? lead.name },
+                        {
+                          ...lead,
+                          name: item.referrer?.host ?? lead.name,
+                          hosts: item.referrer?.hosts,
+                        },
                         item.timeZone,
                       )
                     }

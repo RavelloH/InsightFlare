@@ -132,6 +132,8 @@ export interface InsightRecord {
 
 export interface InsightReferrer {
   readonly host: string;
+  /** All hosts of the site. Missing in older insights. */
+  readonly hosts?: readonly string[];
   readonly days: number;
 }
 
@@ -720,6 +722,11 @@ export function analyzeInsightDays(input: {
       const since = referrerSince(days, lead.name, record.startDay);
       if (!since || since.lastDay <= record.lastDay) continue;
       record.lastDay = since.lastDay;
+      record.referrer = {
+        ...record.referrer!,
+        host: since.host,
+        hosts: since.hosts,
+      };
       record.signals = [
         {
           ...lead,
@@ -758,7 +765,11 @@ export function analyzeInsightDays(input: {
         rebased: false,
         handling: null,
         handledPeak: null,
-        referrer: { host: found.host, days: days.length },
+        referrer: {
+          host: found.host,
+          hosts: found.hosts,
+          days: days.length,
+        },
       };
       insights.push(record);
       log(record, "new", signal);

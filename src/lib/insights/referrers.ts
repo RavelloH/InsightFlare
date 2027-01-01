@@ -18,14 +18,18 @@ export interface NewReferrer {
   readonly name: string;
   /** The host that most of its visitors came from. */
   readonly host: string;
+  readonly hosts: readonly string[];
   readonly visitors: number;
   readonly firstDay: number;
   readonly lastDay: number;
 }
 
+export const largestFirst = (hosts: ReadonlyMap<string, number>): string[] =>
+  [...hosts].sort(([, left], [, right]) => right - left).map(([host]) => host);
+
 /** What some days had of each source site, without direct visits. */
 function sumBySite(days: readonly InsightDay[]) {
-  const sites = new Map<string, Omit<NewReferrer, "name" | "host">>();
+  const sites = new Map<string, Omit<NewReferrer, "name" | "host" | "hosts">>();
   const hosts = new Map<string, Map<string, number>>();
   for (const { day, counts } of days)
     for (const [host, visitors] of Object.entries(counts.source)) {
@@ -42,10 +46,11 @@ function sumBySite(days: readonly InsightDay[]) {
     }
   return new Map(
     [...sites].map(([name, sum]) => {
-      const [host] = [...hosts.get(name)!].sort(
-        ([, left], [, right]) => right - left,
-      )[0]!;
-      return [name, { name, host, ...sum }] as const;
+      const ordered = largestFirst(hosts.get(name)!);
+      return [
+        name,
+        { name, host: ordered[0]!, hosts: ordered, ...sum },
+      ] as const;
     }),
   );
 }
