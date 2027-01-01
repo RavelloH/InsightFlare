@@ -50,7 +50,7 @@ import Link, { useSearchParams } from "@/lib/router";
 
 import { useCanvasCardSelection } from "./canvas-card";
 import { canvasHeaderIcon } from "./canvas-preset-glyph";
-import type { CanvasReadHost } from "./canvas-read-host";
+import { type CanvasReadHost, draftCacheScope } from "./canvas-read-host";
 import { CardPresetForm, presetResourceWindow } from "./card-preset-form";
 import {
   type CustomAnalysisPageProps,
@@ -88,7 +88,7 @@ export function NewCustomAnalysisPage(props: CustomAnalysisPageProps) {
   const host = useMemo<CanvasReadHost | null>(
     () =>
       draft && {
-        cacheScope: ["project-draft", viewer, site.id, draft.id],
+        cacheScope: draftCacheScope(viewer, site.id),
         read: (cardId, selection, options) =>
           readCustomAnalysisDraft(
             site.id,

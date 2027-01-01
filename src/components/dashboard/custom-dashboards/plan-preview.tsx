@@ -35,7 +35,7 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { CanvasCard } from "./canvas-card";
 import { canvasHeaderIcon } from "./canvas-preset-glyph";
-import type { CanvasReadHost } from "./canvas-read-host";
+import { type CanvasReadHost, draftCacheScope } from "./canvas-read-host";
 import { CardChromeProvider } from "./card-shell";
 import { DashboardGrid } from "./dashboard-grid";
 import { MetricDialog, type WrittenMetric } from "./metric-dialog";
@@ -281,11 +281,11 @@ export function PlanPreview({
   };
   const host = useMemo<CanvasReadHost>(
     () => ({
-      cacheScope: ["analysis-plan", viewer, siteId, design.eventKey],
+      cacheScope: draftCacheScope(viewer, siteId),
       read: (cardId, selected, { draft, signal }) =>
         readCustomAnalysisDraft(siteId, cardId, selected, draft!, signal),
     }),
-    [siteId, viewer, design.eventKey],
+    [siteId, viewer],
   );
   const { cards, config } = design.plan!;
   const notes = cards.flatMap(({ key, title, cut }) =>
