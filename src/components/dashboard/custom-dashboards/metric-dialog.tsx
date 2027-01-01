@@ -10,7 +10,7 @@ import {
   ResponsiveDialogTitle,
 } from "@insightflare/ui/responsive-dialog";
 import { RiFunctionLine } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { readGuidedFields } from "@/lib/custom-dashboards/client/custom-analyses";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
@@ -23,6 +23,7 @@ import type {
   GuidedFields,
 } from "@/lib/custom-dashboards/presets/guided";
 import {
+  cutText,
   metricLabels,
   metricProblemText,
 } from "@/lib/custom-dashboards/presets/metric-text";
@@ -77,7 +78,23 @@ export const guidedFieldsQuery = (
 export interface WrittenMetric {
   readonly metric: Metric;
   readonly typed: readonly GuidedField[];
+  /** The fields of the other events it is read from, by event. */
+  readonly others?: Readonly<Record<string, readonly GuidedField[]>>;
 }
+
+/** What was read of a field counts for more than what is typed. */
+const withTyped = (
+  known: readonly GuidedField[],
+  typed: readonly GuidedField[],
+) => [
+  ...known,
+  ...typed.filter(({ path }) => !known.some((field) => field.path === path)),
+];
+/** One that is typed again takes the place of what it was. */
+const withField = (typed: readonly GuidedField[], field: GuidedField) => [
+  ...typed.filter(({ path }) => path !== field.path),
+  field,
+];
 
 /** Writes out one figure and hands over the card made from it. */
 export function MetricDialog({
@@ -116,6 +133,7 @@ export function MetricDialog({
   const [typed, setTyped] = useState<readonly GuidedField[]>(
     initial?.typed ?? [],
   );
+  const [typedElsewhere, setTypedElsewhere] = useState(initial?.others ?? {});
   const chosen = event ?? picked;
   const read = useQuery({
     ...guidedFieldsQuery(
@@ -126,7 +144,28 @@ export function MetricDialog({
     ),
     enabled: open && Boolean(chosen),
   });
-  const fields = read.data && [...read.data.fields, ...typed];
+  const fields = read.data && withTyped(read.data.fields, typed);
+  const elsewhere = [
+    ...new Set((metric.parts ?? []).flatMap((part) => part.event ?? [])),
+  ];
+  const otherReads = useQueries({
+    queries: elsewhere.map((key) => ({
+      ...guidedFieldsQuery(
+        viewer,
+        siteId,
+        key,
+        presetResourceWindow(selection),
+      ),
+      enabled: open,
+    })),
+  });
+  const others = Object.fromEntries(
+    elsewhere.flatMap((key, index) => {
+      const known = otherReads[index]?.data?.fields;
+      return known ? [[key, withTyped(known, typedElsewhere[key] ?? [])]] : [];
+    }),
+  );
+  const complete = elsewhere.every((key) => others[key]);
   const compile = (counted: boolean) =>
     compileMetric({
       siteId,
@@ -134,9 +173,10 @@ export function MetricDialog({
       fields: fields ?? [],
       metric,
       labels: metricLabels(metric, copy),
+      others,
       counted,
     });
-  const compiled = fields && compile(false);
+  const compiled = fields && complete && compile(false);
   // A card that the contract refuses is told apart before it is added.
   const place = (card: CompiledMetric) => {
     const config = analysisOfCards(siteId, [card]);
@@ -144,11 +184,13 @@ export function MetricDialog({
       config && { card: config.cards[0]!, size: config.layout.items[0]!.size }
     );
   };
-  const card = compiled?.ok && place(compiled.card) ? compiled.card : null;
+  const card =
+    compiled && compiled.ok && place(compiled.card) ? compiled.card : null;
   const counted = card && compile(true);
   const reset = () => {
     setMetric(EMPTY_METRIC);
     setTyped([]);
+    setTypedElsewhere({});
   };
   return (
     <ResponsiveDialog open={open} onOpenChange={onOpenChange}>
@@ -190,21 +232,23 @@ export function MetricDialog({
           {fields ? (
             <MetricForm
               key={chosen}
+              siteId={siteId}
+              locale={locale}
               eventKey={chosen}
               fields={fields}
+              others={others}
               context={read.data.context}
               metric={metric}
               messages={messages}
               onChange={setMetric}
-              onField={(field) => {
-                // What was read of a field counts for more than what is typed.
-                if (read.data.fields.some(({ path }) => path === field.path))
-                  return;
-                setTyped((current) => [
-                  ...current.filter(({ path }) => path !== field.path),
-                  field,
-                ]);
-              }}
+              onField={(field, from) =>
+                from
+                  ? setTypedElsewhere((current) => ({
+                      ...current,
+                      [from]: withField(current[from] ?? [], field),
+                    }))
+                  : setTyped((current) => withField(current, field))
+              }
             />
           ) : (
             chosen && (
@@ -228,7 +272,34 @@ export function MetricDialog({
               </div>
             )
           )}
-          {counted?.ok && (
+          {otherReads.map(
+            (other, index) =>
+              other.isError && (
+                <div
+                  key={elsewhere[index]}
+                  className="flex flex-wrap items-center gap-3"
+                >
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {messages.customAnalyses.catalog.unavailable}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={other.isFetching}
+                    onClick={() => void other.refetch()}
+                  >
+                    {messages.customDashboards.presets.retry}
+                  </Button>
+                </div>
+              ),
+          )}
+          {compiled && compiled.ok && compiled.cut && (
+            <p role="note" className="text-xs text-muted-foreground">
+              {cutText(compiled.cut, copy)}
+            </p>
+          )}
+          {counted && counted.ok && (
             <MetricPreview
               siteId={siteId}
               viewer={viewer}
@@ -260,7 +331,11 @@ export function MetricDialog({
             onClick={() => {
               if (!card) return;
               onAdd(
-                { metric, typed },
+                {
+                  metric,
+                  typed,
+                  ...(elsewhere.length ? { others } : {}),
+                },
                 place({ ...card, id: newEditorId("card_") })!,
               );
               if (!initial) reset();

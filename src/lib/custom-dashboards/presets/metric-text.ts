@@ -1,4 +1,5 @@
 /** How a figure, its cards and what keeps it from being made are written. */
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
@@ -11,6 +12,7 @@ import type {
   MetricProblem,
   MetricUnit,
 } from "./metrics";
+import { MAX_ROWS } from "./metrics";
 
 type Copy = AppMessages["customAnalyses"]["metric"];
 
@@ -21,6 +23,8 @@ export const fieldName = (path: string) =>
     .split("/")
     .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"))
     .join(" / ");
+
+export const eventName = (key: string) => parseEventKey(key)?.name ?? key;
 
 const SIGNS = {
   is: "=",
@@ -44,12 +48,13 @@ const conditionsText = (list: readonly MetricCondition[], copy: Copy) =>
   list.map((condition) => conditionText(condition, copy)).join(copy.titles.and);
 
 function partText(
-  { operation, path, conditions = [] }: MetricPart,
+  { operation, path, event, conditions = [] }: MetricPart,
   copy: Copy,
 ) {
-  const text = formatI18nTemplate(copy.titles[operation], {
+  const figure = formatI18nTemplate(copy.titles[operation], {
     field: fieldName(path ?? ""),
   });
+  const text = event ? `${eventName(event)} · ${figure}` : figure;
   return conditions.length
     ? `${text} (${conditionsText(conditions, copy)})`
     : text;
@@ -79,7 +84,20 @@ function unitText(unit: MetricUnit) {
 
 /** The whole figure in one line: what, by what, and over which records. */
 export function metricTitle(metric: Metric, copy: Copy) {
-  const { operation, share, parts, groups, conditions } = metric;
+  const { operation, share, groups } = metric;
+  // Of two events, the conditions are about the first one's records only.
+  const apart = metric.parts?.some(({ event }) => event);
+  const conditions = apart ? [] : metric.conditions;
+  const parts = apart
+    ? metric.parts!.map((part) =>
+        part.event
+          ? part
+          : {
+              ...part,
+              conditions: [...metric.conditions, ...(part.conditions ?? [])],
+            },
+      )
+    : metric.parts;
   const { titles } = copy;
   const base =
     operation === "share"
@@ -131,7 +149,12 @@ export function metricProblemText(problem: MetricProblem, copy: Copy) {
   if (problem.code === "tooLong") return copy.problems.tooLong;
   return formatI18nTemplate(copy.problems[problem.code], {
     field: fieldName(problem.path),
-    count: problem.count ?? 0,
+    event: problem.code === "otherGroup" ? eventName(problem.event) : "",
+    count: ("count" in problem && problem.count) || 0,
     limit: ("limit" in problem && problem.limit) || 0,
   });
 }
+
+/** Says that a card holds only part of its groups. */
+export const cutText = (count: number, copy: Copy) =>
+  formatI18nTemplate(copy.cut, { count, limit: MAX_ROWS });

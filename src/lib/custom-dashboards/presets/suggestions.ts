@@ -14,6 +14,8 @@ import {
 } from "./guided";
 import {
   fieldProblem,
+  MAX_GROUPS,
+  MAX_ROWS,
   type Metric,
   type MetricCondition,
   type MetricGroup,
@@ -121,6 +123,13 @@ const isObject = (path: string) =>
   named(path, ["id", "no", "number", "uuid"], /编号|編號|单号|單號|番号/) &&
   !named(path, ["request", "trace", "event", "session", "span"]);
 
+/** How much of something an object has, which its last record says. */
+const isHeld = (path: string) =>
+  named(
+    path,
+    ["balance", "remaining", "stock", "inventory", "left"],
+    /余额|餘額|剩余|剩餘|库存|庫存|残高|在庫/,
+  );
 /** Something that is handed in once, so that two records of it are a repeat. */
 const isOnce = (path: string) =>
   isObject(path) &&
@@ -606,7 +615,47 @@ export function suggestMetrics({
         Number(readsLevel(b.path)) - Number(readsLevel(a.path)) ||
         (b.distinct ?? 0) - (a.distinct ?? 0),
     );
+  // What holds something and is heard of again, not what happened once.
+  const holder = usable.find(
+    (field) =>
+      isObject(field.path) &&
+      !isOnce(field.path) &&
+      field.distinct !== undefined &&
+      field.distinct > 1 &&
+      field.distinct < field.events &&
+      field.distinct <= MAX_GROUPS,
+  );
+  /** Whether one card can hold every group of a figure. */
+  const fits = ({ unit, groups, questions }: ReturnType<typeof unitOf>) => {
+    const paths = new Set([
+      ...groups.flatMap((group) => (group.kind === "field" ? group.path : [])),
+      ...(unit.kind === "currency" && unit.path ? [unit.path] : []),
+    ]);
+    const groupsOf = ({ distinct, values }: GuidedField) =>
+      Math.max(1, distinct ?? values.length);
+    // What is divided after it was read is read at once.
+    const scaled =
+      unit.kind === "currency" &&
+      (unit.minor || questions.some(({ kind }) => kind === "minor"));
+    return (
+      [...paths].reduce((rows, path) => rows * groupsOf(fieldAt(path)), 1) <=
+      (scaled ? MAX_ROWS : MAX_GROUPS)
+    );
+  };
   const level = (field: GuidedField) => {
+    const held =
+      holder &&
+      isHeld(field.path) &&
+      unitOf(field, [{ kind: "field", path: holder.path }]);
+    if (held && fits(held)) {
+      const { questions, ...written } = held;
+      suggest(
+        `latest:${field.path}`,
+        [make({ operation: "latest", path: field.path, ...written })],
+        questions,
+      );
+      return;
+    }
     const { questions, ...written } = unitOf(field, byMain);
     const average = make({ operation: "avg", path: field.path, ...written });
     suggest(

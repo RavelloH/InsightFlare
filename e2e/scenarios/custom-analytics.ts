@@ -447,6 +447,7 @@ async function verifyAnalysisHandoff(
 
 const MEDIAN = "Median amount, only plan = monthly";
 const PAID = "Share of all records with paid = 1 by coupon";
+const PER_CHECKOUT = "analysis_signup · Records ÷ Records";
 
 /** Answers what the page cannot know: that every amount is in one unit. */
 async function confirmCheckoutFigures(page: Page, planned: Locator) {
@@ -493,7 +494,7 @@ async function addMetric(
   page: Page,
   parts: (metric: {
     dialog: Locator;
-    choose: (name: string, option: string) => Promise<void>;
+    choose: (name: string, option: string, index?: number) => Promise<void>;
     pick: (name: string, option: string, index?: number) => Promise<void>;
   }) => Promise<void>,
   title: string,
@@ -503,8 +504,11 @@ async function addMetric(
   await expect(dialog).toBeVisible();
   await parts({
     dialog,
-    choose: async (name, option) => {
-      await dialog.getByRole("combobox", { name, exact: true }).click();
+    choose: async (name, option, index = 0) => {
+      await dialog
+        .getByRole("combobox", { name, exact: true })
+        .nth(index)
+        .click();
       await page.getByRole("option", { name: option, exact: true }).click();
     },
     pick: async (name, option, index = 0) => {
@@ -764,6 +768,8 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               // All three have a median of 30.
               [MEDIAN]: "20",
               [PAID]: "summer",
+              // Two signups beside three checkouts.
+              [PER_CHECKOUT]: "66.7%",
             },
           },
           {
@@ -859,7 +865,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             await expect(title).toBeVisible();
             const cards = page.locator("[data-card-id]");
             await expect(cards.first()).toBeVisible();
-            if (generated)
+            if (generated) {
               await addMetric(
                 page,
                 async ({ dialog, choose, pick }) => {
@@ -873,6 +879,18 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
                 },
                 PAID,
               );
+              await addMetric(
+                page,
+                async ({ choose, pick }) => {
+                  await pick("Pick an event", checkout);
+                  await choose("Work out", "One figure divided by another");
+                  await choose("Work out", "Number of records", 1);
+                  await pick("Pick an event", signup, 1);
+                  await choose("Unit", "Percent");
+                },
+                PER_CHECKOUT,
+              );
+            }
             expect(creates).toHaveLength(saved.length);
             expect(await savedNames()).toEqual([...saved].sort());
 

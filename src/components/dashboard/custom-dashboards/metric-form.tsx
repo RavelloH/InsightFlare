@@ -21,7 +21,10 @@ import {
   privateField,
   SCALES,
 } from "@/lib/custom-dashboards/presets/guided";
-import { fieldName } from "@/lib/custom-dashboards/presets/metric-text";
+import {
+  eventName,
+  fieldName,
+} from "@/lib/custom-dashboards/presets/metric-text";
 import {
   CONDITION_OPERATORS,
   type ConditionOperator,
@@ -41,8 +44,15 @@ import {
   typedPath,
   unitsConverted,
 } from "@/lib/custom-dashboards/presets/metrics";
+import {
+  eventKey as keyOf,
+  parseEventKey,
+} from "@/lib/edge/analytics/contract/event-identity";
+import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+
+import { EventPicker } from "./canvas-event-pickers";
 
 export const EMPTY_METRIC: Metric = {
   operation: "count",
@@ -52,13 +62,17 @@ export const EMPTY_METRIC: Metric = {
 };
 
 export interface MetricFormProps {
+  readonly siteId: string;
+  readonly locale: Locale;
   readonly eventKey: string;
   readonly fields: readonly GuidedField[];
+  /** The fields of every other event that has been read, by event. */
+  readonly others: Readonly<Record<string, readonly GuidedField[]>>;
   readonly context: GuidedContext;
   readonly metric: Metric;
   readonly onChange: (metric: Metric) => void;
   /** Takes in a field that was typed, not picked. */
-  readonly onField: (field: GuidedField) => void;
+  readonly onField: (field: GuidedField, event?: string) => void;
   readonly messages: AppMessages;
 }
 
@@ -416,6 +430,39 @@ function Conditions({
   );
 }
 
+/** The event that a figure of two is read from. */
+function PartEvent({
+  siteId,
+  locale,
+  eventKey,
+  event,
+  onChange,
+  messages,
+}: Pick<MetricFormProps, "siteId" | "locale" | "eventKey" | "messages"> & {
+  event: string | undefined;
+  onChange: (event: string | undefined) => void;
+}) {
+  const copy = messages.customAnalyses.metric;
+  return (
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-2 text-sm">
+      <span className="min-w-0 truncate">
+        {formatI18nTemplate(copy.fromEvent, {
+          event: eventName(event ?? eventKey),
+        })}
+      </span>
+      <EventPicker
+        siteId={siteId}
+        locale={locale}
+        chosen={[event ?? eventKey]}
+        onPick={(target) => {
+          const key = parseEventKey(target) ? target : keyOf(target, false);
+          onChange(key === eventKey ? undefined : key);
+        }}
+      />
+    </div>
+  );
+}
+
 const readsNumber = ({ operation }: MetricPart) =>
   operation === "sum" || operation === "latest";
 const PART_OPERATIONS = ["count", "distinct", "sum", "latest"] as const;
@@ -684,6 +731,9 @@ export function MetricForm({
   metric,
   onChange,
   context,
+  others,
+  siteId,
+  locale,
   ...shared
 }: MetricFormProps) {
   const { fields, messages } = shared;
@@ -800,14 +850,47 @@ export function MetricForm({
                 : copy.minus
           }
         >
-          <Part
-            {...shared}
-            part={part}
-            onChange={(next) => setPart(index, next)}
+          <PartEvent
+            {...{ siteId, locale, messages }}
+            eventKey={shared.eventKey}
+            event={part.event}
+            // Its fields belong to the event that it was read from.
+            onChange={(event) =>
+              setPart(index, {
+                operation: part.operation,
+                ...(event ? { event } : {}),
+              })
+            }
           />
+          {part.event && !others[part.event] ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {messages.common.loading}
+            </p>
+          ) : (
+            <Part
+              {...shared}
+              {...(part.event
+                ? {
+                    eventKey: part.event,
+                    fields: others[part.event]!,
+                    onField: (field: GuidedField) =>
+                      shared.onField(field, part.event),
+                  }
+                : {})}
+              part={part}
+              onChange={(next) => setPart(index, next)}
+            />
+          )}
         </Row>
       ))}
       <Row label={copy.conditions}>
+        {metric.parts?.some(({ event }) => event) && (
+          <p role="note" className="w-full text-xs text-muted-foreground">
+            {formatI18nTemplate(copy.ownConditions, {
+              event: eventName(shared.eventKey),
+            })}
+          </p>
+        )}
         <Conditions
           {...shared}
           list={metric.conditions}
