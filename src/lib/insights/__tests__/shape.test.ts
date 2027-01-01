@@ -18,8 +18,16 @@ function insight(
     startDay: START,
     lastDay: START,
     signals: [
-      { metric: "visitors", name: "", window: "day", value, expected },
-    ] as ShapedInsight["signals"],
+      {
+        metric: "visitors",
+        name: "",
+        window: "day",
+        value,
+        expected,
+        change: value / expected - 1,
+        strong: true,
+      },
+    ],
     series: { first: START - before.length, values: [...before, ...after] },
   };
 }

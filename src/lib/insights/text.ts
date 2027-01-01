@@ -326,8 +326,11 @@ export function insightShapeText(
   const shape = insightShape(insight);
   if (!shape) return undefined;
   const { value, expected } = insight.signals[0]!;
-  const { label, ...names } = messages.insights.shape;
-  return { label, name: names[`${shape}${value > expected ? "Up" : "Down"}`] };
+  const copy = messages.insights.shape;
+  return {
+    label: copy.label,
+    name: copy[`${shape}${value > expected ? "Up" : "Down"}`],
+  };
 }
 
 /** Whether a change of revenue is one of the orders or of their value. */

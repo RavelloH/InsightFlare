@@ -1,4 +1,4 @@
-import { weekdayOf } from "./detect";
+import { type InsightSignal, weekdayOf } from "./detect";
 import type { InsightRecord } from "./lifecycle";
 import { median } from "./statistics";
 
@@ -6,8 +6,8 @@ export type InsightShape = "brief" | "step" | "gradual";
 
 export type ShapedInsight = Pick<
   InsightRecord,
-  "family" | "signals" | "startDay" | "lastDay" | "series"
->;
+  "family" | "startDay" | "lastDay" | "series"
+> & { readonly signals: readonly InsightSignal[] };
 
 const WEEK = 7;
 const BASELINE_DAYS = 28;
