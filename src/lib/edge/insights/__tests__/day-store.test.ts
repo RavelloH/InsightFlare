@@ -7,6 +7,7 @@ import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import {
   buildInsightDays,
   readInsightDays,
+  readInsightPerf,
   readInsightSplits,
 } from "@/lib/edge/insights/day-store";
 import type { Env } from "@/lib/edge/types";
@@ -264,6 +265,28 @@ describe("insight days", () => {
       },
       "campaign>source": { launch: { "news.example": 1 } },
     });
+  });
+
+  it("keeps how fast pages were apart from the counts", async () => {
+    visit("2026-12-10T10:00:00Z", {
+      perf_lcp_ms: 2000,
+      device_type: "mobile",
+    });
+    visit("2026-12-10T11:00:00Z", { visitor_id: "visitor-2" });
+
+    const [day] = await count("2026-12-10");
+    expect(day!.perf).toBeUndefined();
+    const range = {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: dayOf("2026-12-10"),
+      lastDay: dayOf("2026-12-10"),
+    };
+    const perf = await readInsightPerf(env, range);
+    const scopes = perf.get(dayOf("2026-12-10"))!;
+    expect(Object.keys(scopes)).toEqual(["", "/"]);
+    expect(scopes[""]!.visitors).toBe(1);
+    expect(Object.keys(scopes[""]!.cells)).toEqual(['["DE","","mobile"]']);
   });
 
   it("leaves out the machines of developers", async () => {

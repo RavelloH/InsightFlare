@@ -29,6 +29,7 @@ import {
   RiMegaphoneLine,
   RiPagesLine,
   RiQuestionLine,
+  RiSpeedUpLine,
   RiTimerLine,
   RiUserLine,
 } from "@remixicon/react";
@@ -58,6 +59,7 @@ import {
   insightMainSource,
   insightName,
   insightNumbers,
+  insightSegmentText,
   insightSubject,
   type InsightTextContext,
   insightTitle,
@@ -81,6 +83,10 @@ const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   unknownCountry: RiQuestionLine,
   stopped: RiErrorWarningLine,
   referrer: RiLinksLine,
+  lcp: RiSpeedUpLine,
+  inp: RiSpeedUpLine,
+  ttfb: RiSpeedUpLine,
+  cls: RiSpeedUpLine,
 };
 
 interface InsightCardProps {
@@ -110,6 +116,7 @@ export function InsightCard({
   const lead = item.signals[0]!;
   const source = lead.window === "hours" ? insightMainSource(item) : undefined;
   const [cause] = insightCauseTexts(causeOfSignal(item.cause, lead), text);
+  const segment = insightSegmentText(item.signals.slice(0, 1), text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -234,6 +241,7 @@ export function InsightCard({
             </Fact>
           ) : null}
           {cause ? <Fact label={cause.label}>{cause.name}</Fact> : null}
+          {segment ? <Fact label={segment.label}>{segment.name}</Fact> : null}
           {/* Sums of 7 days do not tell how long it lasted. */}
           {!item.weekly && item.status !== "trend" && days > 1 ? (
             <Fact label={copy.lasted}>

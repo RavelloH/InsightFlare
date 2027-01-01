@@ -1,6 +1,7 @@
 import type { InsightItem } from "./api";
 import type { InsightMetric } from "./detect";
 import type { InsightChangeKind, InsightHandling } from "./lifecycle";
+import type { PerfSegment } from "./performance";
 
 type DemoSignal = readonly [
   metric: InsightMetric,
@@ -29,6 +30,8 @@ export interface DemoInsight extends Pick<
   readonly start: number;
   readonly last: number;
   readonly signals: readonly DemoSignal[];
+  /** Where the leading signal of a slowdown mostly is. */
+  readonly segment?: PerfSegment;
   readonly course?: readonly DemoCourse[];
   readonly handled?: readonly [how: InsightHandling, by: string];
 }
@@ -140,6 +143,18 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
       start: 6,
       last: 0,
       signals: [["referrer", "perplexity.ai", 0.09, 0, "month"]],
+    },
+    {
+      family: "performance",
+      direction: "down",
+      status: "open",
+      start: 3,
+      last: 0,
+      signals: [
+        ["lcp", "/pricing", 3600, 2300, "week"],
+        ["inp", "/pricing", 260, 170, "week"],
+      ],
+      segment: { by: "device", name: "mobile" },
     },
   ],
   // Shop: a video brings buyers, and a coupon stops working.

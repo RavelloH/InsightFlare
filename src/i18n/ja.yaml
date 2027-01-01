@@ -1871,6 +1871,10 @@ insights:
   lasted: "継続期間"
   days: "{count}日間"
   cause:
+    devices:
+      desktop: "デスクトップ"
+      mobile: "モバイル"
+      tablet: "タブレット"
     title: "主な内訳"
     source: "主な参照元"
     page: "主なページ"
@@ -1894,6 +1898,7 @@ insights:
     important: "重要のみ"
     allStatus: "すべての状態"
   categories:
+    performance: "パフォーマンス"
     traffic: "トラフィック"
     event: "イベント"
     goal: "目標"
@@ -1902,6 +1907,11 @@ insights:
     discovery: "発見"
     data: "データの問題"
   subjects:
+    wholeSite: "サイト全体"
+    lcp: "LCP（{name}）"
+    inp: "INP（{name}）"
+    ttfb: "TTFB（{name}）"
+    cls: "CLS（{name}）"
     visitors: "訪問者数"
     source: "{name}からの訪問者数"
     direct: "参照元なしの訪問者数"
@@ -1916,6 +1926,7 @@ insights:
     referrer: "{name}"
   deletedGoal: "削除された目標"
   titles:
+    slower: "表示速度の低下：{subject}"
     up: "{subject}が大きく上昇"
     down: "{subject}が大きく低下"
     trendUp: "過去4週間、{subject}が上昇傾向"
@@ -1925,6 +1936,7 @@ insights:
     silent: "訪問を受信していません"
     referrer: "新しい参照元：{subject}"
   numbers:
+    p75: "p75 {value}、以前は {expected}"
     day: "{value}、普段は約{expected}"
     week: "7日間で{value}、普段は約{expected}"
     month: "28日間で{value}、その前の28日間は{expected}"

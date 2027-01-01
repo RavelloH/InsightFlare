@@ -1870,6 +1870,10 @@ insights:
   lasted: "持續"
   days: "{count} 天"
   cause:
+    devices:
+      desktop: "桌面裝置"
+      mobile: "行動裝置"
+      tablet: "平板"
     title: "主要來自"
     source: "主要來源"
     page: "主要頁面"
@@ -1893,6 +1897,7 @@ insights:
     important: "僅重要"
     allStatus: "全部狀態"
   categories:
+    performance: "效能"
     traffic: "流量"
     event: "事件"
     goal: "目標"
@@ -1901,6 +1906,11 @@ insights:
     discovery: "發現"
     data: "資料異常"
   subjects:
+    wholeSite: "全站"
+    lcp: "LCP（{name}）"
+    inp: "INP（{name}）"
+    ttfb: "TTFB（{name}）"
+    cls: "CLS（{name}）"
     visitors: "訪客數"
     source: "來自 {name} 的訪客數"
     direct: "無引薦來源的訪客數"
@@ -1915,6 +1925,7 @@ insights:
     referrer: "{name}"
   deletedGoal: "已刪除的目標"
   titles:
+    slower: "效能變慢：{subject}"
     up: "{subject}明顯上升"
     down: "{subject}明顯下降"
     trendUp: "近 4 週{subject}持續上升"
@@ -1924,6 +1935,7 @@ insights:
     silent: "沒有收到造訪"
     referrer: "新引薦來源：{subject}"
   numbers:
+    p75: "p75 {value}，之前 {expected}"
     day: "{value}，往常約 {expected}"
     week: "7 天 {value}，往常約 {expected}"
     month: "28 天 {value}，之前 28 天 {expected}"

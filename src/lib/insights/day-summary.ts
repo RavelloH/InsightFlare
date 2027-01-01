@@ -1,3 +1,5 @@
+import type { InsightPerf } from "./performance";
+
 /** Visitors per name; for events, how often they happened. */
 export type InsightCounts = Readonly<Record<string, number>>;
 export type InsightDimension =
@@ -69,6 +71,8 @@ export interface InsightDaySummary {
   readonly engaged?: InsightCounts;
   /** Only read for the days that a cause is looked for in. */
   readonly splits?: InsightSplits;
+  /** Read apart; older days do not have it. */
+  readonly perf?: InsightPerf;
 }
 
 export interface InsightDay extends InsightDaySummary {
