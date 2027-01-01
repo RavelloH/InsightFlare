@@ -5,6 +5,7 @@
 import { z } from "zod";
 
 import { apiV1CoreRouteRegistry } from "@/lib/api-v1/application/core-registry";
+import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
 import {
   SiteBreakdownQueryDtoSchema,
   SiteChannelsQueryDtoSchema,
@@ -85,6 +86,7 @@ import {
   GetAnnotationInputSchema,
   GetFunnelInputSchema,
   GetGoalInputSchema,
+  GetPrivacySettingsInputSchema,
   GetProjectInputSchema,
   GetSiteInputSchema,
   GetTeamVisibleSavedFilterInputSchema,
@@ -1779,9 +1781,14 @@ export const apiV1ApplicationRouteRegistry = [
     path: "/api/v1/sites/{siteId}/settings/privacy",
     operationId: "settings.privacy.get",
     scopes: ["site_config:read"],
-    requestSchema: SiteSettingsInputSchema,
+    requestSchema: GetPrivacySettingsInputSchema,
     responseSchema: PrivacySettingsSchema,
-    declaredErrors: ["missing_scope", "resource_not_found", "internal_error"],
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "internal_error",
+    ],
   }),
   applicationRoute({
     id: "settings.privacy.update",
@@ -2255,6 +2262,7 @@ export const apiV1RouteRegistry = [
   teamExploreRoute,
   ...apiV1AnalyticsRouteRegistry,
   ...apiV1CoreRouteRegistry,
+  ...apiV1CustomAnalysisRoutes,
   ...apiV1AnalyticsComparisonRouteRegistry,
   ...apiV1AnalyticsSchemaRouteRegistry,
   ...apiV1AnalyticsTimeseriesRouteRegistry,

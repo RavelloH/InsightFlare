@@ -36,25 +36,28 @@ export function demoEventRecordPayload(event: DemoCustomEventFact) {
   };
 
   if (event.eventName.includes("purchase")) {
+    const amount = Math.round((20 + rng() * 260) * 100) / 100;
     return {
       ...base,
+      // What the SDK's commerce events carry at the top level.
+      value: amount,
+      currency: "USD",
+      itemCount: 1 + (eventScore % 4),
       order: {
         currency: "USD",
-        amount: Math.round((20 + rng() * 260) * 100) / 100,
+        amount,
         couponApplied: eventScore % 4 === 0,
       },
     };
   }
 
   if (event.eventName.includes("cart")) {
-    return {
-      ...base,
-      product: {
-        id: `product_${eventScore % 31}`,
-        category: sPick(rng, ["audio", "wearables", "workspace"]),
-        price: Math.round((12 + rng() * 180) * 100) / 100,
-      },
+    const product = {
+      id: `product_${eventScore % 31}`,
+      category: sPick(rng, ["audio", "wearables", "workspace"]),
+      price: Math.round((12 + rng() * 180) * 100) / 100,
     };
+    return { ...base, value: product.price, currency: "USD", product };
   }
 
   return base;

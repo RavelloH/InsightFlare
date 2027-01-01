@@ -45,6 +45,73 @@ function projectConfig(siteId = "site-a", eventKey = "custom:checkout") {
   };
 }
 
+describe("authenticated single-site Canvas", () => {
+  const sitePolicy = {
+    kind: "site",
+    siteId: "site-a",
+    revision: "snapshot",
+  } as const;
+
+  it("treats a tagged event as query input and applies cross-fact filters through the shared admission", async () => {
+    const input = projectConfig("site-a", "custom:signup");
+    input.cards[0]!.queries[0]!.context = {
+      ...input.cards[0]!.queries[0]!.context,
+      ...{ filterDsl: 'event.name eq "signup" AND page.path eq "/pricing"' },
+    };
+    await expect(
+      validateProjectCanvasConfig(input, sitePolicy, async () => ["member"]),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      validateProjectCanvasConfig(input, sitePolicy, async () => null),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("admits the existing fixed Visit provider and rejects sources that escape the site", async () => {
+    const original = projectConfig();
+    const card = original.cards[0]!;
+    const config = (source: object) => ({
+      ...original,
+      cards: [
+        {
+          ...card,
+          queries: [
+            {
+              id: "event-count",
+              kind: "fixed",
+              source,
+              context: { filterMode: "inherit" },
+              definitionId: "traffic.views",
+              shape: "scalar",
+            },
+          ],
+          visualization: {
+            ...card.visualization,
+            bindings: {
+              value: [{ datasetId: "event-count", fieldId: "value" }],
+            },
+          },
+        },
+      ],
+    });
+    const gate = async () => ["member"];
+    await expect(
+      validateProjectCanvasConfig(
+        config({ type: "site", siteId: "site-a" }),
+        sitePolicy,
+        gate,
+      ),
+    ).resolves.toMatchObject({ ok: true });
+    for (const source of [
+      { type: "site", siteId: "site-b" },
+      { type: "team", teamId: "team-a" },
+      { type: "sites", siteIds: ["site-a"] },
+    ])
+      await expect(
+        validateProjectCanvasConfig(config(source), sitePolicy, gate),
+      ).resolves.toMatchObject({ ok: false });
+  });
+});
+
 describe("project-scoped Canvas config harness", () => {
   it("accepts the exact event scope using the unchanged Canvas schema and runtime gate", async () => {
     const gate = vi.fn(async () => ["authorized-user", "site-a"]);

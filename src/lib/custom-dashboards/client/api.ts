@@ -322,6 +322,14 @@ export async function readCanvasCardBatch(
   onItem?: (item: CanvasBatchItem) => void,
 ): Promise<readonly CanvasBatchItem[]> {
   const path = canvasSavedCardBatchRequest(dashboardId, cardIds, selection);
+  return readCanvasCardBatchUrl(path, signal, onItem);
+}
+
+export async function readCanvasCardBatchUrl(
+  path: string,
+  signal: AbortSignal,
+  onItem?: (item: CanvasBatchItem) => void,
+): Promise<readonly CanvasBatchItem[]> {
   if (
     !onItem ||
     (import.meta.env.VITE_DEMO_MODE === "1" && typeof window !== "undefined")

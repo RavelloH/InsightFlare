@@ -32,6 +32,10 @@ const UNOBSERVED_D1_FLUSH_INTERVAL_MS = 180_000;
 // each receipt itself appends. Only retire larger suffixes at maintenance.
 const CONTROL_RETIRE_MIN_LINES = 32;
 const LIFECYCLE_COALESCE_MS = 60_000;
+// Pruning and cold demotion only release local storage. They run inside
+// whichever maintenance pass comes next, and wake an evicted object by
+// themselves only after this long: a cold start costs far more than the work.
+const HOUSEKEEPING_SLACK_MS = SOFT_DELAY_MS;
 const MAX_DEPENDENCY_EFFECT_KEYS = 4_096;
 const MAX_LAST_ERROR_LENGTH = 512;
 
@@ -57,7 +61,6 @@ export interface LogDoDiagnosticSchedule {
   d1At: number | null;
   dependencyAt: number | null;
   retentionAt: number | null;
-  checkpointAt: number | null;
   gcAt: number | null;
   nextAlarmAt: number | null;
   running: boolean;
@@ -131,7 +134,6 @@ export class LogDoMaintenance {
   private dependencyAt: number | null = null;
   private retentionAt: number | null = null;
   private localResumeAt = 0;
-  private softAt: number | null = null;
   private gcAt: number | null = null;
   private walAfter = 0;
   private coldAfter = 0;
@@ -174,8 +176,6 @@ export class LogDoMaintenance {
     }
     this.refreshRetention();
     this.dependencyAt = nextDependencyAt(host.engine.state);
-    this.softAt =
-      host.engine.recoveryMetrics.walLinesRead > 0 ? now + SOFT_DELAY_MS : null;
     if (host.gcReferences) {
       const row = host.storage.sql
         .exec("SELECT v FROM meta WHERE k = 3")
@@ -221,13 +221,14 @@ export class LogDoMaintenance {
         ) {
           // Older implementations may have marked a sweep complete while
           // retaining a confirmed prefix in the final mixed WAL block.
-          this.requestGC(now);
+          this.requestGC(now, false, host.engine.fullyCheckpointedIdle);
         }
       } else if (
         host.engine.state.seq > 0 &&
         !host.engine.isIdleCollectionComplete()
       )
-        this.requestGC(now);
+        // A closing sweep that was interrupted has no later work to join.
+        this.requestGC(now, false, host.engine.fullyCheckpointedIdle);
     }
   }
 
@@ -312,7 +313,6 @@ export class LogDoMaintenance {
       if (expiresAt !== undefined)
         this.retentionAt = Math.min(this.retentionAt ?? Infinity, expiresAt);
     }
-    if (this.softAt === null) this.softAt = now() + SOFT_DELAY_MS;
   }
 
   /** A 0 -> 1 authorized viewer transition accelerates existing work only.
@@ -389,7 +389,6 @@ export class LogDoMaintenance {
       d1At: this.d1At,
       dependencyAt: this.dependencyAt,
       retentionAt: this.retentionAt,
-      checkpointAt: this.softAt,
       gcAt: this.gcAt,
       nextAlarmAt: this.nextAlarm(),
       running: this.running,
@@ -398,7 +397,8 @@ export class LogDoMaintenance {
 
   private nextAlarm(): number | null {
     const now = this.host.now();
-    const index = this.host.engine.indexes;
+    const { engine } = this.host;
+    const index = engine.indexes;
     const deferD1 = (at: number | null) =>
       at === null
         ? null
@@ -414,16 +414,30 @@ export class LogDoMaintenance {
       const due = localAt(index.nextDeadline());
       return due === null ? null : Math.max(due, now + CONTINUE_MS);
     }
+    const lazily = (at: number | null) =>
+      at === null ? null : localAt(at + HOUSEKEEPING_SLACK_MS);
+    // Expired /submit patches hold one of a bounded number of slots.
+    const retentionAt = engine.state.pendingSubmitVisits.size
+      ? localAt(this.retentionAt)
+      : lazily(this.retentionAt);
+    // Later wakeups pick up a requested sweep. Only an unfinished one, or the
+    // closing checkpoint and sweep of a site with nothing left to wake it,
+    // need their own.
+    const gcAt = engine.closingCheckpointDue
+      ? now
+      : this.gcAt !== null &&
+          (this.gcInProgress || engine.fullyCheckpointedIdle)
+        ? this.gcAt
+        : null;
     const maintenanceAt = Math.min(
-      localAt(this.retentionAt) ?? Infinity,
-      this.gcAt ?? Infinity,
-      localAt(index.nextIdleDeadline()) ?? Infinity,
+      retentionAt ?? Infinity,
+      gcAt ?? Infinity,
+      lazily(index.nextIdleDeadline()) ?? Infinity,
     );
     const next = nextLogAlarmAt({
       lifecycleAt: localAt(index.nextDeadline()),
       d1At: deferD1(this.d1At),
       dependencyAt: deferD1(this.dependencyAt),
-      checkpointAt: this.softAt,
       gcAt: Number.isFinite(maintenanceAt) ? maintenanceAt : null,
     });
     // A maintenance owner is already working. Do not schedule an immediate
@@ -788,7 +802,6 @@ export class LogDoMaintenance {
       });
       const retentionSeq = engine.state.seq;
       const retentionCursor = engine.state.cursor;
-      this.softAt = null;
       this.localResumeAt = localAt + CONTINUE_MS;
       if (effects.length) await this.deliverConfirmed(effects);
       // A checkpoint created in this maintenance invocation can be collected

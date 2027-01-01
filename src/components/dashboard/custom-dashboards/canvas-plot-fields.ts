@@ -13,6 +13,17 @@ import {
   CANVAS_STATISTIC_DEFAULT_LABELS,
   canvasStatisticOutput,
 } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
+import {
+  type CanvasBoundField,
+  canvasFieldValue,
+  canvasNumber,
+  canvasPreviousShareWhole,
+  canvasShareWhole,
+  canvasUnitText,
+  durationValueHasUnit,
+  formatCanvasFieldCell,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { intlLocale } from "@/lib/dashboard/format";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
@@ -22,16 +33,6 @@ import {
 } from "./canvas-chart-chrome";
 import { resolveCanvasColor } from "./canvas-palette";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldValue,
-  canvasNumber,
-  canvasPreviousShareWhole,
-  canvasShareWhole,
-  durationValueHasUnit,
-  formatCanvasFieldCell,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import { canvasValueContent, canvasValueText } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 
@@ -298,8 +299,7 @@ export function tickText(
   }).format(value);
 }
 export function unit(field: CanvasBoundField | undefined) {
-  const own = field?.column.unit;
-  return own && own !== "count" ? own : field?.column.label;
+  return canvasUnitText(field?.column.unit ?? null) ?? field?.column.label;
 }
 
 export function axisUnit(
@@ -329,7 +329,7 @@ export function axisName(
     getRuntimeMessages(props.locale).customDashboards.canvas.statistics[output],
   ];
   return generic.includes(column.label)
-    ? column.unit || undefined
+    ? canvasUnitText(column.unit)
     : column.label;
 }
 

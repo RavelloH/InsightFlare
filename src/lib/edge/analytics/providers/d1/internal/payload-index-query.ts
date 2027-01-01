@@ -357,6 +357,7 @@ export function eligibleSmartIndexExplore(
     input.time.readRange ||
     input.time.fullHistory ||
     input.statistics?.length ||
+    input.perObject ||
     input.measures.some(
       ({ operation }) =>
         operation !== "count" &&

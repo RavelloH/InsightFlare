@@ -96,6 +96,10 @@ export default defineConfig({
         import.meta.dirname,
         "./src/test/shims/cloudflare-workers.ts",
       ),
+      "#quickjs.wasm": path.resolve(
+        import.meta.dirname,
+        "./src/test/shims/quickjs-wasm.ts",
+      ),
     },
     exclude: [
       "**/node_modules/**",
@@ -180,6 +184,10 @@ export default defineConfig({
       "cloudflare:workers": path.resolve(
         import.meta.dirname,
         "./src/test/shims/cloudflare-workers.ts",
+      ),
+      "#quickjs.wasm": path.resolve(
+        import.meta.dirname,
+        "./src/test/shims/quickjs-wasm.ts",
       ),
     },
   },

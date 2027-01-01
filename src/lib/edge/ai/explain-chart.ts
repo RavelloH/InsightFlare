@@ -6,9 +6,10 @@ import {
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
 
+import { askAssist, type AssistAsk } from "./assist";
 import { findUnknownNumbers, parseFindings } from "./chart-answer";
 import { buildChartFacts } from "./chart-facts";
-import { type AiMessage, askWorkersAi, readAiConfig } from "./workers-ai";
+import type { AiMessage } from "./workers-ai";
 
 const MAX_OUTPUT_TOKENS = 500;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -40,10 +41,10 @@ Rules:
 Write 2 or 3 findings in ${AI_LANGUAGE[locale]}, the most important first. One short sentence each, each on its own line starting with "- ". Plain text only: no heading, no Markdown, no links.`;
 }
 
-export async function explainChart(
-  env: Env,
-  userId: string,
+/** The prompt and its checks, with whatever model answers. */
+export async function writeFindings(
   input: ChartExplainInput,
+  ask: AssistAsk,
 ): Promise<ChartExplainResult> {
   const facts = buildChartFacts(input);
   const messages: AiMessage[] = [
@@ -51,11 +52,7 @@ export async function explainChart(
     { role: "user", content: facts },
   ];
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-    // Read again each time: an administrator may have turned AI off meanwhile.
-    const config = await readAiConfig(env);
-    const answer = await askWorkersAi(env, config, {
-      userId,
-      feature: AI_CHART_FEATURE,
+    const answer = await ask({
       messages,
       maxTokens: MAX_OUTPUT_TOKENS,
       timeoutMs: REQUEST_TIMEOUT_MS,
@@ -75,4 +72,20 @@ export async function explainChart(
   }
   // An answer that cannot be checked is not shown.
   return { status: "error", reason: "unreliable" };
+}
+
+export function explainChart(
+  env: Env,
+  userId: string,
+  input: ChartExplainInput,
+): Promise<ChartExplainResult> {
+  return writeFindings(input, (prompt) =>
+    askAssist(env, {
+      ...prompt,
+      userId,
+      feature: AI_CHART_FEATURE,
+      // A page from before an upgrade does not say it.
+      detailed: input.detailed !== false,
+    }),
+  );
 }

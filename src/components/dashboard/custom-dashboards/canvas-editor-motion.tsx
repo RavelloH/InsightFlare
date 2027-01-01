@@ -39,7 +39,7 @@ export function Reveal({
     <AutoResizer
       initial={false}
       duration={0.2}
-      className={cn("-mx-1", SETTLE, empty && pull)}
+      className={cn("-mx-1 max-w-none", SETTLE, empty && pull)}
     >
       <AutoTransition
         transitionKey={id}
@@ -72,7 +72,7 @@ export function Growing({
     <AutoResizer
       initial={false}
       duration={0.2}
-      className={cn("-mx-1", SETTLE, empty && pull)}
+      className={cn("-mx-1 max-w-none", SETTLE, empty && pull)}
     >
       <div className={cn("px-1", className)}>{children}</div>
     </AutoResizer>

@@ -27,6 +27,7 @@ import {
 } from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
 
+import { isCanvasDomainOperation } from "./canvas-domain";
 import { executeCanvasFixed } from "./canvas-fixed";
 import {
   canvasExploreExecutor,
@@ -52,6 +53,10 @@ const FIXED_OPERATIONS: ReadonlySet<QueryOperation> = new Set([
   "performance",
   "retention",
   "realtime",
+  "revenue-report",
+  "revenue-currency-breakdown",
+  "attribution-report",
+  "session-paths",
 ]);
 
 /** Fixed cards read as on the dashboard page, under the caller's narrower
@@ -64,11 +69,17 @@ export function principalCanvasFixedExecutor(
   nowMs: number,
 ): CanvasCardReadOptions["executeFixed"] {
   return async (query, signal) => {
-    const { subject, params } = query;
+    const { subject } = query;
+    // The online trend is the dashboard page's own extra.
+    const { includeOnlineTrend, ...params } = (query.params ?? {}) as Record<
+      string,
+      unknown
+    >;
     const principal = await resolve(subject);
     if (
       !principal?.scopes.includes("analytics:read") ||
       !principal.scopes.includes("analysis:read") ||
+      ("kind" in principal && isCanvasDomainOperation(query.type)) ||
       (subject.type === "team"
         ? subject.id !== principal.teamId
         : !includesSite(siteAccess(principal), subject.id) ||
@@ -89,7 +100,7 @@ export function principalCanvasFixedExecutor(
     }
     if (
       query.type === "breakdown" &&
-      !fields.has(categoryField(String(params?.dimension)))
+      !fields.has(categoryField(String(params.dimension)))
     )
       throw new Error("capability-denied");
     const base: QueryContext =
@@ -106,7 +117,12 @@ export function principalCanvasFixedExecutor(
         allowedDetails: new Set(),
       },
     };
-    return executeCanvasFixed(env, context, query, { signal, nowMs });
+    return executeCanvasFixed(
+      env,
+      context,
+      includeOnlineTrend === undefined ? query : { ...query, params },
+      { signal, nowMs },
+    );
   };
 }
 

@@ -19,6 +19,7 @@ interface RouterLike {
 
 let transitionHandler: TransitionHandler | null = null;
 let holds = 0;
+let swapHandler: ((apply: () => void) => void) | null = null;
 
 /** Navigate without the exit animation, e.g. while leaving may be refused. */
 export function holdPageTransition(): () => void {
@@ -39,6 +40,21 @@ export function registerPageTransitionHandler(
       transitionHandler = null;
     }
   };
+}
+
+export function registerPageSwapHandler(
+  handler: (apply: () => void) => void,
+): () => void {
+  swapHandler = handler;
+  return () => {
+    if (swapHandler === handler) swapHandler = null;
+  };
+}
+
+/** Play the page transition around a whole-page change that keeps the URL. */
+export function swapPageWithTransition(apply: () => void) {
+  if (swapHandler) swapHandler(apply);
+  else apply();
 }
 
 export function navigateWithTransition(
