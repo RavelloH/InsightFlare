@@ -1733,6 +1733,267 @@ describe("LogDO replayed revenue events", () => {
       f.close();
     }
   });
+
+  it("derives canonical pending WAL facts before first flush for same-business-key purchase and refund replays without normal-write D1 reads", async () => {
+    const kinds = [
+      {
+        label: "@purchase",
+        systemId: SYSTEM_EVENT_IDS["@purchase"],
+        eventA: "preflush-purchase-a",
+        eventB: "preflush-purchase-b",
+        make: (eventId: string, amountMinor: number) =>
+          envelope({
+            eventId,
+            name: "@purchase",
+            systemId: SYSTEM_EVENT_IDS["@purchase"],
+            properties: JSON.stringify({
+              orderId: "o1",
+              amountMinor,
+              currency: "USD",
+            }),
+            nodeCount: 4,
+            occurredAt: now - 1_000,
+          }),
+        expectedRow: (amountMinor: number, recordedEventId: string | null) => ({
+          event_name_id: SYSTEM_EVENT_IDS["@purchase"],
+          order_id: "o1",
+          refund_id: "",
+          currency: "USD",
+          amount_minor: amountMinor,
+          recorded_event_id: recordedEventId,
+        }),
+      },
+      {
+        label: "@refund",
+        systemId: SYSTEM_EVENT_IDS["@refund"],
+        eventA: "preflush-refund-a",
+        eventB: "preflush-refund-b",
+        make: (eventId: string, amountMinor: number) =>
+          envelope({
+            eventId,
+            name: "@refund",
+            systemId: SYSTEM_EVENT_IDS["@refund"],
+            properties: JSON.stringify({
+              refundId: "r1",
+              orderId: "o1",
+              amountMinor,
+              currency: "USD",
+            }),
+            nodeCount: 5,
+            occurredAt: now - 1_000,
+          }),
+        expectedRow: (amountMinor: number, recordedEventId: string | null) => ({
+          event_name_id: SYSTEM_EVENT_IDS["@refund"],
+          order_id: "o1",
+          refund_id: "r1",
+          currency: "USD",
+          amount_minor: amountMinor,
+          recorded_event_id: recordedEventId,
+        }),
+      },
+    ] as const;
+
+    for (const kind of kinds) {
+      const f = engineFixture();
+      const coordinator = new D1FlushCoordinator();
+      const d1Reads: string[] = [];
+      const originalAll = f.db.all.bind(f.db);
+      vi.spyOn(f.db, "all").mockImplementation((stmt) => {
+        if (stmt.tag?.startsWith("ingest.m3.revenue_conflict.preflight"))
+          d1Reads.push(stmt.tag);
+        return originalAll(stmt);
+      });
+      try {
+        // 1. Submit A=100 and B=200 for the same business key; do NOT flush.
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [kind.make(kind.eventA, 100)] }),
+            )
+          ).status,
+        ).toBe(202);
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [kind.make(kind.eventB, 200)] }),
+            )
+          ).status,
+        ).toBe(202);
+        // Normal writes perform zero D1 preflight reads.
+        expect(d1Reads, `${kind.label}: normal writes zero D1 reads`).toEqual(
+          [],
+        );
+
+        // Identical hot replay of A=100 also performs zero D1 preflight reads.
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [kind.make(kind.eventA, 100)] }),
+            )
+          ).status,
+        ).toBe(202);
+        expect(
+          d1Reads,
+          `${kind.label}: identical hot replay zero D1 reads`,
+        ).toEqual([]);
+
+        // 2. Before flush, submit B=300 then B=100 (same amount as canonical A=100).
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [kind.make(kind.eventB, 300)] }),
+            )
+          ).status,
+        ).toBe(202);
+        expect(
+          (
+            await f.engine.ingestEvents(
+              events({ siteId: "site", events: [kind.make(kind.eventB, 100)] }),
+            )
+          ).status,
+        ).toBe(202);
+
+        const queryConflicts = () =>
+          f.d1.db
+            .prepare(
+              `SELECT event_name_id, order_id, refund_id, currency, amount_minor, recorded_event_id
+                FROM revenue_conflicts
+                ORDER BY event_name_id, order_id, refund_id, amount_minor`,
+            )
+            .all();
+
+        // Before flush: only 300 -> A; no false conflict for canonical 100, no nonexistent B.
+        expect(
+          queryConflicts(),
+          `${kind.label}: conflicts before flush`,
+        ).toEqual([kind.expectedRow(300, kind.eventA)]);
+
+        // 3. Flush D1: only A=100 is persisted; B=200 is quarantined with 200 -> A.
+        await coordinator.flush({
+          db: f.db,
+          storage: f.storage,
+          engine: f.engine.storageEngine,
+          sitePk: 1,
+          now: () => now,
+          forceKeys: new Set<string>(),
+        });
+
+        expect(
+          queryConflicts(),
+          `${kind.label}: conflicts after flush`,
+        ).toEqual([
+          kind.expectedRow(200, kind.eventA),
+          kind.expectedRow(300, kind.eventA),
+        ]);
+        expect(
+          f.d1.db
+            .prepare(
+              `SELECT event_id, event_name_id,
+                  CAST(json_extract(properties_json, '$.amountMinor') AS INTEGER) AS amount_minor
+                FROM events
+                WHERE site_pk = 1 AND event_name_id = ?
+                ORDER BY event_id`,
+            )
+            .all(kind.systemId),
+          `${kind.label}: single confirmed business fact A=100`,
+        ).toEqual([
+          {
+            event_id: kind.eventA,
+            event_name_id: kind.systemId,
+            amount_minor: 100,
+          },
+        ]);
+        const entryB = f.engine.storageEngine.state.events.get(kind.eventB);
+        expect(entryB).toBeDefined();
+        expect(
+          f.engine.storageEngine.state.quarantined.get(entryB!.seq),
+          `${kind.label}: B quarantined on flush`,
+        ).toBe("conflicting_business_event");
+      } finally {
+        f.close();
+      }
+    }
+
+    // Companion pre-first-flush edge case: when earlier WAL event A's eventId
+    // already exists in D1 as a flushed-and-pruned non-revenue event, A will be
+    // quarantined on flush and B=200 becomes the canonical pending WAL winner.
+    const f = engineFixture();
+    const coordinator = new D1FlushCoordinator();
+    const afterRetention = now + FLUSHED_BUFFER_RETENTION_MS + 1;
+    try {
+      await f.engine.ingestEvents(
+        events({
+          siteId: "site",
+          events: [
+            envelope({
+              eventId: "preflush-shadowed-a",
+              name: "checkout_started",
+              occurredAt: now - 2_000,
+            }),
+          ],
+        }),
+      );
+      await coordinator.flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine.storageEngine,
+        sitePk: 1,
+        now: () => now,
+        forceKeys: new Set<string>(),
+      });
+      f.engine.storageEngine.prune(afterRetention);
+
+      // Submit A=@purchase(o1, 100) then B=@purchase(o1, 200) without flushing.
+      await f.engine.ingestEvents(
+        events({
+          siteId: "site",
+          events: [
+            kinds[0].make("preflush-shadowed-a", 100),
+            kinds[0].make("preflush-winner-b", 200),
+          ],
+        }),
+      );
+      // Replay B=300 before flush: A will be quarantined by existing non-revenue D1 row,
+      // so B=200 is the canonical winner -> 300 -> B.
+      await f.engine.ingestEvents(
+        events({
+          siteId: "site",
+          events: [kinds[0].make("preflush-winner-b", 300)],
+        }),
+      );
+      await coordinator.flush({
+        db: f.db,
+        storage: f.storage,
+        engine: f.engine.storageEngine,
+        sitePk: 1,
+        now: () => afterRetention,
+        forceKeys: new Set<string>(),
+      });
+      expect(
+        f.d1.db
+          .prepare(
+            `SELECT event_name_id, order_id, refund_id, currency, amount_minor, recorded_event_id
+              FROM revenue_conflicts
+              ORDER BY amount_minor`,
+          )
+          .all(),
+      ).toEqual([
+        kinds[0].expectedRow(100, null),
+        kinds[0].expectedRow(300, "preflush-winner-b"),
+      ]);
+      expect(
+        f.d1.db
+          .prepare(
+            `SELECT event_id, CAST(json_extract(properties_json, '$.amountMinor') AS INTEGER) AS amount_minor
+              FROM events
+              WHERE site_pk = 1 AND event_name_id = ?`,
+          )
+          .all(SYSTEM_EVENT_IDS["@purchase"]),
+      ).toEqual([{ event_id: "preflush-winner-b", amount_minor: 200 }]);
+    } finally {
+      f.close();
+    }
+  });
 });
 
 describe("LogDO of a deleted site", () => {
