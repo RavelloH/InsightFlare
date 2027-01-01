@@ -96,8 +96,8 @@ describe("the cause of a change", () => {
       usual,
       day(DAY, 320, { source: { "": 300, "a.com": 100, "b.com": 100 } }),
     );
-    const splits = new Map(
-      days.map((each) => [
+    const splits = new Map<number, InsightSplits>(
+      days.map((each): [number, InsightSplits] => [
         each.day,
         {
           "visitors>source": {
