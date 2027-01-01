@@ -20,6 +20,7 @@ import {
 } from "@/lib/insights/detect";
 import { isPerfMetric } from "@/lib/insights/performance";
 import { isMostlyOrders } from "@/lib/insights/revenue";
+import { insightShape, type ShapedInsight } from "@/lib/insights/shape";
 
 const DAY_MS = 86_400_000;
 
@@ -38,6 +39,7 @@ export interface InsightTextMessages {
     | "automated"
     | "cause"
     | "discoveries"
+    | "shape"
   > & {
     readonly detail: Pick<AppMessages["insights"]["detail"], "firstSeen">;
   };
@@ -313,6 +315,21 @@ export function insightSegmentText(
       segment.by === "device" && Object.hasOwn(devices, segment.name)
         ? devices[segment.name as keyof typeof devices]
         : segment.name,
+  };
+}
+
+/** How the change came and went, if the days around it tell. */
+export function insightShapeText(
+  insight: ShapedInsight,
+  { messages }: TextContext,
+): { readonly label: string; readonly name: string } | undefined {
+  const shape = insightShape(insight);
+  if (!shape) return undefined;
+  const { value, expected } = insight.signals[0]!;
+  const copy = messages.insights.shape;
+  return {
+    label: copy.label,
+    name: copy[`${shape}${value > expected ? "Up" : "Down"}`],
   };
 }
 

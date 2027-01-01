@@ -1879,6 +1879,14 @@ insights:
     stopped: "Still almost no data"
     live: "Ongoing today"
   lasted: "Lasted"
+  shape:
+    label: "Pattern"
+    briefUp: "Short rise, then back to usual"
+    briefDown: "Short drop, then back to usual"
+    stepUp: "Moved up and stayed there"
+    stepDown: "Moved down and stayed there"
+    gradualUp: "Had been climbing for weeks"
+    gradualDown: "Had been falling for weeks"
   days: "{count} days"
   cause:
     devices:
