@@ -1,3 +1,4 @@
+import type { DashboardLayout } from "@/lib/custom-dashboards/contract/config";
 import {
   type AnalysisPlan,
   planAnalysis,
@@ -10,11 +11,28 @@ import type {
 } from "@/lib/custom-dashboards/generator/semantics";
 import { planText } from "@/lib/custom-dashboards/generator/text";
 import {
+  effectiveLayoutItems,
+  solveLayout,
+} from "@/lib/custom-dashboards/layout/solver";
+import {
   type BusinessRow,
   fieldsOf,
 } from "@/lib/custom-dashboards/presets/__tests__/business-events";
 import type { GuidedContext } from "@/lib/custom-dashboards/presets/guided";
 import { getMessages } from "@/lib/i18n/messages";
+
+/** The empty cells at six, four and two columns. */
+export const emptyCellsOf = (layout: DashboardLayout) =>
+  ([6, 4, 2] as const).map((columns) => {
+    const { placements, rows } = solveLayout(
+      effectiveLayoutItems(layout, columns),
+      columns,
+    );
+    return placements.reduce(
+      (empty, card) => empty - card.columns * card.rows,
+      rows * columns,
+    );
+  });
 
 const text = planText(getMessages("en").customAnalyses.metric);
 

@@ -248,14 +248,14 @@ export function planAnalysis({
       group: candidate.subject,
       sizes: size
         ? [size]
-        : // A card of one row says all it has to, so a gap never widens it.
-          display.size === "cube" || display.size === "fat"
-          ? [display.size]
-          : display.sizes.filter((entry) => entry !== "fat"),
+        : display.size === "cube" || display.size === "fat"
+          ? display.sizes
+          : // What needs two rows loses what it shows in one.
+            display.sizes.filter((entry) => entry !== "fat"),
     })),
   );
-  const ids = cardIds(arranged.map(({ key }) => key));
-  const cards = arranged.map(({ key, size }): PlannedCard => {
+  const ids = cardIds(arranged.cards.map(({ key }) => key));
+  const cards = arranged.cards.map(({ key, size }): PlannedCard => {
     const { candidate, metric, made, display, displays } = ready.find(
       (entry) => entry.candidate.key === key,
     )!;
@@ -295,6 +295,22 @@ export function planAnalysis({
               ...item,
               cardId: cards[index]!.id,
             })),
+            overrides: Object.fromEntries(
+              Object.entries(arranged.overrides).map(
+                ([columns, { order, sizes }]) => [
+                  columns,
+                  {
+                    order: order.map((key) => ids.get(key)!),
+                    sizes: Object.fromEntries(
+                      Object.entries(sizes).map(([key, size]) => [
+                        ids.get(key)!,
+                        size,
+                      ]),
+                    ),
+                  },
+                ],
+              ),
+            ),
           },
         }
       : null;

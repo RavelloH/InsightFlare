@@ -20,7 +20,7 @@ import {
 import { openPresetDatabase } from "@/lib/custom-dashboards/presets/__tests__/real-data";
 import type { Metric } from "@/lib/custom-dashboards/presets/metrics";
 
-import { answerAll, planOf, readOf } from "./support";
+import { answerAll, emptyCellsOf, planOf, readOf } from "./support";
 
 const keys = (plan: AnalysisPlan) => plan.cards.map(({ key }) => key).sort();
 const open = (plan: AnalysisPlan) => plan.questions.map(({ id }) => id).sort();
@@ -66,6 +66,20 @@ describe("without an answer", () => {
         expect(metric.operation).toBe("count");
         expect(metric.conditions).toEqual([]);
       }
+    },
+  );
+
+  it.each(Object.entries(BUSINESS))(
+    "%s fills its rows at every width, before and after the answers",
+    (_, rows) => {
+      const read = readOf(rows);
+      const said = answerAll(read, ({ hint, options }) => [
+        hint ?? options[0]!.value,
+      ]);
+      for (const { cards, config } of [planOf(read), said.plan])
+        // Two cards are not enough for a row of six.
+        if (cards.length > 2)
+          expect(emptyCellsOf(config!.layout)).toEqual([0, 0, 0]);
     },
   );
 

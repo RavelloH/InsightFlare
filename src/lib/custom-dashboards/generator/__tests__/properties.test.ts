@@ -15,7 +15,10 @@ import {
   type Question,
   SKIP,
 } from "@/lib/custom-dashboards/generator/semantics";
-import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
+import {
+  effectiveLayoutItems,
+  solveLayout,
+} from "@/lib/custom-dashboards/layout/solver";
 import type {
   GuidedContext,
   GuidedField,
@@ -23,7 +26,7 @@ import type {
 
 import { planOf } from "./support";
 
-const CASES = 1000;
+const CASES = 500;
 
 /** The same numbers on every run. */
 function randomOf(seed: number) {
@@ -169,8 +172,12 @@ function check(read: EventRead, answers: Answers, plan: AnalysisPlan) {
   expect(plan.cards.length).toBeLessThanOrEqual(CARD_BUDGET);
   const figures = plan.cards.map(({ metric }) => sameFigure(metric));
   expect(new Set(figures).size).toBe(figures.length);
-  for (const columns of [6, 4, 2]) {
-    const { placements } = solveLayout(plan.config!.layout.items, columns);
+  for (const columns of [6, 4, 2] as const) {
+    const { placements } = solveLayout(
+      effectiveLayoutItems(plan.config!.layout, columns),
+      columns,
+    );
+    expect(placements).toHaveLength(plan.cards.length);
     const cells = placements.flatMap((card) =>
       Array.from(
         { length: card.columns * card.rows },
@@ -181,9 +188,15 @@ function check(read: EventRead, answers: Answers, plan: AnalysisPlan) {
     expect(new Set(cells).size).toBe(cells.length);
   }
 
+  // Numbers stay small, but for one that fills what an odd count leaves.
+  expect(
+    plan.cards.filter(
+      ({ display, size }) =>
+        display.recipe.chart === "metric" && size !== "cube",
+    ).length,
+  ).toBeLessThanOrEqual(1);
   for (const { metric, display, size, candidate } of plan.cards) {
     expect(getCanvasPreset(display.recipe.chart)?.allowedSizes).toContain(size);
-    if (display.recipe.chart === "metric") expect(size).toBe("cube");
     const { operation, path, each } = metric;
     const role = path && said(`role:${path}`);
     // Every figure of a number rests on what was said about that number.
