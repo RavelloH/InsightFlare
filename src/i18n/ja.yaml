@@ -4756,6 +4756,7 @@ conversations:
   states:
     stopped: "停止しました"
     paused: "{count} 回のやり取りでも完了していません。続けますか？"
+    usedTokens: "多くのトークンを使いましたが、まだ完了していません。続けますか？"
     cut: "回答が長すぎたため、途中で終わっています。"
   tokens: "入力 {input} トークン（うちキャッシュ {cached}）・出力 {output} トークン"
   tokenCount: "{count} トークン"

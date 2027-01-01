@@ -4745,6 +4745,7 @@ conversations:
   states:
     stopped: "已停止"
     paused: "智慧代理已經進行了 {count} 輪，還沒有完成。要繼續嗎？"
+    usedTokens: "智慧代理已經用了很多 token，還沒有完成。要繼續嗎？"
     cut: "回答過長，沒有寫完。"
   tokens: "輸入 {input} token，其中 {cached} 命中快取 · 輸出 {output} token"
   tokenCount: "{count} token"
