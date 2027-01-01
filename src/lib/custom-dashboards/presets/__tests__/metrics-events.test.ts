@@ -261,6 +261,30 @@ describe("two events", () => {
     ).resolves.toEqual({ "": 0 });
   });
 
+  it("never takes an amount off one whose currency is another field", () => {
+    const rows = [{ amount: 100, currency: "USD" }];
+    const fees = [
+      { currency: "USD", fee: { amount: 10, currency: "EUR" } },
+      { currency: "USD", fee: { amount: 20, currency: "EUR" } },
+    ];
+    const asked = {
+      parts: [
+        { operation: "sum", path: "/amount" },
+        { operation: "sum", path: "/fee/amount", event: REFUND },
+      ],
+      unit: { kind: "currency", path: "/currency", minor: false },
+    } as const;
+    const others = { [REFUND]: fees };
+    for (const groups of [[], byCurrency])
+      expect(
+        compile(rows, { operation: "difference", groups, ...asked }, others),
+      ).toMatchObject({ ok: false, problem: { code: "mixedUnits" } });
+    // What a fee is of an amount has no currency of its own.
+    expect(
+      compile(rows, { operation: "ratio", ...asked }, others),
+    ).toMatchObject({ ok: true });
+  });
+
   it("holds each figure to its own conditions", async () => {
     const rate = await figures(
       payment,

@@ -594,21 +594,27 @@ export function compileMetric({
     )
       ? [...shown, { kind: "field", path: convert.path }]
       : shown;
-  /** What each side is in, where no group keeps the units apart. */
+  // What each side is in, where no group keeps the units apart. Dollars per
+  // kilogram are a figure, dollars less euros are none.
+  const less = operation === "difference";
   const sides = new Map<string, string>();
+  if (less && single !== undefined) sides.set("", single);
+  const split = new Set<string>();
   for (const { path, part } of unitPaths) {
-    if (
-      (path === unitBy && single !== undefined) ||
-      by.some((group) => group.kind === "field" && group.path === path)
-    )
+    if (path === unitBy && single !== undefined) continue;
+    if (by.some((group) => group.kind === "field" && group.path === path)) {
+      split.add(path);
       continue;
+    }
     const code = only(path, part);
-    // Dollars per kilogram are a figure, dollars less euros are none.
-    const side = operation === "difference" ? "" : path;
+    const side = less ? "" : path;
     if (code === undefined || (sides.get(side) ?? code) !== code)
       return refuse({ code: "mixedUnits", path });
     sides.set(side, code);
   }
+  // Nor can one side be in the unit of its group and the other in its own.
+  if (less && split.size + sides.size > 1)
+    return refuse({ code: "mixedUnits", path: [...split][0]! });
   if (
     (operation === "latest" ||
       parts.some((part) => part.operation === "latest")) &&
