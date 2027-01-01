@@ -505,6 +505,15 @@ async function addMetric(
   await page.getByRole("button", { name: "Add a metric", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add a metric" });
   await expect(dialog).toBeVisible();
+  // A list that fades out takes the focus back at its end, which closes one
+  // that was opened meanwhile. By then it has no role any more, so that only
+  // its element tells whether it is gone.
+  const listGone = () =>
+    expect(
+      page
+        .locator("[data-radix-popper-content-wrapper]")
+        .filter({ has: page.locator('[role="dialog"], [role="listbox"]') }),
+    ).toHaveCount(0);
   await parts({
     dialog,
     choose: async (name, option, index = 0) => {
@@ -513,16 +522,15 @@ async function addMetric(
         .nth(index)
         .click();
       await page.getByRole("option", { name: option, exact: true }).click();
+      await listGone();
     },
     pick: async (name, option, index = 0) => {
       await dialog
         .getByRole("button", { name: new RegExp(`^${name}: `, "u") })
         .nth(index)
         .click();
-      const item = page.getByRole("button", { name: option, exact: true });
-      await item.click();
-      // The list takes a moment to leave, and the next one may name the same.
-      await expect(item).toHaveCount(0);
+      await page.getByRole("button", { name: option, exact: true }).click();
+      await listGone();
     },
   });
   // The card above it has a status of its own while it is read.
