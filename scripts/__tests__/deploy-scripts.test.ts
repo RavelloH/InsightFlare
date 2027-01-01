@@ -32,7 +32,7 @@ import {
   runtimeSecretsAvailable,
   shouldPrecheck,
 } from "../prebuild";
-import { deployArgs, publishWorker } from "../publish";
+import { buildArgs, deployArgs, publishWorker } from "../publish";
 import {
   createRuntime,
   generatedArtifactProvenancePath,
@@ -511,6 +511,204 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     expect(explicitArgs).toContain("--env");
     expect(explicitArgs).toContain("--dry-run");
     expect(explicitArgs).toContain("--allow-remote");
+  });
+
+  it("forwards --skip-prebuild and --skip-sdk in publish.ts buildArgs while preserving other build flags", () => {
+    const defaultArgs = buildArgs(parseCommonOptions(["--target", "cf"]));
+    expect(defaultArgs).not.toContain("--database");
+    expect(defaultArgs).not.toContain("--env");
+    expect(defaultArgs).not.toContain("--dry-run");
+    expect(defaultArgs).not.toContain("--allow-remote");
+    expect(defaultArgs).not.toContain("--skip-prebuild");
+    expect(defaultArgs).not.toContain("--skip-sdk");
+
+    const skipPrebuildOnly = buildArgs(
+      parseCommonOptions(["--target", "cf", "--skip-prebuild"]),
+    );
+    expect(skipPrebuildOnly).toContain("--skip-prebuild");
+    expect(skipPrebuildOnly).not.toContain("--skip-sdk");
+
+    const skipSdkOnly = buildArgs(
+      parseCommonOptions(["--target", "cf", "--skip-sdk"]),
+    );
+    expect(skipSdkOnly).not.toContain("--skip-prebuild");
+    expect(skipSdkOnly).toContain("--skip-sdk");
+
+    const bothAndExplicit = buildArgs(
+      parseCommonOptions([
+        "--target",
+        "cf",
+        "--config",
+        "wrangler.custom.toml",
+        "--database",
+        "DB",
+        "--env",
+        "staging",
+        "--dry-run",
+        "--allow-remote",
+        "--skip-prebuild",
+        "--skip-sdk",
+      ]),
+    );
+    expect(bothAndExplicit[bothAndExplicit.indexOf("--target") + 1]).toBe("cf");
+    expect(bothAndExplicit[bothAndExplicit.indexOf("--config") + 1]).toBe(
+      "wrangler.custom.toml",
+    );
+    expect(bothAndExplicit[bothAndExplicit.indexOf("--database") + 1]).toBe(
+      "DB",
+    );
+    expect(bothAndExplicit[bothAndExplicit.indexOf("--env") + 1]).toBe(
+      "staging",
+    );
+    expect(bothAndExplicit).toContain("--dry-run");
+    expect(bothAndExplicit).toContain("--allow-remote");
+    expect(bothAndExplicit).toContain("--skip-prebuild");
+    expect(bothAndExplicit).toContain("--skip-sdk");
+
+    const demoArgs = buildArgs(
+      parseCommonOptions(["--target", "demo", "--skip-prebuild", "--skip-sdk"]),
+    );
+    expect(demoArgs[demoArgs.indexOf("--target") + 1]).toBe("demo");
+    expect(demoArgs[demoArgs.indexOf("--config") + 1]).toBe(
+      "wrangler.demo.toml",
+    );
+    expect(demoArgs).toContain("--skip-prebuild");
+    expect(demoArgs).toContain("--skip-sdk");
+  });
+
+  it("omits --skip-prebuild and --skip-sdk from publish.ts deployArgs while preserving deploy flags", () => {
+    const argv = [
+      "--target",
+      "cf",
+      "--public-origin",
+      "https://analytics.example.org",
+      "--dry-run",
+      "--allow-remote",
+      "--skip-prebuild",
+      "--skip-sdk",
+    ];
+    const args = deployArgs(parseCommonOptions(argv, {}), argv, {});
+    expect(args).not.toContain("--skip-prebuild");
+    expect(args).not.toContain("--skip-sdk");
+    expect(args[args.indexOf("--public-origin") + 1]).toBe(
+      "https://analytics.example.org",
+    );
+    expect(args).toContain("--dry-run");
+    expect(args).toContain("--allow-remote");
+  });
+
+  it("wires publishWorker skip flags through buildWorker to skip prebuild or forward --skip-sdk", async () => {
+    vi.stubEnv("WORKERS_CI", "1");
+    const fixture = createIsolatedWranglerFixture();
+    try {
+      const runPublishThroughBuild = async (publishArgv: string[]) => {
+        const buildCommands: string[][] = [];
+        const deployCommands: string[][] = [];
+        const publishBase = createRuntime("publish", "Publish");
+
+        await publishWorker(
+          publishArgv,
+          {
+            ...publishBase,
+            runCommand: async (_command, args) => {
+              const scriptPath = args[1] ?? "";
+              if (scriptPath.endsWith(path.join("scripts", "build.ts"))) {
+                const buildBase = createRuntime("build", "Build");
+                await buildWorker(
+                  [...args.slice(2), "--skip-packages"],
+                  {
+                    ...buildBase,
+                    runCommand: async (_cmd, buildCmdArgs) => {
+                      buildCommands.push(buildCmdArgs);
+                      if (
+                        buildCmdArgs.some((arg) =>
+                          arg.endsWith(path.join("bin", "vite.js")),
+                        )
+                      ) {
+                        const assetsDir = path.join(
+                          fixture.dir,
+                          "dist",
+                          "client",
+                          "assets",
+                        );
+                        fs.mkdirSync(assetsDir, { recursive: true });
+                        for (const locale of SUPPORTED_LOCALES) {
+                          fs.writeFileSync(
+                            path.join(assetsDir, `locale-${locale}-test.js`),
+                            "export default {};\n",
+                          );
+                        }
+                      }
+                    },
+                  },
+                  {},
+                  fixture.dir,
+                );
+              } else if (
+                scriptPath.endsWith(path.join("scripts", "deploy.ts"))
+              ) {
+                deployCommands.push(args);
+              }
+            },
+          },
+          {},
+          fixture.dir,
+        );
+
+        return { buildCommands, deployCommands };
+      };
+
+      const skipPrebuildRun = await runPublishThroughBuild([
+        "--target",
+        "cf",
+        "--config",
+        fixture.configPath,
+        "--skip-prebuild",
+      ]);
+      expect(
+        skipPrebuildRun.buildCommands.some((cmd) =>
+          cmd.some((arg) => arg.endsWith(path.join("scripts", "prebuild.ts"))),
+        ),
+      ).toBe(false);
+      expect(skipPrebuildRun.deployCommands).toHaveLength(1);
+      expect(skipPrebuildRun.deployCommands[0]).not.toContain(
+        "--skip-prebuild",
+      );
+
+      const skipSdkRun = await runPublishThroughBuild([
+        "--target",
+        "cf",
+        "--config",
+        fixture.configPath,
+        "--skip-sdk",
+      ]);
+      const prebuildCmd = skipSdkRun.buildCommands.find((cmd) =>
+        cmd.some((arg) => arg.endsWith(path.join("scripts", "prebuild.ts"))),
+      );
+      expect(prebuildCmd).toBeDefined();
+      expect(prebuildCmd).toContain("--skip-sdk");
+      expect(skipSdkRun.deployCommands).toHaveLength(1);
+      expect(skipSdkRun.deployCommands[0]).not.toContain("--skip-sdk");
+
+      const skipBothRun = await runPublishThroughBuild([
+        "--target",
+        "cf",
+        "--config",
+        fixture.configPath,
+        "--skip-prebuild",
+        "--skip-sdk",
+      ]);
+      expect(
+        skipBothRun.buildCommands.some((cmd) =>
+          cmd.some((arg) => arg.endsWith(path.join("scripts", "prebuild.ts"))),
+        ),
+      ).toBe(false);
+      expect(skipBothRun.deployCommands).toHaveLength(1);
+      expect(skipBothRun.deployCommands[0]).not.toContain("--skip-prebuild");
+      expect(skipBothRun.deployCommands[0]).not.toContain("--skip-sdk");
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
   });
 
   it("tests the full publish command for local refusal, dry-run zero remote writes, --allow-remote, and CF CI named env", async () => {
