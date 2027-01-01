@@ -70,9 +70,12 @@ export class Ranges {
     });
     if (Number.isNaN(at) || !this.dayOf(at).startsWith(text.slice(0, 10)))
       return null;
-    // The hour that a clock change repeats has one text for both.
-    const first = this.timeOf(at - HOUR_MS) === this.timeOf(at);
-    return at - (first && !match[6] ? HOUR_MS : 0);
+    // The hour that a clock change repeats has one text for both, and which of
+    // them was found depends on the time zone.
+    const same = [at - HOUR_MS, at, at + HOUR_MS].filter(
+      (other) => this.timeOf(other) === this.timeOf(at),
+    );
+    return match[6] ? Math.max(...same) : Math.min(...same);
   }
 
   /** The same time of day, some calendar days away. */

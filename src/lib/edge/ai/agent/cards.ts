@@ -42,7 +42,7 @@ import {
   SYSTEM_PROPERTIES,
 } from "./properties";
 import { type CliRange, CliUsageError, Ranges } from "./ranges";
-import { type CliTable, type CliValue, printResult } from "./table";
+import { type CliTable, type CliValue, inSeconds, printResult } from "./table";
 
 export const MAX_CARDS = 6;
 const MAX_CARD_ROWS = 12;
@@ -83,7 +83,7 @@ function tableOf(
       add: additivity === "additive",
     })),
     rows: rows.map(({ values }) =>
-      shown.map(({ id, type }): CliValue => {
+      shown.map(({ id, type, unit }): CliValue => {
         const cell = values[id];
         if (cell?.kind !== "value") return null;
         const { value } = cell;
@@ -95,6 +95,8 @@ function tableOf(
           return (
             sites.find((site) => site.id === value)?.name ?? (value || '""')
           );
+        // What was read from seconds is kept in seconds.
+        if (unit === "ms" && inSeconds(id)) return round(value / 1000);
         return type === "instant"
           ? interval === "hour"
             ? ranges.hourOf(value)
@@ -510,7 +512,10 @@ export function createCards(input: CardInput) {
           now.rows.sort((a, b) => Number(b[2]) - Number(a[2]));
         const series = dataset.columns.some(({ type }) => type === "instant");
         const inMs = dataset.columns
-          .filter(({ unit, type }) => unit === "ms" && type !== "instant")
+          .filter(
+            ({ id, unit, type }) =>
+              unit === "ms" && type !== "instant" && !inSeconds(id),
+          )
           .map(({ id }) => id);
         const table = before
           ? compareTables(now, tableOf(before, interval, ranges, sites), {
@@ -717,21 +722,18 @@ export function createCards(input: CardInput) {
       ranges,
     );
     const siteIds = [...new Set(found.flatMap(({ result }) => result.siteIds))];
-    if (
-      spec.site !== undefined &&
-      siteIdsOf(sourceOf(spec.site), sites).some((x) => !siteIds.includes(x))
-    )
-      refuse("The result is of another site. Read it for this one with cli.");
-    const times = found.flatMap(({ result }) => result.range ?? []);
-    const range =
-      typeof spec.range === "string"
-        ? ranges.read(spec.range)
-        : times.length === found.length
-          ? ranges.make(
-              Math.min(...times.map(({ from }) => from)),
-              Math.max(...times.map(({ to }) => to)),
-            )
-          : refuse('Say the time that it is about with "range".');
+    if (spec.site !== undefined) {
+      const chosen = siteIdsOf(sourceOf(spec.site), sites);
+      if (
+        chosen.length !== siteIds.length ||
+        chosen.some((x) => !siteIds.includes(x))
+      )
+        refuse("The result is of other sites. Read it for these with cli.");
+    }
+    const range = ranges.make(
+      Math.min(...found.map(({ range: { from } }) => from)),
+      Math.max(...found.map(({ range: { to } }) => to)),
+    );
     const built = await buildCard(spec, lookup, found);
     built.card = { ...built.card, id };
     built.notes.push(

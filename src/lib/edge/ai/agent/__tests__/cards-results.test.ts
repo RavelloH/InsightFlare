@@ -198,6 +198,56 @@ describe("cards of results", () => {
     ]);
   });
 
+  it("keeps units, parts and changes when it draws again", async () => {
+    const { add, draw, runJs, results, saved } = open();
+    add({
+      more: true,
+      columns: [
+        { name: "day", key: true },
+        { name: "avg_session_s" },
+        { name: "views_change" },
+      ],
+      rows: [
+        ["2026-12-21", 30, "+50%"],
+        ["2026-12-22", 45, "-5%"],
+      ],
+    });
+    const first = await draw({
+      chart: "line",
+      data: "r1",
+      bind: { value: "avg_session_s" },
+    });
+    expect(first.text).toContain("[r2]");
+    expect(first.text).not.toContain("in ms");
+    expect(results.get("r2")!.rows[0]![1]).toBe(30);
+    await draw({ chart: "line", data: "r2", bind: { value: "avg_session_s" } });
+    expect(saved[1]!.datasets[0]!.rows[0]!.values).toMatchObject({
+      avg_session_s: { value: 30_000 },
+    });
+    const { text } = await runJs("r1.rows");
+    expect(text).toContain("does not have all rows");
+    expect(results.get("r4")).toMatchObject({ more: true });
+    await draw({ chart: "line", data: "r4", bind: { value: "views_change" } });
+    expect(saved[2]!.datasets[0]!.rows[0]!.values).toMatchObject({
+      views_change: { value: 0.5 },
+    });
+  });
+
+  it("joins two results of the same time", async () => {
+    const { exec, draw } = open();
+    await exec("traffic --by day\nevents add_to_cart --by day");
+    const { text } = await draw({
+      chart: "line",
+      data: [
+        { id: "all", result: "r1" },
+        { id: "carts", result: "r2" },
+      ],
+      steps: [{ join: "carts", on: "day" }],
+      bind: { time: "day", value: "views" },
+    });
+    expect(text).toContain("is ready");
+  });
+
   it("reads what the columns are", async () => {
     const { add, draw, saved } = open();
     const name = add({
@@ -278,7 +328,7 @@ describe("cards of results", () => {
     expect(await refusal({ data: "r3" })).toContain("1001 rows");
     expect(await refusal({ data: "r4" })).toContain('"range"');
     expect(await refusal({ data: "r1", site: "Blog" })).toContain(
-      "of another site",
+      "of other sites",
     );
     expect(await refusal({ data: "r1", compare: true })).toContain(
       'no "compare"',
@@ -330,10 +380,16 @@ describe("times in results", () => {
     for (const at of [LAST_7_DAYS.from, LAST_7_DAYS.from + 5 * 3_600_000])
       expect(ranges.at(ranges.hourOf(at))).toBe(at);
     expect(ranges.at(ranges.dayOf(LAST_7_DAYS.from))).toBe(LAST_7_DAYS.from);
-    const berlin = new Ranges(NOW, "Europe/Berlin");
-    const second = Date.parse("2026-10-25T01:00:00Z");
-    expect(berlin.hourOf(second)).toContain("(again)");
-    expect(berlin.at(berlin.hourOf(second))).toBe(second);
+    for (const [zone, time] of [
+      ["Europe/Berlin", "2026-10-25T01:00:00Z"],
+      ["America/New_York", "2026-11-01T06:00:00Z"],
+    ] as const) {
+      const there = new Ranges(NOW, zone);
+      const second = Date.parse(time);
+      expect(there.hourOf(second)).toContain("(again)");
+      for (const at of [-2, -1, 0, 1].map((n) => second + n * 3_600_000))
+        expect(there.at(there.hourOf(at))).toBe(at);
+    }
     for (const text of ["2026-13-01", "2026-02-30", "2026-12-01 to", "12", ""])
       expect(ranges.at(text)).toBeNull();
   });

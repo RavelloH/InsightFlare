@@ -16,7 +16,13 @@ import {
   refuse,
 } from "./card-query";
 import type { Ranges } from "./ranges";
-import type { CliColumn, CliResult, CliValue } from "./table";
+import {
+  type CliColumn,
+  type CliResult,
+  type CliValue,
+  inSeconds,
+  isPercent,
+} from "./table";
 
 /** A chart with more marks says nothing. */
 const MAX_ROWS = 1_000;
@@ -60,10 +66,8 @@ export interface ResultData {
   dataset: DatasetTable;
   names: ReadonlyMap<string, string>;
   result: CliResult;
+  range: { from: number; to: number };
 }
-
-const isPercent = (value: CliValue) =>
-  typeof value === "string" && /^-?\d+(?:\.\d+)?%$/.test(value);
 
 /** How the numbers of a column are read, by its name and its values. */
 function measureOf(name: string, values: readonly CliValue[]) {
@@ -78,7 +82,7 @@ function measureOf(name: string, values: readonly CliValue[]) {
     numbers.every((value) => value >= 0 && value <= 1)
   )
     return { unit: "ratio", read: Number };
-  if (/_s(?:_before)?$/.test(name))
+  if (inSeconds(name))
     return { unit: "ms", read: (value: CliValue) => Number(value) * 1000 };
   return {
     unit: numbers.every(Number.isInteger) ? "count" : null,
@@ -91,6 +95,7 @@ function datasetOf(
   id: string,
   result: CliResult,
   ranges: Ranges,
+  time: { from: number; to: number },
 ): Pick<ResultData, "dataset" | "names"> {
   const { columns, rows, more } = result;
   if (rows.length === 0) refuse(`${id} has no rows.`);
@@ -178,11 +183,11 @@ function datasetOf(
     };
     return { column, read };
   });
-  const time = fields.find(({ column }) => column.type === "instant");
+  const axis = fields.find(({ column }) => column.type === "instant");
   // The name that time has in every other data.
-  if (time)
+  if (axis)
     for (const word of ["time", "day", "date"])
-      if (!names.has(word)) names.set(word, time.column.id);
+      if (!names.has(word)) names.set(word, axis.column.id);
   const keys = fields.filter(({ column }) => column.role === "dimension");
   const data = rows.map((row) => {
     const values: Record<string, DatasetValue> = Object.fromEntries(
@@ -227,7 +232,13 @@ function datasetOf(
         totalBasis: "independent-query",
         additivePartitionFields: parts,
         ...(more && { truncated: true }),
-        ...(time?.interval && { grain: time.interval }),
+        ...(axis?.interval && { grain: axis.interval }),
+        // Times of two results only match when both are about the same.
+        window: {
+          fromMs: time.from,
+          toMs: time.to,
+          timeZone: ranges.timeZone,
+        },
       },
     },
   };
@@ -258,7 +269,12 @@ export function readResults(
         ? idOf(entry.id)
         : `q${index + 1}`;
     const result = read(number);
-    const { dataset, names } = datasetOf(id, result, ranges);
-    return { id, names, dataset, result };
+    const range =
+      result.range ??
+      (typeof card.range === "string"
+        ? ranges.read(card.range)
+        : refuse('Say the time that it is about with "range".'));
+    const { dataset, names } = datasetOf(id, result, ranges, range);
+    return { id, names, dataset, result, range };
   });
 }

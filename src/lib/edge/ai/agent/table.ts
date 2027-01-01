@@ -31,6 +31,13 @@ export interface CliResult extends CliTable {
   notes: string[];
 }
 
+/** A share or a change, such as "12.5%" or "+50%". */
+export const isPercent = (value: unknown): value is string =>
+  typeof value === "string" && /^[+-]?\d+(?:\.\d+)?%$/.test(value);
+
+/** Columns with such a name are in seconds, also before a comparison. */
+export const inSeconds = (name: string) => /_s(?:_before)?$/.test(name);
+
 /** The results that code names. */
 export const usedResults = (code: string) => [
   ...new Set(code.match(/\br\d+\b/g)),

@@ -6,7 +6,7 @@ import {
   type QuickJSWASMModule,
 } from "quickjs-emscripten-core";
 
-import { type CliTable, type CliValue, usedResults } from "./table";
+import { type CliTable, type CliValue, isPercent, usedResults } from "./table";
 
 import wasmModule from "#quickjs.wasm";
 
@@ -114,13 +114,15 @@ function tableOf(
   return {
     columns: names.map((name) => {
       const same = known.filter((column) => column.name === name);
-      const isText = rows.some((row) => typeof cellOf(row[name]) === "string");
+      const cells = rows.map((row) => cellOf(row[name]));
+      const isText = cells.some((x) => typeof x === "string" && !isPercent(x));
       return {
         name,
         key: isText || same.some(({ key }) => key),
         // A count of its own adds up, unless it is of visitors or an average.
         add:
           !isText &&
+          !cells.some(isPercent) &&
           same.every(({ add }) => add) &&
           !/visitor|user|rate|ratio|avg|average|mean|median|per_|p\d\d|_s$/i.test(
             name,

@@ -134,11 +134,20 @@ async function runOnce(
           },
         }),
         siteIds: [...new Set(used.flatMap(({ siteIds }) => siteIds))],
-        more: false,
+        // A part stays a part, whatever is worked out of it.
+        more: used.some(({ more }) => more),
         notes: [],
       };
+      // More rows are not to be had by asking for this one again.
+      const shown = {
+        ...kept,
+        more: false,
+        notes: kept.more
+          ? ["It comes from a result that does not have all rows."]
+          : [],
+      };
       return {
-        text: [text, printResult(results.add(kept), kept)]
+        text: [text, printResult(results.add(kept), shown)]
           .filter(Boolean)
           .join("\n\n"),
         failed,
