@@ -58,13 +58,21 @@ export {
   type McpFailureStage,
 };
 
+const KNOWN_MCP_TOOLS: ReadonlySet<string> = new Set(Object.keys(schemas));
+
+function normalizeLoggedMcpTool(tool: string | undefined): string | undefined {
+  if (tool === undefined) return undefined;
+  return KNOWN_MCP_TOOLS.has(tool) ? tool : "unknown";
+}
+
 export function createMcpFailureLogger(
   logger: InvocationLogger | undefined,
 ): McpFailureReporter {
   return (event) => {
     if (!logger) return;
+    const tool = normalizeLoggedMcpTool(event.tool);
     const fields: InvocationLogData = {
-      ...(event.tool ? { tool: event.tool } : {}),
+      ...(tool !== undefined ? { tool } : {}),
       errorCode: event.errorCode,
       stage: event.stage,
     };

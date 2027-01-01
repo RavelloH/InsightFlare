@@ -688,4 +688,51 @@ describe("MCP server failure instrumentation", () => {
       stage: "tool_execution",
     });
   });
+
+  it("normalizes unregistered JSON-RPC tools/call names to unknown so arbitrary client text is absent from ordinary invocation logs", async () => {
+    const unknownToolName = "retired_demo_tool_secret_marker_99";
+    const { env, logger, emit } = makeLoggerFixture();
+    const store = makeStore(["analytics:read"]);
+
+    const response = await mcp(
+      makeRpcRequest("tools/call", {
+        name: unknownToolName,
+        arguments: {},
+      }),
+      env,
+      store,
+      ISSUER,
+      createMcpFailureLogger(logger),
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      error?: { code?: number; message?: string };
+      result?: { isError?: boolean };
+    };
+    expect(body.error).toBeDefined();
+
+    const snapshot = logger.snapshot({ includeErrorDiagnostics: true });
+    expect(snapshot.safeErrors).toEqual([]);
+    expect(snapshot.errorDiagnostics).toBeUndefined();
+
+    const { record, point } = await emit();
+    const warnEvents = record.logs.filter(
+      (event) =>
+        event.level === "warn" && event.message === "mcp.client_rejected",
+    );
+    expect(warnEvents).toHaveLength(1);
+    expect(warnEvents[0]?.data).toEqual({
+      tool: "unknown",
+      errorCode: "protocol_error",
+      stage: "protocol",
+    });
+    expect(record.logs.some((event) => event.level === "error")).toBe(false);
+    expect(point.blobs[11]).toBe("");
+
+    const serializedLogs = JSON.stringify(record.logs);
+    const serializedPoint = JSON.stringify(point);
+    expect(serializedLogs).not.toContain(unknownToolName);
+    expect(serializedPoint).not.toContain(unknownToolName);
+  });
 });
