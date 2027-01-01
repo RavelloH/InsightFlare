@@ -1898,7 +1898,7 @@ insights:
   discoveries:
     title: "New discoveries"
     firstSeen: "First seen in {days} days"
-    visitors: "{value} visitors so far"
+    visitors: "{value} daily visitors so far"
     more: "Show all ({count})"
     less: "Show fewer"
     view: "View data"
@@ -1954,6 +1954,10 @@ insights:
     silent: "No visits arriving"
     referrer: "New referrer: {subject}"
   numbers:
+    atMost: "at most {value}"
+    weekVisitors: "{value} daily visitors in 7 days, usually about {expected}"
+    monthVisitors: "{value} daily visitors in 28 days, {expected} in the 28 days before"
+    whenFound: "When found: {numbers}"
     goalDay: "{converted} of {visitors} visitors converted, usually about {usualConverted} of {usualVisitors}"
     goalWeek: "{converted} of {visitors} daily visitors converted (counted once a day), usually about {usualConverted} of {usualVisitors}"
     p75: "p75 {value}, before {expected}"
@@ -1975,6 +1979,7 @@ insights:
     expected: "Usual"
     engaged: "Engaged share"
     others: "Other sources"
+    visitorDays: "Daily visitors"
     engagedHint: "Engaged: viewed a second page or stayed longer than 10 seconds."
     now: "Right now"
     change: "Change"

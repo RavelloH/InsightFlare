@@ -85,7 +85,7 @@ describe("insight texts", () => {
     );
     expect(
       insightNumbers(signal("visitors", "", { window: "week" }), context),
-    ).toBe("30 in 7 days, usually about 10");
+    ).toBe("30 daily visitors in 7 days, usually about 10");
   });
 
   it("writes amounts in their currency and what changed them", () => {

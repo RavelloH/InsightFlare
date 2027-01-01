@@ -65,6 +65,8 @@ export interface InsightSignal {
   readonly goalFingerprint?: string;
   /** Missing in older insights. */
   readonly goalCounts?: InsightGoalVisitors;
+  /** The name was not among those kept, so `value` is only an upper bound. */
+  readonly atMost?: true;
 }
 
 export interface InsightFinding {
@@ -572,6 +574,23 @@ export function detectInsights(
       ),
     );
 
+  const isUpperBound = (
+    metric: InsightMetric,
+    name: string,
+    length: Hit["window"],
+  ) =>
+    DIMENSIONS.some(
+      (dimension) =>
+        dimension === metric &&
+        window
+          .slice(length === "day" ? -1 : -WEEK)
+          .some(
+            (day) =>
+              !Object.hasOwn(day.counts[dimension], name) &&
+              missingCount(day.counts[dimension]) > 0,
+          ),
+    );
+
   const signals: InsightSignal[] = [];
   const add = (metric: InsightMetric, name: string, hits: readonly Hit[]) => {
     const byDirection = new Map<InsightDirection, Hit>();
@@ -591,6 +610,7 @@ export function detectInsights(
       signals.push({
         metric,
         name,
+        ...(isUpperBound(metric, name, length) ? { atMost: true } : {}),
         window: length,
         value,
         expected,

@@ -110,7 +110,13 @@ export function insightItemText(
         : []),
       ...(item.automated ? [insights.automated] : []),
     ],
-    numbers: insightNumbers(item.signal, context),
+    // These changes come without numbers of their own.
+    numbers:
+      item.kind === "recovered" || item.kind === "level"
+        ? formatI18nTemplate(insights.numbers.whenFound, {
+            numbers: insightNumbers(item.signal, context),
+          })
+        : insightNumbers(item.signal, context),
     change: insightChange(item.signal, context),
     details: [
       insightDayRange(locale, item),

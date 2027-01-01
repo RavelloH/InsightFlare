@@ -1885,7 +1885,7 @@ insights:
   discoveries:
     title: "新发现"
     firstSeen: "过去 {days} 天首次出现"
-    visitors: "累计 {value} 访客"
+    visitors: "累计 {value} 访客人次"
     more: "展开全部（{count}）"
     less: "收起"
     view: "查看数据"
@@ -1941,6 +1941,10 @@ insights:
     silent: "没有收到访问"
     referrer: "新引荐来源：{subject}"
   numbers:
+    atMost: "至多 {value}"
+    weekVisitors: "7 天 {value} 访客人次，往常约 {expected}"
+    monthVisitors: "28 天 {value} 访客人次，之前 28 天 {expected}"
+    whenFound: "发现时：{numbers}"
     goalDay: "{visitors} 位访客中有 {converted} 位转化，往常约 {usualVisitors} 位中有 {usualConverted} 位"
     goalWeek: "{visitors} 访客人次中有 {converted} 转化人次（按日去重），往常约 {usualVisitors} 中有 {usualConverted}"
     p75: "p75 {value}，之前 {expected}"
@@ -1962,6 +1966,7 @@ insights:
     expected: "往常"
     engaged: "有效访问率"
     others: "其他来源"
+    visitorDays: "访客人次"
     engagedHint: "有效访问：浏览了第二个页面，或停留超过 10 秒。"
     now: "此刻"
     change: "变化"

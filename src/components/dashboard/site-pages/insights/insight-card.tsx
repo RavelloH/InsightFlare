@@ -54,6 +54,7 @@ import { causeOfSignal } from "@/lib/insights/cause";
 import type { InsightMetric } from "@/lib/insights/detect";
 import { type InsightEvidence, isLiveOnly } from "@/lib/insights/lifecycle";
 import {
+  insightActual,
   insightCauseTexts,
   insightChange,
   insightDayLabel,
@@ -69,6 +70,7 @@ import {
   insightTitle,
   insightValue,
   insightWindow,
+  isVisitorDays,
 } from "@/lib/insights/text";
 import { cn } from "@/lib/utils";
 
@@ -229,10 +231,14 @@ export function InsightCard({
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 border-t pt-3 text-xs sm:grid-cols-2">
           <Fact
             label={inWindow(
-              isPoorSource ? copy.detail.engaged : copy.detail.value,
+              isPoorSource
+                ? copy.detail.engaged
+                : isVisitorDays(lead)
+                  ? copy.detail.visitorDays
+                  : copy.detail.value,
             )}
           >
-            {insightValue(lead, lead.value, locale)}
+            {insightActual(lead, text)}
           </Fact>
           <Fact
             label={
@@ -517,7 +523,7 @@ function InsightDetails({
                     : ` · ${insightWindow(signal, text)}`}
                 </TableCell>
                 <TableCell className="text-right tabular-nums text-foreground">
-                  {insightValue(signal, signal.value, locale)}
+                  {insightActual(signal, text)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {insightValue(signal, signal.expected, locale)}

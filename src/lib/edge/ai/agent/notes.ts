@@ -16,6 +16,24 @@ const DAY_MS = 86_400_000;
 
 const oneLine = (text: string) => text.replace(/[\s|]+/g, " ").trim();
 
+const dayText = (day: number) =>
+  new Date(day * DAY_MS).toISOString().slice(0, 10);
+
+const SHARES = ["goal", "bounceRate", "unknownCountry", "engagement"];
+
+/** A number with its unit; small rates must not round to nothing. */
+function amountText(metric: string, name: string, value: number): string {
+  // Amounts are kept in minor units of their currency.
+  if (metric === "revenue")
+    return `${round(value / 10 ** (currencyExponent(name) ?? 0), 2)} ${name}`;
+  if (SHARES.includes(metric)) return `${Number(value.toPrecision(3))}%`;
+  if (metric === "duration") return `${round(value, 1)}s`;
+  if (metric === "cls") return String(round(value, 3));
+  if (metric === "lcp" || metric === "inp" || metric === "ttfb")
+    return `${round(value, 0)}ms`;
+  return String(round(value, 1));
+}
+
 function causeText(cause: InsightCause | undefined): string {
   if (!cause) return "";
   const { items, page } = cause;
@@ -51,8 +69,6 @@ export async function readNotes(
   ]);
   if (annotations.next || insights.next) cut();
   const goals = await readInsightGoalNames(env, siteId, insights.items);
-  const dayText = (day: number) =>
-    new Date(day * DAY_MS).toISOString().slice(0, 10);
   const rows: CliValue[][] = [
     ...annotations.items.map(({ occurredAt, title, description }) => [
       ranges.timeOf(occurredAt),
@@ -68,14 +84,13 @@ export async function readNotes(
         [
           item.signals
             .slice(0, 4)
-            .map(({ metric, name, value, expected, window }) => {
+            .map((signal) => {
+              const { metric, name, value, expected, window, day } = signal;
               const what = metric === "goal" ? (goals[name] ?? "") : name;
               const compared =
                 metric === "engagement" ? "other sources" : "usual";
-              // Amounts are kept in minor units of their currency.
-              const unit =
-                metric === "revenue" ? 10 ** (currencyExponent(name) ?? 0) : 1;
-              return `${metric}${what ? ` ${what}` : ""} ${round(value / unit, 1)}, ${compared} ${round(expected / unit, 1)} (${window})`;
+              const bound = signal.atMost ? "at most " : "";
+              return `${metric}${what ? ` ${what}` : ""} ${bound}${amountText(metric, name, value)}, ${compared} ${amountText(metric, name, expected)} (${window} ending ${dayText(day)})`;
             })
             .join("; "),
           causeText(causeOfSignal(item.cause, item.signals[0]!)),

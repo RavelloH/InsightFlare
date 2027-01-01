@@ -185,10 +185,27 @@ export function insightValue(
   return numberFormat(locale, Math.round(value));
 }
 
-export function insightNumbers(
+/** What was counted, which may only be known to be no more than that. */
+export function insightActual(
   signal: InsightSignal,
   { locale, messages }: TextContext,
 ): string {
+  const value = insightValue(signal, signal.value, locale);
+  return signal.atMost
+    ? formatI18nTemplate(messages.insights.numbers.atMost, { value })
+    : value;
+}
+
+/** Visitors of several days, who are counted anew on each of them. */
+export const isVisitorDays = ({ metric, window }: InsightSignal) =>
+  (window === "week" || window === "month") &&
+  ["visitors", "source", "page", "country", "campaign", "ai"].includes(metric);
+
+export function insightNumbers(
+  signal: InsightSignal,
+  context: TextContext,
+): string {
+  const { locale, messages } = context;
   // Nothing was usual for a source that is new.
   if (signal.metric === "referrer")
     return formatI18nTemplate(messages.insights.discoveries.visitors, {
@@ -199,10 +216,12 @@ export function insightNumbers(
     ? numbers.p75
     : signal.metric === "engagement"
       ? numbers.others
-      : numbers[signal.window];
+      : isVisitorDays(signal)
+        ? numbers[signal.window === "week" ? "weekVisitors" : "monthVisitors"]
+        : numbers[signal.window];
   return formatI18nTemplate(template, {
     hours: signal.hours ?? 1,
-    value: insightValue(signal, signal.value, locale),
+    value: insightActual(signal, context),
     expected: insightValue(signal, signal.expected, locale),
   });
 }
