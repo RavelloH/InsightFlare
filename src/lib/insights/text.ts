@@ -10,6 +10,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem, InsightSettings } from "@/lib/insights/api";
+import type { InsightCause } from "@/lib/insights/cause";
 import {
   type InsightMetric,
   type InsightSignal,
@@ -31,7 +32,7 @@ export interface InsightTextMessages {
     | "changes"
     | "important"
     | "automated"
-    | "mainSource"
+    | "cause"
   > & {
     readonly detail: Pick<AppMessages["insights"]["detail"], "firstSeen">;
   };
@@ -178,7 +179,10 @@ export function insightChange(
   }).format(value / expected - 1);
 }
 
-/** The source behind at least half of a change of all visitors. */
+/**
+ * The source behind at least half of a change of all visitors. Only for the
+ * last hours: days have causes.
+ */
 export function insightMainSource({
   signals,
 }: Pick<InsightItem, "signals">): InsightSignal | undefined {
@@ -190,6 +194,46 @@ export function insightMainSource({
       signal.value > signal.expected === lead.value > lead.expected &&
       perDay(signal) >= perDay(lead) / 2,
   );
+}
+
+export interface InsightCauseText {
+  readonly label: string;
+  readonly name: string;
+  /** The numbers behind it. */
+  readonly numbers: string;
+}
+
+/** What a change came from, or where events happened, the clearest first. */
+export function insightCauseTexts(
+  cause: InsightCause | undefined,
+  context: TextContext,
+): InsightCauseText[] {
+  if (!cause) return [];
+  const { locale, messages } = context;
+  const copy = messages.insights.cause;
+  const count = (value: number) => numberFormat(locale, Math.round(value));
+  const items = cause.items.map(({ metric, name, value, expected }) => ({
+    label: copy[metric],
+    name: insightName({ metric, name }, context),
+    numbers: formatI18nTemplate(copy.visitors, {
+      value: count(value),
+      expected: count(expected),
+    }),
+  }));
+  const { page } = cause;
+  return page
+    ? [
+        ...items,
+        {
+          label: copy.mostly,
+          name: insightName({ metric: "page", name: page.name }, context),
+          numbers: formatI18nTemplate(copy.events, {
+            value: count(page.value),
+            total: count(page.total),
+          }),
+        },
+      ]
+    : items;
 }
 
 /** Found within a day, and not while the past was looked at. */

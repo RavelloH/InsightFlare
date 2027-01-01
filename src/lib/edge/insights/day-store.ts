@@ -20,12 +20,14 @@ import type { Env } from "@/lib/edge/types";
 import { parseFilterDsl } from "@/lib/filter-contract";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 import { insightDayAt, insightDayStartMs } from "@/lib/insights/calendar";
+import { CAUSE_DAYS_READ } from "@/lib/insights/cause";
 import {
   INSIGHT_DAY_VERSION,
   type InsightCounts,
   type InsightDay,
   type InsightDaySummary,
   type InsightGoalCounts,
+  type InsightSplits,
   MAX_INSIGHT_NAMES,
 } from "@/lib/insights/day-summary";
 import {
@@ -36,6 +38,7 @@ import {
 } from "@/lib/insights/live";
 
 import { LOCAL_HOST } from "./local-host";
+import { type SplitVisit, splitVisits } from "./splits";
 
 /** Days that are counted together; more would make one request too large. */
 export const INSIGHT_DAY_CHUNK = 7;
@@ -154,6 +157,8 @@ async function countDay(
   const countries = new VisitorCounter();
   const campaigns = new VisitorCounter();
   const clients = new VisitorCounter();
+  const referrers = new Map<string, string>();
+  const splitRows = new Map<string, SplitVisit>();
   const windows = new WindowCounter(startMs, endMs);
   let visits = 0;
   let durationMs = 0;
@@ -170,7 +175,12 @@ async function countDay(
     for (const row of results) {
       const { at, visitor, host, country } = row;
       const isLocal = LOCAL_HOST.test(host);
-      if (!isLocal) windows.add(at, visitor);
+      if (!isLocal) {
+        windows.add(at, visitor);
+        // Later pages of a session do not have the referrer that brought it.
+        if (!referrers.has(row.session))
+          referrers.set(row.session, row.referrer);
+      }
       // Those of the evening before only have a part in the first windows.
       if (at < startMs) continue;
       if (isLocal) {
@@ -186,6 +196,14 @@ async function countDay(
       pages.add(row.page, visitor);
       countries.add(country, visitor);
       if (row.campaign) campaigns.add(row.campaign, visitor);
+      const split = {
+        visitor,
+        source: referrers.get(row.session)!,
+        page: row.page,
+        country,
+        campaign: row.campaign,
+      };
+      splitRows.set(JSON.stringify(Object.values(split)), split);
       clients.add(
         JSON.stringify([row.browser, row.os, country, row.timeZone]),
         visitor,
@@ -228,6 +246,7 @@ async function countDay(
       },
       clients: clients.top(MAX_CLIENTS),
       windows: windows.windows(),
+      splits: splitVisits([...splitRows.values()], hosts),
     },
     localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -387,26 +406,32 @@ export async function readFirstInsightDay(
 
 /**
  * Days of a range that have to be counted before they can be read. `outdated`
- * days only miss a goal that is new or has another condition, or the times of
- * day that what happens now is compared with.
+ * days only miss a goal that is new or has another condition, the times of day
+ * that what happens now is compared with, or what causes are found in.
  */
 export async function findMissingInsightDays(
   env: Env,
   range: InsightDayRange,
 ): Promise<{ missing: number[]; outdated: number[] }> {
   const [stored, goals] = await Promise.all([
-    readStoredDays<{ day: number; goals: string; hasWindows: number }>(
+    readStoredDays<{
+      day: number;
+      goals: string;
+      hasWindows: number;
+      hasSplits: number;
+    }>(
       env,
       range,
       `day, goals_json AS goals,
-        json_type(data_json, '$.windows') IS NOT NULL AS hasWindows`,
+        json_type(data_json, '$.windows') IS NOT NULL AS hasWindows,
+        json_type(data_json, '$.splits') IS NOT NULL AS hasSplits`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
   const byDay = new Map(
-    stored.map(({ day, goals: json, hasWindows }) => [
+    stored.map(({ day, goals: json, hasWindows, hasSplits }) => [
       day,
-      { goals: JSON.parse(json) as StoredGoals, hasWindows },
+      { goals: JSON.parse(json) as StoredGoals, hasWindows, hasSplits },
     ]),
   );
   const missing: number[] = [];
@@ -416,6 +441,7 @@ export async function findMissingInsightDays(
     if (!known) missing.push(day);
     else if (
       (!known.hasWindows && day > range.lastDay - LIVE_DAYS_READ) ||
+      (!known.hasSplits && day > range.lastDay - CAUSE_DAYS_READ) ||
       goals.items.some(
         (goal) =>
           known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,
@@ -464,7 +490,7 @@ export async function readInsightDays(
     readStoredDays<{ day: number; data: string; goals: string }>(
       env,
       range,
-      "day, data_json AS data, goals_json AS goals",
+      "day, json_remove(data_json, '$.splits') AS data, goals_json AS goals",
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -480,6 +506,36 @@ export async function readInsightDays(
       ),
     ),
   }));
+}
+
+/** The splits of some days, by day; days without them are left out. */
+export async function readInsightSplits(
+  env: Env,
+  range: Pick<InsightDayRange, "siteId" | "timeZone">,
+  days: readonly number[],
+): Promise<Map<number, InsightSplits>> {
+  if (days.length === 0) return new Map();
+  const { results } = await createDatabaseRuntime(env.DB).all<{
+    day: number;
+    splits: string | null;
+  }>({
+    sql: `SELECT day, json_extract(data_json, '$.splits') AS splits
+      FROM site_insight_days
+      WHERE site_id = ? AND day IN (SELECT value FROM json_each(?))
+        AND time_zone = ? AND schema_version = ?`,
+    bindings: [
+      range.siteId,
+      JSON.stringify(days),
+      range.timeZone,
+      INSIGHT_DAY_VERSION,
+    ],
+    tag: "insights.days.read_splits",
+  });
+  return new Map(
+    results.flatMap(({ day, splits }) =>
+      splits ? [[day, JSON.parse(splits) as InsightSplits]] : [],
+    ),
+  );
 }
 
 /** What is usual at each time of day, for the days before a given one. */

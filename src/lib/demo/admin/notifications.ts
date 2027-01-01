@@ -5,6 +5,7 @@ import type {
 } from "@/lib/dashboard-api/contract/types/admin";
 import { isValidLocale, type Locale } from "@/lib/i18n/config";
 import { INSIGHT_CATEGORIES } from "@/lib/insights/api";
+import { causeOfSignal } from "@/lib/insights/cause";
 import { demoInsightFeed } from "@/lib/insights/demo";
 import { insightMainSource } from "@/lib/insights/text";
 import { buildNotificationContent } from "@/lib/notifications/content";
@@ -107,7 +108,9 @@ export function demoInsightDraft(teamId: string) {
         startDay: item.startDay,
         lastDay: item.lastDay,
         signal,
-        source: insightMainSource(item)?.name,
+        source:
+          signal.window === "hours" ? insightMainSource(item)?.name : undefined,
+        cause: causeOfSignal(item.cause, signal),
         goal: signal.metric === "goal" ? goals[signal.name] : undefined,
         series: item.series,
       };

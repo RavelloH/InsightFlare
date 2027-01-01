@@ -3,6 +3,7 @@ import { insightText } from "@/lib/i18n/generated/notification-email";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem } from "@/lib/insights/api";
 import { insightBars, insightHourBars } from "@/lib/insights/bars";
+import type { InsightCause } from "@/lib/insights/cause";
 import type { InsightSignal } from "@/lib/insights/detect";
 import type {
   InsightChangeKind,
@@ -10,6 +11,7 @@ import type {
   InsightSeries,
 } from "@/lib/insights/lifecycle";
 import {
+  insightCauseTexts,
   insightChange,
   insightDayRange,
   insightName,
@@ -39,8 +41,12 @@ export interface InsightNotificationItem extends Pick<
   readonly site: string;
   readonly kind: InsightChangeKind;
   readonly signal: InsightSignal;
-  /** The source behind most of it; empty for visitors without a referrer. */
+  /**
+   * The source of the last hours, or of messages from before there were causes;
+   * empty for visitors without a referrer.
+   */
   readonly source?: string;
+  readonly cause?: InsightCause;
   /** Goals are stored by ID, and may be gone when the message is read. */
   readonly goal?: string;
   /** The days around the change. */
@@ -86,6 +92,8 @@ export function insightItemText(
 ): InsightItemText {
   const context = contextOf(locale, item);
   const { insights } = context.messages;
+  const colon = locale === "en" ? ": " : "：";
+  const [cause] = insightCauseTexts(item.cause, context);
   return {
     title: itemTitle(locale, item),
     labels: [
@@ -102,11 +110,12 @@ export function insightItemText(
       ...(item.source === undefined
         ? []
         : [
-            `${insights.mainSource}${locale === "en" ? ": " : "："}${insightName(
+            `${insights.cause.source}${colon}${insightName(
               { metric: "source", name: item.source },
               context,
             )}`,
           ]),
+      ...(cause ? [`${cause.label}${colon}${cause.name}`] : []),
     ],
   };
 }
