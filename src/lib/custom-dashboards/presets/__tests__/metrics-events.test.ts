@@ -202,6 +202,36 @@ describe("two events", () => {
     expect(left).toEqual({ a: 1, b: 1, c: -1 });
   });
 
+  const reached = {
+    operation: "count",
+    conditions: [{ path: "/ok", operator: "is", values: ["true"] }],
+  } as const;
+  it.each([
+    ["events", [{ operation: "count" }, { operation: "count", event: REFUND }]],
+    ["parts of one event", [reached, reached]],
+  ] as const)(
+    "reads as many groups of two %s as a card has reads for",
+    async (_, parts) => {
+      const plans = (count: number) =>
+        times(count, (index) => ({ plan: "p" + index, ok: index % 2 === 0 }));
+      const asked = {
+        operation: "ratio",
+        groups: [{ kind: "field", path: "/plan" }],
+        parts,
+      } as const;
+      // Read beside the period before, for which no reads are left.
+      const found = await figures(plans(200), asked, { [REFUND]: plans(200) });
+      expect(Object.keys(found)).toHaveLength(200);
+      expect(found.p0).toBe(1);
+      expect(
+        compile(plans(201), asked, { [REFUND]: plans(201) }),
+      ).toMatchObject({
+        ok: false,
+        problem: { code: "tooManyGroups", count: 201, limit: 200 },
+      });
+    },
+  );
+
   it("never takes one currency off another", async () => {
     const of = (currency: string) => ({
       operation: "sum" as const,

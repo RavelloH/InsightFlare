@@ -210,6 +210,9 @@ export type CompiledMetric = Extract<MetricCard, { ok: true }>["card"];
 
 /** The groups that one card reads, and that one query may have. */
 export const MAX_ROWS = 400;
+/** The same where the groups are read beside each of two figures: a card takes
+ * eight reads of a hundred rows. */
+const MAX_ROWS_APART = 200;
 export const MAX_GROUPS = 1000;
 export const MAX_SAMPLES = 20_000;
 const FILTER_LENGTH = 65_536;
@@ -620,26 +623,43 @@ export function compileMetric({
     paired ||
     Boolean(convert) ||
     (unit.kind === "currency" && Boolean(unit.minor && unitBy));
-  const sizes = by.flatMap((group) =>
-    group.kind === "field"
-      ? [
-          {
-            path: group.path,
-            count: Math.max(
-              ...(apart ? parts : [undefined]).map((part) =>
-                kindsOf(fieldAt(group.path, fieldsOf(part)), [
-                  ...conditions,
-                  ...(apart ? (part?.conditions ?? []) : []),
-                ]),
-              ),
-            ),
-          },
-        ]
-      : [],
-  );
+  const sizes = by.flatMap((group) => {
+    if (group.kind !== "field") return [];
+    const { path } = group;
+    // The groups of two events are read before either one's conditions hold.
+    const read = (apart ? parts : [undefined]).map((part) =>
+      fieldAt(path, fieldsOf(part)),
+    );
+    const count = Math.max(
+      ...read.map((field) => kindsOf(field, conditions)),
+      apart ? new Set(read.flatMap(choicesOf)).size : 0,
+    );
+    return [{ path, count }];
+  });
   const rows = sizes.reduce((total, { count }) => total * count, 1);
   const widest = sizes.sort((a, b) => b.count - a.count)[0];
-  const limit = worked ? MAX_ROWS : MAX_GROUPS;
+  /** Whether a figure of two leaves out records that the other one reads. */
+  const narrows = (part: MetricPart) =>
+    Boolean(part.conditions?.length) ||
+    measured.some(
+      (entry) =>
+        entry.part === part && fieldAt(entry.path, fieldsOf(part)).mixed,
+    );
+  /** The queries of one card, which read beside each other group by group. */
+  const reads = !by.length
+    ? 1
+    : operation === "share"
+      ? 2
+      : apart
+        ? 3
+        : 1 + parts.filter(narrows).length;
+  const limit = reads > 2 ? MAX_ROWS_APART : worked ? MAX_ROWS : MAX_GROUPS;
+  // The period before takes as many reads again, and a card has eight.
+  const timed = by.some(({ kind }) => kind === "time");
+  const uncompared =
+    reads > 1 &&
+    (Math.ceil(rows / 100) * reads * 2 > 8 ||
+      (timed && (reads > 2 || by.length > 1)));
   if (widest && rows > limit)
     return refuse({ code: "tooManyGroups", ...widest, limit });
   if (
@@ -742,7 +762,14 @@ export function compileMetric({
     queries.push(
       eventQuery(id, source, keys, {
         ...shape,
-        ...(filterDsl ? { context: { filterDsl } } : {}),
+        ...(filterDsl || uncompared
+          ? {
+              context: {
+                ...(filterDsl ? { filterDsl } : {}),
+                ...(uncompared ? { comparison: "never" as const } : {}),
+              },
+            }
+          : {}),
         measures: {
           ...pick(false),
           ...(countsRecords && countedBy ? { [RECORDS]: countedBy } : {}),
@@ -839,7 +866,7 @@ export function compileMetric({
       ...filters(part.conditions ?? [], part),
       ...numeric(part),
     ];
-    const narrowed = [top, bottom].map((part) => extra(part).length);
+    const narrowed = [top, bottom].map(narrows);
     if (narrowed[0] || narrowed[1] || apart) {
       // Each stands beside every group there is, so that one that only the
       // other has is not lost. A figure of all records has them all itself.
@@ -847,7 +874,7 @@ export function compileMetric({
         ["first", top],
         ["second", bottom],
       ] as const;
-      const own = apart ? (by.length ? -1 : 1) : narrowed.indexOf(0);
+      const own = apart ? (by.length ? -1 : 1) : narrowed.indexOf(false);
       const keyOf = ({ event }: MetricPart) => event ?? eventKey;
       if (own < 0)
         read("figures", { records: countOf("event") }, [], undefined, [
