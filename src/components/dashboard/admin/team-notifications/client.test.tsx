@@ -523,7 +523,7 @@ describe("notification rule form", () => {
     expect(posted()).toMatchObject({
       name: "Insights for All projects",
       siteId: null,
-      type: "health",
+      type: "insight",
       schedule: { kind: "daily", time: "09:00" },
       condition: {
         check: "insight",

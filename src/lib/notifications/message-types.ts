@@ -1,5 +1,14 @@
 export type NotificationRuleType =
-  "report" | "milestone" | "threshold" | "change" | "health" | "test";
+  | "report"
+  | "milestone"
+  | "threshold"
+  | "change"
+  | "health"
+  | "insight"
+  | "test";
+
+/** A saved rule may be of a type that only another version knows. */
+export type StoredNotificationRuleType = NotificationRuleType | "unsupported";
 
 export type NotificationMessageType =
   | "report"
@@ -42,6 +51,7 @@ const RULE_TYPES = new Set<NotificationRuleType>([
   "threshold",
   "change",
   "health",
+  "insight",
   "test",
 ]);
 
@@ -74,10 +84,10 @@ const DELIVERY_STATUSES = new Set<NotificationDeliveryStatus>([
 
 export function normalizeNotificationRuleType(
   value: unknown,
-): NotificationRuleType {
+): StoredNotificationRuleType {
   return RULE_TYPES.has(value as NotificationRuleType)
     ? (value as NotificationRuleType)
-    : "test";
+    : "unsupported";
 }
 
 export function normalizeNotificationMessageType(

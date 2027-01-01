@@ -16,7 +16,6 @@ export const INSIGHT_DIRECTIONS = ["both", "up", "down"] as const;
 export type InsightDirectionChoice = (typeof INSIGHT_DIRECTIONS)[number];
 
 /**
- * Saved as a health rule, which versions that do not know insights skip.
  * Categories are listed one by one, so ones that are added later are not
  * switched on in rules that nobody has looked at since.
  */
@@ -28,10 +27,12 @@ export interface InsightRuleCondition {
   readonly moments: readonly InsightMoment[];
 }
 
+/** Older versions saved insight rules as health rules. */
 export const isInsightRule = (
   type: string,
   condition: Record<string, unknown>,
-): boolean => type === "health" && condition.check === "insight";
+): boolean =>
+  type === "insight" || (type === "health" && condition.check === "insight");
 
 /** Always in the same order; null when nothing would ever match. */
 export function readInsightCondition(
