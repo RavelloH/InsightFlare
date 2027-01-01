@@ -4,7 +4,6 @@ export interface LogDeadlines {
   lifecycleAt?: number | null;
   d1At?: number | null;
   dependencyAt?: number | null;
-  checkpointAt?: number | null;
   gcAt?: number | null;
 }
 
@@ -69,7 +68,6 @@ export function nextLogAlarmAt(deadlines: LogDeadlines): number | null {
     deadlines.lifecycleAt,
     deadlines.d1At,
     deadlines.dependencyAt,
-    deadlines.checkpointAt,
     deadlines.gcAt,
   ].filter((value): value is number => value !== null && value !== undefined);
   if (values.some((value) => !Number.isSafeInteger(value) || value < 0)) {

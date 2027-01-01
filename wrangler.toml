@@ -26,6 +26,10 @@ name = "AI_LEDGER_DO"
 class_name = "AiUsageLedger"
 
 [[durable_objects.bindings]]
+name = "AI_AGENT_DO"
+class_name = "ConversationAgent"
+
+[[durable_objects.bindings]]
 name = "TASK_RUNNER_DO"
 class_name = "TaskRunner"
 
@@ -51,6 +55,10 @@ new_sqlite_classes = ["AiUsageLedger"]
 [[migrations]]
 tag = "v5"
 new_sqlite_classes = ["TaskRunner"]
+
+[[migrations]]
+tag = "v6"
+new_sqlite_classes = ["ConversationAgent"]
 
 [[d1_databases]]
 binding = "DB"
@@ -107,6 +115,10 @@ name = "AI_LEDGER_DO"
 class_name = "AiUsageLedger"
 
 [[env.ravelloh.durable_objects.bindings]]
+name = "AI_AGENT_DO"
+class_name = "ConversationAgent"
+
+[[env.ravelloh.durable_objects.bindings]]
 name = "TASK_RUNNER_DO"
 class_name = "TaskRunner"
 
@@ -132,6 +144,10 @@ new_sqlite_classes = ["AiUsageLedger"]
 [[env.ravelloh.migrations]]
 tag = "v5"
 new_sqlite_classes = ["TaskRunner"]
+
+[[env.ravelloh.migrations]]
+tag = "v6"
+new_sqlite_classes = ["ConversationAgent"]
 
 [[env.ravelloh.d1_databases]]
 binding = "DB"

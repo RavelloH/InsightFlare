@@ -27,6 +27,7 @@ import { GoalFilterDialog } from "./goal-filter-dialog";
 export function GoalEditor({
   open,
   goal,
+  initialName = "",
   initialFilterDsl = "",
   labels,
   messages,
@@ -38,7 +39,8 @@ export function GoalEditor({
 }: {
   readonly open: boolean;
   readonly goal?: GoalDefinition | null;
-  /** The condition that a new goal starts with. */
+  /** What a new goal starts with. */
+  readonly initialName?: string;
   readonly initialFilterDsl?: string;
   readonly labels: AppMessages["goals"];
   readonly messages: AppMessages;
@@ -71,10 +73,10 @@ export function GoalEditor({
   };
   useEffect(() => {
     if (!open) return;
-    setName(goal?.name ?? "");
+    setName(goal?.name ?? initialName);
     setFilterDsl(goal?.filterDsl ?? initialFilterDsl);
     setFilterDialogOpen(false);
-  }, [goal, initialFilterDsl, open]);
+  }, [goal, initialFilterDsl, initialName, open]);
   const valid = name.trim().length > 0 && filterDsl.trim().length > 0;
   let filterCount = 0;
   try {

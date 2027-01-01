@@ -6,6 +6,7 @@ import {
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
+import { askAssist, type AssistAsk, readAssistStatus } from "./assist";
 import { AI_LANGUAGE } from "./explain-chart";
 import {
   type KnownNames,
@@ -14,12 +15,7 @@ import {
   readKnownNames,
 } from "./known-names";
 import { checkRuleAnswer, parseRuleAnswer } from "./rule-answer";
-import {
-  type AiMessage,
-  askWorkersAi,
-  isAiUsable,
-  readAiConfig,
-} from "./workers-ai";
+import type { AiMessage } from "./workers-ai";
 
 const MAX_OUTPUT_TOKENS = 900;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -118,45 +114,42 @@ export function ruleUserMessage(
   });
 }
 
-export async function describeRule(
-  env: Env,
-  userId: string,
+/**
+ * The prompt and its checks, with whatever model answers. Without `details`,
+ * the model is not told the names of cities.
+ */
+export async function draftRule(
   input: RuleSentence,
-  teamId: string,
-  teamSites: readonly NamedSite[],
+  sites: readonly NamedSite[],
+  names: ReadonlyMap<string, KnownNames>,
+  details: boolean,
+  ask: AssistAsk,
 ): Promise<DescribeRuleResult> {
-  if (!isAiUsable(env, await readAiConfig(env)))
-    return { status: "error", reason: "disabled" };
-  const { sentence } = input;
-  // Sites that the sentence names are never left out of a long list.
-  const lower = sentence.toLowerCase();
-  const isNamed = ({ name, domain }: NamedSite) =>
-    [name, domain].some((text) => text && lower.includes(text.toLowerCase()));
-  const sites = [
-    ...teamSites.filter(isNamed),
-    ...teamSites.filter((site) => !isNamed(site)),
-  ].slice(0, MAX_SITES);
-  const names = await readKnownNames(env, teamId, sites);
   const allNames = mergeKnownNames([...names.values()]);
+  const told = details ? allNames : { ...allNames, city: [] };
   const messages: AiMessage[] = [
     { role: "system", content: RULE_SYSTEM_PROMPT },
-    { role: "user", content: ruleUserMessage(input, sites, allNames) },
+    { role: "user", content: ruleUserMessage(input, sites, told) },
   ];
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-    const answer = await askWorkersAi(env, await readAiConfig(env), {
-      userId,
-      feature: AI_RULE_FEATURE,
+    const answer = await ask({
       messages,
       maxTokens: MAX_OUTPUT_TOKENS,
       timeoutMs: REQUEST_TIMEOUT_MS,
       json: true,
+      detailed: told.city.length > 0,
     });
-    if (!answer.ok) return { status: "error", reason: answer.reason };
+    if (!answer.ok)
+      return {
+        status: "error",
+        // Sharing was switched off between the attempts.
+        reason: answer.reason === "not_shared" ? "failed" : answer.reason,
+      };
     const parsed = parseRuleAnswer(answer.text);
     if (parsed)
       return {
         status: "ok",
-        rule: checkRuleAnswer(sentence, parsed, sites, names, allNames),
+        rule: checkRuleAnswer(input.sentence, parsed, sites, names, allNames),
       };
     messages.push(
       { role: "assistant", content: answer.text },
@@ -168,4 +161,27 @@ export async function describeRule(
     );
   }
   return { status: "error", reason: "unreliable" };
+}
+
+export async function describeRule(
+  env: Env,
+  userId: string,
+  input: RuleSentence,
+  teamId: string,
+  teamSites: readonly NamedSite[],
+): Promise<DescribeRuleResult> {
+  const { available, details } = await readAssistStatus(env);
+  if (!available) return { status: "error", reason: "disabled" };
+  // Sites that the sentence names are never left out of a long list.
+  const lower = input.sentence.toLowerCase();
+  const isNamed = ({ name, domain }: NamedSite) =>
+    [name, domain].some((text) => text && lower.includes(text.toLowerCase()));
+  const sites = [
+    ...teamSites.filter(isNamed),
+    ...teamSites.filter((site) => !isNamed(site)),
+  ].slice(0, MAX_SITES);
+  const names = await readKnownNames(env, teamId, sites);
+  return draftRule(input, sites, names, details, (prompt) =>
+    askAssist(env, { ...prompt, userId, feature: AI_RULE_FEATURE }),
+  );
 }

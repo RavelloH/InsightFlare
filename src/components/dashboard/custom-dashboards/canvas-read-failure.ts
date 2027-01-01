@@ -11,7 +11,9 @@ const OVER_LIMIT = /budget|too_expensive|cost-exceeded/;
 export function queryFailureReason(code: string, copy: HintCopy): string {
   if (NO_ACCESS.test(code)) return copy.unavailableDetail;
   if (/range|time_zone/.test(code)) return copy.reasonRange;
-  if (code === "invalid_filter") return copy.reasonFilter;
+  if (code === "invalid_filter" || code === "invalid-filter")
+    return copy.reasonFilter;
+  if (code === "revenue_rates_unavailable") return copy.domainRatesUnavailable;
   if (code === "scope_narrower_than_rows") return copy.reasonScope;
   if (OVER_LIMIT.test(code)) return copy.reasonBudget;
   if (/explore/.test(code)) return copy.reasonExplore;

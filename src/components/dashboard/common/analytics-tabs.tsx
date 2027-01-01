@@ -1,5 +1,8 @@
 import {
+  Fragment,
   memo,
+  type ReactElement,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -15,12 +18,16 @@ import {
 } from "@insightflare/ui/overlay-scrollbar";
 import {
   RiAlertLine,
+  RiArrowDownSLine,
   RiCalendar2Line,
+  RiChatAiLine,
   RiComputerLine,
+  RiCursorLine,
   RiDashboardLine,
   RiDatabase2Line,
   RiErrorWarningLine,
   RiFileChartLine,
+  RiFileCopyLine,
   RiFileList3Line,
   RiFilter2Line,
   RiFlashlightLine,
@@ -28,26 +35,34 @@ import {
   RiGroupLine,
   RiLightbulbLine,
   RiLineChartLine,
+  RiLinksLine,
   RiListCheck3,
   RiMapPin2Line,
   RiMegaphoneLine,
   RiMoneyDollarCircleLine,
   RiNodeTree,
+  RiPlayCircleLine,
   RiPlugLine,
   RiPulseLine,
   RiRepeatLine,
   RiRobot2Line,
   RiRouteLine,
+  RiSearchLine,
   RiSettings3Line,
   RiShareForwardLine,
   RiShieldCheckLine,
+  RiShoppingCartLine,
+  RiSparkling2Line,
   RiSpeedUpLine,
   RiStackLine,
+  RiStethoscopeLine,
+  RiSurveyLine,
   RiTargetLine,
   RiUser3Line,
 } from "@remixicon/react";
 import { motion } from "motion/react";
 
+import { useHydrated } from "@/hooks/use-hydrated";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import Link from "@/lib/router";
@@ -68,6 +83,8 @@ type AnalyticsTabKey =
   | "attribution"
   | "patterns"
   | "events"
+  | "custom-analysis"
+  | `official-${string}`
   | "funnels"
   | "goals"
   | "revenue"
@@ -86,6 +103,8 @@ type AnalyticsTabKey =
   | "perf-errors"
   | "perf-samples"
   | "perf-do"
+  | "ai-conversations"
+  | "ai-workers"
   | "integration-mcp"
   | "integration-grants"
   | "settings-basic"
@@ -100,7 +119,7 @@ interface AnalyticsTabNotice {
   /** News is green, something left to do is yellow. */
   tone: "news" | "pending";
 }
-interface AnalyticsTabItem {
+export interface AnalyticsTabItem {
   key: AnalyticsTabKey;
   href: string;
   label: string;
@@ -111,6 +130,9 @@ interface AnalyticsTabItem {
   active?: boolean;
   /** Marks the tab with a dot and says why. */
   notice?: AnalyticsTabNotice;
+  menu?: (trigger: ReactElement) => ReactNode;
+  /** Draws a divider between this tab and the next one. */
+  separatorAfter?: boolean;
 }
 interface AnalyticsTabsProps {
   items: AnalyticsTabItem[];
@@ -127,6 +149,8 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "perf-errors") return RiErrorWarningLine;
   if (key === "perf-samples") return RiListCheck3;
   if (key === "perf-do") return RiStackLine;
+  if (key === "ai-conversations") return RiChatAiLine;
+  if (key === "ai-workers") return RiSparkling2Line;
   if (key === "integration-mcp") return RiPlugLine;
   if (key === "integration-grants") return RiShieldCheckLine;
   if (key === "insights" || key === "settings-insights") return RiLightbulbLine;
@@ -142,6 +166,16 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "attribution") return RiNodeTree;
   if (key === "patterns") return RiCalendar2Line;
   if (key === "events") return RiFlashlightLine;
+  if (key === "custom-analysis") return RiFileChartLine;
+  if (key === "official-links") return RiLinksLine;
+  if (key === "official-site-search") return RiSearchLine;
+  if (key === "official-elements") return RiCursorLine;
+  if (key === "official-forms") return RiSurveyLine;
+  if (key === "official-media") return RiPlayCircleLine;
+  if (key === "official-content-interactions") return RiFileCopyLine;
+  if (key === "official-page-diagnostics") return RiStethoscopeLine;
+  if (key === "official-webmcp") return RiRobot2Line;
+  if (key === "official-commerce") return RiShoppingCartLine;
   if (key === "funnels") return RiFilter2Line;
   if (key === "goals") return RiTargetLine;
   if (key === "revenue") return RiMoneyDollarCircleLine;
@@ -231,12 +265,13 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
   items,
   label,
 }: AnalyticsTabsProps) {
+  const hydrated = useHydrated();
   const pathname = usePathname();
   const searchParams = useLiveSearchParams();
   const normalizedPathname = normalizePathname(pathname || "");
   const scrollHostRef = useRef<HTMLDivElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
-  const linkRefs = useRef<Map<AnalyticsTabKey, HTMLAnchorElement>>(new Map());
+  const linkRefs = useRef<Map<AnalyticsTabKey, HTMLElement>>(new Map());
   const leftMaskRef = useRef<HTMLDivElement | null>(null);
   const rightMaskRef = useRef<HTMLDivElement | null>(null);
   const leftVisibleRef = useRef(false);
@@ -453,25 +488,36 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
           {items.map((item) => {
             const isActive = resolvedActiveKey === item.key;
             const AnalyticsIcon = getAnalyticsSectionIcon(item.key);
-
-            return (
+            const className = cn(
+              "relative inline-flex items-center gap-1.5 px-2 py-3 text-xs whitespace-nowrap transition-colors",
+              isActive
+                ? "text-primary"
+                : "text-muted-foreground hover:text-foreground",
+            );
+            const attach = (node: HTMLElement | null) => {
+              if (node) linkRefs.current.set(item.key, node);
+              else linkRefs.current.delete(item.key);
+            };
+            const tab = item.menu ? (
+              item.menu(
+                <button
+                  type="button"
+                  ref={attach}
+                  className={className}
+                  disabled={!hydrated}
+                  aria-current={isActive ? "page" : undefined}
+                >
+                  <AnalyticsIcon className="size-3.5" />
+                  {item.label}
+                  <RiArrowDownSLine className="size-3.5" aria-hidden />
+                </button>,
+              )
+            ) : (
               <Link
-                key={item.key}
-                ref={(node) => {
-                  if (node) {
-                    linkRefs.current.set(item.key, node);
-                  } else {
-                    linkRefs.current.delete(item.key);
-                  }
-                }}
+                ref={attach}
                 href={hrefForItem(item)}
                 aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "relative inline-flex items-center gap-1.5 px-2 py-3 text-xs whitespace-nowrap transition-colors",
-                  isActive
-                    ? "text-primary"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                className={className}
               >
                 <AnalyticsIcon className="size-3.5" />
                 <span className="inline-flex items-center">
@@ -479,6 +525,15 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
                   <TabNotice notice={item.notice} />
                 </span>
               </Link>
+            );
+
+            return (
+              <Fragment key={item.key}>
+                {tab}
+                {item.separatorAfter ? (
+                  <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+                ) : null}
+              </Fragment>
             );
           })}
 

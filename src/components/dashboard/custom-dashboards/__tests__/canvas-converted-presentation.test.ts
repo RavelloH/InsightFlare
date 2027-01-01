@@ -7,13 +7,13 @@ import {
   canvasSlotColor,
   resolveCanvasColor,
 } from "@/components/dashboard/custom-dashboards/canvas-palette";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { comparisonColorAt } from "@/components/dashboard/custom-dashboards/palette";
 import { datasetValue } from "@/lib/analytics/dataset";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import { colorReferenceSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 
 const fixedSource = {
   id: "read",

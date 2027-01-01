@@ -12,6 +12,8 @@ export const SECRET_PURPOSES = {
   legacyBotAnalyticsSecretEncryption:
     "insightflare:bot-analytics-secret-encryption:v1",
   teamInviteTokenEncryption: "insightflare:team-invite-token-encryption:v1",
+  chatProviderSecretEncryption:
+    "insightflare:chat-provider-secret-encryption:v1",
   notificationImage: "insightflare:notification-image:v1",
 } as const;
 

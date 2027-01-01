@@ -53,6 +53,14 @@ export interface TabbedDataTableRowContext<
 /** "named" is a real name, even when it reads like "Unknown". */
 export type TabbedDataTableLabelKind = "named" | "direct" | "unknown" | "other";
 
+/** An entry in the drawer a tapped row opens on touch devices. */
+export interface TabbedDataTableRowAction {
+  key: string;
+  label: string;
+  icon?: ReactNode;
+  onSelect: () => void;
+}
+
 export interface TabbedDataTableRowAdapter<
   TRow extends TabbedDataTableRowBase,
   TTab extends string,
@@ -79,4 +87,9 @@ export interface TabbedDataTableRowAdapter<
     row: TRow,
     context: TabbedDataTableRowContext<TRow, TTab, TKey>,
   ) => void;
+  /** Replaces the direct click on touch devices. Copying is always offered. */
+  getActions?: (
+    row: TRow,
+    context: TabbedDataTableRowContext<TRow, TTab, TKey>,
+  ) => readonly TabbedDataTableRowAction[];
 }

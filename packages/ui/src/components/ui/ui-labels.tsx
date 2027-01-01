@@ -8,6 +8,9 @@ export interface UiLabels {
   loading: string;
   breadcrumb: string;
   more: string;
+  copy: string;
+  copied: string;
+  copyFailed: string;
 }
 
 export const DEFAULT_UI_LABELS: UiLabels = {
@@ -18,6 +21,9 @@ export const DEFAULT_UI_LABELS: UiLabels = {
   loading: "Loading",
   breadcrumb: "breadcrumb",
   more: "More",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Copy failed",
 };
 
 const UiLabelsContext = React.createContext<UiLabels>(DEFAULT_UI_LABELS);
@@ -37,6 +43,9 @@ export function UiLabelsProvider({ labels, children }: UiLabelsProviderProps) {
   const loading = labels?.loading ?? parentLabels.loading;
   const breadcrumb = labels?.breadcrumb ?? parentLabels.breadcrumb;
   const more = labels?.more ?? parentLabels.more;
+  const copy = labels?.copy ?? parentLabels.copy;
+  const copied = labels?.copied ?? parentLabels.copied;
+  const copyFailed = labels?.copyFailed ?? parentLabels.copyFailed;
 
   const value = React.useMemo<UiLabels>(
     () => ({
@@ -47,6 +56,9 @@ export function UiLabelsProvider({ labels, children }: UiLabelsProviderProps) {
       loading,
       breadcrumb,
       more,
+      copy,
+      copied,
+      copyFailed,
     }),
     [
       sidebarTitle,
@@ -56,6 +68,9 @@ export function UiLabelsProvider({ labels, children }: UiLabelsProviderProps) {
       loading,
       breadcrumb,
       more,
+      copy,
+      copied,
+      copyFailed,
     ],
   );
 

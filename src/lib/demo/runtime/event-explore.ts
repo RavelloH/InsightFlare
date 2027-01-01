@@ -22,6 +22,7 @@ import {
   buildCanonicalDemoFacts,
   canonicalFieldValue,
 } from "@/lib/demo/realtime/fact-filters";
+import { buildDemoObservationEvents } from "@/lib/demo/realtime/observation-events";
 import {
   decodeDemoCursor,
   DemoInvalidCursorError,
@@ -55,7 +56,7 @@ import type {
   EventFieldRef,
 } from "@/lib/edge/analytics/contract/operations/events";
 import {
-  ExploreEventParamsSchema,
+  CanvasExploreEventParamsSchema,
   type ExploreResult,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -81,7 +82,7 @@ import {
   resolveDemoStatisticEdges,
 } from "./explore-statistics";
 
-const DemoEventExploreSchema = ExploreEventParamsSchema.safeExtend(
+const DemoEventExploreSchema = CanvasExploreEventParamsSchema.safeExtend(
   SiteAnalyticsQueryBaseDtoSchema.shape,
 );
 
@@ -89,6 +90,8 @@ type Fact = {
   siteId: string;
   visit?: DemoVisitFact;
   event?: DemoCustomEventFact | DemoCanvasEvent;
+  /** The one value of an object, in place of the field it was reduced from. */
+  reduced?: { readonly path: string; readonly value: number };
 };
 const missing = { kind: "missing" } as const;
 const nil = { kind: "null" } as const;
@@ -117,6 +120,8 @@ function project(
     const index = findDemoTimeBucketIndex(buckets, e.occurredAt);
     return index === null ? missing : value(buckets[index]!.timestampMs);
   }
+  if (f.reduced?.path === field.path && field.valueType === "number")
+    return value(f.reduced.value);
   let v: unknown = "sequence" in e ? demoEventRecordPayload(e) : e.properties;
   for (const segment of field.path
     .slice(1)
@@ -195,7 +200,16 @@ function siteEventFacts(
           (t) => eventTargetKey(t) === eventKey(e.eventName, !!e.system),
         )),
   );
-  const model = buildDemoCanvasEvents(siteId, dataset.visits, from, to);
+  const model = [
+    ...buildDemoCanvasEvents(siteId, dataset.visits, from, to),
+    ...buildDemoObservationEvents(
+      siteId,
+      dataset.visits,
+      from,
+      to,
+      input.eventTargets,
+    ),
+  ];
   const document = input.filters ?? EMPTY_FILTER_DOCUMENT;
   const modelFacts = (() => {
     if (!model.length || !document.root) return model;
@@ -318,6 +332,98 @@ export function demoSiteEventVisits(
     throw error;
   }
 }
+type Scalar = string | number | boolean;
+type PerObject = NonNullable<EventExploreQuery["perObject"]>;
+function reduceValues(
+  operation: Exclude<PerObject["operation"], "last" | "first">,
+  values: readonly number[],
+) {
+  switch (operation) {
+    case "min":
+      return Math.min(...values);
+    case "max":
+      return Math.max(...values);
+    case "sum":
+      return values.reduce((sum, value) => sum + value, 0);
+    case "count":
+      return values.length;
+  }
+}
+function holds(
+  { operator, value }: NonNullable<PerObject["having"]>,
+  reduced: Scalar,
+) {
+  switch (operator) {
+    case "eq":
+      return reduced === value;
+    case "gt":
+      return reduced > value;
+    case "gte":
+      return reduced >= value;
+    case "lt":
+      return reduced < value;
+    case "lte":
+      return reduced <= value;
+  }
+}
+
+/** One fact per object, as the contract of `perObject` describes. */
+function factsPerObject(
+  facts: readonly Fact[],
+  input: EventExploreQuery,
+  { by, operation, field, having }: PerObject,
+  buckets?: ReturnType<typeof buildDemoTimeBuckets>,
+): Fact[] {
+  const keeps = operation === "last" || operation === "first";
+  const objects = new Map<string, { fact: Fact; value: Scalar }[]>();
+  for (const fact of facts) {
+    const object =
+      by.kind === "property"
+        ? project(fact, by)
+        : value(
+            (by.kind === "visitor"
+              ? fact.visit?.visitorId
+              : fact.visit?.sessionId) ?? "",
+          );
+    const read = project(fact, field);
+    if (object.kind !== "value" || object.value === "" || read.kind !== "value")
+      continue;
+    // Kept whole, an object has one place in each period; reduced, one in
+    // every group that it has events in.
+    const groups = (input.dimensions ?? [])
+      .filter(
+        ({ field }) =>
+          !keeps || (field.kind === "event" && field.field === "occurredAt"),
+      )
+      .map(({ field }) => project(fact, field, buckets));
+    const key = JSON.stringify([fact.siteId, object.value, groups]);
+    const entries = objects.get(key) ?? [];
+    objects.set(key, entries);
+    entries.push({ fact, value: read.value });
+  }
+  return [...objects.values()].flatMap((entries) => {
+    entries.sort(
+      (a, b) =>
+        a.fact.event!.occurredAt - b.fact.event!.occurredAt ||
+        (a.fact.event!.eventId < b.fact.event!.eventId ? -1 : 1),
+    );
+    const { fact, value } = entries.at(operation === "last" ? -1 : 0)!;
+    const reduced = keeps
+      ? value
+      : reduceValues(
+          operation,
+          entries.map((entry) => entry.value as number),
+        );
+    return having && !holds(having, reduced)
+      ? []
+      : [
+          // A text or a yes that was kept is read from its own event.
+          typeof reduced === "number"
+            ? { ...fact, reduced: { path: field.path, value: reduced } }
+            : fact,
+        ];
+  });
+}
 function rowsFor(
   siteIds: readonly string[],
   input: EventExploreQuery,
@@ -325,12 +431,15 @@ function rowsFor(
   const { range, reportingTimeZone } = input.time;
   const from = range.startMs,
     to = range.endExclusiveMs;
-  const facts = siteIds.flatMap((siteId) => siteEventFacts(siteId, input));
-  if (facts.length > demoFactLimit()) throw new BudgetError();
+  const read = siteIds.flatMap((siteId) => siteEventFacts(siteId, input));
+  if (read.length > demoFactLimit()) throw new BudgetError();
   const buckets = input.interval
     ? buildDemoTimeBuckets(from, to - 1, input.interval, reportingTimeZone)
     : undefined;
   if (buckets && buckets.length > 1000) throw new BudgetError();
+  const facts = input.perObject
+    ? factsPerObject(read, input, input.perObject, buckets)
+    : read;
   const groups = new Map<
     string,
     { dimensions: Record<string, EventExploreDimensionValue>; facts: Fact[] }
@@ -339,7 +448,11 @@ function rowsFor(
     groups.set("[]", { dimensions: {}, facts: [] });
   for (const f of facts) {
     const dimensions = Object.fromEntries(
-      (input.dimensions ?? []).map((d) => [d.id, project(f, d.field, buckets)]),
+      (input.dimensions ?? []).map((d) => [
+        d.id,
+        // What an object is grouped by is not what it was reduced to.
+        project({ ...f, reduced: undefined }, d.field, buckets),
+      ]),
     );
     const key = JSON.stringify(Object.values(dimensions));
     let group = groups.get(key);

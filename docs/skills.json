@@ -653,6 +653,36 @@
       "result": "Report goal conversion results or the confirmed goal-management outcome."
     },
     {
+      "id": "custom_analysis_management",
+      "intent": "Prepare, preview, read, create, update, copy, or archive a project custom analysis.",
+      "scope": "site",
+      "requiredContext": [
+        "project identifier",
+        "analysis identifier for an existing analysis"
+      ],
+      "preparation": [
+        "customAnalyses.list",
+        "customAnalyses.presets"
+      ],
+      "operations": [
+        "customAnalyses.read",
+        "customAnalyses.prepare",
+        "customAnalyses.preview",
+        "customAnalyses.data",
+        "customAnalyses.create",
+        "customAnalyses.update",
+        "customAnalyses.copy",
+        "customAnalyses.archive"
+      ],
+      "decisionBranches": [
+        "Use the current project for every source. Prepare and preview the editable configuration before saving.",
+        "For saved cards, inspect the analysis definition for card IDs. Inspect individual card status and completeness before interpreting values.",
+        "Send the current quoted ETag in If-Match for update, copy, and archive. Reuse the same Idempotency-Key when retrying a create or copy."
+      ],
+      "requiresConfirmation": true,
+      "result": "Return the prepared Canvas, the scoped card results, or the confirmed analysis mutation."
+    },
+    {
       "id": "site_annotation_management",
       "intent": "List, inspect, create, update, or delete site annotations that describe historical context.",
       "scope": "site",

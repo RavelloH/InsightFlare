@@ -1571,6 +1571,147 @@ describe("API v1 generated client", () => {
     );
   });
 
+  it("stays compatible with old 5-field servers, supports opt-in includeDetails, and enforces strict privacy contracts", async () => {
+    const legacyPrivacyData = {
+      respectDoNotTrack: true,
+      anonymizeIp: true as const,
+      euMode: false,
+      visitorTokenMode: "daily" as const,
+      dataRetentionDays: 180 as const,
+    };
+    const extendedPrivacyData = {
+      ...legacyPrivacyData,
+      trackingStrength: "smart" as const,
+      visitorIdentificationMode: "eu_daily_hash_non_eu_local_storage" as const,
+      trafficRetentionPolicy: "indefinite" as const,
+    };
+
+    // New generated client -> old server (always returns 5 released v1 fields even if ?includeDetails=true is sent).
+    const oldServerFetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () =>
+        response({
+          data: legacyPrivacyData,
+          meta: { requestId: "req-privacy-old" },
+        }),
+      );
+    const oldServerClient = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: oldServerFetcher,
+    });
+    await expect(
+      oldServerClient.getPrivacySettings("site-1"),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: legacyPrivacyData,
+    });
+    await expect(
+      oldServerClient.getPrivacySettings("site-1", { includeDetails: true }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: legacyPrivacyData,
+    });
+    await expect(
+      oldServerClient.updatePrivacySettings("site-1", { euMode: false }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: legacyPrivacyData,
+    });
+    await expect(
+      oldServerClient.updatePrivacySettings(
+        "site-1",
+        { euMode: false },
+        { includeDetails: true },
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: legacyPrivacyData,
+    });
+    expect(oldServerFetcher.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://api.test/api/v1/sites/site-1/settings/privacy",
+      "https://api.test/api/v1/sites/site-1/settings/privacy?includeDetails=true",
+      "https://api.test/api/v1/sites/site-1/settings/privacy",
+      "https://api.test/api/v1/sites/site-1/settings/privacy?includeDetails=true",
+    ]);
+
+    // New generated client -> new server (returns 5 fields by default, 8 fields with ?includeDetails=true).
+    const newServerFetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const includeDetails =
+          url.searchParams.get("includeDetails") === "true";
+        return response({
+          data: includeDetails ? extendedPrivacyData : legacyPrivacyData,
+          meta: { requestId: "req-privacy-new" },
+        });
+      });
+    const newServerClient = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: newServerFetcher,
+    });
+    await expect(
+      newServerClient.getPrivacySettings("site-1"),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: legacyPrivacyData,
+    });
+    await expect(
+      newServerClient.getPrivacySettings("site-1", { includeDetails: true }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: extendedPrivacyData,
+    });
+    await expect(
+      newServerClient.updatePrivacySettings(
+        "site-1",
+        {
+          euMode: false,
+          trackingStrength: "smart",
+        },
+        { includeDetails: true },
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: extendedPrivacyData,
+    });
+
+    // Strict response validation still rejects unexpected fields.
+    const badServerClient = createApiV1GeneratedClient({
+      baseUrl: "https://api.test",
+      fetch: vi.fn<typeof fetch>().mockResolvedValueOnce(
+        response({
+          data: { ...legacyPrivacyData, unexpectedField: true },
+          meta: { requestId: "req-privacy-bad" },
+        }),
+      ),
+    });
+    await expect(badServerClient.getPrivacySettings("site-1")).rejects.toThrow(
+      ApiV1GeneratedContractError,
+    );
+
+    // Request schema rejects conflicting euMode/trackingStrength pairs and read-only fields.
+    expect(() =>
+      newServerClient.updatePrivacySettings("site-1", {
+        euMode: true,
+        trackingStrength: "strong",
+      }),
+    ).toThrow();
+    expect(() =>
+      newServerClient.updatePrivacySettings("site-1", {
+        euMode: false,
+        trackingStrength: "weak",
+      }),
+    ).toThrow();
+    expect(() =>
+      newServerClient.updatePrivacySettings("site-1", {
+        respectDoNotTrack: true,
+        trafficRetentionPolicy: "indefinite",
+      }),
+    ).toThrow();
+    expect(newServerFetcher).toHaveBeenCalledTimes(3);
+  });
+
   it("exposes Goal CRUD and dedicated summary/timeseries operations", async () => {
     const goalResource = {
       id: "goal-1",

@@ -1,4 +1,3 @@
-import { createDatabaseRuntime } from "@/lib/db";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { readAutomaticIssueFeedbackConfig } from "@/lib/edge/performance-report/config";
 import {
@@ -7,47 +6,19 @@ import {
 } from "@/lib/edge/performance-report/do";
 import { runAutomaticIssueFeedback } from "@/lib/edge/performance-report/sender";
 import type { Env } from "@/lib/edge/types";
-import {
-  nextTaskRunAt,
-  resolveTaskSchedule,
-} from "@/lib/scheduled-task-schedule";
 import { rootSecret } from "@/lib/secrets";
 
 import {
   claimTask,
   loadScheduleStates,
   nextRegularRunAt,
+  registerMissingTasks,
   runClaimedTask,
   type ScheduleStateRow,
   TASK_HANDLERS,
 } from "./execution";
-import { SCHEDULED_TASKS, type ScheduledTaskKey } from "./registry";
+import type { ScheduledTaskKey } from "./registry";
 import { hasTaskRunnerBinding, taskRunner } from "./task-runner";
-
-/** Tasks added by a release start at their next regular time. */
-async function registerMissingTasks(
-  env: Env,
-  states: readonly ScheduleStateRow[],
-  now: number,
-): Promise<void> {
-  const known = new Set<string>(states.map((state) => state.taskKey));
-  for (const task of SCHEDULED_TASKS) {
-    if (known.has(task.key)) continue;
-    const schedule = resolveTaskSchedule(task.internalSchedule, {}, now);
-    await createDatabaseRuntime(env.DB).run({
-      sql: `INSERT OR IGNORE INTO scheduled_task_schedule_state
-          (task_key, enabled, next_run_at, schedule_anchor_at)
-        VALUES (?, ?, ?, ?)`,
-      bindings: [
-        task.key,
-        task.enabled ? 1 : 0,
-        nextTaskRunAt(schedule, now),
-        now,
-      ],
-      tag: "scheduled_tasks.dispatcher.register",
-    });
-  }
-}
 
 /** Known tasks only, in the order of TASK_HANDLERS. */
 function dueTasks(

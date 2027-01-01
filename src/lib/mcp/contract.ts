@@ -408,6 +408,8 @@ export const schemas = {
         "saved_filter",
         "annotation",
         "dashboard",
+        "custom_analysis",
+        "analysis_preset",
         "insight",
         "notification_rule",
       ])

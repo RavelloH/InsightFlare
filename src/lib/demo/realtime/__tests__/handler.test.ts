@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { AiUsageReport } from "@/lib/ai/config";
 import {
   DEMO_SITE_PROFILES,
   findSiteProfile,
@@ -1075,6 +1076,51 @@ describe("mock — handleDemoRequest", () => {
         userDailyLimit: 500,
       });
       saveAi({ dailyLimit: 8000, userDailyLimit: 2000 });
+
+      const provider = (method: string, body?: Record<string, unknown>) =>
+        asRecord(
+          asRecord(
+            ok(
+              handleDemoRequest({
+                path: "/api/private/admin/ai-chat-provider",
+                method,
+                body,
+              }),
+            ).data,
+          ).state,
+        );
+      expect(provider("GET").provider).toMatchObject({ enabled: true });
+      const changed = provider("PATCH", { apiKey: "typed", dailyLimit: 50 });
+      expect(changed.provider).toMatchObject({ dailyLimit: 50 });
+      expect(JSON.stringify(changed)).not.toContain("typed");
+      expect(provider("DELETE")).toMatchObject({ provider: null });
+      const usage = (unit: string, days: number) =>
+        ok(
+          handleDemoRequest({
+            path: "/api/private/admin/ai-usage",
+            params: { unit, days },
+          }),
+        ).data as AiUsageReport;
+      for (const unit of ["neurons", "tokens"]) {
+        const month = usage(unit, 30);
+        const { points: week } = usage(unit, 7);
+        expect(
+          new Set(month.points.map(({ day }) => day)).size,
+        ).toBeGreaterThan(20);
+        expect(month.points.slice(-week.length)).toEqual(week);
+        const total = (list: readonly { amount: number }[]) =>
+          list.reduce((sum, { amount }) => sum + amount, 0);
+        expect(total(month.entries)).toBeCloseTo(total(month.points));
+      }
+      expect(usage("tokens", 0).days).toBe(1);
+      expect(
+        handleDemoRequest({
+          path: "/api/private/admin/ai-chat-provider",
+          method: "PATCH",
+          body: { dailyLimit: 0 },
+        }),
+      ).toMatchObject({ ok: false });
+      provider("PATCH", { dailyLimit: 2_000_000 });
 
       const invalidPagination = asRecord(
         handleDemoRequest({
