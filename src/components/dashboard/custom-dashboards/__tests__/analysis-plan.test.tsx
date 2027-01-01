@@ -1,0 +1,330 @@
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import type { WrittenMetric } from "@/components/dashboard/custom-dashboards/metric-dialog";
+import { PlanPreview } from "@/components/dashboard/custom-dashboards/plan-preview";
+import { PlanQuestions } from "@/components/dashboard/custom-dashboards/plan-questions";
+import {
+  type AnalysisDesign,
+  useAnalysisPlan,
+} from "@/components/dashboard/custom-dashboards/use-analysis-plan";
+import {
+  BUSINESS,
+  fieldsOf,
+} from "@/lib/custom-dashboards/presets/__tests__/business-events";
+import type { GuidedFields } from "@/lib/custom-dashboards/presets/guided";
+import type { Metric } from "@/lib/custom-dashboards/presets/metrics";
+import { getMessages } from "@/lib/i18n/messages";
+
+let written: WrittenMetric;
+const opened = vi.fn();
+let mounts = 0;
+vi.mock("@/components/dashboard/custom-dashboards/canvas-card", () => ({
+  CanvasCard: ({ card }: { card: { id: string; title: string } }) => (
+    <figure data-id={card.id}>{card.title}</figure>
+  ),
+}));
+// The menu is drawn open, since what it does matters here and not how.
+vi.mock("@insightflare/ui/dropdown-menu", () => {
+  const Box = ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  );
+  const Item = ({
+    children,
+    onSelect,
+  }: {
+    children?: React.ReactNode;
+    onSelect?: () => void;
+  }) => (
+    <button type="button" onClick={onSelect}>
+      {children}
+    </button>
+  );
+  const Content = ({
+    children,
+    onCloseAutoFocus,
+  }: {
+    children?: React.ReactNode;
+    onCloseAutoFocus?: (event: { preventDefault: () => void }) => void;
+  }) => (
+    <div onClick={() => onCloseAutoFocus?.({ preventDefault: () => {} })}>
+      {children}
+    </div>
+  );
+  return {
+    DropdownMenu: Box,
+    DropdownMenuContent: Content,
+    DropdownMenuItem: Item,
+    DropdownMenuSeparator: () => null,
+    DropdownMenuSub: Box,
+    DropdownMenuSubContent: Box,
+    DropdownMenuSubTrigger: Box,
+    DropdownMenuTrigger: () => null,
+  };
+});
+vi.mock("@/components/dashboard/custom-dashboards/card-shell", () => ({
+  CardChromeProvider: ({
+    value,
+    children,
+  }: {
+    value: { actions: React.ReactNode };
+    children: React.ReactNode;
+  }) => (
+    <>
+      {children}
+      {value.actions}
+    </>
+  ),
+}));
+vi.mock("@/components/dashboard/custom-dashboards/metric-dialog", () => ({
+  MetricDialog: ({
+    open,
+    onOpenChange,
+    initial,
+    onAdd,
+  }: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    initial?: WrittenMetric;
+    onAdd: (written: WrittenMetric) => void;
+  }) => {
+    const [mount] = useState(() => ++mounts);
+    opened(open, initial, mount);
+    return open ? (
+      <button
+        type="button"
+        onClick={() => {
+          onAdd(written);
+          onOpenChange(false);
+        }}
+      >
+        Write
+      </button>
+    ) : null;
+  },
+}));
+
+const messages = getMessages("en");
+const copy = messages.customAnalyses.metric;
+const READS: Record<string, GuidedFields> = Object.fromEntries(
+  Object.entries(BUSINESS).map(([name, rows]) => [
+    name,
+    {
+      fields: fieldsOf(rows),
+      context: {
+        visitors: "none",
+        sessions: "none",
+        pages: false,
+        records: rows.length,
+        twins: [],
+      },
+      open: false,
+    },
+  ]),
+);
+let host: HTMLDivElement;
+let root: Root;
+let design: AnalysisDesign;
+
+function Page({ name, active }: { name: string; active: boolean }) {
+  design = useAnalysisPlan({
+    siteId: "site-a",
+    eventKey: "custom:" + name,
+    read: READS[name],
+    messages,
+  });
+  return (
+    <>
+      <PlanQuestions design={design} messages={messages} />
+      <PlanPreview
+        key={name}
+        design={design}
+        active={active}
+        siteId="site-a"
+        viewer="viewer"
+        selection={{}}
+        locale="en"
+        messages={messages}
+      />
+    </>
+  );
+}
+
+const show = (name: keyof typeof BUSINESS, active = true) =>
+  act(async () => root.render(<Page name={name} active={active} />));
+const nameOf = (item: Element) =>
+  item.getAttribute("aria-label") ??
+  item.closest("label")?.textContent ??
+  item.textContent;
+/** Presses a control, within what has this text when several are alike. */
+const press = async (name: string, within = "") => {
+  const button = Array.from(
+    host.querySelectorAll("button, [role=checkbox], [role=radio]"),
+  ).find(
+    (item) =>
+      nameOf(item) === name &&
+      (
+        item.closest("fieldset, [data-card-id], li")?.textContent ?? ""
+      ).includes(within),
+  );
+  if (!button) throw new Error(`no ${name} in ${host.textContent}`);
+  await act(async () => (button as HTMLElement).click());
+};
+const shown = () =>
+  Array.from(host.querySelectorAll("figure")).map(
+    ({ textContent }) => textContent,
+  );
+const titles = () => design.plan!.cards.map(({ title }) => title);
+const count = (metric: Partial<Metric>): WrittenMetric => ({
+  metric: {
+    operation: "count",
+    conditions: [],
+    groups: [],
+    unit: { kind: "none" },
+    ...metric,
+  },
+  typed: [],
+});
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  opened.mockReset();
+  mounts = 0;
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+it("starts with what needs no answer, and grows with each one", async () => {
+  await show("payment");
+  expect(shown()).toEqual(titles());
+  expect(titles()).toContain("Records");
+  expect(titles().join()).not.toContain("Total");
+  expect(host.textContent).toContain(
+    "1 records have isTest = true. Should they count?",
+  );
+  expect(host.textContent).toContain(
+    "The name suggests: An amount that each record adds",
+  );
+  // The unit only matters once the amounts are known to add up.
+  expect(host.textContent).not.toContain("In which unit is amount");
+  await press("An amount that each record adds", "amount");
+  expect(host.textContent).toContain("In which unit is amount");
+  await press("Given by currency", "amount");
+  await press("Leave them out");
+  await press("success14");
+  expect(titles().join()).not.toContain("Total amount");
+  await press("Once, with its latest record");
+  expect(titles()).toContain(
+    "Total amount by currency, one per orderId (latest), only status = success and isTest ≠ true",
+  );
+  // What is skipped takes its figures with it, and nothing else.
+  await press(copy.skip, "In which unit is amount");
+  expect(titles().join()).not.toContain("Total amount");
+  expect(titles()).toContain("Records, only isTest ≠ true");
+});
+
+it("leaves out a direction with its questions, and keeps what was said", async () => {
+  await show("payment");
+  await press("An amount that each record adds", "amount");
+  await press("Numbers");
+  expect(host.textContent).not.toContain("What does amount hold");
+  await press("Numbers");
+  expect(host.textContent).toContain("In which unit is amount");
+  for (const direction of design.plan!.directions)
+    await press(copy.plan.directions[direction].name);
+  expect(design.plan!.config).toBeNull();
+  expect(host.textContent).toContain(copy.plan.nothing);
+});
+
+it("looks at the fields that are picked, and at one at least", async () => {
+  await show("wide");
+  expect(host.textContent).not.toContain("What does m40 hold");
+  await press("m40", copy.plan.numbers);
+  expect(host.textContent).toContain("What does m40 hold");
+  for (const { path } of design
+    .plan!.fields.numbers.filter(({ chosen }) => chosen)
+    .slice(1))
+    await press(path.slice(1), copy.plan.numbers);
+  const [last, ...more] = design.plan!.fields.numbers.filter(
+    ({ chosen }) => chosen,
+  );
+  expect(more).toEqual([]);
+  await press(last!.path.slice(1), copy.plan.numbers);
+  expect(
+    design.plan!.fields.numbers.filter(({ chosen }) => chosen),
+  ).toHaveLength(1);
+});
+
+it("changes, adds, removes and puts back single cards", async () => {
+  await show("quiz");
+  const before = titles();
+  const ids = () =>
+    Array.from(host.querySelectorAll("figure")).map((item) => [
+      item.textContent,
+      item.dataset.id,
+    ]);
+  const first = new Map(ids() as [string, string][]);
+  await press(messages.customDashboards.cardActions.remove, "Records by Day");
+  expect(titles()).toHaveLength(before.length - 1);
+  // The others stay what they are, so that nothing is read again.
+  for (const [title, id] of ids()) expect(first.get(title!)).toBe(id);
+  await press("Add: Records by Day");
+  expect(titles()).toEqual(before);
+
+  await press("Show first", "Records by isPassed");
+  expect(titles().indexOf("Records by isPassed")).toBeLessThan(
+    before.indexOf("Records by isPassed"),
+  );
+  await press("Table", "Records by 等级");
+  const grades = () =>
+    design.plan!.cards.find(({ title }) => title === "Records by 等级")!;
+  expect(grades().display.id).toBe("table");
+
+  written = count({ operation: "distinct", path: "/等级" });
+  await press(copy.plan.change, "Records by 等级");
+  expect(opened).toHaveBeenLastCalledWith(
+    true,
+    { metric: grades().metric, typed: [] },
+    1,
+  );
+  await press("Write");
+  expect(titles()).toContain("Different 等级");
+  expect(titles()).not.toContain("Records by 等级");
+
+  written = count({ operation: "sum", path: "/课程名称" });
+  await press(copy.add);
+  await press("Write");
+  expect(host.textContent).toContain("课程名称 holds no numbers.");
+  // What was said about one event is no word about another.
+  await show("level");
+  expect(titles()).not.toContain("Different 等级");
+  await show("quiz");
+  expect(titles()).toContain("Different 等级");
+});
+
+it("says what cannot be told about something that stands", async () => {
+  await show("level");
+  const level = design.plan!.asked.find(({ kind }) => kind === "role")!;
+  expect(host.textContent).not.toContain("No field tells what");
+  await act(async () => design.answer(level.id, ["stands"]));
+  expect(host.textContent).toContain("No field tells what");
+});
+
+it("draws and reads nothing while the draft is open", async () => {
+  await show("job", false);
+  expect(shown()).toEqual([]);
+  expect(design.plan!.cards.length).toBeGreaterThan(0);
+});
