@@ -8,8 +8,10 @@ const HOUR = 3_600_000;
 const GB = 1e9;
 /** Log events carry their size but cannot be summed by it, so it is sampled. */
 const SAMPLES_PER_SLICE = 60;
-const SLICES = 24;
-const PARALLEL = 10;
+const SLICES = 12;
+/** The log API also limits the bytes it scans, so go easy and wait on 429. */
+const PARALLEL = 4;
+const ATTEMPTS = 12;
 /** Tables the Durable Object flushes to; the rest belongs to cron and admin. */
 const WRITE_TABLES = new Set([
   "visits",
@@ -76,6 +78,8 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
   if (from % HOUR || to % HOUR || to <= from)
     throw new Error("The window must start and end on a full UTC hour");
 
+  const pause = (attempt: number) =>
+    options.fetch ? 0 : Math.min(15_000, 2000 * (attempt + 1));
   const headers = {
     authorization: `Bearer ${token}`,
     "content-type": "application/json",
@@ -89,8 +93,11 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
           ? {}
           : { body: typeof body === "string" ? body : JSON.stringify(body) }),
       });
-      if ((response.status === 429 || response.status >= 500) && attempt < 6) {
-        await new Promise((done) => setTimeout(done, 2000 * (attempt + 1)));
+      if (
+        (response.status === 429 || response.status >= 500) &&
+        attempt < ATTEMPTS
+      ) {
+        await new Promise((done) => setTimeout(done, pause(attempt)));
         continue;
       }
       const text = await response.text();
@@ -180,31 +187,44 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
         ...body,
       })) as {
         result: {
-          calculations?: Array<{ aggregates: Array<{ value: number }> }>;
+          calculations?: Array<{
+            alias: string;
+            aggregates: Array<{ value: number }>;
+          }>;
           events?: { events: LogEvent[] };
         };
       }
     ).result;
-  const sum = async (filters: Filter[], key?: string) =>
-    (
-      await logs({
-        view: "calculations",
-        timeframe: { from, to },
-        limit: 10,
-        parameters: {
-          datasets: ["cloudflare-workers"],
-          filters,
-          calculations: [
-            key
-              ? { operator: "sum", key, keyType: "number", alias: "v" }
-              : { operator: "count", alias: "v" },
-          ],
-        },
-      })
-    ).calculations?.[0]?.aggregates[0]?.value ?? 0;
+  /** Only events that carry every key are added up. */
+  const sums = async (filters: Filter[], keys: string[]) => {
+    const { calculations } = await logs({
+      view: "calculations",
+      timeframe: { from, to },
+      limit: 10,
+      parameters: {
+        datasets: ["cloudflare-workers"],
+        filters,
+        calculations: keys.length
+          ? keys.map((key) => ({
+              operator: "sum",
+              key,
+              keyType: "number",
+              alias: key,
+            }))
+          : [{ operator: "count", alias: "count" }],
+      },
+    });
+    return (keys.length ? keys : ["count"]).map(
+      (alias) =>
+        calculations?.find((item) => item.alias === alias)?.aggregates[0]
+          ?.value ?? 0,
+    );
+  };
+  const sum = async (filters: Filter[], key: string) =>
+    (await sums(filters, [key]))[0]!;
   let sampled = 0;
   const volume = async (filters: Filter[]) => {
-    const count = await sum(filters);
+    const count = (await sums(filters, []))[0]!;
     if (!count) return { count, gb: 0 };
     const slice = (to - from) / SLICES;
     let bytes = 0;
@@ -304,22 +324,22 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     };
     await Promise.all([
       ...calls.map(async (filters) => {
-        const [{ count, gb }, cpuMs, wallMs] = await Promise.all([
-          volume(filters),
-          sum(filters, "$workers.cpuTimeMs"),
-          sum(filters, "$workers.wallTimeMs"),
-        ]);
+        const { count, gb } = await volume(filters);
+        if (!count) return;
+        const [cpuMs, wallMs] = (await sums(filters, [
+          "$workers.cpuTimeMs",
+          "$workers.wallTimeMs",
+        ])) as [number, number];
         result.calls += count;
         result.callGb += gb;
         result.cpuMs += cpuMs;
         result.wallMs += wallMs;
       }),
       ...records.map(async (filters) => {
-        const [{ count, gb }, read, written] = await Promise.all([
-          volume(filters),
-          sum(filters, "performance.doSqlRowsRead"),
-          sum(filters, "performance.doSqlRowsWritten"),
-        ]);
+        const { count, gb } = await volume(filters);
+        if (!count) return;
+        const read = await sum(filters, "performance.doSqlRowsRead");
+        const written = await sum(filters, "performance.doSqlRowsWritten");
         result.records += count;
         result.recordGb += gb;
         result.rowsRead += read;

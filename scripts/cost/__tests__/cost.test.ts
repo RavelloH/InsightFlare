@@ -215,6 +215,7 @@ describe("collect", () => {
   it("splits totals by step and never counts a unit twice", async () => {
     const from = Date.parse("2027-01-01T00:00:00Z");
     const sent: string[] = [];
+    let throttled = false;
     const fake = (async (url: string, init?: RequestInit) => {
       const body = String(init?.body ?? "");
       sent.push(body);
@@ -334,7 +335,7 @@ describe("collect", () => {
         view: string;
         parameters: {
           filters: Array<{ key: string; value: string }>;
-          calculations?: Array<{ key?: string }>;
+          calculations?: Array<{ key?: string; alias: string }>;
         };
       };
       if (query.view === "events")
@@ -344,10 +345,14 @@ describe("collect", () => {
           },
         });
       const keys = query.parameters.filters.map((filter) => filter.value);
-      const key = query.parameters.calculations?.[0]?.key;
       const calls = (values: Record<string, number>) =>
         Object.entries(values).find(([name]) => keys.includes(name))?.[1] ?? 0;
-      const value =
+      // The log API answers 429 when it has scanned too much.
+      if (!throttled) {
+        throttled = true;
+        return new Response("slow down", { status: 429 });
+      }
+      const value = (key: string | undefined) =>
         key === "performance.doCalls"
           ? 100
           : key === "performance.kvOperations"
@@ -370,7 +375,14 @@ describe("collect", () => {
                         "/reconcile": 10,
                       });
       return reply({
-        result: { calculations: [{ aggregates: [{ value }] }] },
+        result: {
+          calculations: query.parameters.calculations!.map(
+            ({ key, alias }) => ({
+              alias,
+              aggregates: [{ value: value(key) }],
+            }),
+          ),
+        },
       });
     }) as unknown as typeof fetch;
 
