@@ -167,6 +167,18 @@ describe("the largest groups by day of a large site", () => {
     );
   });
 
+  it("reads the largest sources by day", async () => {
+    const cli = openCli(world.env, { page });
+    const rows = await cli.rows("traffic --by day --and source --limit 3");
+    expect(new Set(rows.map((row) => row.source))).toEqual(
+      new Set(["ref0.example", "ref1.example", "ref2.example"]),
+    );
+    expect(rows).toHaveLength(90);
+    // Few groups are read at once, and whole.
+    const devices = await cli.rows("traffic --by day --and device");
+    expect(new Set(devices.map((row) => row.day)).size).toBe(30);
+  });
+
   it("does not need that for pages by views, in any order", async () => {
     for (const data of [
       byDay("pathname", ["views"]),

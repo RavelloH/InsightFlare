@@ -224,7 +224,10 @@ export function queriesOf(
     const together = [DIMENSIONS, SESSION_FIELDS].some(
       (fields) => fields[by] && fields[and],
     );
+    // By time, all groups may be too many, and then the largest are read.
     if (!together) queries = groups;
+    else if ((by === "day" || and === "day") && (FILTERED[by] || FILTERED[and]))
+      queries = 4 + groups;
   } else if (by === "weekday" || by === "hour_of_day") queries = 15;
   else if (
     by &&

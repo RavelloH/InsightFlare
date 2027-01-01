@@ -1,4 +1,5 @@
 import { zonedIntervalBuckets } from "@/lib/analytics/calendar-buckets";
+import { mcpErrorCode } from "@/lib/mcp/errors";
 
 import {
   ATTRIBUTION_BY,
@@ -290,14 +291,14 @@ export async function readCommand(
     fields: readonly string[],
     metrics: Readonly<Record<string, string>>,
     size: number,
-    fieldNames = SESSION_FIELDS,
+    onMore = cut,
   ) => {
     const day = fields.indexOf("day");
     const out = await query<ExploreRows>("explore", undefined, {
       source,
       dimensions: fields.map((field, i) => ({
         id: `k${i}`,
-        field: { kind: source, field: fieldNames[field] },
+        field: { kind: source, field: SESSION_FIELDS[field] },
       })),
       measures: Object.entries(metrics).map(([id, metric]) => ({
         id,
@@ -311,7 +312,7 @@ export async function readCommand(
           : { id: "sessions", direction: "desc" },
       page: { limit: size },
     });
-    if (out.pagination?.hasMore || out.page?.nextCursor) cut();
+    if (out.pagination?.hasMore || out.page?.nextCursor) onMore();
     return out.rows.map((row) => ({
       keys: fields.map((field, i): CliValue => {
         const value = row.dimensions[`k${i}`]?.value ?? "";
@@ -352,23 +353,6 @@ export async function readCommand(
         ),
       };
     }
-    if (SESSION_FIELDS[by] && SESSION_FIELDS[and]) {
-      const rows = await explore(
-        "session",
-        [by, and],
-        { sessions: "sessions", views: "views" },
-        100,
-      );
-      return {
-        columns: [
-          key(by),
-          key(and),
-          { name: "sessions", add: true },
-          { name: "views", add: true },
-        ],
-        rows: rows.map(({ keys, values }) => [...keys, ...values]),
-      };
-    }
     // Filters on these keep whole sessions. One on a page keeps its views only,
     // whose referrer is mostly the page before, so a page is only the outer one
     // when the other is a time.
@@ -379,6 +363,36 @@ export async function readCommand(
       ...Object.keys(DIMENSIONS),
       ...(byTime ? ["page"] : []),
     ].find((field) => FILTERED[field] && pair.includes(field));
+    if (SESSION_FIELDS[by] && SESSION_FIELDS[and]) {
+      // All groups of each day can be too many. Then the largest are read.
+      const canSplit = byTime && outer !== undefined;
+      let whole = true;
+      const reading = explore(
+        "session",
+        [by, and],
+        { sessions: "sessions", views: "views" },
+        100,
+        () => void (whole = false),
+      );
+      const rows = await (canSplit
+        ? reading.catch((error: unknown) => {
+            whole = false;
+            if (mcpErrorCode(error) !== "query_too_expensive") throw error;
+            return [];
+          })
+        : reading);
+      if (!whole && !canSplit) cut();
+      if (whole || !canSplit)
+        return {
+          columns: [
+            key(by),
+            key(and),
+            { name: "sessions", add: true },
+            { name: "views", add: true },
+          ],
+          rows: rows.map(({ keys, values }) => [...keys, ...values]),
+        };
+    }
     if (!outer)
       throw new CliUsageError(
         `${by} and ${and} cannot be combined. Use --by ${by} with a --filter on the other.`,

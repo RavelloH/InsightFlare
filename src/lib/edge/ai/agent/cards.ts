@@ -114,7 +114,7 @@ const issueText = ({ code, suggestion }: VisualIssue) =>
 /** What to change when the data cannot be read. */
 const READ_PROBLEMS: Readonly<Record<string, string>> = {
   "query-cost-exceeded":
-    'It is too much to read: at most 1000 rows by time and group, and 90 days. Use week or month, a shorter range or a filter, or a report such as traffic.views by day for a longer time. For many groups by time add the step {"top":5}.',
+    "It is too much to read: at most 1000 rows by time and group, and 90 days. Use week or month, a shorter range or a filter, or a report such as traffic.views by day for a longer time.",
   "range-not-supported":
     "The range is too long for this interval. Use day, week or month, or a shorter range.",
   query_budget_exceeded:
@@ -424,7 +424,7 @@ export function createCards(input: CardInput) {
       field === "page.path" && "metric" in weight && weight.metric === "views";
     const names = byPage
       ? (
-          (await ask("traffic", "pages", { limit }))?.items as
+          (await ask("traffic", "pages", { limit: limit + 1 }))?.items as
             Array<{ pathname: string }> | undefined
         )?.map(({ pathname }) => pathname)
       : (
@@ -434,24 +434,33 @@ export function createCards(input: CardInput) {
               dimensions: [group],
               measures: [weight],
               sort: { id: weight.id, direction: "desc" },
-              page: { limit },
+              page: { limit: limit + 1 },
             })
           )?.rows as
             | Array<{ dimensions: Record<string, { value: unknown }> }>
             | undefined
         )?.map(({ dimensions }) => dimensions[group.id]?.value);
-    // A filter cannot select the group without a name.
-    if (
-      !names?.length ||
-      !names.every((name) => typeof name === "string" && name)
-    )
-      return null;
-    const condition = `${field} in ${JSON.stringify(names)}`;
+    // A filter cannot select the group without a name, such as direct visits.
+    const named = names
+      ?.filter(
+        (name): name is string => typeof name === "string" && name !== "",
+      )
+      .slice(0, limit);
+    if (!named?.length) return null;
+    const unnamed =
+      names!.slice(0, limit).includes("") ||
+      names!.slice(0, limit).includes(null);
+    const condition = `${field} in ${JSON.stringify(named)}`;
     return {
       ...built,
       notes: [
         ...built.notes,
-        `There are too many groups to read all of them by time, so only the ${names.length} largest were read${other === "off" ? "" : ", without the rest"}. On a dashboard the card keeps to these.`,
+        `There are too many groups to read all of them by time, so only the ${named.length} largest were read${other === "off" ? "" : ", without the rest"}. On a dashboard the card keeps to these.`,
+        ...(unnamed
+          ? [
+              `Those without a ${seriesField}, such as direct visits, are not in it.`,
+            ]
+          : []),
       ],
       card: {
         ...card,
@@ -570,6 +579,12 @@ export function createCards(input: CardInput) {
           ]
         : [],
     );
+    if (
+      unread.length > 0 &&
+      tooMuch &&
+      !built.card.transforms.some(({ kind }) => kind === "seriesSplit")
+    )
+      unread.push('For many groups by time add the step {"top":5}.');
     if (
       unread.length > 0 &&
       tooMuch &&
