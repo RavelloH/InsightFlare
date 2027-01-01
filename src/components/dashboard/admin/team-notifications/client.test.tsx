@@ -527,7 +527,15 @@ describe("notification rule form", () => {
       schedule: { kind: "daily", time: "09:00" },
       condition: {
         check: "insight",
-        categories: ["traffic", "event", "goal", "quality", "trend", "data"],
+        categories: [
+          "traffic",
+          "event",
+          "goal",
+          "quality",
+          "trend",
+          "performance",
+          "data",
+        ],
         direction: "both",
         importantOnly: false,
         moments: ["live", "new"],
@@ -559,7 +567,14 @@ describe("notification rule form", () => {
     expect(posted()).toMatchObject({
       schedule: { kind: "interval", everyMinutes: 30 },
       condition: {
-        categories: ["traffic", "event", "goal", "quality", "trend"],
+        categories: [
+          "traffic",
+          "event",
+          "goal",
+          "quality",
+          "trend",
+          "performance",
+        ],
         direction: "down",
         importantOnly: true,
         moments: ["new", "recovered"],

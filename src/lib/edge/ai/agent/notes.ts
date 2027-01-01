@@ -68,7 +68,9 @@ export async function readNotes(
             .slice(0, 4)
             .map(({ metric, name, value, expected, window }) => {
               const what = metric === "goal" ? (goals[name] ?? "") : name;
-              return `${metric}${what ? ` ${what}` : ""} ${round(value, 1)}, usual ${round(expected, 1)} (${window})`;
+              const compared =
+                metric === "engagement" ? "other sources" : "usual";
+              return `${metric}${what ? ` ${what}` : ""} ${round(value, 1)}, ${compared} ${round(expected, 1)} (${window})`;
             })
             .join("; "),
           causeText(causeOfSignal(item.cause, item.signals[0]!)),

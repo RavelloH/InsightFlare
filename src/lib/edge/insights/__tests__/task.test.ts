@@ -1803,7 +1803,9 @@ describe("the insight task", () => {
       clients: {},
       windows: Array.from({ length: 48 }, () => [0, 0]),
       engaged: {},
+      landed: {},
       splits: {},
+      perf: {},
     });
     // Pre-populate stored days up to YESTERDAY - 1 (lastDay = YESTERDAY - 3, due = YESTERDAY).
     // Day YESTERDAY is missing; recent refresh targets are [YESTERDAY - 3, YESTERDAY - 1, YESTERDAY].

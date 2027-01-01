@@ -10,6 +10,7 @@ import {
   findMissingInsightDays,
   insightDayChunkSize,
   readInsightDays,
+  readInsightPerf,
   readInsightSplits,
 } from "@/lib/edge/insights/day-store";
 import {
@@ -210,6 +211,7 @@ describe("insight days", () => {
       goals: {},
       // Two pages of one visit.
       engaged: { "news.example": 1 },
+      landed: { "news.example": [1, 1] },
     });
     expect(next).toMatchObject({
       visitors: 1,
@@ -238,6 +240,7 @@ describe("insight days", () => {
 
     const [day] = await count("2026-12-10");
     expect(day!.engaged).toEqual({ "news.example": 1 });
+    expect(day!.landed).toEqual({ "news.example": [2, 1] });
   });
 
   it("keeps which visitors had both names, by what brought them", async () => {
@@ -271,6 +274,28 @@ describe("insight days", () => {
       },
       "campaign>source": { launch: { "news.example": 1 } },
     });
+  });
+
+  it("keeps how fast pages were apart from the counts", async () => {
+    visit("2026-12-10T10:00:00Z", {
+      perf_lcp_ms: 2000,
+      device_type: "mobile",
+    });
+    visit("2026-12-10T11:00:00Z", { visitor_id: "visitor-2" });
+
+    const [day] = await count("2026-12-10");
+    expect(day!.perf).toBeUndefined();
+    const range = {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: dayOf("2026-12-10"),
+      lastDay: dayOf("2026-12-10"),
+    };
+    const perf = await readInsightPerf(env, range);
+    const scopes = perf.get(dayOf("2026-12-10"))!;
+    expect(Object.keys(scopes)).toEqual(["", "/"]);
+    expect(scopes[""]!.visitors).toBe(1);
+    expect(Object.keys(scopes[""]!.cells)).toEqual(['["DE","","mobile"]']);
   });
 
   it("leaves out the machines of developers", async () => {
@@ -662,6 +687,21 @@ describe("insight days", () => {
       visitor_id: "visitor-engaged-external",
       referrer_host: "blog.example",
       duration_ms: 15_000,
+      browser: "Chrome",
+      device_type: "desktop",
+      perf_lcp_ms: 2100,
+      perf_inp_ms: 120,
+      perf_ttfb_ms: 300,
+      perf_cls: 0.04,
+    });
+    visit("2026-12-10T11:32:00Z", {
+      visitor_id: "visitor-bounced-external",
+      referrer_host: "blog.example",
+      duration_ms: 2000,
+      browser: "Safari",
+      device_type: "mobile",
+      perf_lcp_ms: 3200,
+      perf_cls: 0,
     });
     visit("2026-12-10T11:35:00Z", {
       visitor_id: "visitor-engaged-payment",
@@ -698,6 +738,12 @@ describe("insight days", () => {
       { siteId: SITE, timeZone: TIME_ZONE },
       [day],
     );
+    const jsPerf = await readInsightPerf(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
     const fromSql = await countDayBySqlBatch(env, SITE, TIME_ZONE, day);
 
     expect(fromSql.localHosts).toEqual(["localhost"]);
@@ -711,7 +757,9 @@ describe("insight days", () => {
       clients: fromJs!.clients,
       windows: fromJs!.windows,
       engaged: fromJs!.engaged,
+      landed: fromJs!.landed,
       splits: jsSplits.get(day),
+      perf: jsPerf.get(day),
     });
   });
 
@@ -760,6 +808,11 @@ describe("insight days", () => {
                     browser: "Chrome",
                     os: "Linux",
                     timeZone: TIME_ZONE,
+                    device: "",
+                    lcp: null,
+                    inp: null,
+                    ttfb: null,
+                    cls: null,
                   }));
                   return {
                     results: pageRows,

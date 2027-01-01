@@ -16,6 +16,7 @@ import {
   insightDayRange,
   insightName,
   insightNumbers,
+  insightSegmentText,
   insightSubject,
   type InsightTextContext,
   type InsightTextMessages,
@@ -94,6 +95,7 @@ export function insightItemText(
   const { insights } = context.messages;
   const colon = locale === "en" ? ": " : "：";
   const [cause] = insightCauseTexts(item.cause, context);
+  const segment = insightSegmentText([item.signal], context);
   return {
     title: itemTitle(locale, item),
     labels: [
@@ -116,6 +118,7 @@ export function insightItemText(
             )}`,
           ]),
       ...(cause ? [`${cause.label}${colon}${cause.name}`] : []),
+      ...(segment ? [`${segment.label}${colon}${segment.name}`] : []),
     ],
   };
 }

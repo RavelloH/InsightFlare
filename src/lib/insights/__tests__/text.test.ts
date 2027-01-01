@@ -140,6 +140,11 @@ describe("the data behind a signal", () => {
     ["visitors", "", ""],
     ["source", "reddit.com", "?filter[referrer.domain]=reddit.com"],
     ["source", "", "?filter[referrer.domain]=__direct__"],
+    [
+      "engagement",
+      "junk.example",
+      "?scope=session&filter[referrer.domain]=junk.example",
+    ],
     ["page", "/docs", "?filter[page.path]=/docs"],
     ["country", "DE", "?filter[geo.country]=de"],
     ["campaign", "spring", "?filter[utm.campaign]=spring"],

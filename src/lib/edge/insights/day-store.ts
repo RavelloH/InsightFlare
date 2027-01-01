@@ -34,6 +34,7 @@ import {
   type InsightDay,
   type InsightDaySummary,
   type InsightGoalCounts,
+  type InsightLandings,
   type InsightSplits,
   MAX_INSIGHT_NAMES,
   MAX_SPLIT_NAMES,
@@ -46,6 +47,11 @@ import {
   WINDOW_LOOKBACK_MS,
   WindowCounter,
 } from "@/lib/insights/live";
+import {
+  type InsightPerf,
+  PERF_DAYS_READ,
+  PerfCounter,
+} from "@/lib/insights/performance";
 
 import { IS_LOCAL_HOST_SQL, LOCAL_HOST } from "./local-host";
 import { type SplitVisit, splitVisits } from "./splits";
@@ -100,6 +106,11 @@ interface VisitRow {
   readonly browser: string;
   readonly os: string;
   readonly timeZone: string;
+  readonly device: string;
+  readonly lcp: number | null;
+  readonly inp: number | null;
+  readonly ttfb: number | null;
+  readonly cls: number | null;
 }
 /**
  * The visits are counted here instead of in SQL: D1 also bills the rows that
@@ -112,7 +123,9 @@ SELECT started_at AS at, rowid AS id, visitor_id AS visitor,
   COALESCE(hostname, '') AS host, COALESCE(pathname, '') AS page,
   COALESCE(referrer_host, '') AS referrer, COALESCE(country, '') AS country,
   COALESCE(utm_campaign, '') AS campaign, COALESCE(browser, '') AS browser,
-  COALESCE(os, '') AS os, COALESCE(timezone, '') AS timeZone
+  COALESCE(os, '') AS os, COALESCE(timezone, '') AS timeZone,
+  COALESCE(device_type, '') AS device, perf_lcp_ms AS lcp,
+  perf_inp_ms AS inp, perf_ttfb_ms AS ttfb, perf_cls AS cls
 FROM visits
 WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
   AND started_at >= ?2 AND started_at < ?4
@@ -187,25 +200,37 @@ function isElsewhereReferrer(
     });
 }
 
-/** Sessions that did more than arrive, by the host they came from elsewhere. */
-function countEngaged(
+/**
+ * Sessions by the host they came from elsewhere, and of those the ones that did
+ * more than arrive.
+ */
+function countLandings(
   sessions: ReadonlyMap<string, number>,
   durations: ReadonlyMap<string, number>,
   referrers: ReadonlyMap<string, string>,
   hosts: ReadonlySet<string>,
-): InsightCounts {
+): { engaged: InsightCounts; landed: InsightLandings } {
   const isElsewhere = isElsewhereReferrer(hosts);
-  const counts = new Map<string, number>();
+  const counts = new Map<string, [number, number]>();
   for (const [session, pages] of sessions) {
     const host = referrers.get(session)!;
-    if (pages < 2 && durations.get(session)! < ENGAGED_MS) continue;
-    if (isElsewhere(host)) counts.set(host, (counts.get(host) ?? 0) + 1);
+    if (!isElsewhere(host)) continue;
+    const count = counts.get(host) ?? [0, 0];
+    count[0] += 1;
+    if (pages >= 2 || durations.get(session)! >= ENGAGED_MS) count[1] += 1;
+    counts.set(host, count);
   }
-  return Object.fromEntries(
+  const largest = (of: 0 | 1) =>
     [...counts]
-      .sort(([, left], [, right]) => right - left)
-      .slice(0, MAX_INSIGHT_NAMES),
-  );
+      .filter(([, count]) => count[of] > 0)
+      .sort(([, left], [, right]) => right[of] - left[of])
+      .slice(0, MAX_INSIGHT_NAMES);
+  return {
+    engaged: Object.fromEntries(
+      largest(1).map(([host, [, engaged]]) => [host, engaged]),
+    ),
+    landed: Object.fromEntries(largest(0)),
+  };
 }
 
 interface CountedDay {
@@ -227,6 +252,49 @@ const NOT_LOCAL_HOST_SQL = `(hostname IS NULL OR NOT ${IS_LOCAL_HOST_SQL})`;
 const LOCAL_HOST_ONLY_SQL = `(hostname IS NOT NULL AND ${IS_LOCAL_HOST_SQL})`;
 const SITE_PK_PARAM1_SQL =
   "(SELECT site_pk FROM site_identities WHERE site_id = ?1)";
+const PERF_BUCKET = Math.log(1.08);
+const PERF_MAX_PAGES = 10;
+const PERF_MAX_CELLS = 16;
+const PERF_OTHER_CELL = '["","",""]';
+const PERF_SCOPES_CTE = `
+  pv AS (
+    SELECT
+      visitor_id,
+      COALESCE(pathname, '') AS page,
+      json_array(
+        COALESCE(country, ''),
+        COALESCE(browser, ''),
+        COALESCE(device_type, '')
+      ) AS cell,
+      CASE WHEN perf_lcp_ms >= 0 THEN perf_lcp_ms END AS lcp,
+      CASE WHEN perf_inp_ms >= 0 THEN perf_inp_ms END AS inp,
+      CASE WHEN perf_ttfb_ms >= 0 THEN perf_ttfb_ms END AS ttfb,
+      CASE WHEN perf_cls >= 0 THEN perf_cls END AS cls,
+      (CASE WHEN perf_lcp_ms >= 0 THEN 1 ELSE 0 END)
+        + (CASE WHEN perf_inp_ms >= 0 THEN 1 ELSE 0 END)
+        + (CASE WHEN perf_ttfb_ms >= 0 THEN 1 ELSE 0 END)
+        + (CASE WHEN perf_cls >= 0 THEN 1 ELSE 0 END) AS samples
+    FROM visits
+    WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+      AND started_at >= ?2 AND started_at < ?3
+      AND ${NOT_LOCAL_HOST_SQL}
+      AND (perf_lcp_ms >= 0 OR perf_inp_ms >= 0 OR perf_ttfb_ms >= 0 OR perf_cls >= 0)
+  ),
+  top_pages AS (
+    SELECT page AS scope
+    FROM pv
+    WHERE page <> ''
+    GROUP BY page
+    ORDER BY SUM(samples) DESC
+    LIMIT ${PERF_MAX_PAGES}
+  ),
+  scoped AS (
+    SELECT '' AS scope, visitor_id, cell, lcp, inp, ttfb, cls, samples FROM pv
+    UNION ALL
+    SELECT pv.page AS scope, pv.visitor_id, pv.cell, pv.lcp, pv.inp, pv.ttfb, pv.cls, pv.samples
+    FROM pv
+    JOIN top_pages tp ON tp.scope = pv.page
+  )`;
 const SPLIT_DAY_VISITS_CTE = `
   own_hosts AS (
     SELECT DISTINCT COALESCE(hostname, '') AS host
@@ -479,24 +547,74 @@ export async function countDayBySqlBatch(
               AND ${NOT_LOCAL_HOST_SQL}
           ) WHERE rn = 1
         ),
-        engaged_sessions AS (
-          SELECT session_id
+        day_sessions AS (
+          SELECT session_id,
+            CASE
+              WHEN COUNT(*) >= 2
+                OR COALESCE(SUM(CASE WHEN COALESCE(duration_ms, 0) > 0 THEN duration_ms ELSE 0 END), 0) >= ${ENGAGED_MS}
+              THEN 1 ELSE 0
+            END AS is_engaged
           FROM visits
           WHERE site_pk = ${SITE_PK_PARAM1_SQL}
             AND started_at >= ?2 AND started_at < ?4
             AND ${NOT_LOCAL_HOST_SQL}
           GROUP BY session_id
-          HAVING COUNT(*) >= 2
-            OR COALESCE(SUM(CASE WHEN COALESCE(duration_ms, 0) > 0 THEN duration_ms ELSE 0 END), 0) >= ${ENGAGED_MS}
         )
-        SELECT sr.referrer AS name, COUNT(*) AS amount
-        FROM engaged_sessions es
-        JOIN session_ref sr ON sr.session_id = es.session_id
+        SELECT sr.referrer AS name,
+          COUNT(*) AS landed,
+          SUM(ds.is_engaged) AS engaged
+        FROM day_sessions ds
+        JOIN session_ref sr ON sr.session_id = ds.session_id
         WHERE sr.referrer <> ''
-        GROUP BY sr.referrer
-        ORDER BY amount DESC, sr.referrer`,
+        GROUP BY sr.referrer`,
       bindings: [siteId, startMs, lookbackStartMs, endMs],
-      tag: "insights.days.sql_engaged",
+      tag: "insights.days.sql_landings",
+    },
+    {
+      sql: `WITH ${PERF_SCOPES_CTE}
+        SELECT scope, COUNT(DISTINCT visitor_id) AS visitors
+        FROM scoped
+        GROUP BY scope`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_perf_visitors",
+    },
+    {
+      sql: `WITH ${PERF_SCOPES_CTE},
+        ranked_cells AS (
+          SELECT scope, cell,
+            ROW_NUMBER() OVER (PARTITION BY scope ORDER BY SUM(samples) DESC) AS rn
+          FROM scoped
+          GROUP BY scope, cell
+        ),
+        mapped AS (
+          SELECT s.scope,
+            CASE WHEN rc.rn <= ${PERF_MAX_CELLS} THEN s.cell ELSE '${PERF_OTHER_CELL}' END AS cell,
+            s.lcp, s.inp, s.ttfb, s.cls
+          FROM scoped s
+          JOIN ranked_cells rc ON rc.scope = s.scope AND rc.cell = s.cell
+        ),
+        unpivoted AS (
+          SELECT scope, cell, 'lcp' AS metric,
+            CAST(ROUND(LN(lcp + 1) / ${PERF_BUCKET}) AS INTEGER) AS bucket
+          FROM mapped WHERE lcp IS NOT NULL
+          UNION ALL
+          SELECT scope, cell, 'inp' AS metric,
+            CAST(ROUND(LN(inp + 1) / ${PERF_BUCKET}) AS INTEGER) AS bucket
+          FROM mapped WHERE inp IS NOT NULL
+          UNION ALL
+          SELECT scope, cell, 'ttfb' AS metric,
+            CAST(ROUND(LN(ttfb + 1) / ${PERF_BUCKET}) AS INTEGER) AS bucket
+          FROM mapped WHERE ttfb IS NOT NULL
+          UNION ALL
+          SELECT scope, cell, 'cls' AS metric,
+            CAST(ROUND(LN(cls * 1000 + 1) / ${PERF_BUCKET}) AS INTEGER) AS bucket
+          FROM mapped WHERE cls IS NOT NULL
+        )
+        SELECT scope, cell, metric, bucket, COUNT(*) AS amount
+        FROM unpivoted
+        GROUP BY scope, cell, metric, bucket`,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.sql_perf_buckets",
     },
   ]);
 
@@ -581,16 +699,51 @@ export async function countDayBySqlBatch(
     ),
   );
   const isElsewhere = isElsewhereReferrer(ownHosts);
-  const engagedRows = (batchResults[ownHostsOffset + 1]?.results ?? []) as {
-    name: string;
+  const landingRows = (
+    (batchResults[ownHostsOffset + 1]?.results ?? []) as {
+      name: string;
+      landed: number;
+      engaged: number;
+    }[]
+  )
+    .filter(({ name }) => isElsewhere(name))
+    .map(
+      ({ name, landed: landedCount, engaged: engagedCount }) =>
+        [name, [Number(landedCount), Number(engagedCount)] as const] as const,
+    );
+  const largestLanding = (of: 0 | 1) =>
+    [...landingRows]
+      .filter(([, count]) => count[of] > 0)
+      .sort(([, left], [, right]) => right[of] - left[of])
+      .slice(0, MAX_INSIGHT_NAMES);
+  const engaged: InsightCounts = Object.fromEntries(
+    largestLanding(1).map(([host, [, engagedCount]]) => [host, engagedCount]),
+  );
+  const landed: InsightLandings = Object.fromEntries(largestLanding(0));
+
+  const perfVisitorsRows = (batchResults[ownHostsOffset + 2]?.results ??
+    []) as {
+    scope: string;
+    visitors: number;
+  }[];
+  const perfBucketRows = (batchResults[ownHostsOffset + 3]?.results ?? []) as {
+    scope: string;
+    cell: string;
+    metric: "lcp" | "inp" | "ttfb" | "cls";
+    bucket: number;
     amount: number;
   }[];
-  const engaged: InsightCounts = Object.fromEntries(
-    engagedRows
-      .filter(({ name }) => isElsewhere(name))
-      .slice(0, MAX_INSIGHT_NAMES)
-      .map(({ name, amount }) => [name, Number(amount)]),
-  );
+  const perf: InsightPerf = {};
+  for (const { scope, visitors: scopeVisitors } of perfVisitorsRows) {
+    perf[scope] = { visitors: Number(scopeVisitors), cells: {} };
+  }
+  for (const { scope, cell, metric, bucket, amount } of perfBucketRows) {
+    const entry = perf[scope];
+    if (!entry) continue;
+    const cellEntry = (entry.cells[cell] ??= {});
+    const histogram = (cellEntry[metric] ??= {});
+    histogram[String(bucket)] = Number(amount);
+  }
 
   const hasLocalHosts = allLocalHosts.length > 0;
   const events = await database.all<{ event: string }>({
@@ -628,7 +781,9 @@ export async function countDayBySqlBatch(
         gap: Number(bounds.gap ?? 0),
       },
       engaged,
+      landed,
       splits,
+      perf,
     },
     localHosts: allLocalHosts.slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -658,6 +813,7 @@ async function countDay(
   const referrers = new Map<string, string>();
   const splitRows = new Map<string, SplitVisit>();
   const windows = new WindowCounter(startMs, endMs);
+  const perf = new PerfCounter();
   let visits = 0;
   let durationMs = 0;
   let rowsRead = 0;
@@ -726,6 +882,14 @@ async function countDay(
         campaign: row.campaign,
       };
       splitRows.set(JSON.stringify(Object.values(split)), split);
+      perf.add({
+        page: row.page,
+        visitor,
+        country,
+        browser: row.browser,
+        device: row.device,
+        values: row,
+      });
       clients.add(
         JSON.stringify([row.browser, row.os, country, row.timeZone]),
         visitor,
@@ -768,8 +932,9 @@ async function countDay(
       },
       clients: clients.top(MAX_CLIENTS),
       windows: windows.windows(),
-      engaged: countEngaged(sessions, durations, referrers, hosts),
+      ...countLandings(sessions, durations, referrers, hosts),
       splits: splitVisits([...splitRows.values()], hosts),
+      perf: perf.result(),
     },
     localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -1086,7 +1251,8 @@ export async function readFirstInsightDay(
 /**
  * Days of a range that have to be counted before they can be read. `outdated`
  * days only miss a goal that is new or has another condition, the times of day
- * that what happens now is compared with, or what causes are found in.
+ * that what happens now is compared with, what causes or new sources are found
+ * in, or how fast pages were.
  */
 export async function findMissingInsightDays(
   env: Env,
@@ -1104,13 +1270,17 @@ export async function findMissingInsightDays(
       hasWindows: number;
       hasSplits: number;
       hasEngaged: number;
+      hasLanded: number;
+      hasPerf: number;
     }>(
       env,
       range,
       `day, goals_json AS goals,
         json_type(data_json, '$.windows') IS NOT NULL AS hasWindows,
         json_type(data_json, '$.splits') IS NOT NULL AS hasSplits,
-        json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged`,
+        json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged,
+        json_type(data_json, '$.landed') IS NOT NULL AS hasLanded,
+        json_type(data_json, '$.perf') IS NOT NULL AS hasPerf`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -1128,7 +1298,9 @@ export async function findMissingInsightDays(
     else if (
       (!known.hasWindows && day > range.lastDay - LIVE_DAYS_READ) ||
       (!known.hasSplits && day > range.lastDay - CAUSE_DAYS_READ) ||
-      (!known.hasEngaged && day > range.lastDay - ENGAGED_DAYS_READ) ||
+      ((!known.hasEngaged || !known.hasLanded) &&
+        day > range.lastDay - ENGAGED_DAYS_READ) ||
+      (!known.hasPerf && day > range.lastDay - PERF_DAYS_READ) ||
       goals.items.some(
         (goal) =>
           known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,
@@ -1199,7 +1371,8 @@ export async function readInsightDays(
     readStoredDays<{ day: number; data: string; goals: string }>(
       env,
       range,
-      "day, json_remove(data_json, '$.splits') AS data, goals_json AS goals",
+      `day, json_remove(data_json, '$.splits', '$.perf') AS data,
+        goals_json AS goals`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -1243,6 +1416,23 @@ export async function readInsightSplits(
   return new Map(
     results.flatMap(({ day, splits }) =>
       splits ? [[day, JSON.parse(splits) as InsightSplits]] : [],
+    ),
+  );
+}
+
+/** How fast pages were, by day; days without that are left out. */
+export async function readInsightPerf(
+  env: Env,
+  range: InsightDayRange,
+): Promise<Map<number, InsightPerf>> {
+  const rows = await readStoredDays<{ day: number; perf: string | null }>(
+    env,
+    range,
+    "day, json_extract(data_json, '$.perf') AS perf",
+  );
+  return new Map(
+    rows.flatMap(({ day, perf }) =>
+      perf ? [[day, JSON.parse(perf) as InsightPerf]] : [],
     ),
   );
 }

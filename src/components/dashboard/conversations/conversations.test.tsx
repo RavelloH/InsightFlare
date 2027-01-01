@@ -409,8 +409,20 @@ describe("a conversation in the panel", () => {
 
     const finished: ConversationTurn = {
       ...done,
-      text: `${writing.text}\n[[card:gone]]`,
-      cards: ["a", "b", "unused"].map(answerCard),
+      text: `${writing.text}\n[[card:result]]\n[[card:gone]]`,
+      cards: [
+        ...["a", "b", "unused"].map(answerCard),
+        // A dashboard could not read this one again.
+        {
+          ...answerCard("result"),
+          card: {
+            ...metric.card,
+            title: "Worked out",
+            queries: [],
+            transforms: [],
+          },
+        },
+      ],
     };
     // Without a connection it is read again while the charts still load.
     stored = {
@@ -435,7 +447,9 @@ describe("a conversation in the panel", () => {
         { timeout: 20_000 },
       );
     await appears(() => host.querySelectorAll(add).length === 2);
-    expect(host.querySelectorAll("[data-answer-card]")).toHaveLength(2);
+    expect(host.querySelectorAll("[data-answer-card]")).toHaveLength(3);
+    await appears(() => host.textContent!.includes("Worked out"));
+    expect(host.querySelectorAll(add)).toHaveLength(2);
     expect(host.textContent).toContain("Views this week");
     expect(host.textContent).not.toContain("[[card");
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));

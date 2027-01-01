@@ -1867,6 +1867,10 @@ insights:
   lasted: "持续"
   days: "{count} 天"
   cause:
+    devices:
+      desktop: "桌面端"
+      mobile: "移动端"
+      tablet: "平板"
     title: "主要来自"
     source: "主要来源"
     page: "主要页面"
@@ -1890,6 +1894,7 @@ insights:
     important: "仅重要"
     allStatus: "全部状态"
   categories:
+    performance: "性能"
     traffic: "流量"
     event: "事件"
     goal: "目标"
@@ -1898,6 +1903,12 @@ insights:
     discovery: "发现"
     data: "数据异常"
   subjects:
+    wholeSite: "全站"
+    lcp: "LCP（{name}）"
+    inp: "INP（{name}）"
+    ttfb: "TTFB（{name}）"
+    engagement: "{name} 的有效访问率"
+    cls: "CLS（{name}）"
     visitors: "访客数"
     source: "来自 {name} 的访客数"
     direct: "无引荐来源的访客数"
@@ -1912,6 +1923,8 @@ insights:
     referrer: "{name}"
   deletedGoal: "已删除的目标"
   titles:
+    slower: "性能变慢：{subject}"
+    poorSource: "来自 {name} 的访问大多立即离开"
     up: "{subject}明显上升"
     down: "{subject}明显下降"
     trendUp: "近 4 周{subject}持续上升"
@@ -1921,6 +1934,8 @@ insights:
     silent: "没有收到访问"
     referrer: "新引荐来源：{subject}"
   numbers:
+    p75: "p75 {value}，之前 {expected}"
+    others: "有效访问 {value}，其他来源 {expected}"
     day: "{value}，往常约 {expected}"
     week: "7 天 {value}，往常约 {expected}"
     month: "28 天 {value}，之前 28 天 {expected}"
@@ -1936,6 +1951,9 @@ insights:
     day: "日期"
     value: "实际"
     expected: "往常"
+    engaged: "有效访问率"
+    others: "其他来源"
+    engagedHint: "有效访问：浏览了第二个页面，或停留超过 10 秒。"
     now: "此刻"
     change: "变化"
     firstSeen: "新出现"
@@ -3466,6 +3484,7 @@ notificationEmail:
     previousPeriod: "上一时段"
     lastWeek: "上周同一时段"
     usual: "往常水平"
+    others: "其他来源"
   test:
     subject: InsightFlare 通知测试
     title: InsightFlare 通知测试
