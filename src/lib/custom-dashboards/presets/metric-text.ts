@@ -156,12 +156,5 @@ export function metricProblemText(problem: MetricProblem, copy: Copy) {
 }
 
 /** Says that a card holds only part of its groups. */
-export const cutText = (
-  { path, count }: { readonly path: string; readonly count: number },
-  copy: Copy,
-) =>
-  formatI18nTemplate(copy.cut, {
-    field: fieldName(path),
-    count,
-    limit: MAX_ROWS,
-  });
+export const cutText = (count: number, copy: Copy) =>
+  formatI18nTemplate(copy.cut, { count, limit: MAX_ROWS });

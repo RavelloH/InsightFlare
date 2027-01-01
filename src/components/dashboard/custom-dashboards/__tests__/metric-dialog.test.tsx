@@ -434,7 +434,7 @@ describe("writing out a figure", () => {
     await choose(copy.operation, "latest");
     await choose(copy.field, "/left");
     await choose(copy.groupBy, "/account");
-    expect(host.textContent).toContain("401 different values and a card holds");
+    expect(host.textContent).toContain("up to 401 groups and a card holds");
     await press(copy.submit);
     expect(onAdd).toHaveBeenCalledOnce();
   });

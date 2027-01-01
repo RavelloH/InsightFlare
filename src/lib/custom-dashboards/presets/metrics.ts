@@ -199,7 +199,7 @@ export type MetricCard =
   | {
       readonly ok: true;
       /** There are more groups than the card reads. */
-      readonly cut?: { readonly path: string; readonly count: number };
+      readonly cut?: number;
       readonly card: Extract<AnalysisCard, { recipe: unknown }>;
     }
   | { readonly ok: false; readonly problem: MetricProblem };
@@ -594,27 +594,26 @@ export function compileMetric({
     )
       ? [...shown, { kind: "field", path: convert.path }]
       : shown;
-  // What each side is in, where no group keeps the units apart. Dollars per
-  // kilogram are a figure, dollars less euros are none.
-  const less = operation === "difference";
-  const sides = new Map<string, string>();
-  if (less && single !== undefined) sides.set("", single);
-  const split = new Set<string>();
-  for (const { path, part } of unitPaths) {
-    if (path === unitBy && single !== undefined) continue;
-    if (by.some((group) => group.kind === "field" && group.path === path)) {
-      split.add(path);
-      continue;
-    }
-    const code = only(path, part);
-    const side = less ? "" : path;
-    if (code === undefined || (sides.get(side) ?? code) !== code)
-      return refuse({ code: "mixedUnits", path });
-    sides.set(side, code);
-  }
-  // Nor can one side be in the unit of its group and the other in its own.
-  if (less && split.size + sides.size > 1)
-    return refuse({ code: "mixedUnits", path: [...split][0]! });
+  // What each side is in. Dollars per kilogram are a figure, dollars less
+  // euros are none, unless one group keeps the units of both sides apart.
+  const sides = unitPaths.map(({ path, part }) => ({
+    path,
+    code: path === unitBy && single !== undefined ? single : only(path, part),
+    split: by.some((group) => group.kind === "field" && group.path === path),
+  }));
+  const [first] = sides;
+  const mixed =
+    operation === "difference"
+      ? sides.every(({ path, split }) => split && path === first!.path)
+        ? undefined
+        : sides.find(({ code }) => code === undefined || code !== first!.code)
+      : sides.find(
+          ({ path, code, split }) =>
+            !split &&
+            (code === undefined ||
+              sides.some((side) => side.path === path && side.code !== code)),
+        );
+  if (mixed) return refuse({ code: "mixedUnits", path: mixed.path });
   if (
     (operation === "latest" ||
       parts.some((part) => part.operation === "latest")) &&
@@ -667,7 +666,12 @@ export function compileMetric({
     (Math.ceil(rows / 100) * reads * 2 > 8 ||
       (timed && (reads > 2 || by.length > 1)));
   if (widest && rows > limit)
-    return refuse({ code: "tooManyGroups", ...widest, limit });
+    return refuse({
+      code: "tooManyGroups",
+      path: widest.path,
+      count: rows,
+      limit,
+    });
   if (
     SAMPLED.includes(operation) &&
     !conditions.length &&
@@ -1095,7 +1099,7 @@ export function compileMetric({
     recipe: Omit<CardRecipe, "queries" | "transforms">,
   ): MetricCard => ({
     ok: true,
-    ...(widest && rows > MAX_ROWS ? { cut: widest } : {}),
+    ...(rows > MAX_ROWS ? { cut: rows } : {}),
     card: {
       id: "metric",
       title: title.slice(0, DASHBOARD_LIMITS.titleLength),

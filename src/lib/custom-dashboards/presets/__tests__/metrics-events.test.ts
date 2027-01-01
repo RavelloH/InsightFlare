@@ -275,10 +275,23 @@ describe("two events", () => {
       unit: { kind: "currency", path: "/currency", minor: false },
     } as const;
     const others = { [REFUND]: fees };
-    for (const groups of [[], byCurrency])
+    for (const groups of [[], byCurrency]) {
+      // In one currency, they can be taken off each other under either name.
+      expect(
+        compile(
+          rows,
+          { operation: "difference", groups, ...asked, unit: { kind: "none" } },
+          {
+            [REFUND]: [
+              { currency: "USD", fee: { amount: 1, currency: "USD" } },
+            ],
+          },
+        ),
+      ).toMatchObject({ ok: true });
       expect(
         compile(rows, { operation: "difference", groups, ...asked }, others),
       ).toMatchObject({ ok: false, problem: { code: "mixedUnits" } });
+    }
     // What a fee is of an amount has no currency of its own.
     expect(
       compile(rows, { operation: "ratio", ...asked }, others),
@@ -431,10 +444,23 @@ describe("the latest value of each", () => {
 
   it("says that a card holds only part of 401 accounts", async () => {
     const made = compile(accounts(401), latest);
-    expect(made).toMatchObject({
-      ok: true,
-      cut: { path: "/account", count: 401 },
-    });
+    expect(made).toMatchObject({ ok: true, cut: 401 });
+    // By two fields, it is their groups that count.
+    const regions = times(600, (index) => ({
+      account: "a" + (index % 30),
+      region: "r" + (index % 20),
+      balance: index,
+    }));
+    expect(
+      compile(regions, {
+        ...latest,
+        path: "/balance",
+        groups: [
+          { kind: "field", path: "/account" },
+          { kind: "field", path: "/region" },
+        ],
+      }),
+    ).toMatchObject({ ok: true, cut: 600 });
     // The figures stand for themselves: nothing adds them up.
     expect(made.ok && made.card.recipe.chart).toBe("category-bar");
     expect(made.ok && made.card.recipe.transforms).toBeUndefined();
