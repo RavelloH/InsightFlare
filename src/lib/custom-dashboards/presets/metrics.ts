@@ -753,14 +753,19 @@ export function compileMetric({
   const kept = each?.keep === "latest" || each?.keep === "first";
   const places = by.reduce(
     (total, group) =>
-      total * (group.kind === "time" ? PERIODS[group.interval] : 1),
+      group.kind === "time"
+        ? total * PERIODS[group.interval]
+        : // How many pages and sources an object has is not known.
+          kept || group.kind === "field"
+          ? total
+          : Infinity,
     kept ? 1 : rows,
   );
   const held = counts?.startsWith("/") ? fieldAt(counts) : undefined;
   const samples = held && {
     path: held.path,
     count: each
-      ? Math.min(held.events, (held.distinct ?? 0) * places)
+      ? Math.min(held.events, (held.distinct || 1) * places)
       : held.events,
   };
   if (

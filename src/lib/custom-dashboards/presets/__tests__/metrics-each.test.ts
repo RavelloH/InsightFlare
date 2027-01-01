@@ -277,6 +277,15 @@ describe("one value of each object", () => {
     expect(daily(219)).toBeNull();
     expect(daily(220)).toMatchObject({ count: 220 * 91 });
     expect(daily(1_000)).toMatchObject({ count: 2 * MAX_SAMPLES });
+    // Nothing says how many pages an object has records on.
+    const pages = (keep: "latest" | "max") =>
+      refused(
+        { ...asked({ ...by, keep }), groups: [{ kind: "page" }] },
+        rows,
+        fields,
+      );
+    expect(pages("latest")).toBeNull();
+    expect(pages("max")).toMatchObject({ count: 2 * MAX_SAMPLES });
     // And what is the highest in each plan is a value for each plan.
     const plans = (keep: "latest" | "max") =>
       refused(

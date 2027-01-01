@@ -575,7 +575,8 @@ async function readEventRowsFromSource(
     ...(statistics.length
       ? [
           "MIN(occurred_at) AS occurred_at",
-          "substr(MIN(printf('%020d',occurred_at)||event_id),21) AS event_id",
+          // As a blob, since an identifier may hold any character.
+          "CAST(substr(CAST(MIN(printf('%020d',occurred_at)||event_id) AS BLOB),21) AS TEXT) AS event_id",
         ]
       : []),
     ...(siteNamespaced ? ["site_pk"] : []),

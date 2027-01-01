@@ -295,12 +295,20 @@ describe("events reduced per object", () => {
     db.exec(`UPDATE events SET occurred_at = (SELECT min(occurred_at) FROM events
         WHERE json_extract(properties_json,'$.amount') = 1)
       WHERE json_extract(properties_json,'$.amount') = 2`);
-    const [row] = await read({
-      measures: { orders: countOf("event") },
-      statistics: { first: { operation: "first", field: amount } },
-      perObject: per("/orderId", "sum", "/amount"),
-    });
-    expect(row).toEqual({ orders: 2, first: 1 });
+    const first = async () => {
+      const [row] = await read({
+        measures: { orders: countOf("event") },
+        statistics: { first: { operation: "first", field: amount } },
+        perObject: per("/orderId", "sum", "/amount"),
+      });
+      return row;
+    };
+    expect(await first()).toEqual({ orders: 2, first: 1 });
+    // The whole identifier counts, whatever it holds.
+    db.exec(`UPDATE events
+      SET event_id = 'n' || char(0) || (3 - json_extract(properties_json,'$.amount'))
+      WHERE json_extract(properties_json,'$.amount') < 3`);
+    expect(await first()).toEqual({ orders: 2, first: 42 });
   });
 
   it("keeps the last value of every day", async () => {
