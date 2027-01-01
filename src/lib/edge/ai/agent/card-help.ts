@@ -71,4 +71,5 @@ options: stack none|grouped|stacked|percent, orientation horizontal|vertical, di
 Ranges: ${RANGE_HELP}.
 Examples:
 {"id":"sources","title":"Sources by day","chart":"time-bar","data":[{"from":"visits","by":["day","referrerHost"],"measures":["views"]}],"steps":[{"top":5}],"options":{"stack":"stacked"}}
+{"id":"pages","title":"Top 5 pages by day","chart":"line","data":[{"from":"visits","by":["day","pathname"],"measures":["views"]}],"steps":[{"top":5}]}
 {"id":"visitors","title":"Visitors","chart":"metric","data":[{"id":"all","from":"traffic.visitors"},{"id":"days","from":"traffic.visitors","by":"day"}],"bind":{"value":"all.value","trend":"days.value"},"compare":true}`;
