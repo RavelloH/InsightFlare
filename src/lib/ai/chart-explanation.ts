@@ -57,6 +57,9 @@ export const ChartExplainInputSchema = z
       .max(EXPLAIN_MAX_ROWS),
     /** The card has more rows than the ones sent here. */
     truncated: z.boolean(),
+    /** The rows name places, or addresses with personal data in them.
+     * Taken for true when it is missing. */
+    detailed: z.boolean().optional(),
     trend: z
       .strictObject({
         interval: z.enum(["minute", "hour", "day", "week", "month"]),
@@ -106,9 +109,17 @@ export type AiFailure =
   /** The answer quoted numbers that are not in the data. */
   | "unreliable";
 
+/** `not_shared` is for what may not be sent to the connected model service. */
+export type AssistFailure = AiFailure | "not_shared";
+
 export type ChartExplainResult =
-  { status: "ok"; findings: string[] } | { status: "error"; reason: AiFailure };
+  | { status: "ok"; findings: string[] }
+  | { status: "error"; reason: AssistFailure };
 
 export interface ChartExplainStatus {
   available: boolean;
+  /** Whether questions can be asked in a conversation. */
+  conversations: boolean;
+  /** False when charts with `detailed` rows cannot be explained. */
+  detailed: boolean;
 }

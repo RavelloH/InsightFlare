@@ -14,6 +14,7 @@ import {
   canvasSchemaResolvers,
   inferCanvasCardSchema,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import { canvasQueryIssue } from "@/lib/custom-dashboards/query/canvas-query-issue";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 
 import type {
@@ -180,7 +181,10 @@ const refuse = (detail: string): CardPresetIssue => ({
 });
 
 /** Problems that would keep the card from being saved or read. */
-function checkCard(card: DashboardCardV2, size: CardSize): CardPresetIssue[] {
+export function checkCanvasCard(
+  card: DashboardCardV2,
+  size: CardSize,
+): CardPresetIssue[] {
   const schemas = inferCanvasCardSchema(card);
   const { field, kind } = canvasSchemaResolvers(schemas);
   const compiled = compileCanvasVisualization(
@@ -190,6 +194,18 @@ function checkCard(card: DashboardCardV2, size: CardSize): CardPresetIssue[] {
     kind,
   );
   return [
+    ...card.queries.flatMap((query) => {
+      const issue = canvasQueryIssue(query);
+      return issue
+        ? [
+            refuse(
+              ["queries", query.id, ...issue.path].join(".") +
+                ": " +
+                issue.suggestion,
+            ),
+          ]
+        : [];
+    }),
     ...[...schemas.values()].flatMap((schema) =>
       schema.status === "error" ? [refuse(schema.message)] : [],
     ),
@@ -280,7 +296,7 @@ export function instantiateCardPreset(
         refuse(path.join(".") + ": " + message),
       ),
     };
-  const issues = checkCard(parsed.data, size);
+  const issues = checkCanvasCard(parsed.data, size);
   if (issues.length) return { ok: false, issues };
   const card = names.cardId
     ? { ...parsed.data, id: names.cardId }

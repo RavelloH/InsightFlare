@@ -11,8 +11,8 @@ import {
 } from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import {
-  type SiteExploreQueryDto,
-  SiteExploreQueryDtoSchema,
+  type CanvasExploreQueryDto,
+  CanvasExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   applyDemoFilters,
@@ -80,7 +80,7 @@ function invalid(path: string, code: string) {
 
 /** The team overview and scoreboard use the site's traffic curve. Only an
  * unfiltered view count by site and time can use that same aggregate. */
-export function isTeamViewSeries(input: SiteExploreQueryDto) {
+export function isTeamViewSeries(input: CanvasExploreQueryDto) {
   if (
     input.source !== "visit" ||
     input.filter ||
@@ -110,7 +110,7 @@ export function executeDemoExplore(
   teamCurves = false,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
   const siteIds = typeof sites === "string" ? [sites] : sites;
-  const parsed = SiteExploreQueryDtoSchema.safeParse(raw);
+  const parsed = CanvasExploreQueryDtoSchema.safeParse(raw);
   if (!parsed.success) return invalid("body", "invalid_explore_query");
   const { page, ...query } = parsed.data;
   if (
@@ -181,7 +181,7 @@ export function executeDemoExplore(
 
 function runDemoExplore(
   siteIds: readonly string[],
-  input: SiteExploreQueryDto,
+  input: CanvasExploreQueryDto,
   now: number,
   factBrush?: ExploreFactBrush,
   teamCurves = false,

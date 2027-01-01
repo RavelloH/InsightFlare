@@ -1,6 +1,7 @@
 import { memo, useMemo } from "react";
 import { TrafficPairBarChart } from "@insightflare/product-ui/charts";
 import { useDetailModalClose } from "@insightflare/product-ui/detail-drawer";
+import { Button } from "@insightflare/ui/button";
 import {
   Card,
   CardContent,
@@ -21,6 +22,7 @@ import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-h
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
+import { analysisHref } from "@/lib/custom-dashboards/client/custom-analyses";
 import {
   fetchEventTypeContextCards,
   fetchEventTypeDetail,
@@ -29,12 +31,15 @@ import {
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { eventAddressName } from "@/lib/dashboard/event-display";
+import { eventAddressParams } from "@/lib/dashboard/event-display";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
+import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import Link from "@/lib/router";
 interface EventTypeDetailClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -42,6 +47,7 @@ interface EventTypeDetailClientPageProps {
   siteDomain: string;
   pathname: string;
   eventName: string;
+  canCreateAnalysis?: boolean;
 }
 function emptyEventTypeDetail(eventName: string): EventTypeDetailData {
   return {
@@ -243,6 +249,7 @@ export const EventTypeDetailClientPage = memo(
     siteDomain,
     pathname,
     eventName,
+    canCreateAnalysis,
   }: EventTypeDetailClientPageProps) {
     const modalClose = useDetailModalClose();
     const liveSearchParams = useLiveSearchParams();
@@ -531,6 +538,32 @@ export const EventTypeDetailClientPage = memo(
           backHref={eventsPath}
           backLabel={messages.events.backToEvents}
           onBack={modalClose ?? undefined}
+          extraActions={
+            canCreateAnalysis &&
+            (() => {
+              const target =
+                eventAddressParams(eventName).eventKey ??
+                eventKey(eventName, false);
+              const base = analysisHref(
+                eventsPath + "/analysis/new",
+                liveSearchParams,
+              );
+              return (
+                <Button asChild variant="outline" size="sm">
+                  <Link
+                    href={
+                      base +
+                      (base.includes("?") ? "&" : "?") +
+                      "event=" +
+                      encodeURIComponent(target)
+                    }
+                  >
+                    {messages.customAnalyses.fromEvent}
+                  </Link>
+                </Button>
+              );
+            })()
+          }
         />
 
         <div className="space-y-6">

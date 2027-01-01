@@ -91,6 +91,31 @@ export async function loadScheduleStates(
   return results;
 }
 
+/** Tasks added by a release start at their next regular time. */
+export async function registerMissingTasks(
+  env: Pick<Env, "DB">,
+  states: readonly ScheduleStateRow[],
+  now = epochSeconds(),
+  taskKeys?: readonly ScheduledTaskKey[],
+): Promise<void> {
+  const known = new Set<string>(states.map((state) => state.taskKey));
+  const targetKeys = taskKeys ? new Set<string>(taskKeys) : null;
+  for (const task of SCHEDULED_TASKS) {
+    if (targetKeys && !targetKeys.has(task.key)) continue;
+    if (known.has(task.key)) continue;
+    const nextRunAt = task.internalSchedule
+      ? nextTaskRunAt(resolveTaskSchedule(task.internalSchedule, {}, now), now)
+      : 0;
+    await createDatabaseRuntime(env.DB).run({
+      sql: `INSERT OR IGNORE INTO scheduled_task_schedule_state
+          (task_key, enabled, next_run_at, schedule_anchor_at)
+        VALUES (?, ?, ?, ?)`,
+      bindings: [task.key, task.enabled ? 1 : 0, nextRunAt, now],
+      tag: "scheduled_tasks.dispatcher.register",
+    });
+  }
+}
+
 /**
  * `dueAt` limits the claim to an enabled task that is still due with the
  * schedule that was read. Manual runs and follow-ups leave it out.

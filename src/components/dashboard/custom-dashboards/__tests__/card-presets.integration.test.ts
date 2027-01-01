@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { canvasDistributionScene } from "@/components/dashboard/custom-dashboards/canvas-plot-distribution";
 import { canvasReadyStatus } from "@/components/dashboard/custom-dashboards/canvas-render";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { readDatasetValue } from "@/lib/analytics/dataset";
 import {
   dashboardSources,
@@ -28,6 +27,7 @@ import {
 } from "@/lib/custom-dashboards/presets/dashboards";
 import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import type { Env } from "@/lib/edge/types";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 

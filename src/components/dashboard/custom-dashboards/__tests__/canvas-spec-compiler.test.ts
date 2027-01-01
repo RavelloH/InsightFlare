@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { specPlane } from "@/components/dashboard/custom-dashboards/canvas-plot-layer";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
   type DatasetTable,
@@ -11,6 +10,7 @@ import {
   compileCanvasVisualization,
   specVisualizationSchema,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { getMessages } from "@/lib/i18n/messages";
 
 const column = (

@@ -19,6 +19,36 @@ export const resourceDetails: Record<
     notes: string[];
   }
 > = {
+  custom_analysis: {
+    discoveryExample: {
+      type: "resource",
+      resourceType: "custom_analysis",
+      subject,
+    },
+    createExample: preview("custom_analysis", {
+      name: "Signup activity",
+      prepare: {
+        kind: "preset",
+        preset: "event-overview",
+        eventKeys: ["custom:signup"],
+      },
+      preview: { cardIds: ["activity-1"] },
+    }),
+    readExample: {
+      subject,
+      type: "custom_analysis",
+      id: "<analysis id>",
+      view: "data",
+      cardIds: ["activity-1"],
+    },
+    deleteEffect:
+      "Archives the analysis. The confirmation call requires the current version.",
+    notes: [
+      "Discover analysis_preset resources for required answers and versions, then use a dry run to prepare the Canvas.",
+      "Pass a stable idempotencyKey for create or copy execution. Create accepts editable config, a prepare recipe, or copyFrom with the current source id and version.",
+      "Saved card reads and draft previews use the same project and reporting period as Canvas. One request reads at most four cards.",
+    ],
+  },
   goal: {
     createExample: preview("goal", {
       name: "Pricing page conversion",

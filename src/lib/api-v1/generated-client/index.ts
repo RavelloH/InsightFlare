@@ -558,12 +558,16 @@ export interface ApiV1GeneratedClient {
   ): Promise<ApiV1GeneratedResult<TrackingSettings>>;
   getPrivacySettings(
     siteId: string,
-    options?: ApiV1GeneratedRequestOptions,
+    options?: ApiV1GeneratedRequestOptions & {
+      readonly includeDetails?: boolean;
+    },
   ): Promise<ApiV1GeneratedResult<PrivacySettings>>;
   updatePrivacySettings(
     siteId: string,
     input: Parameters<typeof UpdatePrivacySettingsBodySchema.parse>[0],
-    options?: ApiV1GeneratedRequestOptions,
+    options?: ApiV1GeneratedRequestOptions & {
+      readonly includeDetails?: boolean;
+    },
   ): Promise<ApiV1GeneratedResult<PrivacySettings>>;
   getSharingSettings(
     siteId: string,
@@ -1133,10 +1137,12 @@ export function createApiV1GeneratedClient(
       });
     },
     getPrivacySettings(siteId, options) {
+      const suffix = options?.includeDetails ? "?includeDetails=true" : "";
       return request(transport, {
-        path: apiV1GeneratedRoutePath("settings.privacy.get", {
-          siteId: siteId,
-        }),
+        path:
+          apiV1GeneratedRoutePath("settings.privacy.get", {
+            siteId: siteId,
+          }) + suffix,
         method: apiV1GeneratedRouteMethod("settings.privacy.get"),
         responseSchema: apiV1SuccessEnvelopeSchema(PrivacySettingsSchema),
         signal: options?.signal,
@@ -1144,10 +1150,12 @@ export function createApiV1GeneratedClient(
     },
     updatePrivacySettings(siteId, input, options) {
       const parsed = UpdatePrivacySettingsBodySchema.parse(input);
+      const suffix = options?.includeDetails ? "?includeDetails=true" : "";
       return request(transport, {
-        path: apiV1GeneratedRoutePath("settings.privacy.update", {
-          siteId: siteId,
-        }),
+        path:
+          apiV1GeneratedRoutePath("settings.privacy.update", {
+            siteId: siteId,
+          }) + suffix,
         method: apiV1GeneratedRouteMethod("settings.privacy.update"),
         body: parsed,
         responseSchema: apiV1SuccessEnvelopeSchema(PrivacySettingsSchema),

@@ -9,6 +9,7 @@ import {
   filter,
   insert,
   limit,
+  onConflictDoNothing,
   onConflictDoUpdate,
   param,
   project,
@@ -86,8 +87,8 @@ export async function replaceConfig(
   key: string,
   before: Record<string, unknown>,
   value: Record<string, unknown>,
-): Promise<void> {
-  await database(env).run(
+): Promise<boolean> {
+  const { meta } = await database(env).run(
     compileD1Mutation(
       update(schema.configs, (columns) => ({
         set: { value_json: JSON.stringify(value), updated_at: unixepoch() },
@@ -99,6 +100,30 @@ export async function replaceConfig(
       { tag: "system.configs.replace" },
     ),
   );
+  return meta.changes > 0;
+}
+
+/** Leaves the config alone if there is one by now. */
+export async function insertConfig(
+  env: Pick<Env, "DB">,
+  key: string,
+  value: Record<string, unknown>,
+): Promise<boolean> {
+  const { meta } = await database(env).run(
+    compileD1Mutation(
+      onConflictDoNothing(
+        insert(schema.configs, {
+          config_key: key,
+          value_json: JSON.stringify(value),
+          created_at: unixepoch(),
+          updated_at: unixepoch(),
+        }),
+        ["config_key"],
+      ),
+      { tag: "system.configs.insert" },
+    ),
+  );
+  return meta.changes > 0;
 }
 
 export async function deleteConfig(

@@ -20,6 +20,7 @@ import {
   GetAnnotationInputSchema,
   GetFunnelInputSchema,
   GetGoalInputSchema,
+  GetPrivacySettingsInputSchema,
   GetProjectInputSchema,
   GetSiteInputSchema,
   GoalResourceSchema,
@@ -180,7 +181,7 @@ const routeConfigs: Record<ResourceRouteId, ResourceRouteConfig> = {
     operation: "settings.privacy.get",
     method: "GET",
     scope: "site_config:read",
-    schema: SiteSettingsInputSchema,
+    schema: GetPrivacySettingsInputSchema,
   },
   "settings.privacy.update": {
     operation: "settings.privacy.update",
@@ -454,9 +455,32 @@ export async function handlePlannedResourceRoute(input: {
         }
       : null
     : {};
+  const isPrivacySettings =
+    config.operation === "settings.privacy.get" ||
+    config.operation === "settings.privacy.update";
+  let privacyQueryInput: { includeDetails?: boolean } = {};
+  if (isPrivacySettings) {
+    if (
+      config.operation === "settings.privacy.update" &&
+      body &&
+      typeof body === "object" &&
+      "includeDetails" in body
+    ) {
+      return error(request, "validation_failed");
+    }
+    if (query.has("includeDetails")) {
+      const values = query.getAll("includeDetails");
+      const raw = values.length === 1 ? values[0] : null;
+      if (raw !== "true" && raw !== "false") {
+        return error(request, "validation_failed");
+      }
+      privacyQueryInput = { includeDetails: raw === "true" };
+    }
+  }
   const base = {
     ...(body && typeof body === "object" ? body : {}),
     ...(queryInput ?? {}),
+    ...privacyQueryInput,
     ...(input.siteId ? { siteId: input.siteId } : {}),
     ...(input.projectId ? { projectId: input.projectId } : {}),
     ...(input.funnelId ? { funnelId: input.funnelId } : {}),

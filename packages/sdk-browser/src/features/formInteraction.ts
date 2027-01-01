@@ -2,16 +2,8 @@ import type { FormAttemptResult } from "../client";
 import { api, S, settle, type Visit } from "../kernel";
 import { isPrivate, visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
-import {
-  formOf,
-  formWatcher,
-  identify,
-  now,
-  onInput,
-  SEARCH,
-  since,
-  type FormIdentity,
-} from "./forms";
+import { formOf, identify, SEARCH, type FormIdentity } from "./forms";
+import { formWatcher, now, onInput, since } from "./formTrack";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";

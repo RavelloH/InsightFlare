@@ -95,7 +95,7 @@ export interface ApiV1ApplicationOperationMap {
     error: "not_found" | "internal_error";
   };
   "settings.privacy.get": {
-    input: z.infer<typeof ResourceContract.SiteSettingsInputSchema>;
+    input: z.infer<typeof ResourceContract.GetPrivacySettingsInputSchema>;
     result: z.infer<typeof ResourceContract.PrivacySettingsSchema>;
     error: "not_found" | "internal_error";
   };
