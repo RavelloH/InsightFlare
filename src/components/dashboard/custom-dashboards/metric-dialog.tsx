@@ -48,6 +48,12 @@ import { MetricPreview } from "./metric-preview";
 const DAY = 86_400_000;
 
 /** What an event holds, of at most the last 30 days before the window ends. */
+/** The latest part of a period, which is what an event is read for. */
+export const guidedWindow = (window: TimeWindow): TimeWindow => ({
+  ...window,
+  from: Math.max(window.from, window.to - 30 * DAY),
+});
+
 export const guidedFieldsQuery = (
   viewer: string,
   siteId: string,
@@ -64,12 +70,7 @@ export const guidedFieldsQuery = (
     window.timeZone,
   ],
   queryFn: ({ signal }: { signal: AbortSignal }): Promise<GuidedFields> =>
-    readGuidedFields(
-      siteId,
-      eventKey,
-      { ...window, from: Math.max(window.from, window.to - 30 * DAY) },
-      signal,
-    ),
+    readGuidedFields(siteId, eventKey, guidedWindow(window), signal),
   enabled: Boolean(eventKey),
   staleTime: 60_000,
 });

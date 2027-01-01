@@ -342,6 +342,15 @@ function RowsChart({
     () => canvasColumnTick((key) => byKey.get(String(key))?.label ?? ""),
     [byKey],
   );
+  // The longest bar reaches the edge, so its value needs room beyond it.
+  const labelRoom =
+    scene.valueLabels && !vertical && !scene.stack
+      ? canvasAxisWidth(
+          scene.rows.flatMap((row) =>
+            Object.values(row.values).map((value) => scene.format(value)),
+          ),
+        )
+      : 0;
   const ticked = scene.compare === "tick";
   const paired = scene.compare === "pair";
   const shapes = useMemo(
@@ -424,7 +433,10 @@ function RowsChart({
       <ComposedChart
         layout={vertical ? "horizontal" : "vertical"}
         data={data}
-        margin={chartPlotMargin(showAxes, 8)}
+        margin={{
+          ...chartPlotMargin(showAxes, 8),
+          ...(labelRoom ? { right: labelRoom } : {}),
+        }}
         barCategoryGap="12%"
         barGap={2}
         onClick={(state) => {

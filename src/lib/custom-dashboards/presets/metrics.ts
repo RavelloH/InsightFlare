@@ -30,6 +30,7 @@ import {
   type RecipeStep,
   reduce,
 } from "./recipes";
+import { compileShaped } from "./shaped-metrics";
 import type { CardRecipe } from "./types";
 
 export const METRIC_OPERATIONS = [
@@ -50,7 +51,21 @@ export const METRIC_OPERATIONS = [
   "ratio",
   "difference",
 ] as const;
-export type MetricOperation = (typeof METRIC_OPERATIONS)[number];
+/** Figures that no single number for each group could say. They come from a
+ * plan only and are not written out part by part. */
+export const SHAPED_OPERATIONS = [
+  "histogram",
+  "quartiles",
+  "reach",
+  "pair",
+] as const;
+export type ShapedOperation = (typeof SHAPED_OPERATIONS)[number];
+export type MetricOperation =
+  (typeof METRIC_OPERATIONS)[number] | ShapedOperation;
+export const isShaped = (
+  metric: Metric,
+): metric is Metric & { readonly operation: ShapedOperation } =>
+  (SHAPED_OPERATIONS as readonly string[]).includes(metric.operation);
 
 const QUANTILES: Partial<Record<MetricOperation, number>> = {
   p90: 0.9,
@@ -93,7 +108,12 @@ export interface MetricCondition {
 }
 
 export type MetricGroup =
-  | { readonly kind: "field"; readonly path: string }
+  | {
+      readonly kind: "field";
+      readonly path: string;
+      /** Its values follow on each other, and are kept in their order. */
+      readonly ordered?: true;
+    }
   | { readonly kind: "time"; readonly interval: "day" | "week" | "month" }
   | { readonly kind: "page" }
   | { readonly kind: "source" };
@@ -173,6 +193,8 @@ export const takesEach = (operation: MetricOperation) =>
 export interface Metric {
   readonly operation: MetricOperation;
   readonly path?: string;
+  /** Of a pair, the number beside the first one. */
+  readonly other?: string;
   readonly each?: MetricEach;
   /** The records whose share is taken, and of which others. */
   readonly share?: {
@@ -230,6 +252,10 @@ export interface MetricLabels {
   readonly share: string;
   readonly matched: string;
   readonly base: string;
+  /** What stands at the axes of a figure with a shape of its own. */
+  readonly axis?: Partial<
+    Record<"value" | "other" | "count" | "group", string>
+  >;
 }
 
 export type MetricCard =
@@ -319,7 +345,7 @@ export const keepsText = (
 const PERIODS = { day: 91, week: 14, month: 5 } as const;
 const SYMBOLS = { gt: "gt", gte: "gte", lt: "lt", lte: "lte" } as const;
 
-function conditionProblem(
+export function conditionProblem(
   fields: readonly GuidedField[],
   { path, operator, values }: MetricCondition,
   part: MetricPartName,
@@ -343,7 +369,7 @@ function conditionProblem(
   return complete ? null : { code: "incomplete", part };
 }
 
-function conditionFilter(
+export function conditionFilter(
   fields: readonly GuidedField[],
   { path, operator, values }: MetricCondition,
 ) {
@@ -470,6 +496,8 @@ export function compileMetric({
   /** Whether each group also says how many records it was read from. */
   readonly counted?: boolean;
 }): MetricCard {
+  if (isShaped(metric))
+    return compileShaped({ siteId, eventKey, fields, metric, labels });
   const { operation, groups } = metric;
   // A number of objects or records is in no unit.
   const unit: MetricUnit =
@@ -846,6 +874,9 @@ export function compileMetric({
           : "category",
   );
   const interval = by.find((group) => group.kind === "time");
+  const ordered = by.findIndex(
+    (group) => group.kind === "field" && group.ordered,
+  );
   const typed = (path: string, part?: MetricPart) =>
     propertyField(path, fieldAt(path, fieldsOf(part)).valueType as "string");
   const shape = {
@@ -968,7 +999,11 @@ export function compileMetric({
         },
         ...(Object.keys(statistics).length ? { statistics } : {}),
         ...(perObject ? { perObject } : {}),
-        ...(top && by.length && !interval ? { top } : {}),
+        ...(ordered >= 0 && !interval
+          ? { order: names[ordered]! }
+          : top && by.length && !interval
+            ? { top }
+            : {}),
       }),
     );
   };

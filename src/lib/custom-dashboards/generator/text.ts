@@ -26,6 +26,7 @@ function factText(
     formatI18nTemplate(template, {
       field: fieldName(field),
       unit,
+      other: unit,
       values: [value, ...more].join(", "),
       value: seen.examples?.[0] ?? "",
     });
@@ -43,6 +44,17 @@ function factText(
       );
     case "object":
       return fill(basis.object, value);
+    case "carrier":
+      return formatI18nTemplate(basis.carrier, {
+        field: value.startsWith("/")
+          ? fieldName(value)
+          : copy.objects[value as "session" | "visitor"],
+      });
+    case "goalOf":
+      return fill(basis.goalOf, path, fieldName(value));
+    // That somebody wanted to see it says nothing about the event.
+    case "related":
+      return "";
     case "addable":
       return value === "yes" ? fill(basis.addable) : "";
     case "reached":

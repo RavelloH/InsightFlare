@@ -8,6 +8,11 @@ import { byCodePoint } from "./profile";
 export const CARD_BUDGET = MAX_SUGGESTED_CARDS;
 /** What says less than this is left out even where there is room. */
 const LEAST_WORTH = 40;
+/** What all cards together may ask, each of them once more for the period
+ * before. */
+export const READ_BUDGET = 24;
+/** More single numbers than these are a list and no summary. */
+const FIGURES = 5;
 /** A field that has this many cards already is known well enough. */
 const WELL_KNOWN = 3;
 
@@ -68,10 +73,15 @@ export function chooseFigures<T extends Choosable>(
     const alike = chosen.filter(
       ({ candidate }) => candidate.subject === subject,
     );
+    const figures =
+      part === "figure"
+        ? chosen.filter(({ candidate }) => candidate.part === part).length
+        : 0;
     // The same split once more tells less than a new one.
     const splits = JSON.stringify(entry.metric.groups);
     const split =
       part === "breakdown" &&
+      entry.metric.groups.length > 0 &&
       chosen.some(
         ({ candidate, metric }) =>
           candidate.part === part && JSON.stringify(metric.groups) === splits,
@@ -80,9 +90,11 @@ export function chooseFigures<T extends Choosable>(
       worth -
       Math.max(0, alike.length - WELL_KNOWN + 1) * 12 -
       (split ? 8 : 0) -
+      Math.max(0, figures - FIGURES + 1) * 10 -
       (entry.reads - 1) * 2
     );
   };
+  let asked = 0;
   while (left.length) {
     let best = 0;
     for (const [index, entry] of left.entries())
@@ -94,10 +106,15 @@ export function chooseFigures<T extends Choosable>(
     const [entry] = left.splice(best, 1) as [T];
     const figure = sameFigure(entry.metric);
     if (seen.has(figure)) omit(entry, "same");
-    else if (chosen.length >= budget) omit(entry, "budget");
+    else if (
+      chosen.length >= budget ||
+      (!isCore(entry) && asked + entry.reads > READ_BUDGET)
+    )
+      omit(entry, "budget");
     else if (!isCore(entry) && worth(entry) < LEAST_WORTH) omit(entry, "minor");
     else {
       seen.add(figure);
+      asked += entry.reads;
       chosen.push(entry);
     }
   }

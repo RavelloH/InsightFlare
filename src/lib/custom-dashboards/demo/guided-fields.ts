@@ -6,6 +6,10 @@ import {
   propertyField,
 } from "@/lib/custom-dashboards/presets/analyses";
 import {
+  EXAMPLE_LIMITS,
+  maskedExamples,
+} from "@/lib/custom-dashboards/presets/examples";
+import {
   answerable,
   coverage,
   eventFields,
@@ -13,9 +17,12 @@ import {
   type GuidedFields,
   pairCandidates,
   sensitiveField,
+  withheldField,
 } from "@/lib/custom-dashboards/presets/guided";
 import { countOf } from "@/lib/custom-dashboards/presets/recipes";
 import {
+  fetchEventRecordDetail,
+  fetchEventsRecords,
   fetchEventTypeFields,
   fetchEventTypeFieldValues,
 } from "@/lib/dashboard/client/data/events";
@@ -99,6 +106,38 @@ function guidedProbes(
   );
 }
 
+/** The latest records, put through what the server puts them through. */
+async function readExamples(
+  siteId: string,
+  eventKey: string,
+  eventName: string | undefined,
+  window: TimeWindow,
+  signal: AbortSignal,
+) {
+  try {
+    const { data } = await fetchEventsRecords(siteId, window, undefined, {
+      eventName,
+      limit: EXAMPLE_LIMITS.examples,
+      signal,
+      strict: true,
+    });
+    const details = await Promise.all(
+      data.items.map(({ eventId }) =>
+        fetchEventRecordDetail(siteId, eventId, window, { signal }),
+      ),
+    );
+    return maskedExamples(
+      details.map(({ data: detail }) =>
+        JSON.stringify(detail?.eventData ?? null),
+      ),
+      (path) => sensitiveField(eventKey, path),
+    );
+  } catch {
+    signal.throwIfAborted();
+    return [];
+  }
+}
+
 /** What the Worker reads at once, asked of the browser's demo data. */
 export async function readDemoGuidedFields(
   siteId: string,
@@ -115,6 +154,7 @@ export async function readDemoGuidedFields(
     { ...read, limit: 200 },
   );
   const parsed = parseEventKey(eventKey);
+  const eventName = parsed?.system ? eventKey : parsed?.name;
   const fields = await Promise.all(
     eventFields(
       data.items.map(({ path, valueType, events }) => ({
@@ -125,22 +165,23 @@ export async function readDemoGuidedFields(
         moreValues: false,
       })),
     ).map(async (field) => {
+      // As on the server: a list or two types make no one set of values.
       if (!answerable(field) || sensitiveField(eventKey, field.path))
         return field;
       const { data: values } = await fetchEventTypeFieldValues(
         siteId,
         window,
-        parsed?.system ? eventKey : parsed?.name,
+        eventName,
         field.path,
         field.valueType,
         undefined,
         { limit: 20, signal, strict: true },
       );
-      return {
+      return withheldField(eventKey, {
         ...field,
         values: values.items,
         moreValues: values.pagination.hasMore,
-      };
+      });
     }),
   );
   const pairs = pairCandidates(eventKey, fields);
@@ -192,6 +233,7 @@ export async function readDemoGuidedFields(
         oneToOne(paired[index]!) ? [[first.path, second.path]] : [],
       ),
     },
+    examples: await readExamples(siteId, eventKey, eventName, window, signal),
     open: data.pagination.hasMore,
   };
 }

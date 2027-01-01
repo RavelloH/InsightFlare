@@ -759,7 +759,7 @@ function MetricScalar({
       <strong
         data-canvas-scalar
         className={cn(
-          "min-w-0 break-all font-mono font-semibold leading-none tracking-tight tabular-nums",
+          "min-w-0 font-mono font-semibold [overflow-wrap:anywhere] leading-none tracking-tight tabular-nums",
           className,
         )}
       >

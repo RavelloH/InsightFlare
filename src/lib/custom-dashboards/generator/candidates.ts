@@ -1,6 +1,11 @@
 /** Every figure an event could answer, with what has to be known first. A
  * figure is only worked out once all of that was said. */
-import { isCode, named } from "@/lib/custom-dashboards/presets/field-hints";
+import {
+  isCode,
+  isHeld,
+  isObject,
+  named,
+} from "@/lib/custom-dashboards/presets/field-hints";
 import { daily } from "@/lib/custom-dashboards/presets/metric-groups";
 import type {
   Metric,
@@ -8,6 +13,7 @@ import type {
   MetricGroup,
   MetricUnit,
 } from "@/lib/custom-dashboards/presets/metrics";
+import { MAX_SPREAD } from "@/lib/custom-dashboards/presets/shaped-metrics";
 
 import { byCodePoint, type EventProfile, type FieldProfile } from "./profile";
 import {
@@ -15,11 +21,14 @@ import {
   type Answers,
   answerTo,
   baseQuestion,
+  carrierQuestion,
+  goalQuestion,
   minorQuestion,
   NO_OBJECT,
   objectQuestion,
   type Question,
   reachedQuestion,
+  relatedQuestion,
   repeatQuestion,
   roleQuestion,
   testQuestions,
@@ -38,7 +47,7 @@ export const DIRECTIONS = [
 /** What a reader can care about, whatever the event is. */
 export type Direction = (typeof DIRECTIONS)[number];
 /** What a card is there for. */
-export type Part = "figure" | "trend" | "breakdown";
+export type Part = "figure" | "stage" | "trend" | "breakdown" | "detail";
 
 export interface Candidate {
   /** Says what it is, so it stays the same when other things change. */
@@ -67,14 +76,39 @@ export interface Wishes {
   readonly fields?: readonly string[];
 }
 
-const NUMBERS = 2;
+const NUMBERS = 3;
 const DIMENSIONS = 3;
 const OUTCOMES = 2;
 const UNITS = 2;
+/** Fewer different values than these are no spread. */
+const SPREAD = 8;
+/** The most groups that two fields are crossed by, and the fewest points. */
+const CROSSED = 12;
+const POINTS = 5;
+const MOST_POINTS = 100;
+/** Of these, each has its steps beside it. */
+const MOST_GROUPS = 20;
 /** More lines than these cannot be told apart. */
 const LINES = 5;
 
 const by = (path: string): MetricGroup => ({ kind: "field", path });
+const inOrder = (path: string): MetricGroup => ({
+  kind: "field",
+  path,
+  ordered: true,
+});
+const isPresent = (path: string): MetricCondition => ({
+  path,
+  operator: "present",
+  values: [],
+});
+/** How many different things there are, each of them once. */
+const countOf = (carrier: string): Pick<Metric, "operation" | "path"> =>
+  carrier === "session"
+    ? { operation: "sessions" }
+    : carrier === "visitor"
+      ? { operation: "visitors" }
+      : { operation: "distinct", path: carrier };
 
 type Ask = (question: Question) => readonly string[] | undefined;
 type Made = {
@@ -222,19 +256,68 @@ export function collectCandidates(
         },
         () => ({ metric: daily(metric) }),
       );
+    if (!index && entry.kinds > LINES + 1)
+      suggest(
+        { ...about, key: `distinct:${entry.path}`, part: "figure", worth: 45 },
+        () => ({ metric: make({ operation: "distinct", path: entry.path }) }),
+      );
+    if (!index && read.context.visitors === "all")
+      suggest(
+        {
+          ...about,
+          key: `visitors:by:${entry.path}`,
+          part: "breakdown",
+          worth: 47,
+        },
+        () => ({
+          metric: make({ operation: "visitors", groups: [by(entry.path)] }),
+        }),
+      );
   }
+  const [across, down] = picked(
+    dimensions.filter(
+      ({ path, kinds, counted }) =>
+        counted && kinds <= CROSSED && !units.has(path),
+    ),
+    fields,
+    2,
+  );
+  if (across && down)
+    suggest(
+      {
+        direction: "categories",
+        subject: `${across.path} ${down.path}`,
+        key: `count:by:${across.path}:${down.path}`,
+        part: "breakdown",
+        worth: 50,
+      },
+      () => ({
+        metric: make({
+          operation: "count",
+          groups: [by(across.path), by(down.path)],
+        }),
+      }),
+    );
 
   const textOutcomes = profile.outcomes.filter(
     ({ field }) => field.valueType === "string",
   );
   const [ending] = textOutcomes;
-  /** What figures are split by, never what they are already about. */
-  const splitFor = (...taken: readonly (string | undefined)[]) =>
-    dimensions.find(
-      ({ path }) =>
+  /** What the `nth` number is split by, never what it is already about. Each
+   * number takes another field, so that no single one fills the page. */
+  const splitFor = (
+    nth: number,
+    taken: readonly (string | undefined)[],
+    most = Infinity,
+  ) => {
+    const free = dimensions.filter(
+      ({ path, kinds }) =>
         !taken.includes(path) &&
+        kinds <= most &&
         !profile.outcomes.some((entry) => entry.path === path),
     );
+    return free[nth % free.length];
+  };
   const unitOf = (entry: FieldProfile, ask: Ask) => {
     const said = ask(unitQuestion(entry, profile));
     if (!said) return null;
@@ -351,7 +434,7 @@ export function collectCandidates(
         },
         (ask) => {
           const made = total(ask, only);
-          const split = splitFor(path, only[0]?.path, ways);
+          const split = splitFor(index, [path, only[0]?.path, ways]);
           return (
             made &&
             (split
@@ -412,7 +495,7 @@ export function collectCandidates(
         },
         (ask) => {
           const made = shown(ask);
-          const split = splitFor(path, only[0]?.path);
+          const split = splitFor(index, [path, only[0]?.path]);
           return (
             made &&
             (split
@@ -435,6 +518,242 @@ export function collectCandidates(
       );
     }
 
+    /** How its values spread, which no middle and no total tells. */
+    const spread = eachUnit(entry)[0]!;
+    if (entry.kinds >= SPREAD) {
+      suggest(
+        {
+          ...about,
+          key: `spread:${path}${spread.suffix}`,
+          part: "breakdown",
+          worth: 80 - less,
+        },
+        (ask) => {
+          const made = reading(ask, "avg", spread.only);
+          return made && { metric: { ...made.metric, operation: "histogram" } };
+        },
+      );
+      suggest(
+        {
+          ...about,
+          key: `spread:${path}:by${spread.suffix}`,
+          part: "breakdown",
+          worth: 70 - less,
+        },
+        (ask) => {
+          const made = reading(ask, "avg", spread.only);
+          // Not by what the average is split by already, if there is more.
+          const split = splitFor(
+            index + 1,
+            [path, spread.only[0]?.path],
+            CROSSED,
+          );
+          return (
+            made &&
+            (split
+              ? {
+                  metric: {
+                    ...made.metric,
+                    operation: "quartiles",
+                    groups: [by(split.path)],
+                  },
+                }
+              : null)
+          );
+        },
+      );
+      if (!ways)
+        suggest(
+          {
+            ...about,
+            key: `size:${path}${spread.suffix}`,
+            part: "breakdown",
+            worth: 62 - less,
+          },
+          (ask) => {
+            const made = total(ask, spread.only);
+            return (
+              made && { metric: { ...made.metric, operation: "histogram" } }
+            );
+          },
+        );
+    }
+
+    const carriers = carrierQuestion(profile);
+    /** What was counted up for each thing, which its highest record says. */
+    const grown = (ask: Ask, operation: Metric["operation"]) => {
+      if (!isRole(ask, "grows")) return null;
+      const unit = unitOf(entry, ask);
+      const carrier = carriers && ask(carriers);
+      const sure = askTests(ask);
+      if (!unit || !carrier || carrier[0] === NO_OBJECT || !sure) return null;
+      return make({
+        operation,
+        path,
+        unit: unit.unit,
+        each: { by: carrier[0]!, keep: "max" },
+        conditions: spread.only,
+      });
+    };
+    // A middle takes every value one by one.
+    const middle = entry.field.events <= MAX_SPREAD ? "median" : "avg";
+    if (carriers)
+      for (const [key, operation, worth, part] of [
+        [`grown:${path}`, middle, 91, "figure"],
+        [`grown:${path}:total`, "sum", 83, "figure"],
+        [`grown:${path}:spread`, "histogram", 81, "breakdown"],
+      ] as const)
+        suggest({ ...about, key, part, worth: worth - less }, (ask) => {
+          const metric = grown(ask, operation);
+          return metric && { metric };
+        });
+    if (carriers)
+      suggest(
+        {
+          ...about,
+          key: `grown:${path}:by`,
+          part: "breakdown",
+          worth: 74 - less,
+        },
+        (ask) => {
+          const metric = grown(ask, middle);
+          const split = splitFor(index, [
+            path,
+            metric?.each?.by,
+            spread.only[0]?.path,
+          ]);
+          return metric && split
+            ? { metric: { ...metric, groups: [by(split.path)] } }
+            : null;
+        },
+      );
+
+    /** Steps on a way, in the order of their numbers. */
+    if (entry.steps) {
+      const last = String(entry.steps.at(-1));
+      const staged = (ask: Ask) => {
+        const stage = isRole(ask, "stage");
+        const sure = askTests(ask);
+        return stage && sure;
+      };
+      const carried = (ask: Ask) => {
+        if (!staged(ask)) return undefined;
+        const carrier = carriers && ask(carriers)?.[0];
+        return carrier === NO_OBJECT || carrier === path ? undefined : carrier;
+      };
+      suggest(
+        {
+          ...about,
+          key: `stage:${path}`,
+          part: "breakdown",
+          worth: 79 - less,
+        },
+        (ask) =>
+          staged(ask)
+            ? { metric: make({ operation: "count", groups: [inOrder(path)] }) }
+            : null,
+      );
+      if (carriers) {
+        suggest(
+          { ...about, key: `reach:${path}`, part: "stage", worth: 97 - less },
+          (ask) => {
+            const carrier = carried(ask);
+            return carrier === undefined
+              ? null
+              : {
+                  metric: make({
+                    operation: "reach",
+                    path,
+                    each: { by: carrier, keep: "max" },
+                    groups: [inOrder(path)],
+                  }),
+                };
+          },
+        );
+        suggest(
+          {
+            ...about,
+            key: `reach:${path}:last`,
+            part: "figure",
+            worth: 89 - less,
+          },
+          (ask) => {
+            const carrier = carried(ask);
+            return carrier === undefined
+              ? null
+              : {
+                  metric: make({
+                    ...countOf(carrier),
+                    conditions: [{ path, operator: "is", values: [last] }],
+                  }),
+                };
+          },
+        );
+        suggest(
+          {
+            ...about,
+            key: `reach:${path}:by`,
+            part: "breakdown",
+            worth: 86 - less,
+          },
+          (ask) => {
+            const carrier = carried(ask);
+            const split = splitFor(index, [path, carrier], MOST_GROUPS);
+            return carrier !== undefined && split
+              ? {
+                  metric: make({
+                    ...countOf(carrier),
+                    conditions: [isPresent(path)],
+                    groups: [by(split.path), inOrder(path)],
+                  }),
+                }
+              : null;
+          },
+        );
+      }
+    }
+
+    /** How far a number came towards what it should be. */
+    const goal = goalQuestion(entry, profile);
+    const attained = (ask: Ask) => {
+      if (!isRole(ask, "goal")) return null;
+      const actual = goal && ask(goal)?.[0];
+      const again = repeatQuestion(profile);
+      const repeat = again ? ask(again) : ["every"];
+      const sure = askTests(ask);
+      // What was reported twice cannot be taken once in two totals.
+      return !actual || actual === NO_OBJECT || !sure || repeat?.[0] !== "every"
+        ? null
+        : make({
+            operation: "ratio",
+            unit: { kind: "percent", recorded: "percent" },
+            parts: [
+              { operation: "sum", path: actual },
+              { operation: "sum", path },
+            ],
+            conditions: [isPresent(actual), isPresent(path)],
+          });
+    };
+    if (goal)
+      for (const [suffix, part, worth] of [
+        ["", "figure", 94],
+        [":by", "breakdown", 73],
+        [":day", "trend", 64],
+      ] as const)
+        suggest(
+          { ...about, key: `goal:${path}${suffix}`, part, worth: worth - less },
+          (ask) => {
+            const metric = attained(ask);
+            if (!metric) return null;
+            if (!suffix) return { metric };
+            if (suffix === ":day") return { metric: daily(metric) };
+            const split = splitFor(index, [path, metric.parts![0].path]);
+            return split
+              ? { metric: { ...metric, groups: [by(split.path)] } }
+              : null;
+          },
+        );
+
     /** How something stands: the last record of each thing says it. */
     const standing = (ask: Ask) => {
       if (!isRole(ask, "stands")) return null;
@@ -450,7 +769,7 @@ export function collectCandidates(
       {
         ...held,
         key: `latest:${path}`,
-        part: "breakdown",
+        part: "detail",
         worth: 83 - less,
         ...(objects ? {} : { reason: "noObject" as const }),
       },
@@ -502,7 +821,8 @@ export function collectCandidates(
         },
         (ask) => {
           const made = heldTotal(ask);
-          const split = made && splitFor(path, made.object, made.split);
+          const split =
+            made && splitFor(index, [path, made.object, made.split]);
           return split
             ? {
                 metric: {
@@ -528,6 +848,53 @@ export function collectCandidates(
         );
     }
   }
+
+  // Two numbers of the same records, a point for each group of them.
+  const [first, second] = numbers.filter((entry) => {
+    const said = answerTo(roleQuestion(entry), answers);
+    return said.state === "known"
+      ? said.values[0] === "measures"
+      : said.state === "open";
+  });
+  const points =
+    first &&
+    second &&
+    dimensions.find(
+      ({ kinds, counted }) =>
+        counted && kinds >= POINTS && kinds <= MOST_POINTS,
+    );
+  if (
+    points &&
+    !eachUnit(first)[0]!.only.length &&
+    !eachUnit(second)[0]!.only.length
+  )
+    suggest(
+      {
+        direction: "relations",
+        subject: `${first.path} ${second.path}`,
+        key: `pair:${first.path}:${second.path}`,
+        part: "breakdown",
+        worth: 76,
+      },
+      (ask) => {
+        const both = [first, second].every(
+          (entry) => ask(roleQuestion(entry))?.[0] === "measures",
+        );
+        if (!both) return null;
+        const wanted = ask(relatedQuestion(first, second))?.[0] === "show";
+        const sure = askTests(ask);
+        return wanted && sure
+          ? {
+              metric: make({
+                operation: "pair",
+                path: first.path,
+                other: second.path,
+                groups: [by(points.path)],
+              }),
+            }
+          : null;
+      },
+    );
 
   // Where records are steps of something, its last one is how it stands.
   const state =
@@ -611,7 +978,7 @@ export function collectCandidates(
       },
       (ask) => {
         const metric = share(ask);
-        const split = splitFor(entry.path);
+        const split = splitFor(index, [entry.path]);
         return metric && split
           ? { metric: { ...metric, groups: [by(split.path)] } }
           : null;
@@ -631,6 +998,30 @@ export function collectCandidates(
     );
   }
   return list;
+}
+
+/** What is worth looking at before anybody said so. What takes more than the
+ * records show by themselves is offered, and waits to be picked. */
+export function likelyDirections(
+  profile: EventProfile,
+  answers: Answers,
+): readonly Direction[] {
+  const roles = profile.numbers.map(
+    (entry) => answers[roleQuestion(entry).id]?.[0],
+  );
+  const held =
+    roles.includes("stands") ||
+    (profile.objects.some(({ path }) => isObject(path)) &&
+      (profile.outcomes.some(({ field }) => field.valueType === "string") ||
+        profile.numbers.some(({ path }) => isHeld(path))));
+  return DIRECTIONS.filter((direction) =>
+    direction === "states"
+      ? held
+      : direction === "relations"
+        ? profile.outcomes.length > 0 ||
+          roles.filter((role) => role === "measures").length > 1
+        : true,
+  );
 }
 
 export interface Choice {

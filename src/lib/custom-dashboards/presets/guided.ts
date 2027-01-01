@@ -3,6 +3,7 @@
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 
 import { classifiedField, payload } from "./analyses";
+import { type EventExample, personalNumber, personalText } from "./examples";
 
 export const SCALES = [1, 100, 1000, 1000000, 1048576] as const;
 /** Multiplied rather than divided by, which would turn a figure into a ratio. */
@@ -38,6 +39,8 @@ export interface GuidedField {
   /** The records of a mixed field that hold a number, and that hold none. */
   readonly numbers?: number;
   readonly others?: number;
+  /** Some value of it is about a person, whatever the field is called. */
+  readonly personal?: true;
 }
 
 const ENVIRONMENT = ["device", "screen", "viewport", "context", "page"];
@@ -114,9 +117,31 @@ export function sensitiveField(eventKey: string, path: string) {
   );
 }
 
+/** A field as it may leave the server: without its values where its name or
+ * any one of them is personal, because few of many are as personal as all. */
+export function withheldField(
+  eventKey: string,
+  field: GuidedField,
+): GuidedField {
+  const personal = field.values.some(({ value }) =>
+    typeof value === "string"
+      ? personalText(value)
+      : typeof value === "number" && personalNumber(value),
+  );
+  return personal || sensitiveField(eventKey, field.path)
+    ? {
+        ...field,
+        values: [],
+        moreValues: false,
+        ...(personal ? { personal } : {}),
+      }
+    : field;
+}
+
 /** Personal by its name or by what it holds. */
 export function privateField(eventKey: string, field: GuidedField) {
   return (
+    field.personal === true ||
     sensitiveField(eventKey, field.path) ||
     (field.values.length > 0 &&
       field.values.every(({ value }) => PERSONAL_VALUE.test(String(value))))
@@ -247,6 +272,8 @@ export interface GuidedContext {
 export interface GuidedFields {
   readonly fields: readonly GuidedField[];
   readonly context: GuidedContext;
+  /** A few of its latest records, without what is personal in them. */
+  readonly examples?: readonly EventExample[];
   /** Whether the event has more fields than one read lists. */
   readonly open: boolean;
 }

@@ -1,10 +1,18 @@
 /** What the records of one event show by themselves, without any meaning. */
 import {
+  isAmountOf,
   isCode,
+  isDuration,
   isEarlier,
+  isGoal,
   isGrade,
+  isHeld,
+  isMoney,
   isObject,
+  isPrice,
+  isRunning,
   isStatus,
+  isStep,
   isTest,
   named,
   WAYS,
@@ -37,6 +45,8 @@ export interface FieldProfile {
   readonly counted: boolean;
   /** The length of its longest value that was read. */
   readonly longest: number;
+  /** The few numbers it is ever one of, from the lowest, where that is so. */
+  readonly steps?: readonly number[];
 }
 
 export interface EventProfile {
@@ -55,12 +65,22 @@ export interface EventProfile {
   readonly at: (path: string) => FieldProfile | undefined;
 }
 
+/** How wide a text is, in letters: a Chinese one takes the room of two. */
+export const widthOf = (text: string) =>
+  [...text].reduce(
+    (width, letter) => width + (letter.codePointAt(0)! > 0x2e7f ? 2 : 1),
+    0,
+  );
+
 export const byCodePoint = (a: string, b: string) =>
   a < b ? -1 : a > b ? 1 : 0;
 
 /** More groups than these are only worth a list when somebody asks for it. */
 const MANY = 30;
 const FEW_CODES = 10;
+/** Numbers that come back this often were chosen and not measured. */
+const MOST_STEPS = 12;
+const TIMES_EACH = 4;
 const OUTCOME_WORDS =
   /^(ok|success|succeeded|successful|completed?|done|paid|fail(ed|ure)?|errors?|cancell?ed|rejected|timeout|expired|成功|失败|失敗|已完成|已取消)$/i;
 
@@ -68,6 +88,27 @@ const isStatusCode = (field: GuidedField) =>
   field.valueType === "number" &&
   choicesOf(field).length > 1 &&
   choicesOf(field).every((value) => /^[1-5]\d\d$/.test(value));
+/** Moments between 2001 and 2100, as seconds or as milliseconds. */
+const isMoment = ({ path, values }: GuidedField) =>
+  named(path, ["at", "time", "ts", "on"], /时间|時間|日時/) &&
+  values.length > 0 &&
+  values.every(({ value }) =>
+    [1, 1000].some(
+      (by) =>
+        Number(value) >= 978_307_200 * by && Number(value) < 4_102_444_800 * by,
+    ),
+  );
+function stepsOf(field: GuidedField) {
+  const values = [...new Set(choicesOf(field))].map(Number);
+  return field.valueType === "number" &&
+    !field.mixed &&
+    !field.moreValues &&
+    values.length > 1 &&
+    values.length <= MOST_STEPS &&
+    field.events >= values.length * TIMES_EACH
+    ? values.sort((a, b) => a - b)
+    : undefined;
+}
 /** Written as 0 and 1, yes and no or the like. */
 const isFlag = (field: GuidedField) =>
   yesValues(field) !== null &&
@@ -107,7 +148,8 @@ export function profileEvent(
           coverage: records ? Math.min(1, field.events / records) : 0,
           kinds: field.distinct ?? values.length,
           counted: field.distinct !== undefined || !field.moreValues,
-          longest: Math.max(0, ...values.map((value) => value.length)),
+          longest: Math.max(0, ...values.map(widthOf)),
+          steps: stepsOf(field),
         };
       })
       // The order that the fields were recorded in says nothing.
@@ -185,6 +227,12 @@ export function profileEvent(
         other.path.toLowerCase() ===
           path.toLowerCase().replace(/_?cents?$/, ""),
     );
+  /** Its name says that it is looked at for its own sake. */
+  const telling = ({ path, steps }: FieldProfile) =>
+    (steps !== undefined && isStep(path)) ||
+    [isGoal, isRunning, isMoney, isPrice, isDuration, isAmountOf, isHeld].some(
+      (says) => says(path),
+    );
   const numbers = fields
     .filter(
       (entry) =>
@@ -198,12 +246,15 @@ export function profileEvent(
             !isCode(entry.path) &&
             !isObject(entry.path) &&
             !isStatusCode(entry.field) &&
-            (entry.field.mixed || entry.kinds > 1))),
+            !isMoment(entry.field) &&
+            // The same target every time is one all the same.
+            (entry.field.mixed || entry.kinds > 1 || isGoal(entry.path)))),
     )
     .sort(
       (a, b) =>
         Number(asked(b.path)) - Number(asked(a.path)) ||
         b.coverage - a.coverage ||
+        Number(telling(b)) - Number(telling(a)) ||
         b.kinds - a.kinds ||
         byCodePoint(a.path, b.path),
     );

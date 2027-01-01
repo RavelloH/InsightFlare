@@ -57,7 +57,8 @@ export const planOf = (
   read: EventRead,
   answers: Answers = {},
   wishes: PlanWishes = {},
-) => planAnalysis({ siteId: "site-a", read, answers, wishes, text });
+  days?: number,
+) => planAnalysis({ siteId: "site-a", read, answers, wishes, text, days });
 
 /** Answers questions as they come up, until none is left open. */
 export function answerAll(

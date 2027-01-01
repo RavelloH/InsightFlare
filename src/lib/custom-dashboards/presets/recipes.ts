@@ -80,6 +80,8 @@ export function explore(
     readonly interval?: string;
     /** Rows come most first by this field. */
     readonly top?: string;
+    /** Rows come in the order of this dimension. */
+    readonly order?: string;
     readonly event?: string;
     readonly eventTargets?: readonly string[];
     /** One value for each object first; see the event contract. */
@@ -104,6 +106,7 @@ export function explore(
       ...(shape.perObject ? { perObject: shape.perObject } : {}),
       ...(shape.interval ? { interval: shape.interval } : {}),
       ...(shape.top ? { sort: { id: shape.top, direction: "desc" } } : {}),
+      ...(shape.order ? { sort: { id: shape.order, direction: "asc" } } : {}),
       ...(shape.eventTargets
         ? { eventTargets: shape.eventTargets }
         : shape.event

@@ -18,6 +18,11 @@ export interface LayoutCard {
   readonly group: string;
   /** The sizes it may take to close a gap, the one it wants first. */
   readonly sizes: readonly CardSize[];
+  /** Others that are better than a gap, and only than that. */
+  readonly spare?: readonly CardSize[];
+  /** What more room is worth to it, 0 to 1: a long title is cut off in one
+   * column. */
+  readonly roomy?: number;
 }
 export interface ArrangedCard {
   readonly key: string;
@@ -37,7 +42,7 @@ export interface Arranged {
 const REACH = 5;
 /** How many ways are followed for each number of cells that the last row would
  * be left with, and how many when these leave a gap. */
-const WAYS = [12, 40] as const;
+const WAYS = [12, 40, 160] as const;
 const COST = {
   /** An empty cell, wherever it is. */
   empty: 40,
@@ -49,6 +54,8 @@ const COST = {
    * A card at another size that it can be read at, by the size it wants.
    */
   resized: { cube: 12, fat: 8, tall: 5, bigCube: 5 },
+  /** What a card that uses the room gets back of that. */
+  roomy: 6,
   /** A later section before an earlier one. */
   section: 3,
 } as const;
@@ -66,8 +73,8 @@ interface Way {
   readonly row: number;
   /** How many cells the cards take more than they would at their own sizes. */
   readonly grown: number;
-  /** A card that wants one cell has more. */
-  readonly widened: boolean;
+  /** How many cards that want one cell have more. */
+  readonly widened: number;
   readonly cost: number;
 }
 
@@ -104,10 +111,14 @@ function waysOf(
   wanted: readonly Wanted[],
   columns: number,
   most: number,
+  loose: boolean,
 ): Way[] {
   // All sizes but one cell are even, so that an odd number of single cells
-  // always leaves one empty. Only then one of them may be wider.
-  const odd = wanted.filter(({ sizes }) => sizes[0] === "cube").length % 2 > 0;
+  // always leaves one empty. Only then one of them may be wider, and two more
+  // where a row stays open all the same.
+  const wide =
+    (wanted.filter(({ sizes }) => sizes[0] === "cube").length % 2) +
+    (loose ? 2 : 0);
   let ways: Way[] = [
     {
       placed: [],
@@ -115,7 +126,7 @@ function waysOf(
       cells: [],
       row: 0,
       grown: 0,
-      widened: false,
+      widened: 0,
       cost: 0,
     },
   ];
@@ -126,14 +137,15 @@ function waysOf(
         const card = wanted[at]!;
         for (const size of new Set([card.size, ...card.sizes])) {
           const wider = card.sizes[0] === "cube" && size !== "cube";
-          if (wider && (!odd || way.widened)) continue;
-          const widened = way.widened || wider;
+          const widened = way.widened + Number(wider);
+          if (widened > wide) continue;
           const { cells, row } = put(way, size, columns);
           const before = way.placed.at(-1);
           const cost =
             way.cost +
             Math.abs(at - index) * COST.moved +
-            (size === card.size ? 0 : COST.resized[card.size]) +
+            (size === card.size ? 0 : COST.resized[card.size]) -
+            (wider ? (card.roomy ?? 0) * COST.roomy : 0) +
             (before && before.section > card.section ? COST.section : 0);
           const left = way.left.filter((entry) => entry !== at);
           // No later card reaches the cells above these rows.
@@ -187,12 +199,13 @@ function emptyAt(cards: readonly Wanted[], columns: number) {
 function bestOf(
   wanted: readonly Wanted[],
   columns: number,
+  loose: boolean,
   others: readonly number[] = [],
 ) {
   let best: readonly Wanted[] = wanted;
   for (const most of WAYS) {
     let least = Infinity;
-    for (const { placed, cost } of waysOf(wanted, columns, most)) {
+    for (const { placed, cost } of waysOf(wanted, columns, most, loose)) {
       const total = others.reduce(
         (sum, other) => sum + emptyAt(placed, other) * COST.narrow,
         cost + emptyAt(placed, columns) * COST.empty,
@@ -209,6 +222,22 @@ function bestOf(
 
 /** The same cards always end up in the same places. */
 export function arrangeCards(cards: readonly LayoutCard[]): Arranged {
+  const { empty, ...first } = arrange(cards);
+  if (!empty) return first;
+  const { empty: still, ...second } = arrange(
+    cards.map((card) => ({
+      ...card,
+      sizes: [...new Set([...card.sizes, ...(card.spare ?? [])])],
+    })),
+    true,
+  );
+  return still < empty ? second : first;
+}
+
+function arrange(
+  cards: readonly LayoutCard[],
+  loose = false,
+): Arranged & { readonly empty: number } {
   const groups = new Map<string, number>();
   for (const { group } of cards)
     if (!groups.has(group)) groups.set(group, groups.size);
@@ -221,12 +250,14 @@ export function arrangeCards(cards: readonly LayoutCard[]): Arranged {
         a.index - b.index,
     )
     .map(({ card }) => ({ ...card, size: card.sizes[0]! }));
-  const wide = bestOf(wanted, BASE_LAYOUT_COLUMNS, [4, 2]);
+  const wide = bestOf(wanted, BASE_LAYOUT_COLUMNS, loose, [4, 2]);
   const overrides: Partial<Record<"4" | "2", ArrangedOverride>> = {};
+  let left = emptyAt(wide, BASE_LAYOUT_COLUMNS);
   for (const columns of [4, 2] as const) {
     const empty = emptyAt(wide, columns);
     if (!empty) continue;
-    const own = bestOf(wide, columns);
+    const own = bestOf(wide, columns, loose);
+    left += Math.min(empty, emptyAt(own, columns));
     if (emptyAt(own, columns) >= empty) continue;
     const sizes = new Map(wide.map(({ key, size }) => [key, size]));
     overrides[`${columns}`] = {
@@ -238,5 +269,9 @@ export function arrangeCards(cards: readonly LayoutCard[]): Arranged {
       ),
     };
   }
-  return { cards: wide.map(({ key, size }) => ({ key, size })), overrides };
+  return {
+    cards: wide.map(({ key, size }) => ({ key, size })),
+    overrides,
+    empty: left,
+  };
 }
