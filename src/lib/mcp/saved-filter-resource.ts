@@ -19,7 +19,7 @@ import {
   contentVersion,
 } from "@/lib/resources/mutation/version";
 
-import { McpFilterError } from "./errors";
+import { McpFilterError, mcpResourceNotFoundError } from "./errors";
 import { filterIssueOf } from "./filter-issue";
 
 const fields = z.strictObject({
@@ -173,7 +173,7 @@ export async function runSavedFilter(
   }
   if (!input.id) throw Error("invalid_input");
   const row = await read(input.id);
-  if (!row) throw Error("unavailable");
+  if (!row) throw mcpResourceNotFoundError();
   if (operation === "get_resource") return resource(row);
   const currentVersion = await version(row);
   // CAS binds all visible fields and the owner. A concurrent sharing change

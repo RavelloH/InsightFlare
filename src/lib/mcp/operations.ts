@@ -77,7 +77,11 @@ import { sessionPathContext } from "@/lib/session-paths/results";
 
 import { runAnnotation } from "./annotation-resource";
 import { dashboardCardReadIds } from "./dashboard-resource";
-import { McpFilterError, throwMcpAnalyticsError } from "./errors";
+import {
+  McpFilterError,
+  mcpResourceNotFoundError,
+  throwMcpAnalyticsError,
+} from "./errors";
 import { filterIssueOf } from "./filter-issue";
 import {
   assertOneRevenueCurrency,
@@ -516,7 +520,7 @@ export async function readMcpNotificationRule(
     bindings: [teamId, id],
     tag: "mcp.notification_rules.first",
   });
-  if (!rule) throw Error("unavailable");
+  if (!rule) throw mcpResourceNotFoundError();
   const to = Math.floor(now / 1000);
   const from = to - 7 * 86_400;
   const { results } = await db.all({
@@ -650,7 +654,7 @@ export async function runExtra(
       bindings: [id],
       tag: "mcp.scheduled_task_runs.first",
     });
-    if (!data) throw Error("unavailable");
+    if (!data) throw mcpResourceNotFoundError();
     return { data };
   }
   // Management reads require the user-scoped dispatcher and a resolved site.
@@ -724,7 +728,10 @@ export async function runExtra(
         { siteId, funnelId: funnelStage.funnelId },
         { signal },
       );
-      if (!result.ok) throw Error("unavailable");
+      if (!result.ok)
+        throw result.error.code === "not_found"
+          ? mcpResourceNotFoundError()
+          : Error("unavailable");
       const funnel = result.value;
       const index = funnel.steps.findIndex(
         ({ id }) => id === funnelStage.stepId,
@@ -1105,7 +1112,7 @@ export async function runExtra(
     )
       throw Error("invalid_input");
     const insight = await readInsight(env, siteId, parsed.id);
-    if (!insight) throw Error("unavailable");
+    if (!insight) throw mcpResourceNotFoundError();
     const {
       id,
       family,
@@ -1149,7 +1156,10 @@ export async function runExtra(
       { siteId },
       execution,
     );
-    if (!site.ok) throw Error("unavailable");
+    if (!site.ok)
+      throw site.error.code === "not_found"
+        ? mcpResourceNotFoundError()
+        : Error("unavailable");
     const { id, name, domain, createdAt, updatedAt } = site.value;
     return { data: { id, name, domain, createdAt, updatedAt } };
   }
@@ -1161,7 +1171,10 @@ export async function runExtra(
       { projectId: siteId },
       execution,
     );
-    if (!project.ok) throw Error("unavailable");
+    if (!project.ok)
+      throw project.error.code === "not_found"
+        ? mcpResourceNotFoundError()
+        : Error("unavailable");
     return { data: project.value };
   }
   if (parsed.type === "funnel") {
@@ -1185,12 +1198,11 @@ export async function runExtra(
         { ...data, siteId },
         execution,
       );
-      if (!result.ok)
-        throw Error(
-          result.error.code === "invalid_input"
-            ? "invalid_input"
-            : "unavailable",
-        );
+      if (!result.ok) {
+        if (result.error.code === "invalid_input") throw Error("invalid_input");
+        if (result.error.code === "not_found") throw mcpResourceNotFoundError();
+        throw Error("unavailable");
+      }
       return { data: result.value, version: await funnelVersion(result.value) };
     }
     if (!parsed.id) throw Error("missing_id");
@@ -1201,7 +1213,10 @@ export async function runExtra(
       key,
       execution,
     );
-    if (!current.ok) throw Error("unavailable");
+    if (!current.ok)
+      throw current.error.code === "not_found"
+        ? mcpResourceNotFoundError()
+        : Error("unavailable");
     const version = await funnelVersion(current.value);
     if (name === "get_resource") return { data: current.value, version };
     if (name === "delete_resource") {
@@ -1314,13 +1329,19 @@ export async function runExtra(
       { ...data, siteId },
       execution,
     );
-    if (!result.ok) throw Error("unavailable");
+    if (!result.ok) {
+      if (result.error.code === "not_found") throw mcpResourceNotFoundError();
+      throw Error("unavailable");
+    }
     return { data: result.value, version: await goalVersion(result.value) };
   }
   if (!parsed.id) throw Error("missing_id");
   const key = { siteId, goalId: parsed.id };
   const current = await service.execute(context, "goals.get", key, execution);
-  if (!current.ok) throw Error("unavailable");
+  if (!current.ok)
+    throw current.error.code === "not_found"
+      ? mcpResourceNotFoundError()
+      : Error("unavailable");
   const version = await goalVersion(current.value);
   if (name === "get_resource") return { data: current.value, version };
   if (name === "delete_resource") {

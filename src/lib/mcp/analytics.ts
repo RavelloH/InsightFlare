@@ -127,9 +127,12 @@ import {
   validateDiscoveryContext,
 } from "./discovery";
 import {
+  classifyMcpFailure,
   describeMcpError,
+  type McpFailureReporter,
   McpFilterError,
   McpQueryLimitError,
+  mcpResourceNotFoundError,
   referenceQueryError,
   throwMcpAnalyticsError,
 } from "./errors";
@@ -265,13 +268,16 @@ export async function executeMcpQueryBatch<T>(
   run: (query: BatchQuery, signal: AbortSignal) => Promise<T>,
   signal: AbortSignal,
   now: number,
+  reportFailure?: McpFailureReporter,
 ) {
   const { queries } = schemas.query_batch.parse(args);
   if (new Set(queries.map((q) => q.id)).size !== queries.length)
     throw Error("duplicate_id");
+  const caughtIndices = new Set<number>();
+  let deadlineReported = false;
   const results = await runWithDimensionPageBatch(() =>
     executeBoundedBatch(
-      queries.map((q) => ({
+      queries.map((q, index) => ({
         id: q.id,
         // An unknown view fails before anything is read.
         weight: mcpBatchWeight(
@@ -282,12 +288,26 @@ export async function executeMcpQueryBatch<T>(
           try {
             return { ok: true as const, value: await run(q, abort) };
           } catch (error) {
+            caughtIndices.add(index);
             const { code, ...diagnostics } = describeMcpError(
               error,
               "query",
               q,
               argumentSchema,
             );
+            const classification = classifyMcpFailure(error, code);
+            if (classification.severity === "error") {
+              if (classification.errorCode === "deadline_exceeded") {
+                deadlineReported = true;
+              }
+              reportFailure?.({
+                tool: "query_batch",
+                errorCode: classification.errorCode,
+                stage: classification.stage,
+                severity: "error",
+                error,
+              });
+            }
             return { ok: false as const, error: code, ...diagnostics };
           }
         },
@@ -300,8 +320,21 @@ export async function executeMcpQueryBatch<T>(
       },
     ),
   );
-  const normalized = results.map((r) => {
+  const normalized = results.map((r, index) => {
     if (r.ok) return { id: r.id, ...r.value };
+    if (
+      !caughtIndices.has(index) &&
+      r.error === "deadline_exceeded" &&
+      !deadlineReported
+    ) {
+      deadlineReported = true;
+      reportFailure?.({
+        tool: "query_batch",
+        errorCode: "deadline_exceeded",
+        stage: "tool_execution",
+        severity: "error",
+      });
+    }
     const { code: _code, ...diagnostics } = describeMcpError(
       Error(r.error),
       "query_batch",
@@ -344,6 +377,7 @@ export function toolsFor(
   signal: AbortSignal,
   capturedAtMs = Date.now(),
   readEventSelection?: typeof readEventProducerSelection,
+  reportFailure?: McpFailureReporter,
 ) {
   const { teamId, siteIds } = principal;
   const access = siteAccess(principal);
@@ -1560,7 +1594,7 @@ export function toolsFor(
           ? new Set(allowedTypes.map((type) => registry[type].operation))
           : undefined,
       );
-      if (!project) throw Error("unavailable");
+      if (!project) throw mcpResourceNotFoundError();
       signal.throwIfAborted();
       return runMcpCustomAnalysis(env, project, customAnalysis, signal);
     }
@@ -2073,7 +2107,7 @@ export function toolsFor(
       case "query":
         return run(query.parse(args), signal);
       case "query_batch":
-        return executeMcpQueryBatch(args, run, signal, now);
+        return executeMcpQueryBatch(args, run, signal, now, reportFailure);
     }
   };
 }

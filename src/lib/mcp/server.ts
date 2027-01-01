@@ -32,7 +32,14 @@ import {
 } from "./analytics";
 import { boundedMcpCanvasCardReceipt } from "./canvas-card-wire";
 import { argumentSchema } from "./contract";
-import { describeMcpError } from "./errors";
+import {
+  classifyMcpFailure,
+  describeMcpError,
+  isMcpServerErrorCode,
+  type McpFailureEvent,
+  type McpFailureReporter,
+  type McpFailureStage,
+} from "./errors";
 import {
   discoveryScopes,
   type Extra,
@@ -43,70 +50,13 @@ import {
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
 
-export type McpFailureStage =
-  | "authorization"
-  | "input_validation"
-  | "tool_execution"
-  | "response_body"
-  | "protocol";
-
-export interface McpFailureEvent {
-  readonly tool?: string;
-  readonly errorCode: string;
-  readonly stage: McpFailureStage;
-  readonly severity: "error" | "warn";
-  readonly error?: unknown;
-}
-
-export type McpFailureReporter = (event: McpFailureEvent) => void;
-
-const MCP_SERVER_ERROR_CODES = new Set([
-  "unavailable",
-  "temporarily_unavailable",
-  "deadline_exceeded",
-  "data_unavailable",
-  "response_too_large",
-]);
-
-export function isMcpServerErrorCode(errorCode: string): boolean {
-  return MCP_SERVER_ERROR_CODES.has(errorCode);
-}
-
-/**
- * Classify internal failure severity from the raw error before public
- * normalization hides authorization denials (such as `Error("denied")`)
- * behind the indistinguishable public `"unavailable"` code.
- */
-export function classifyMcpFailure(
-  error: unknown,
-  publicErrorCode: string,
-): {
-  readonly errorCode: string;
-  readonly stage: McpFailureStage;
-  readonly severity: "error" | "warn";
-} {
-  if (error instanceof Error) {
-    if (error.message === "denied") {
-      return {
-        errorCode: "permission_denied",
-        stage: "authorization",
-        severity: "warn",
-      };
-    }
-    if (error.message === "cancelled" || error.name === "AbortError") {
-      return {
-        errorCode: "request_cancelled",
-        stage: "tool_execution",
-        severity: "warn",
-      };
-    }
-  }
-  return {
-    errorCode: publicErrorCode,
-    stage: "tool_execution",
-    severity: isMcpServerErrorCode(publicErrorCode) ? "error" : "warn",
-  };
-}
+export {
+  classifyMcpFailure,
+  isMcpServerErrorCode,
+  type McpFailureEvent,
+  type McpFailureReporter,
+  type McpFailureStage,
+};
 
 export function createMcpFailureLogger(
   logger: InvocationLogger | undefined,
@@ -310,8 +260,16 @@ export async function mcp(
           new GrantAccessResolver(store.db, principal),
           request.signal,
           issuer,
+          reportFailure,
         )
-      : toolsFor(env, principal, request.signal);
+      : toolsFor(
+          env,
+          principal,
+          request.signal,
+          undefined,
+          undefined,
+          reportFailure,
+        );
   let reachedTool = false;
   const handler = createMcpHandler(
     () => {

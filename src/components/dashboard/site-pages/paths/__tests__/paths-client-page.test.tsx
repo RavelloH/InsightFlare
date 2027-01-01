@@ -522,16 +522,22 @@ describe("paths page", () => {
 
   it("compares the common paths with the other period", async () => {
     window.history.replaceState(null, "", "?compare=previous");
-    vi.mocked(fetchSessionPaths)
-      .mockResolvedValueOnce(REPORT)
-      .mockResolvedValue({
-        ...REPORT,
-        paths: [
-          { steps: ["page:/"], more: false, sessions: 6 },
-          { steps: ["page:/old"], more: false, sessions: 4 },
-        ],
-        other: null,
-      });
+    const previousReport: SessionPathReport = {
+      ...REPORT,
+      paths: [
+        { steps: ["page:/"], more: false, sessions: 6 },
+        { steps: ["page:/old"], more: false, sessions: 4 },
+      ],
+      other: null,
+    };
+    let currentTo: number | null = null;
+    vi.mocked(fetchSessionPaths).mockImplementation(async (_siteId, window) => {
+      if (currentTo === null || window.to >= currentTo) {
+        currentTo = window.to;
+        return REPORT;
+      }
+      return previousReport;
+    });
     await render();
     await shows("/old");
     const rows = Array.from(container.querySelectorAll("tbody tr"), (row) =>

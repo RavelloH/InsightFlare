@@ -5,6 +5,14 @@ import type { InvocationMetricsPoint } from "@/lib/edge/analytics-engine/invocat
 import { registerInvocationMetrics } from "@/lib/edge/analytics-engine/invocation-writer";
 import { createInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
+import { executeMcpQueryBatch } from "@/lib/mcp/analytics";
+import { runAnnotation } from "@/lib/mcp/annotation-resource";
+import {
+  classifyMcpFailure,
+  mcpErrorCode,
+  mcpResourceNotFoundError,
+  throwMcpAnalyticsError,
+} from "@/lib/mcp/errors";
 import { createMcpFailureLogger, mcp } from "@/lib/mcp/server";
 import type { UserOAuthIdentity, UserOAuthStore } from "@/lib/oauth/user-store";
 
@@ -426,6 +434,258 @@ describe("MCP server failure instrumentation", () => {
       stage: "tool_execution",
       errorName: "Error",
       errorMessage: "Database overloaded",
+    });
+  });
+
+  it("classifies an absent annotation lookup as warn/mcp.client_rejected while keeping public unavailable semantics", async () => {
+    const emptyDb = {
+      prepare: () => ({
+        bind: () => ({
+          first: async () => null,
+        }),
+      }),
+    } as unknown as Env["DB"];
+
+    executeToolMock.mockImplementationOnce(async () =>
+      runAnnotation(
+        { DB: emptyDb } as Env,
+        "get_resource",
+        { id: "missing-annotation-id" },
+        { siteId: "site-1", canManage: false },
+      ),
+    );
+
+    const { env, logger, emit } = makeLoggerFixture();
+    const store = makeStore(["analytics:read", "analysis:read"]);
+
+    const response = await mcp(
+      makeRpcRequest("tools/call", {
+        name: "get_resource",
+        arguments: {
+          subject: { type: "site", id: "site-1" },
+          type: "annotation",
+          id: "missing-annotation-id",
+        },
+      }),
+      env,
+      store,
+      ISSUER,
+      createMcpFailureLogger(logger),
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+    };
+    expect(body.result?.isError).toBe(true);
+    const payload = JSON.parse(body.result?.content?.[0]?.text ?? "{}") as {
+      code?: string;
+    };
+    expect(payload.code).toBe("unavailable");
+
+    const snapshot = logger.snapshot({ includeErrorDiagnostics: true });
+    expect(snapshot.safeErrors).toEqual([]);
+    expect(snapshot.errorDiagnostics).toBeUndefined();
+
+    const { record, point } = await emit();
+    const warnEvents = record.logs.filter(
+      (event) =>
+        event.level === "warn" && event.message === "mcp.client_rejected",
+    );
+    expect(warnEvents).toHaveLength(1);
+    expect(warnEvents[0]?.data).toMatchObject({
+      tool: "get_resource",
+      errorCode: "resource_not_found",
+      stage: "tool_execution",
+    });
+    expect(record.logs.some((event) => event.level === "error")).toBe(false);
+    expect(point.blobs[11]).toBe("");
+  });
+
+  it("keeps throwMcpAnalyticsError not-found/capability-denied as warn while internal failures stay error", () => {
+    const capture = (fn: () => never) => {
+      try {
+        fn();
+      } catch (error) {
+        return error;
+      }
+      throw new Error("expected throw");
+    };
+
+    const notFoundErr = capture(() =>
+      throwMcpAnalyticsError({
+        kind: "not-found",
+        resource: "site",
+      }),
+    );
+    expect(mcpErrorCode(notFoundErr)).toBe("unavailable");
+    expect(classifyMcpFailure(notFoundErr, mcpErrorCode(notFoundErr))).toEqual({
+      errorCode: "resource_not_found",
+      stage: "tool_execution",
+      severity: "warn",
+    });
+
+    const deniedErr = capture(() =>
+      throwMcpAnalyticsError({
+        kind: "capability-denied",
+        capability: "analytics.read",
+      }),
+    );
+    expect(mcpErrorCode(deniedErr)).toBe("unavailable");
+    expect(classifyMcpFailure(deniedErr, mcpErrorCode(deniedErr))).toEqual({
+      errorCode: "permission_denied",
+      stage: "authorization",
+      severity: "warn",
+    });
+
+    const internalErr = capture(() =>
+      throwMcpAnalyticsError({
+        kind: "internal",
+        operation: "overview",
+      }),
+    );
+    expect(mcpErrorCode(internalErr)).toBe("unavailable");
+    expect(classifyMcpFailure(internalErr, mcpErrorCode(internalErr))).toEqual({
+      errorCode: "unavailable",
+      stage: "tool_execution",
+      severity: "error",
+    });
+  });
+
+  it("reports genuine query_batch item operational failures without leaking user input, duplicate reports, or reporting user/domain faults", async () => {
+    const { logger, emit } = makeLoggerFixture();
+    const failureLogger = createMcpFailureLogger(logger);
+    const secretUserQueryId = "user_secret_query_id_99";
+    const secretRawMessage = "SYNTHETIC_BATCH_SECRET_TOKEN_LEAK";
+    const baseQuery = {
+      subject: { type: "site" as const, id: "site-1" },
+      type: "traffic" as const,
+      view: "summary" as const,
+      timeRange: { kind: "preset" as const, preset: "last_7_days" as const },
+    };
+
+    const batchResult = await executeMcpQueryBatch(
+      {
+        queries: [
+          { ...baseQuery, id: secretUserQueryId },
+          { ...baseQuery, id: "denied_item" },
+          { ...baseQuery, id: "missing_item" },
+          { ...baseQuery, id: "invalid_filter_item" },
+          { ...baseQuery, id: "cancelled_item" },
+        ],
+      },
+      async (q) => {
+        if (q.id === secretUserQueryId) {
+          throw new Error(`D1 DB is overloaded: ${secretRawMessage}`);
+        }
+        if (q.id === "denied_item") throw new Error("denied");
+        if (q.id === "missing_item") throw mcpResourceNotFoundError();
+        if (q.id === "invalid_filter_item") throw new Error("invalid_filter");
+        throw new Error("request_cancelled");
+      },
+      new AbortController().signal,
+      Date.now(),
+      failureLogger,
+    );
+
+    expect(batchResult.partial).toBe(true);
+    expect(batchResult.results).toHaveLength(5);
+    expect(batchResult.results[0]).toMatchObject({
+      id: secretUserQueryId,
+      ok: false,
+      error: "temporarily_unavailable",
+    });
+    expect(batchResult.results[1]).toMatchObject({
+      id: "denied_item",
+      ok: false,
+      error: "unavailable",
+    });
+    expect(batchResult.results[2]).toMatchObject({
+      id: "missing_item",
+      ok: false,
+      error: "unavailable",
+    });
+
+    const snapshot = logger.snapshot({ includeErrorDiagnostics: true });
+    expect(snapshot.safeErrors).toEqual([
+      {
+        category: "application",
+        code: "mcp_tool_failed",
+        operation: "mcp.tool",
+        severity: "error",
+      },
+    ]);
+
+    const { record, point } = await emit();
+    const errorEvents = record.logs.filter(
+      (event) => event.level === "error" && event.message === "mcp.tool.failed",
+    );
+    expect(errorEvents).toHaveLength(1);
+    expect(errorEvents[0]?.data).toMatchObject({
+      tool: "query_batch",
+      errorCode: "temporarily_unavailable",
+      stage: "tool_execution",
+      errorName: "Error",
+      errorMessage: "Database overloaded",
+    });
+    expect(record.logs.some((event) => event.level === "warn")).toBe(false);
+
+    const serializedLogs = JSON.stringify(record.logs);
+    const serializedDiagnostics = JSON.stringify(snapshot.errorDiagnostics);
+    const serializedPoint = JSON.stringify(point);
+    for (const forbidden of [secretUserQueryId, secretRawMessage]) {
+      expect(serializedLogs).not.toContain(forbidden);
+      expect(serializedDiagnostics).not.toContain(forbidden);
+      expect(serializedPoint).not.toContain(forbidden);
+    }
+  });
+
+  it("reports scheduler-stopped query_batch deadline_exceeded once without duplicates", async () => {
+    const { logger, emit } = makeLoggerFixture();
+    const failureLogger = createMcpFailureLogger(logger);
+    const baseQuery = {
+      subject: { type: "site" as const, id: "site-1" },
+      type: "traffic" as const,
+      view: "summary" as const,
+      timeRange: { kind: "preset" as const, preset: "last_7_days" as const },
+    };
+
+    const batchResult = await executeMcpQueryBatch(
+      {
+        queries: [
+          { ...baseQuery, id: "item_1" },
+          { ...baseQuery, id: "item_2" },
+        ],
+      },
+      async () => ({ ok: true }),
+      new AbortController().signal,
+      Date.now() - 60_000,
+      failureLogger,
+    );
+
+    expect(batchResult.partial).toBe(true);
+    expect(batchResult.results).toEqual([
+      expect.objectContaining({
+        id: "item_1",
+        ok: false,
+        error: "deadline_exceeded",
+      }),
+      expect.objectContaining({
+        id: "item_2",
+        ok: false,
+        error: "deadline_exceeded",
+      }),
+    ]);
+
+    const { record } = await emit();
+    const errorEvents = record.logs.filter(
+      (event) => event.level === "error" && event.message === "mcp.tool.failed",
+    );
+    expect(errorEvents).toHaveLength(1);
+    expect(errorEvents[0]?.data).toMatchObject({
+      tool: "query_batch",
+      errorCode: "deadline_exceeded",
+      stage: "tool_execution",
     });
   });
 });

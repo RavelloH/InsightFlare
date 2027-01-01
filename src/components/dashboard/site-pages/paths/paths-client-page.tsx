@@ -252,11 +252,11 @@ export function PathsClientPage({
   const loading =
     query.isPending || query.isFetching || comparisonQuery.isFetching;
   const load = useCallback(
-    async () => (await queryClient.fetchQuery(main)).report,
+    async () => (await queryClient.ensureQueryData(main)).report,
     [main, queryClient],
   );
   const loadReference = useCallback(
-    async () => (await queryClient.fetchQuery(reference)).report,
+    async () => (await queryClient.ensureQueryData(reference)).report,
     [queryClient, reference],
   );
   const compares = comparison !== null;

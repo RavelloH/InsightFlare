@@ -38,7 +38,7 @@ import {
   runDashboardResource,
 } from "./dashboard-resource";
 import { validateDiscoveryContext } from "./discovery";
-import { mcpErrorCode } from "./errors";
+import { mcpErrorCode, type McpFailureReporter } from "./errors";
 import {
   discoverMcpNotificationRules,
   discoveryScopes,
@@ -139,6 +139,7 @@ export function toolsForUser(
   resolver: GrantAccessResolver,
   signal: AbortSignal,
   issuer = "",
+  reportFailure?: McpFailureReporter,
 ) {
   const now = Date.now();
   const ceiling = { kind: "oauth" as const, scopes: identity.scopes };
@@ -413,6 +414,7 @@ export function toolsForUser(
         },
         signal,
         now,
+        reportFailure,
       );
     }
     if (name === "query_system" || name === "get_system_detail") {
