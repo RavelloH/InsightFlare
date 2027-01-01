@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { load } from "./harness";
+import { load, type Sent } from "./harness";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -308,7 +308,7 @@ describe("delivery queue", () => {
   });
 
   it.each([204, 422])(
-    "retries a rejected hide batch without RUM quality once (then %i)",
+    "retries the records of a rejected hide batch once, one by one (then %i)",
     async (status) => {
       const t = load(["pageview", "lifecycle", "vitals", "queue"], {
         config: { allowPageUrlHook: true },
@@ -319,8 +319,7 @@ describe("delivery queue", () => {
       t.hide();
       await t.settle();
 
-      expect(t.sent).toHaveLength(2);
-      const [initial, fallback] = t.sent;
+      const [initial, ...single] = t.sent;
       expect(names(initial.body.records)).toEqual([
         "pageview",
         "a",
@@ -331,9 +330,9 @@ describe("delivery queue", () => {
         context: { pathname: "/redacted" },
         quality: { version: 2 },
       });
-      const expected = structuredClone(initial.body);
-      delete expected.records[3].quality;
-      expect(fallback.body).toEqual(expected);
+      expect(single.map(({ body }) => body.records)).toEqual(
+        initial.body.records.map((record) => [record]),
+      );
       for (const attempt of t.sent) {
         expect(attempt.init).toMatchObject({
           keepalive: true,
@@ -341,6 +340,29 @@ describe("delivery queue", () => {
           referrerPolicy: "no-referrer",
         });
       }
+    },
+  );
+
+  it.each([{ queue: true }, { queue: false }])(
+    "loses only the vitals to a collector that refuses their quality %j",
+    async ({ queue }) => {
+      let sent: Sent[] = [];
+      // The first request leaves before load() returns.
+      const refused = (call: number) =>
+        sent[call]?.body.records.some((record) => record.quality);
+      const t = load(
+        ["pageview", "lifecycle", "vitals", ...(queue ? ["queue"] : [])],
+        { status: (call) => (refused(call) ? 422 : 204) },
+      );
+      sent = t.sent;
+      t.api().track("a");
+      t.pagehide();
+      await t.settle();
+      const accepted = sent.flatMap(({ body }, call) =>
+        refused(call) ? [] : body.records,
+      );
+      expect(names(accepted)).toEqual(["pageview", "a", "leave"]);
+      await t.close();
     },
   );
 

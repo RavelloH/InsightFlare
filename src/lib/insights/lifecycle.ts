@@ -1,3 +1,4 @@
+import type { InsightCause } from "./cause";
 import { type InsightDay, UNKNOWN_COUNTRY } from "./day-summary";
 import {
   countOf,
@@ -13,6 +14,15 @@ import {
   perDay,
   weekdayOf,
 } from "./detect";
+import { isPerfMetric, perfOfDay } from "./performance";
+import { engagementOfDay, followPoorSources } from "./poor-sources";
+import {
+  findNewReferrers,
+  MAX_NEW_REFERRERS,
+  REFERRER_FOLLOWED_DAYS,
+  referrerSince,
+} from "./referrers";
+import { followSlowdowns } from "./slowdowns";
 import { median } from "./statistics";
 
 /**
@@ -80,7 +90,8 @@ export interface InsightLive {
 
 export interface InsightRecord {
   readonly id: string;
-  readonly family: InsightFamily | "trend";
+  readonly family:
+    InsightFamily | "trend" | "referrer" | "performance" | "poorSource";
   readonly direction: InsightDirection;
   status: InsightStatus;
   important: boolean;
@@ -105,6 +116,15 @@ export interface InsightRecord {
   live?: InsightLive;
   /** Until the analysis of a day has days to show. */
   hourly?: InsightHours;
+  /** What the leading signal of a day or a week came from. */
+  cause?: InsightCause;
+  /** Of a new or poor source: its main host and the days that were read. */
+  referrer?: InsightReferrer;
+}
+
+export interface InsightReferrer {
+  readonly host: string;
+  readonly days: number;
 }
 
 /** Nothing but some hours were unusual so far. */
@@ -239,6 +259,14 @@ function measure(days: readonly InsightDay[], signal: InsightSignal): number {
           (day) => day.visitors,
         )
       );
+    // These are never measured again from the counts of days.
+    case "referrer":
+    case "engagement":
+    case "lcp":
+    case "inp":
+    case "ttfb":
+    case "cls":
+      return signal.value;
     default:
       return median(
         days.map((day) =>
@@ -253,6 +281,9 @@ export function insightDayValue(
   day: InsightDay,
   signal: InsightSignal,
 ): number | null {
+  if (isPerfMetric(signal.metric))
+    return perfOfDay(day, signal.name, signal.metric);
+  if (signal.metric === "engagement") return engagementOfDay(day, signal.name);
   const of =
     signal.metric === "goal"
       ? day.goals[signal.name]?.visitors
@@ -272,7 +303,8 @@ export function insightSeriesOf(
   days: readonly InsightDay[],
   { family, startDay, lastDay, signals, series }: InsightRecord,
 ): InsightSeries | undefined {
-  if (isLiveOnly({ signals })) return undefined;
+  // A new source is told with its numbers alone.
+  if (family === "referrer" || isLiveOnly({ signals })) return undefined;
   const until = lastDay + SERIES_DAYS_AFTER;
   if (series && series.first + series.values.length > until) return series;
   const last = Math.min(until, days.at(-1)?.day ?? 0);
@@ -282,13 +314,15 @@ export function insightSeriesOf(
   );
   const shown = days.filter(({ day }) => day >= from && day <= last);
   if (shown.length === 0) return series;
-  return {
-    first: shown[0]!.day,
-    values: shown.map((day) => {
-      const value = insightDayValue(day, signals[0]!);
-      return value === null ? null : Math.round(value * 100) / 100;
-    }),
-  };
+  // Layout shift is a small fraction.
+  const digits = signals[0]!.metric === "cls" ? 1000 : 100;
+  const values = shown.map((day) => {
+    const value = insightDayValue(day, signals[0]!);
+    return value === null ? null : Math.round(value * digits) / digits;
+  });
+  // Days that were read without what is counted for them show nothing.
+  if (values.every((value) => value === null)) return series;
+  return { first: shown[0]!.day, values };
 }
 
 /**
@@ -400,6 +434,9 @@ const exclusionsOf = (insights: readonly InsightRecord[]): InsightExclusion[] =>
       handling === "normal" &&
       !rebased &&
       family !== "trend" &&
+      family !== "referrer" &&
+      family !== "performance" &&
+      family !== "poorSource" &&
       (status === "open" || status === "recovered")
         ? [
             {
@@ -435,6 +472,9 @@ export function analyzeInsightDays(input: {
   const insights = input.insights.map((insight) => ({ ...insight }));
   let levels = [...input.levels];
   const changes: InsightChange[] = [];
+  let newReferrers = 0;
+  let newSlowPages = 0;
+  let newPoorSources = 0;
 
   for (let end = 1; end <= input.days.length; end += 1) {
     const days = input.days.slice(0, end);
@@ -566,7 +606,13 @@ export function analyzeInsightDays(input: {
     }
 
     for (const record of insights) {
-      if (record.status !== "open") continue;
+      // Slowdowns and poor sources are followed on their own.
+      if (
+        record.status !== "open" ||
+        record.family === "performance" ||
+        record.family === "poorSource"
+      )
+        continue;
       if (isLiveOnly(record)) {
         // The whole day was nothing special. What still goes on can wait.
         if (record.lastDay > today) continue;
@@ -594,6 +640,73 @@ export function analyzeInsightDays(input: {
       record.rebased = true;
       log(record, "level");
     }
+
+    const reported = insights.filter(({ family }) => family === "referrer");
+    for (const record of reported) {
+      if (today - record.startDay >= REFERRER_FOLLOWED_DAYS) continue;
+      const lead = record.signals[0]!;
+      const since = referrerSince(days, lead.name, record.startDay);
+      if (!since || since.lastDay <= record.lastDay) continue;
+      record.lastDay = since.lastDay;
+      record.signals = [
+        {
+          ...lead,
+          value: since.visitors,
+          change: since.visitors,
+          day: since.lastDay,
+        },
+      ];
+    }
+    for (const found of findNewReferrers(days)) {
+      if (newReferrers >= MAX_NEW_REFERRERS) break;
+      if (reported.some(({ signals }) => signals[0]!.name === found.name))
+        continue;
+      newReferrers += 1;
+      const signal: InsightSignal = {
+        metric: "referrer",
+        name: found.name,
+        window: "month",
+        value: found.visitors,
+        expected: 0,
+        change: found.visitors,
+        strong: false,
+      };
+      const record: InsightRecord = {
+        id: input.createId(),
+        family: "referrer",
+        direction: "up",
+        status: "trend",
+        important: false,
+        startDay: found.firstDay,
+        lastDay: found.lastDay,
+        signals: [{ ...signal, day: found.lastDay }],
+        peak: 0,
+        automated: false,
+        weekly: false,
+        rebased: false,
+        handling: null,
+        handledPeak: null,
+        referrer: { host: found.host, days: days.length },
+      };
+      insights.push(record);
+      log(record, "new", signal);
+    }
+
+    newSlowPages = followSlowdowns({
+      days,
+      insights,
+      newPages: newSlowPages,
+      createId: input.createId,
+      log,
+    });
+
+    newPoorSources = followPoorSources({
+      days,
+      insights,
+      newSources: newPoorSources,
+      createId: input.createId,
+      log,
+    });
 
     // Once a week is enough for what takes eight weeks to show.
     if (weekdayOf(today) !== 0) continue;

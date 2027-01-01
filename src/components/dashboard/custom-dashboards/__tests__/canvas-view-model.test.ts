@@ -15,19 +15,6 @@ import {
   tickText,
   unit,
 } from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
-import { canvasPreviousShareWhole } from "@/components/dashboard/custom-dashboards/canvas-view-model";
-import {
-  boundCanvasField,
-  buildCanvasViewModel,
-  canvasInterval,
-  canvasNativeSpecProjection,
-  canvasNumber,
-  canvasScalar,
-  formatCanvasCell,
-  formatCanvasFieldCell,
-  hasCanvasCompletePartition,
-  sameCanvasDataset,
-} from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   createDatasetKey,
   type DatasetColumn,
@@ -39,6 +26,19 @@ import {
   specVisualizationSchema,
   type VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { canvasPreviousShareWhole } from "@/lib/custom-dashboards/query/canvas-view-model";
+import {
+  boundCanvasField,
+  buildCanvasViewModel,
+  canvasInterval,
+  canvasNativeSpecProjection,
+  canvasNumber,
+  canvasScalar,
+  formatCanvasCell,
+  formatCanvasFieldCell,
+  hasCanvasCompletePartition,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 
 const category: DatasetColumn = {
   id: "category",

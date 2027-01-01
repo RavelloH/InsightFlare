@@ -108,7 +108,11 @@ export async function readBoundedBody(
       if (result.done) break;
       total += result.value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancellation errors once the size limit is already exceeded.
+        }
         return { ok: false, reason: "too_large" };
       }
       chunks.push(result.value);
@@ -141,6 +145,7 @@ export async function readBoundedBody(
 export async function readBoundedJson(
   request: Request,
   maxBytes = API_V1_JSON_BODY_MAX_BYTES,
+  limits?: JsonBudget,
 ): Promise<unknown> {
   const result = await readBoundedBody(request, maxBytes);
   if (!result.ok)
@@ -155,7 +160,7 @@ export async function readBoundedJson(
   } catch {
     throw new Error("invalid_json");
   }
-  const budget = inspectJsonBudget(value);
+  const budget = inspectJsonBudget(value, limits);
   if (!budget.ok) throw new Error("invalid_body");
   return value;
 }

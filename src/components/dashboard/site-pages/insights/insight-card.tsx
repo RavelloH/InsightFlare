@@ -29,6 +29,7 @@ import {
   RiMegaphoneLine,
   RiPagesLine,
   RiQuestionLine,
+  RiSpeedUpLine,
   RiTimerLine,
   RiUserLine,
 } from "@remixicon/react";
@@ -47,15 +48,18 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightDetail, InsightItem } from "@/lib/insights/api";
 import { insightBars, insightHourBars } from "@/lib/insights/bars";
 import { insightDayStartMs } from "@/lib/insights/calendar";
+import { causeOfSignal } from "@/lib/insights/cause";
 import type { InsightMetric } from "@/lib/insights/detect";
 import { type InsightEvidence, isLiveOnly } from "@/lib/insights/lifecycle";
 import {
+  insightCauseTexts,
   insightChange,
   insightDayLabel,
   insightDayRange,
   insightMainSource,
   insightName,
   insightNumbers,
+  insightSegmentText,
   insightSubject,
   type InsightTextContext,
   insightTitle,
@@ -78,6 +82,12 @@ const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   duration: RiTimerLine,
   unknownCountry: RiQuestionLine,
   stopped: RiErrorWarningLine,
+  referrer: RiLinksLine,
+  engagement: RiLinksLine,
+  lcp: RiSpeedUpLine,
+  inp: RiSpeedUpLine,
+  ttfb: RiSpeedUpLine,
+  cls: RiSpeedUpLine,
 };
 
 interface InsightCardProps {
@@ -105,7 +115,9 @@ export function InsightCard({
   const { locale, messages } = text;
   const copy = messages.insights;
   const lead = item.signals[0]!;
-  const source = insightMainSource(item);
+  const source = lead.window === "hours" ? insightMainSource(item) : undefined;
+  const [cause] = insightCauseTexts(causeOfSignal(item.cause, lead), text);
+  const segment = insightSegmentText(item.signals.slice(0, 1), text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -147,6 +159,7 @@ export function InsightCard({
       </Badge>
     ),
   ].filter(Boolean);
+  const isPoorSource = item.family === "poorSource";
   const window = insightWindow(lead, text);
   const inWindow = (label: string) =>
     window === null
@@ -203,14 +216,20 @@ export function InsightCard({
         ) : null}
         <InsightChart item={item} text={text} />
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 border-t pt-3 text-xs sm:grid-cols-2">
-          <Fact label={inWindow(copy.detail.value)}>
+          <Fact
+            label={inWindow(
+              isPoorSource ? copy.detail.engaged : copy.detail.value,
+            )}
+          >
             {insightValue(lead.metric, lead.value, locale)}
           </Fact>
           <Fact
             label={
               lead.window === "month"
                 ? copy.detail.before
-                : inWindow(copy.detail.expected)
+                : inWindow(
+                    isPoorSource ? copy.detail.others : copy.detail.expected,
+                  )
             }
           >
             {insightValue(lead.metric, lead.expected, locale)}
@@ -225,8 +244,12 @@ export function InsightCard({
             </Fact>
           ) : null}
           {source ? (
-            <Fact label={copy.mainSource}>{insightName(source, text)}</Fact>
+            <Fact label={messages.insights.cause.source}>
+              {insightName(source, text)}
+            </Fact>
           ) : null}
+          {cause ? <Fact label={cause.label}>{cause.name}</Fact> : null}
+          {segment ? <Fact label={segment.label}>{segment.name}</Fact> : null}
           {/* Sums of 7 days do not tell how long it lasted. */}
           {!item.weekly && item.status !== "trend" && days > 1 ? (
             <Fact label={copy.lasted}>
@@ -377,7 +400,13 @@ function InsightChart({
               : "var(--color-metric-negative)"
           }
           label={insightSubject(lead, text)}
-          expectedLabel={lead.window === "month" ? copy.before : copy.expected}
+          expectedLabel={
+            item.family === "poorSource"
+              ? copy.others
+              : lead.window === "month"
+                ? copy.before
+                : copy.expected
+          }
           locale={locale}
           timeZone={timeZone}
           formatValue={(value) => insightValue(lead.metric, value, locale)}
@@ -416,8 +445,28 @@ function InsightDetails({
     to: insightDayStartMs(item.lastDay + 2, timeZone),
   });
 
+  const causes = insightCauseTexts(
+    causeOfSignal(item.cause, item.signals[0]!),
+    text,
+  );
+
   return (
     <>
+      {causes.length > 0 ? (
+        <DetailSection title={messages.insights.cause.title}>
+          <dl className="space-y-1.5">
+            {causes.map(({ label, name, numbers }) => (
+              <div key={label} className="flex flex-wrap gap-x-2">
+                <dt>{label}</dt>
+                <dd className="min-w-0 font-medium break-all text-foreground">
+                  {name}
+                </dd>
+                <dd className="tabular-nums">{numbers}</dd>
+              </div>
+            ))}
+          </dl>
+        </DetailSection>
+      ) : null}
       <DetailSection title={copy.signals}>
         <Table>
           <TableHeader>
@@ -426,7 +475,11 @@ function InsightDetails({
               <TableHead>{copy.day}</TableHead>
               <TableHead className="text-right">{copy.value}</TableHead>
               <TableHead className="text-right">
-                {allMonth ? copy.before : copy.expected}
+                {item.family === "poorSource"
+                  ? copy.others
+                  : allMonth
+                    ? copy.before
+                    : copy.expected}
               </TableHead>
               <TableHead className="text-right">{copy.change}</TableHead>
               <TableHead className="w-10">
@@ -458,7 +511,15 @@ function InsightDetails({
                 <TableCell>
                   <TableActionButton
                     label={copy.view}
-                    onClick={() => onView(signal, timeZone)}
+                    onClick={() =>
+                      // Filters match the host, not the site of a source.
+                      onView(
+                        item.family === "poorSource" && item.referrer
+                          ? { ...signal, name: item.referrer.host }
+                          : signal,
+                        timeZone,
+                      )
+                    }
                   >
                     <RiArrowRightUpLine className="size-4" />
                   </TableActionButton>
@@ -467,6 +528,7 @@ function InsightDetails({
             ))}
           </TableBody>
         </Table>
+        {item.family === "poorSource" ? <p>{copy.engagedHint}</p> : null}
       </DetailSection>
       {item.status === "trend" ? null : (
         <DetailSection title={copy.course}>

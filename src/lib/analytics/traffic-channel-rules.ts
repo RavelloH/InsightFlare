@@ -292,6 +292,12 @@ export function buildReferrerSiteSqlExpression(prefix = ""): string {
   END`;
 }
 
+/** Whether a host is where visitors come back from after paying. */
+export const isPaymentReferrer = (host: string): boolean =>
+  PAYMENT_DOMAINS.some((domain) =>
+    `.${normalized(host)}`.endsWith(`.${domain}`),
+  );
+
 /** The same for one host in memory. */
 export function classifyReferrerSite(
   referrerHost: string | null | undefined,

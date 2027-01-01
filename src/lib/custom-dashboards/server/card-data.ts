@@ -17,8 +17,8 @@ import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-valu
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import {
-  type SiteExploreQueryDto,
-  SiteExploreQueryDtoSchema,
+  type CanvasExploreQueryDto,
+  CanvasExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   calculatedParamsSchema,
@@ -118,6 +118,7 @@ import {
   formatFilterDsl,
 } from "@/lib/filter-contract";
 
+import { type CanvasDomainRead, canvasDomainRequest } from "./canvas-domain";
 import type {
   CanvasExplorePage,
   CanvasScopedExploreSource,
@@ -137,6 +138,10 @@ export type DashboardQueryInput = {
     | "realtime"
     | "performance"
     | "retention"
+    | "revenue_report"
+    | "revenue_currency_breakdown"
+    | "attribution_report"
+    | "session_paths"
     | "breakdown"
     | "event_types"
     | "team_sites";
@@ -151,7 +156,10 @@ function fixedReadFailure(error: unknown): string {
   const code = error instanceof Error ? error.message : undefined;
   return code === "query_too_expensive" || code === "query-cost-exceeded"
     ? "query_budget_exceeded"
-    : code === "capability-denied" || code === "temporarily_unavailable"
+    : code === "capability-denied" ||
+        code === "temporarily_unavailable" ||
+        code === "revenue_rates_unavailable" ||
+        code === "range-not-supported"
       ? code
       : isD1Overload(error)
         ? "temporarily_unavailable"
@@ -1519,7 +1527,7 @@ export type CanvasQueryIntent =
   | {
       readonly kind: "explore";
       readonly siteId: string;
-      readonly input: SiteExploreQueryDto;
+      readonly input: CanvasExploreQueryDto;
       readonly pageSeriesLimit?: number;
       readonly filters: FilterDocument;
       readonly factBrush?: ExploreFactBrush;
@@ -1578,7 +1586,7 @@ export interface CanvasCardReadOptions {
   ) => Promise<ResolvedCanvasScopedExplore | null>;
   readonly executeExplore?: (
     siteId: string,
-    input: SiteExploreQueryDto,
+    input: CanvasExploreQueryDto,
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
@@ -1789,7 +1797,7 @@ function prepareCanvasExplorePage(
       status: "error",
       code: "invalid_reference_range",
     };
-  const parsed = SiteExploreQueryDtoSchema.safeParse({
+  const parsed = CanvasExploreQueryDtoSchema.safeParse({
     ...rankedDefinition(query.definition),
     timeRange: { kind: "absolute", ...absoluteCanvasRange(window) },
     scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
@@ -1992,7 +2000,7 @@ async function exploreCanvasQuery(
   if (plan.status === "error") return plan;
   const { input, compare, filters, factBrush } = plan;
   const readPage = (
-    pageInput: SiteExploreQueryDto,
+    pageInput: CanvasExploreQueryDto,
     pageFilters = filters,
   ): Promise<CanvasExploreResult> => {
     if (scoped)
@@ -2245,11 +2253,14 @@ async function fixedCanvasQuery(
     options = { ...options, interval: "day" };
   const { context } = query;
   const header = headerReference(query, options);
+  const domainReport = query.kind === "fixed" && query.domain !== undefined;
   const comparability =
-    NATIVE_COMPARISON_SHAPES.includes(query.shape) && query.kind !== "realtime";
+    NATIVE_COMPARISON_SHAPES.includes(query.shape) &&
+    query.kind !== "realtime" &&
+    !domainReport;
   const reread =
     header ??
-    (REREAD_COMPARISON_SHAPES.includes(query.shape) &&
+    ((domainReport || REREAD_COMPARISON_SHAPES.includes(query.shape)) &&
     comparisonMode(config, query) === "previous"
       ? { mode: "previous" as const }
       : undefined);
@@ -2312,6 +2323,59 @@ async function fixedCanvasQuery(
   const expression = [context.filterDsl, context.operandFilterDsl].filter(
     (item) => item?.trim(),
   );
+  if (query.kind === "fixed" && domainReport) {
+    const global = parseBindingFilter(config.defaults.filterDsl);
+    if (!global)
+      return { queryId: query.id, status: "error", code: "invalid_filter" };
+    const effective = effectiveBindingFilters(
+      global,
+      config.defaults.scopePreference,
+      {
+        ...context,
+        filterDsl:
+          expression.length > 1
+            ? expression.map((value) => "(" + value + ")").join(" AND ")
+            : (expression[0] ?? ""),
+      },
+    );
+    if (!effective.ok)
+      return { queryId: query.id, status: "error", code: effective.reason };
+    const window = bindingWindow(
+      canvasGlobalWindow(config, options),
+      context.range,
+      options.nowMs,
+    );
+    if (window.from >= window.to || window.to - window.from > 366 * 86_400_000)
+      return { queryId: query.id, status: "error", code: "invalid_range" };
+    const request = canvasDomainRequest(
+      query,
+      { kind: "absolute", ...absoluteCanvasRange(window) },
+      window.interval,
+      effective.filters,
+    );
+    if (!request)
+      return { queryId: query.id, status: "error", code: "capability-denied" };
+    try {
+      const { dataset, demoSampled } = (await run(
+        { kind: "fixed", input: request },
+        (signal) => options.executeFixed(request, signal),
+      )) as CanvasDomainRead;
+      options.signal?.throwIfAborted();
+      return {
+        queryId: query.id,
+        status: dataset.metadata.completeness === "partial" ? "partial" : "ok",
+        current: { ...dataset, id: query.id },
+        ...(demoSampled ? { demoSampled: true } : {}),
+      };
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      return {
+        queryId: query.id,
+        status: "error",
+        code: fixedReadFailure(error),
+      };
+    }
+  }
   const provider: DashboardConfig = {
     defaults: {
       ...config.defaults,
@@ -2441,6 +2505,21 @@ async function fixedCanvasQuery(
       ? { referenceReason: binding.referenceReason }
       : {}),
   };
+}
+
+/** The queries behind what comes out of a `group` step, those joined to it
+ * later included. */
+function groupedQueries(
+  steps: DashboardCardV2["transforms"],
+): ReadonlySet<string> {
+  const grouped = new Set<string>();
+  for (const { id, kind, inputs } of steps)
+    if (kind === "group" || inputs.some((input) => grouped.has(input)))
+      grouped.add(id);
+  // What a grouped result reads, back to the queries.
+  for (const { id, inputs } of [...steps].reverse())
+    if (grouped.has(id)) for (const input of inputs) grouped.add(input);
+  return grouped;
 }
 
 /** Each subscriber passes trusted authority independently. A request-owned
@@ -2649,30 +2728,46 @@ async function readCanvasCardQueries(
       ? card.queries.filter(({ id }) => live.has(id))
       : card.queries;
   const queries: CanvasQueryRead[] = Array(requested.length);
-  // Every query reads at most itself and one reference before continuing to
-  // further pages. When those certainly fit, the queries cannot compete for
-  // the card's budget and are read together; otherwise stored order decides.
   // Steps that only accept a period known to be complete.
-  const separateReference = card.transforms.some(
+  const steps = card.transforms.filter(({ id }) => !live || live.has(id));
+  const everyReference = steps.some(
     (step) =>
-      (!live || live.has(step.id)) &&
-      (step.kind === "window" ||
-        step.kind === "gapFill" ||
-        (step.kind === "group" && step.params.time)),
+      step.kind === "window" ||
+      step.kind === "gapFill" ||
+      (step.kind === "group" && step.params.time),
   );
   /** Reads each query may add for its reference period. A comparison one read
    * answers may turn out too large, and is then read as two periods. */
-  const references = requested.map((query) => {
-    if (query.kind === "realtime") return { sure: 0, most: 0 };
-    if (headerReference(query, options)) return { sure: 1, most: 1 };
-    if (comparisonMode(config, query) !== "previous")
-      return { sure: 0, most: 0 };
-    return query.kind === "explore" && !separateReference
-      ? { sure: 0, most: 2 }
-      : { sure: 1, most: 1 };
-  });
-  const firstReads =
-    requested.length + references.reduce((sum, { most }) => sum + most, 0);
+  const referenceReads = (separate: ReadonlySet<string>) =>
+    requested.map((query) => {
+      if (query.kind === "realtime") return { sure: 0, most: 0 };
+      if (headerReference(query, options)) return { sure: 1, most: 1 };
+      if (comparisonMode(config, query) !== "previous")
+        return { sure: 0, most: 0 };
+      return query.kind === "explore" &&
+        !everyReference &&
+        !separate.has(query.id)
+        ? { sure: 0, most: 2 }
+        : { sure: 1, most: 1 };
+    });
+  const mostReads = (reads: ReturnType<typeof referenceReads>) =>
+    requested.length + reads.reduce((sum, { most }) => sum + most, 0);
+  // Groups added up again need the same, but never at the cost of a query that
+  // the card's budget would no longer reach. A report over several sites may
+  // take a read for each of them.
+  let separate = groupedQueries(steps);
+  if (
+    mostReads(referenceReads(separate)) > DASHBOARD_CARD_QUERY_LIMIT ||
+    requested.some(
+      ({ kind, source }) => kind !== "explore" && source.type !== "site",
+    )
+  )
+    separate = new Set();
+  const references = referenceReads(separate);
+  // Every query reads at most itself and one reference before continuing to
+  // further pages. When those certainly fit, the queries cannot compete for
+  // the card's budget and are read together; otherwise stored order decides.
+  const firstReads = mostReads(references);
   const together =
     requested.length > 1 &&
     requested.length * 2 <= DASHBOARD_CARD_QUERY_LIMIT &&
@@ -2735,7 +2830,7 @@ async function readCanvasCardQueries(
           undefined,
           (window, pageSize) =>
             pushedCanvasFilter(card, query, live, window, pageSize),
-          separateReference,
+          everyReference || separate.has(query.id),
           options.privateDashboard
             ? pushedPageSeriesLimit(card, query)
             : undefined,

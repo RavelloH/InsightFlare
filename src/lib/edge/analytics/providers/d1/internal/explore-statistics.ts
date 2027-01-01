@@ -57,6 +57,18 @@ export function eventStatisticSql(field: string) {
     WHEN json_extract(${field},'$.t')=2 THEN ${numericStatisticSql(value)}
     ELSE json_array('invalid') END`;
 }
+/** The same values, each of them once with how often it occurs. A missing one is
+ * kept apart from null, and one of another type is refused as it is there. */
+export function eventFrequencies(field: string): FrequencyProjection {
+  return {
+    value: `CASE WHEN ${field} IS NULL THEN x''
+      WHEN json_extract(${field},'$.t')=0 THEN NULL
+      WHEN json_extract(${field},'$.t')=2 THEN json_extract(${field},'$.v')
+      ELSE '' END`,
+    tagged: `CASE typeof(value) WHEN 'blob' THEN json_array('missing')
+      ELSE ${numericStatisticSql("value")} END`,
+  };
+}
 export function numericStatisticSql(field: string) {
   return `CASE typeof(${field})
     WHEN 'null' THEN json_array('null')
@@ -75,6 +87,8 @@ interface FrequencyProjection {
   readonly totals?: readonly string[];
   /** Keeps the groups that the result shows. */
   readonly groups?: string;
+  /** How `value` is written where it is no integer that JavaScript holds. */
+  readonly tagged?: string;
 }
 interface SqlProjection {
   readonly ctes: string;
@@ -124,11 +138,16 @@ function factProjectionSql(planned: SqlProjection) {
 /** Each group in one row: `[dimensions,[value or [value,occurrences],...]]`.
  * Integers that JavaScript cannot hold, REAL and null stay tagged text. */
 function frequencyProjectionSql(
-  { dimensions, from }: SqlProjection,
-  { value, totals = [], groups }: FrequencyProjection,
+  { dimensions, from, groupBy }: SqlProjection,
+  {
+    value,
+    totals = [],
+    groups,
+    tagged: written = numericStatisticSql("value"),
+  }: FrequencyProjection,
 ) {
   const key = dimensions.join(",");
-  const tagged = `json_array(''||${numericStatisticSql("value")},occurrences)`;
+  const tagged = `json_array(''||${written},occurrences)`;
   const shown = `distinct_values>0${groups ? ` AND ${groups}` : ""}`;
   const safe = Number.MAX_SAFE_INTEGER;
   return {
@@ -145,8 +164,8 @@ function frequencyProjectionSql(
       ...totals,
     ].join(",\n      ")}
     FROM (SELECT ${[...dimensions, `${value} AS value`].join(",")},count(*) AS occurrences
-      FROM ${from} GROUP BY ${[...dimensions, `typeof(${value})`, value].join(",")})
-    ${key ? `GROUP BY ${key}` : ""}
+      FROM ${from} GROUP BY ${[...groupBy, `typeof(${value})`, value].join(",")})
+    ${key ? `GROUP BY ${groupBy.join(",")}` : ""}
   ),
   stats_blocks AS MATERIALIZED (
     SELECT distinct_values,sample_bytes,(distinct_values+127)/128 AS blocks,

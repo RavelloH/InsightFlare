@@ -63,7 +63,7 @@ const empty = (): Metadata =>
 
 // Use the same runtime egress boundary as CIMD. DNS preflight cannot pin
 // the subsequent connection and must not substitute for this flag.
-export function siteMetadataRuntimeEnabled(): boolean {
+export function publicEgressEnforced(): boolean {
   return (
     (
       globalThis as typeof globalThis & {
@@ -71,9 +71,11 @@ export function siteMetadataRuntimeEnabled(): boolean {
           compatibilityFlags?: { global_fetch_strictly_public?: boolean };
         };
       }
-    ).Cloudflare?.compatibilityFlags?.global_fetch_strictly_public === true &&
-    typeof HTMLRewriter !== "undefined"
+    ).Cloudflare?.compatibilityFlags?.global_fetch_strictly_public === true
   );
+}
+export function siteMetadataRuntimeEnabled(): boolean {
+  return publicEgressEnforced() && typeof HTMLRewriter !== "undefined";
 }
 export function normalizeTarget(input: string): URL {
   if (input.length > 2048 || /[\\\s]/.test(input))

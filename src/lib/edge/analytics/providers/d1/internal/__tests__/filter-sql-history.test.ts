@@ -284,4 +284,34 @@ describe("P5 SQL-only site coverage time resolution", () => {
       scopedFilterMetadata(result.reference.filters)?.time.readRange?.startMs,
     ).toBe(0);
   });
+
+  it("resolves the reference side of a page list comparison", async () => {
+    const fullHistory = { ...clock, fullHistory: true as const };
+    const plain = prepared('page.path eq "/a"');
+    const advanced = prepared("count(PAGE) gte 1", fullHistory);
+    const context = { subject: { kind: "site", siteId: "site-a" } };
+    const input = {
+      context,
+      time: clock,
+      filters: plain,
+      comparison: {
+        current: { filters: plain, time: clock },
+        reference: { filters: advanced, time: fullHistory },
+        metric: "views",
+      },
+    };
+    const result = (await d1FilterSqlHistoryMiddleware({} as Env)(
+      "pages-dashboard",
+      input as never,
+      (async (query: unknown) => query) as never,
+    )) as unknown as typeof input;
+    expect(queryD1All).toHaveBeenCalledTimes(1);
+    expect(result.filters).toBe(plain);
+    expect(result.comparison.current.filters).toBe(plain);
+    expect(result.comparison.metric).toBe("views");
+    expect(
+      scopedFilterMetadata(result.comparison.reference.filters)?.time.readRange
+        ?.startMs,
+    ).toBe(0);
+  });
 });

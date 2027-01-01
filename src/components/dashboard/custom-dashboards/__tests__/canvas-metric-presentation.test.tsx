@@ -10,10 +10,6 @@ import {
   formatCanvasSignedChange,
 } from "@/components/dashboard/custom-dashboards/canvas-metric-presentation";
 import { CanvasBasicPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-basic";
-import {
-  buildCanvasViewModel,
-  type CanvasBoundField,
-} from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { formatDefinitionValue } from "@/components/dashboard/custom-dashboards/format";
 import {
   type DatasetColumn,
@@ -27,6 +23,10 @@ import {
   type VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
+import {
+  buildCanvasViewModel,
+  type CanvasBoundField,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { durationFormat } from "@/lib/dashboard/format";
 import { getMessages } from "@/lib/i18n/messages";
 

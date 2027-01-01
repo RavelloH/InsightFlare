@@ -8,6 +8,7 @@ import {
 } from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
 
+import { filterRowAction } from "@/components/dashboard/common/row-actions";
 import {
   TabbedDataTableCard,
   type TabbedDataTableColumn,
@@ -186,6 +187,16 @@ export function DimensionTable<Row extends DimensionRow, Key extends string>({
                 : undefined,
         getActive: selected,
         getInteractive: selectable,
+        getActions: (row) =>
+          selectable(row)
+            ? [
+                filterRowAction(messages, selected(row), () =>
+                  onMatch(
+                    selected(row) ? null : { dimension, value: row.value! },
+                  ),
+                ),
+              ]
+            : [],
       }}
       onRowClick={(row) => {
         if (selectable(row))

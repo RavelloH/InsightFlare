@@ -1,6 +1,7 @@
 import type { InsightItem } from "./api";
 import type { InsightMetric } from "./detect";
 import type { InsightChangeKind, InsightHandling } from "./lifecycle";
+import type { PerfSegment } from "./performance";
 
 type DemoSignal = readonly [
   metric: InsightMetric,
@@ -29,6 +30,8 @@ export interface DemoInsight extends Pick<
   readonly start: number;
   readonly last: number;
   readonly signals: readonly DemoSignal[];
+  /** Where the leading signal of a slowdown mostly is. */
+  readonly segment?: PerfSegment;
   readonly course?: readonly DemoCourse[];
   readonly handled?: readonly [how: InsightHandling, by: string];
 }
@@ -45,6 +48,14 @@ export const DEMO_INSIGHT_GOALS: Readonly<Record<string, string>> = {
 export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
   // Corporate website: a company post is shared, the signup form suffers.
   "demo-site-001": [
+    {
+      family: "poorSource",
+      direction: "down",
+      status: "open",
+      start: 5,
+      last: 0,
+      signals: [["engagement", "traffic-exchange.net", 4, 62, "week"]],
+    },
     {
       family: "traffic",
       direction: "up",
@@ -133,6 +144,26 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
         ["level", 27],
       ],
     },
+    {
+      family: "referrer",
+      direction: "up",
+      status: "trend",
+      start: 6,
+      last: 0,
+      signals: [["referrer", "perplexity.ai", 0.09, 0, "month"]],
+    },
+    {
+      family: "performance",
+      direction: "down",
+      status: "open",
+      start: 3,
+      last: 0,
+      signals: [
+        ["lcp", "/pricing", 3600, 2300, "week"],
+        ["inp", "/pricing", 260, 170, "week"],
+      ],
+      segment: { by: "device", name: "mobile" },
+    },
   ],
   // Shop: a video brings buyers, and a coupon stops working.
   "demo-site-002": [
@@ -184,6 +215,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
         ["level", 12],
       ],
       handled: ["normal", "Alex Rivera"],
+    },
+    {
+      family: "referrer",
+      direction: "up",
+      status: "trend",
+      start: 11,
+      last: 2,
+      signals: [["referrer", "pinterest.com", 0.05, 0, "month"]],
     },
   ],
   // News: one story in the evening, and a source that dries up.
@@ -307,6 +346,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
         ["source", "hackernews.com", 1.05, 0.02],
         ["page", "/sdk/go", 0.88, 0.07],
       ],
+    },
+    {
+      family: "referrer",
+      direction: "up",
+      status: "trend",
+      start: 3,
+      last: 1,
+      signals: [["referrer", "lobste.rs", 0.12, 0, "month"]],
     },
   ],
   // Turned off until someone turns it on.

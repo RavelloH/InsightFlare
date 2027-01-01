@@ -4,6 +4,7 @@ import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
+  CanvasExploreEventParamsSchema,
   ExploreEventParamsSchema,
   ExploreSessionParamsSchema,
   ExploreVisitorParamsSchema,
@@ -31,6 +32,17 @@ export const SiteExploreQueryDtoSchema = z.discriminatedUnion("source", [
 ]);
 
 export type SiteExploreQueryDto = z.infer<typeof SiteExploreQueryDtoSchema>;
+/** What a card's query becomes. Not a public request: only the server builds
+ * it, from a config that was already checked. */
+export const CanvasExploreQueryDtoSchema = z.discriminatedUnion("source", [
+  CanvasExploreEventParamsSchema.safeExtend(
+    SiteAnalyticsQueryBaseDtoSchema.shape,
+  ),
+  ExploreVisitParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
+  ExploreSessionParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
+  ExploreVisitorParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
+]);
+export type CanvasExploreQueryDto = z.infer<typeof CanvasExploreQueryDtoSchema>;
 
 /** Only canonical unfiltered raw Visit scalars; not Session or Visitor facts. */
 const scopedRawScalar = {

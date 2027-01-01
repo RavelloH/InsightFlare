@@ -17,7 +17,10 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("@/lib/router", () => ({ useRouter: () => router }));
 
 import { PageTransition } from "@/components/page-transition";
-import { navigateWithTransition } from "@/lib/page-transition";
+import {
+  navigateWithTransition,
+  swapPageWithTransition,
+} from "@/lib/page-transition";
 
 describe("PageTransition pending navigation", () => {
   let host: HTMLDivElement;
@@ -120,6 +123,18 @@ describe("PageTransition pending navigation", () => {
     expect(router.push).not.toHaveBeenCalled();
     expect(transition()).toBe("enter");
     await tick(40);
+    expect(transition()).toBe("idle");
+  });
+
+  it("plays the transition around a change that keeps the URL", async () => {
+    const apply = vi.fn();
+    await act(async () => swapPageWithTransition(apply));
+    expect(transition()).toBe("exit");
+    expect(apply).not.toHaveBeenCalled();
+    await tick(280);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(transition()).toBe("enter");
+    await tick(320);
     expect(transition()).toBe("idle");
   });
 

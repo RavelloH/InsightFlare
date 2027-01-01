@@ -11,7 +11,7 @@ type ExploreQuery = Extract<
  * session-entry-attributed acquisition dimensions (referrer and UTM fields)
  * are excluded because their filters read session entry rather than the raw
  * grouped visit column. */
-const FILTER_FIELDS: Readonly<Record<string, string>> = {
+export const VISIT_GROUP_FILTERS: Readonly<Record<string, string>> = {
   pathname: "page.path",
   title: "page.title",
   hostname: "page.hostname",
@@ -85,7 +85,7 @@ export function pushedCanvasFilter(
         return undefined;
       continue;
     }
-    const target = FILTER_FIELDS[field.field];
+    const target = VISIT_GROUP_FILTERS[field.field];
     const fixed = predicates.find(
       (predicate) => predicate.fieldId === id && predicate.operator === "eq",
     );

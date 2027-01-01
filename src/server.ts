@@ -31,6 +31,7 @@ declare module "@tanstack/react-router" {
   }
 }
 export class IngestDurableObject extends BaseIngestDurableObject {}
+export { ConversationAgent } from "@/lib/edge/ai/agent/durable-object";
 export { AiUsageLedger } from "@/lib/edge/ai/ledger";
 export { EventAggregationStep } from "@/lib/edge/events/aggregation/step-entrypoint";
 export { TaskRunner } from "@/lib/edge/scheduled-tasks/task-runner";

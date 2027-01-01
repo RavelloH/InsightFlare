@@ -100,7 +100,14 @@ export const resourceSubject = z.discriminatedUnion("type", [
 
 const writableResource = {
   subject: resourceSubject,
-  type: z.enum(["goal", "funnel", "saved_filter", "annotation", "dashboard"]),
+  type: z.enum([
+    "goal",
+    "funnel",
+    "saved_filter",
+    "annotation",
+    "dashboard",
+    "custom_analysis",
+  ]),
 };
 const siteSettingsBase = {
   subject,
@@ -211,6 +218,7 @@ export const extra = {
           "saved_filter",
           "annotation",
           "dashboard",
+          "custom_analysis",
           "insight",
           "notification_rule",
         ]),
@@ -226,13 +234,13 @@ export const extra = {
       .refine(
         ({ type, view, cardId, cardIds, includeConfig }) =>
           cardIds === undefined ||
-          (type === "dashboard" &&
+          ((type === "dashboard" || type === "custom_analysis") &&
             view === "data" &&
             !cardId &&
             !includeConfig),
         {
           path: ["cardIds"],
-          ...publicRule("Use cardIds by itself for dashboard view=data"),
+          ...publicRule("Use cardIds by itself for Canvas view=data"),
         },
       )
       .refine(
@@ -247,7 +255,7 @@ export const extra = {
   save_resource: {
     scope: "analysis:write",
     description:
-      "Create or update a goal, funnel, saved filter, annotation or dashboard. Use dryRun to validate first. A create requires a unique idempotencyKey on execution. An update requires the current version.",
+      "Create or update a goal, funnel, saved filter, annotation, dashboard or project custom analysis. Use dryRun to validate first. A create requires a unique idempotencyKey on execution. An update requires the current version.",
     schema: z.strictObject({
       ...writableResource,
       action: z.enum(["create", "update"]),
@@ -261,7 +269,7 @@ export const extra = {
   delete_resource: {
     scope: "analysis:write",
     description:
-      "Preview deleting one goal, funnel, saved filter, annotation or dashboard. Repeat with confirmId matching the resource ID and expectedVersion to delete or archive.",
+      "Preview deleting one goal, funnel, saved filter, annotation, dashboard or project custom analysis. Repeat with confirmId matching the resource ID and expectedVersion to delete or archive.",
     schema: z.strictObject({
       ...writableResource,
       id,

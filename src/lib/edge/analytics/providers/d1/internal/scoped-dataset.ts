@@ -63,6 +63,7 @@ export interface ScopedDatasetSql {
   readonly ctes: string;
   readonly bindings: readonly SqlBinding[];
   readonly visitRelation: string;
+  readonly sessionVisitRelation?: string;
   readonly eventRelation: string;
   readonly sessionRelation: string;
   readonly visitorRelation: string;
@@ -102,6 +103,9 @@ export interface ScopedDatasetCompilerInput {
   /** The reader keeps only these events. The dataset still has others wherever
    * the filter needs them. */
   readonly eventTargets?: readonly EventTargetInput[];
+  /** A CTE of event_pk values holding every event that can match. Read only
+   * when eventTargetsDecideRows; the filter is still applied to them. */
+  readonly eventHitsRelation?: string;
 }
 
 /** Whether each event qualifies by itself, so that a reader of some events
@@ -126,6 +130,7 @@ export function scopedDatasetFor(
   options?: {
     readonly inlineVisitEvidence?: boolean;
     readonly visitReportOnly?: boolean;
+    readonly eventHitsRelation?: string;
   },
 ): ScopedDatasetSql | null {
   const metadata = scopedFilterMetadata(filters);
@@ -138,6 +143,7 @@ export function scopedDatasetFor(
         target,
         inlineVisitEvidence: options?.inlineVisitEvidence,
         visitReportOnly: options?.visitReportOnly,
+        eventHitsRelation: options?.eventHitsRelation,
       })
     : null;
 }
@@ -342,6 +348,7 @@ scope_final_visitors AS (
       ...filter.bindings,
     ].map((value) => ({ value })),
     visitRelation: "scope_final_visits",
+    sessionVisitRelation: "scope_raw_visits",
     eventRelation: "scope_final_events",
     sessionRelation: "scope_final_sessions",
     visitorRelation: "scope_final_visitors",
@@ -370,11 +377,13 @@ function eventSource(
   compatibility = false,
   target?: ScopedDatasetTarget,
   onlyNamed = false,
+  eventHitsRelation?: string,
 ): string {
   // Custom events are windowed by occurred_at. The linked visit supplies
   // identity and context even when that visit started outside the window.
   return buildEventAnalyticsSourceCte({
     cteName: "scope_raw_events",
+    ...(eventHitsRelation ? { eventHitsRelation } : {}),
     ...(target ? { visitTarget: target.type } : {}),
     ...(compatibility
       ? {
@@ -767,6 +776,10 @@ export function compileMarkedObservationSource(
     dataset.eventRelation,
     "scoped event relation",
   );
+  const sessionSource = safeSqlIdentifier(
+    dataset.sessionVisitRelation ?? dataset.visitRelation,
+    "scoped session visit relation",
+  );
   const plans = [filter, ...(options.extraFilters ?? [])].map((item) =>
     planObservationFilter(item.root),
   );
@@ -779,7 +792,7 @@ export function compileMarkedObservationSource(
       {
         alias,
         eventAlias: alias,
-        sessionSource: visitSource,
+        sessionSource,
         sessionAttribution: true,
         inlineTextLists: options.inlineTextLists,
       },
@@ -896,7 +909,10 @@ export function applyObservationFilterToScopedDataset(
     dataset.eventRelation,
     "scoped event relation",
   );
-  const sessionSource = visitSource;
+  const sessionSource = safeSqlIdentifier(
+    dataset.sessionVisitRelation ?? dataset.visitRelation,
+    "scoped session visit relation",
+  );
   const sessionRelation = `${prefix}_sessions`;
   const visitorRelation = `${prefix}_visitors`;
   const matchedVisitRelation = `${prefix}_matched_visits`;
@@ -2216,8 +2232,9 @@ scope_final_events AS (
     !domains &&
     qualification.kind === "entity" &&
     qualification.ctes.some((cte) => cte.name === "scope_membership_evidence");
+  const decidesRows = eventTargetsDecideRows(input.filters, input.plan);
   const eventNames =
-    input.eventTargets && eventTargetsDecideRows(input.filters, input.plan)
+    input.eventTargets && decidesRows
       ? eventNamesBindings(input.siteIds, input.eventTargets)
       : [];
   const rawEvents = eventSource(
@@ -2225,6 +2242,7 @@ scope_final_events AS (
     input.compatibilityEventSource,
     target,
     eventNames.length > 0,
+    decidesRows ? input.eventHitsRelation : undefined,
   );
   const definitions: BoundCteDefinition[] = [
     boundCte(
@@ -2331,6 +2349,7 @@ scope_final_visitors AS (
     ctes: composed.ctes,
     bindings: composed.bindings,
     visitRelation: "scope_final_visits",
+    sessionVisitRelation: "scope_raw_visits",
     eventRelation: "scope_final_events",
     sessionRelation: "scope_final_sessions",
     visitorRelation: "scope_final_visitors",

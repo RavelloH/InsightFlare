@@ -1,3 +1,4 @@
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import type { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider-registry";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
@@ -15,6 +16,10 @@ import {
   EVENT_CONTEXT_CARD_KEYS,
   queryEventAnalyticsContextCardsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-context";
+import {
+  queryEventFieldSamplesFromD1,
+  queryEventFieldTwinsFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/events-field-samples";
 import {
   queryEventFieldsPageFromD1,
   queryEventFieldValuesPageFromD1,
@@ -262,6 +267,55 @@ export function registerEventProviders(
         const cursorText = request.page
           ? (request.page.cursor ?? null)
           : stringField(request, "cursor") || null;
+        const bounded = request.catalogMode !== undefined;
+        if (
+          bounded &&
+          (!eventName ||
+            !request.eventKey ||
+            filters.root ||
+            cursorText ||
+            !request.context.policy.allowedDetails.has("event.payload") ||
+            !request.context.policy.allowedFilters.has("event.payload"))
+        ) {
+          throw new AnalyticsProviderDomainError({
+            kind: "capability-denied",
+            capability: "event.payload",
+          });
+        }
+        if (
+          eventName &&
+          bounded &&
+          request.catalogMode !== "analysis-generation"
+        ) {
+          const read = [
+            options.env,
+            options.siteId,
+            window,
+            eventName,
+          ] as const;
+          return {
+            value: {
+              eventName: eventTargetName(eventName),
+              data: {
+                items: [],
+                pagination: {
+                  limit,
+                  returned: 0,
+                  hasMore: false,
+                  nextCursor: null,
+                },
+              },
+              ...(request.catalogMode === "field-samples"
+                ? { samples: await queryEventFieldSamplesFromD1(...read) }
+                : {
+                    twins: await queryEventFieldTwinsFromD1(
+                      ...read,
+                      request.fieldPairs ?? [],
+                    ),
+                  }),
+            },
+          };
+        }
         const cursor = await decodeEventFieldCursor(
           options.env,
           options.siteId,

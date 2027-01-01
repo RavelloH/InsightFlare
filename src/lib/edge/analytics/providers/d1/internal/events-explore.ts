@@ -1,5 +1,5 @@
 import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
-import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
+import { D1_MAX_BOUND_PARAMETERS, D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { exceedsQueryCost } from "@/lib/edge/analytics/application/cost";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -45,6 +45,7 @@ import {
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
+import { PAYLOAD_REWRITE_ELIGIBLE_MARKER } from "@/lib/edge/observability/semantic";
 import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 import {
@@ -56,9 +57,11 @@ import {
 
 import {
   analyticsReader,
+  buildEventAnalyticsSourceCte,
   buildEventFilteredSourceCte,
   buildTimeBuckets,
   completeScopedHourlyGrid,
+  eventSourceBindings,
   queryD1All,
   timeBucketCase,
 } from "./core";
@@ -76,13 +79,20 @@ import {
 import { readExplorePages } from "./explore-shared-reads";
 import {
   attachExploreStatistics,
+  eventFrequencies,
   eventStatisticSql,
   MAX_SAMPLES,
   numericStatisticSql,
   readExploreStatistics,
+  supportsFrequencyProjection,
 } from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
+import {
+  eligibleSmartIndexExplore,
+  SMART_INDEX_HITS,
+  smartIndexExploreHits,
+} from "./payload-index-query";
 import {
   assertAuthorizedEventTargetKnown,
   createTeamExploreFactStatementBudget,
@@ -99,6 +109,9 @@ type InternalEventProjection = "site-ranking";
 const MAX_GROUPS = MAX_EXPLORE_GROUPS;
 const MAX_BUCKETS = 1_000;
 const MAX_VALUE_BYTES = 512;
+// Use the existing budget count to avoid an additional primary lookup for
+// small windows. The count already accounts for target narrowing.
+const MIN_SMART_INDEX_RANGE_EVENTS = 8192;
 const VISIT_COLUMNS = {
   pathname: "pathname",
   title: "title",
@@ -135,6 +148,20 @@ function queryWindow(time: EventExploreQuery["time"]) {
   };
 }
 
+/** The payload fields that reducing per object reads. */
+function objectFields({ perObject }: EventExploreQuery): EventFieldRef[] {
+  if (!perObject) return [];
+  const { by, field, operation } = perObject;
+  return [
+    ...(by.kind === "property" ? [by] : []),
+    field,
+    // How often a text was recorded is measured as a number.
+    ...(operation === "count" && field.valueType !== "number"
+      ? [{ ...field, valueType: "number" as const }]
+      : []),
+  ];
+}
+
 function projectedPropertyCount(input: EventExploreQuery): number {
   return [
     ...exploreStatisticFields(input.statistics),
@@ -142,6 +169,7 @@ function projectedPropertyCount(input: EventExploreQuery): number {
     ...input.measures.flatMap((m) =>
       m.operation === "count" ? [] : [m.field],
     ),
+    ...objectFields(input),
   ].filter((f) => f.kind === "property").length;
 }
 
@@ -154,14 +182,16 @@ function projectedBindingCount(input: EventExploreQuery): number {
         m.operation === "count" ? [] : [m.field],
       ),
       ...exploreStatisticFields(input.statistics),
+      ...objectFields(input),
     ].map((field) => [JSON.stringify(field), field]),
   );
+  const compared = input.perObject?.having ? 1 : 0;
   return [
     ...(input.dimensions ?? []).map((d) => d.field),
     ...scalars.values(),
   ].reduce(
     (count, field) => count + fieldSql(field, undefined).bindings.length,
-    0,
+    compared,
   );
 }
 
@@ -197,13 +227,29 @@ function eventReadBudget(
   return (siteIds: readonly string[]) => budget.admit(siteIds, reads);
 }
 
+/** Whether the statistics of a card need only how often each value occurs. */
+function readsFrequencies({
+  canvasGroups,
+  statisticRollup,
+  statistics = [],
+}: EventExploreQuery): boolean {
+  return Boolean(
+    canvasGroups &&
+    !statisticRollup &&
+    supportsFrequencyProjection(statistics) &&
+    new Set(statistics.map(({ field }) => field.path)).size === 1,
+  );
+}
+
 /** Without a filter or a rollup, each chosen event is a sample of the
  * statistics, which have a limit of their own. */
 function statisticsReadEveryEvent(input: EventExploreQuery): boolean {
   return Boolean(
     input.statistics?.length &&
+    !readsFrequencies(input) &&
     input.grain === "event" &&
     !input.statisticRollup &&
+    !input.perObject &&
     !input.filters?.root &&
     !input.factBrush,
   );
@@ -318,21 +364,72 @@ async function readRows(
   input: EventExploreQuery,
   guard: () => void,
 ): Promise<EventExploreRow[]> {
-  await eventReadBudget(env, input, input.eventTargets, guard)([siteId]);
-  const source = buildEventFilteredSourceCte(
-    siteId,
-    queryWindow(input.time),
-    input.filters ?? EMPTY_FILTER_DOCUMENT,
-    undefined,
-    { eventTargets: input.eventTargets },
-  );
-  return (await readEventRowsFromSource(env, input, source, guard)).rows;
+  const facts = await eventReadBudget(
+    env,
+    input,
+    input.eventTargets,
+    guard,
+  )([siteId]);
+  guard();
+  const window = queryWindow(input.time);
+  const eligible =
+    facts >= MIN_SMART_INDEX_RANGE_EVENTS &&
+    eligibleSmartIndexExplore(siteId, input);
+  const candidateHits = eligible
+    ? await smartIndexExploreHits(env, siteId, window, eligible)
+    : null;
+  guard();
+  const filteredSource = (
+    eventHits?: NonNullable<
+      Parameters<typeof buildEventFilteredSourceCte>[4]
+    >["eventHits"],
+  ) =>
+    buildEventFilteredSourceCte(
+      siteId,
+      window,
+      input.filters ?? EMPTY_FILTER_DOCUMENT,
+      undefined,
+      { eventTargets: input.eventTargets, eventHits },
+    );
+  const indexedSource = (hits: NonNullable<typeof candidateHits>) => {
+    const source = hits.narrows
+      ? filteredSource({ relation: SMART_INDEX_HITS, ...hits })
+      : {
+          cte: `WITH ${hits.sql},${buildEventAnalyticsSourceCte({
+            cteName: "filtered_events",
+            eventHitsRelation: SMART_INDEX_HITS,
+          })}`,
+          bindings: [...hits.bindings, ...eventSourceBindings(siteId, window)],
+        };
+    return source.bindings.length +
+      1 +
+      (input.factBrush ? 2 : 0) +
+      projectedBindingCount(input) <=
+      D1_MAX_BOUND_PARAMETERS
+      ? source
+      : null;
+  };
+  const indexed = candidateHits && indexedSource(candidateHits);
+  const source = indexed || filteredSource();
+  return (
+    await readEventRowsFromSource(
+      env,
+      input,
+      {
+        ...source,
+        observeSmartIndex: Boolean(eligible && (!candidateHits || indexed)),
+      },
+      guard,
+    )
+  ).rows;
 }
 
 async function readEventRowsFromSource(
   env: Env,
   input: EventExploreQuery,
-  source: ReturnType<typeof buildEventFilteredSourceCte>,
+  source: ReturnType<typeof buildEventFilteredSourceCte> & {
+    observeSmartIndex?: boolean;
+  },
   guard: () => void,
   enforceSqlBudget = false,
   projection?: InternalEventProjection,
@@ -393,7 +490,7 @@ async function readEventRowsFromSource(
   // Measures and statistics over one field share a single projected column.
   const scalarFieldNames = new Map<string, string>();
   const scalarField = (field: Parameters<typeof fieldSql>[0]) => {
-    const key = JSON.stringify(field);
+    const key = JSON.stringify(Object.entries(field).sort());
     const prior = scalarFieldNames.get(key);
     if (prior) return prior;
     const alias = "f" + fields.length;
@@ -430,6 +527,96 @@ async function readEventRowsFromSource(
     if (stat.operation === "histogram_2d") return [x, statisticValue(stat.y)];
     return [x];
   });
+  /** One row per object in the shape of `projected`, its value in place of the
+   * field that it was reduced from. */
+  const objectsSql = ({
+    by,
+    operation,
+    field,
+    having,
+  }: NonNullable<EventExploreQuery["perObject"]>) => {
+    const value = scalarField(field);
+    const result =
+      operation === "count"
+        ? scalarField({ ...field, valueType: "number" })
+        : value;
+    const tag = (name: string) => `json_extract(${name},'$.t')`;
+    const content = (name: string) => `json_extract(${name},'$.v')`;
+    const object =
+      by.kind === "property"
+        ? scalarField(by)
+        : identity(by.kind === "visitor" ? "visitor_id" : "session_id");
+    // A text and a number that look alike are two objects.
+    const key = [
+      ...(siteNamespaced ? ["site_pk"] : []),
+      ...(by.kind === "property" ? [tag(object), content(object)] : [object]),
+    ];
+    const known = [
+      by.kind === "property"
+        ? `${tag(object)}<>0 AND ${content(object)}<>''`
+        : `${object} IS NOT NULL`,
+      // An event that says nothing of the value does not hide the one before.
+      `${tag(value)}<>0`,
+    ].join(" AND ");
+    const symbol = { eq: "=", gt: ">", gte: ">=", lt: "<", lte: "<=" };
+    const compared = (sql: string) =>
+      having ? `${sql}${symbol[having.operator]}?` : "";
+    // A yes is read as 1.
+    const bindings = having
+      ? [
+          typeof having.value === "boolean"
+            ? Number(having.value)
+            : having.value,
+        ]
+      : [];
+    if (operation === "last" || operation === "first") {
+      const period = dimensions.flatMap(({ field }, i) =>
+        field?.kind === "event" && field.field === "occurredAt"
+          ? [dimensionNames[i]!]
+          : [],
+      );
+      const order = operation === "last" ? " DESC" : "";
+      return {
+        bindings,
+        cte: `, objects AS MATERIALIZED (
+  SELECT * FROM (
+    SELECT *, row_number() OVER (
+      PARTITION BY ${[...key, ...period].join(",")} ORDER BY occurred_at${order},event_id${order}
+    ) AS nth FROM projected WHERE ${known}
+  ) WHERE nth=1${having ? ` AND ${compared(content(value))}` : ""}
+)`,
+      };
+    }
+    // A value of another type is kept as one, for the check that refuses it.
+    const checked =
+      operation === "count"
+        ? "2"
+        : `CASE WHEN MAX(${tag(value)}<>2) THEN 1 ELSE 2 END`;
+    const reduced = `json_object('t',${checked},'v',${operation}(${content(value)}))`;
+    const kept = fields.map((_, i) => "f" + i);
+    return {
+      bindings,
+      cte: `, objects AS MATERIALIZED (
+  SELECT ${[
+    // Statistics order the objects by their first event, as one pair.
+    ...(statistics.length
+      ? [
+          "MIN(occurred_at) AS occurred_at",
+          // As a blob, since an identifier may hold any character.
+          "CAST(substr(CAST(MIN(printf('%020d',occurred_at)||event_id) AS BLOB),21) AS TEXT) AS event_id",
+        ]
+      : []),
+    ...(siteNamespaced ? ["site_pk"] : []),
+    ...kept.map((name) => (name === result ? `${reduced} AS ${name}` : name)),
+  ].join(",")}
+  FROM projected WHERE ${known}
+  GROUP BY ${[...dimensionNames.flatMap((name) => [tag(name), content(name)]), ...key].join(",")}
+  ${having ? `HAVING ${compared(`${operation}(${content(value)})`)}` : ""}
+)`,
+    };
+  };
+  const objects = input.perObject && objectsSql(input.perObject);
+  const facts = objects ? "objects" : "projected";
   const projectedFields = fields.map((f, i) => `${f.sql} AS f${i}`);
   const malformed = fields.map(
     (f, i) =>
@@ -476,15 +663,15 @@ async function readEventRowsFromSource(
   FROM projected GROUP BY ${[...groupBy, identity("visitor_id")].join(",")}
 )`
     : "";
-  const ctes = `${source.cte},
+  const ctes = `${source.cte}${source.observeSmartIndex ? PAYLOAD_REWRITE_ELIGIBLE_MARKER : ""},
 bounded AS MATERIALIZED (
   SELECT e.*, (SELECT source FROM events WHERE event_pk=e.event_pk) AS fact_source,
     CASE WHEN EXISTS(SELECT 1 FROM visits v WHERE v.site_pk=e.site_pk AND v.visit_id=e.visit_id) THEN e.visit_id END AS linked_visit
   FROM filtered_events e ${selector} LIMIT ${eventLimit + 1}
 ), projected AS MATERIALIZED (
-  SELECT fe.linked_visit,fe.session_id,fe.visitor_id${siteNamespaced ? ",fe.site_pk" : ""}${statistics.length ? ",fe.occurred_at,fe.event_id" : ""}${projectedFields.length ? "," + projectedFields.join(",") : ""}
+  SELECT fe.linked_visit,fe.session_id,fe.visitor_id${siteNamespaced ? ",fe.site_pk" : ""}${statistics.length || objects ? ",fe.occurred_at,fe.event_id" : ""}${projectedFields.length ? "," + projectedFields.join(",") : ""}
   FROM bounded fe ${input.grain === "visit" ? "WHERE fe.linked_visit IS NOT NULL" : ""}
-)${unitCte}`;
+)${objects?.cte ?? ""}${unitCte}`;
   const aggregateFields = [
     ...dimensionNames,
     ...measures,
@@ -496,7 +683,7 @@ bounded AS MATERIALIZED (
     ...malformed.map((f, i) => f + " AS bad" + i),
     ...longValues.map((f, i) => f + " AS len" + i),
   ];
-  const aggregateSql = `SELECT ${aggregateFields.join(",")} FROM projected
+  const aggregateSql = `SELECT ${aggregateFields.join(",")} FROM ${facts}
     ${groupBy.length ? "GROUP BY " + groupBy.join(",") : ""} LIMIT ${MAX_GROUPS + 1}`;
   const aggregateColumns = aggregateFields.map(
     (field) => / AS (\w+)$/i.exec(field)?.[1] ?? field,
@@ -514,6 +701,7 @@ bounded AS MATERIALIZED (
     ...(targets ? [JSON.stringify(targets)] : []),
     ...(brush ? [brush.fromMs, brush.toMs] : []),
     ...fields.flatMap((f) => f.bindings),
+    ...(objects?.bindings ?? []),
   ];
   if (
     enforceSqlBudget &&
@@ -521,6 +709,9 @@ bounded AS MATERIALIZED (
       D1_MAX_SQL_UTF8_BYTES
   )
     refuseExplore();
+  const frequencies = readsFrequencies(input)
+    ? eventFrequencies(scalarField(statistics[0]!.field))
+    : undefined;
   let raw: Record<string, unknown>[];
   let resultByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
@@ -534,12 +725,13 @@ bounded AS MATERIALIZED (
           aggregateColumns,
           groupBy,
           dimensions: dimensionNames,
-          from: rollup ? "stat_units" : "projected",
+          from: rollup ? "stat_units" : facts,
           chronological: rollup
             ? "first_at,unit_id"
             : siteNamespaced
               ? "occurred_at,site_pk,event_id"
               : "occurred_at,event_id",
+          ...(frequencies ? { frequencies } : {}),
           values: statisticValues,
           onGroup: (values) => JSON.stringify(rawDims(values)),
         },
@@ -638,6 +830,7 @@ function canUseHybrid(input: EventExploreQuery): boolean {
     !input.eventTargets &&
     !input.dimensions?.length &&
     !input.interval &&
+    !input.perObject &&
     input.measures.length === 1 &&
     input.measures[0]?.operation === "count" &&
     input.measures[0].entity === "event"
@@ -750,7 +943,8 @@ export async function queryAuthorizedEventExploreFromD1(
     if (
       checked.dimensions?.length ||
       checked.interval ||
-      checked.statisticRollup
+      checked.statisticRollup ||
+      checked.perObject
     )
       invalid("dimensions", "unsupported_private_event_site_ranking");
     if (checked.comparison)
@@ -842,6 +1036,7 @@ function prepareScopedApiEventRead(
       : Boolean(input.dimensions?.length || input.interval || input.sort)) ||
     input.statistics?.length ||
     input.statisticRollup ||
+    input.perObject ||
     input.page ||
     input.comparison ||
     input.factBrush ||
@@ -1254,6 +1449,7 @@ function validateEventExploreInput(input: EventExploreQuery): void {
     measures: input.measures,
     statistics: input.statistics,
     statisticRollup: input.statisticRollup,
+    perObject: input.perObject,
     interval: input.interval,
     sort: input.sort,
     page: input.page
@@ -1408,6 +1604,7 @@ async function presentEventExplore(
     input.measures,
     ...(input.statistics?.length ? [input.statistics] : []),
     ...(input.statisticRollup ? [input.statisticRollup] : []),
+    ...(input.perObject ? [input.perObject] : []),
     input.interval,
     input.sort,
     input.comparison,

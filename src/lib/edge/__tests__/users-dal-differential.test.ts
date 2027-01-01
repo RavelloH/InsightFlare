@@ -356,6 +356,51 @@ describe("admin users Typed DAL differential checks", () => {
     expect(legacyUser(database, TARGET_ID)).toBeNull();
   });
 
+  it("deletes the conversations before the account, or neither", async () => {
+    const { database, env } = createFixture();
+    const wipe = vi.fn().mockRejectedValueOnce(new Error("unavailable"));
+    const idFromName = vi.fn();
+    const bound = {
+      ...env,
+      AI_AGENT_DO: { idFromName, get: () => ({ wipe }) },
+    } as unknown as typeof env;
+    const remove = () =>
+      handleUsersAdmin(
+        request("PATCH", { intent: "delete", userId: TARGET_ID }),
+        bound,
+      );
+    await expect(remove()).rejects.toThrow("unavailable");
+    expect(legacyUser(database, TARGET_ID)).not.toBeNull();
+    expect((await remove()).status).toBe(200);
+    expect(idFromName).toHaveBeenLastCalledWith(TARGET_ID);
+    expect(legacyUser(database, TARGET_ID)).toBeNull();
+    // And again, for a question that came in between.
+    expect(wipe).toHaveBeenCalledTimes(3);
+  });
+
+  it("can be repeated when conversations stay after the account", async () => {
+    const { database, env } = createFixture();
+    const wipe = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("unavailable"));
+    const bound = {
+      ...env,
+      AI_AGENT_DO: { idFromName: vi.fn(), get: () => ({ wipe }) },
+    } as unknown as typeof env;
+    const remove = () =>
+      handleUsersAdmin(
+        request("PATCH", { intent: "delete", userId: TARGET_ID }),
+        bound,
+      );
+    await expect(remove()).rejects.toThrow("unavailable");
+    expect(legacyUser(database, TARGET_ID)).toBeNull();
+    const response = await remove();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { removed: true } });
+    expect(wipe).toHaveBeenCalledTimes(3);
+  });
+
   it("matches the owned-team guard and user delete query sequence", async () => {
     const typed = createFixture();
     const legacy = createFixture();

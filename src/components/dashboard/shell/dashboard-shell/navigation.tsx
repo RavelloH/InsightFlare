@@ -3,6 +3,7 @@ import {
   RiApps2Line,
   RiBarChartBoxLine,
   RiCalendarScheduleLine,
+  RiDatabase2Line,
   RiFileInfoLine,
   RiGlobalLine,
   RiGroupLine,
@@ -13,6 +14,7 @@ import {
   RiRobot2Line,
   RiSettings3Line,
   RiShieldUserLine,
+  RiSparkling2Line,
   RiSpeedUpLine,
   RiTeamLine,
   RiUser3Line,
@@ -66,6 +68,8 @@ export type AnalyticsNavKey =
   | "perf-errors"
   | "perf-samples"
   | "perf-do"
+  | "ai-conversations"
+  | "ai-workers"
   | "integration-mcp"
   | "integration-grants";
 export const VALID_ANALYTICS_SECTIONS = new Set([
@@ -201,8 +205,10 @@ export function getManagementSectionIcon(key: string) {
   if (key === "version-updates") return RiFileInfoLine;
   if (key === "scheduled-tasks") return RiCalendarScheduleLine;
   if (key === "request-observation") return RiRobot2Line;
+  if (key === "ai-services") return RiSparkling2Line;
   if (key === "system-settings") return RiSettings3Line;
   if (key === "system-performance") return RiSpeedUpLine;
+  if (key === "smart-index") return RiDatabase2Line;
   return RiTeamLine;
 }
 export function getTeamRoleIcon(role: string | undefined) {
@@ -255,7 +261,9 @@ export function parseActiveTeamSlugFromPath(
   const candidate = appIndex >= 0 ? segments[appIndex + 1] || "" : "";
   if (
     !candidate ||
-    ["account", "inbox", "integrations", "manage"].includes(candidate)
+    ["account", "conversations", "inbox", "integrations", "manage"].includes(
+      candidate,
+    )
   ) {
     return "";
   }
@@ -296,6 +304,8 @@ export function parseSidebarRouteState(
     }
     if (appLocalPath[0] === "integrations")
       return { mode: "root", activeRootSectionKey: "integrations" };
+    if (appLocalPath[0] === "conversations")
+      return { mode: "root", activeRootSectionKey: "conversations" };
     if (appLocalPath[0] === "inbox") {
       return {
         mode: "root",
@@ -316,7 +326,9 @@ export function parseSidebarRouteState(
         "scheduled-tasks": "scheduled-tasks",
         "request-observation": "request-observation",
         "system-performance": "system-performance",
+        ai: "ai-services",
         "system-settings": "system-settings",
+        "smart-index": "smart-index",
       };
       return {
         mode: "root",
@@ -413,6 +425,12 @@ export function parseSidebarRouteState(
       return {
         mode: "team",
         activeManagementSectionKey: "system-performance",
+      };
+    }
+    if (localPath[1] === "smart-index") {
+      return {
+        mode: "team",
+        activeManagementSectionKey: "smart-index",
       };
     }
     if (localPath[1] === "system-settings") {

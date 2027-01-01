@@ -1,6 +1,7 @@
 import type { InsightItem } from "./api";
 import type { InsightSignal } from "./detect";
 import type { InsightHours, InsightSeries } from "./lifecycle";
+import { isPerfMetric } from "./performance";
 import { isInsightShare } from "./text";
 
 const WINDOW_DAYS = { day: 1, week: 7, month: 28, hours: 1 } as const;
@@ -27,7 +28,11 @@ export function insightBars(
   { startDay, lastDay }: Pick<InsightItem, "startDay" | "lastDay">,
 ): InsightBars {
   const length = WINDOW_DAYS[window];
-  const days = isInsightShare(metric) || metric === "duration" ? 1 : length;
+  // Rates, times and their p75 are not sums of the days.
+  const days =
+    isInsightShare(metric) || metric === "duration" || isPerfMetric(metric)
+      ? 1
+      : length;
   const usual = expected / days;
   const change = value / days - usual;
   const firstDay = startDay - length + 1;

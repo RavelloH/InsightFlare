@@ -9,7 +9,11 @@ import {
 } from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
 import { Clickable } from "@insightflare/ui/clickable";
-import { RiArrowRightSLine, RiFilterLine } from "@remixicon/react";
+import {
+  RiArrowRightSLine,
+  RiFilterLine,
+  RiSearchLine,
+} from "@remixicon/react";
 
 import {
   TabbedDataTableCard,
@@ -259,7 +263,7 @@ export const PathTable = memo(function PathTable({
               {onSaveAsFunnel && row.steps.length > 1 ? (
                 // The margins keep it from making the row higher.
                 <span
-                  className="-my-1 flex shrink-0"
+                  className="-my-1 flex shrink-0 pointer-coarse:hidden"
                   title={labels.saveAsFunnel}
                 >
                   <Clickable
@@ -283,6 +287,28 @@ export const PathTable = memo(function PathTable({
         getSearchText: describe,
         getExportLabel: describe,
         getInteractive: hasSessions,
+        getActions: (row) => [
+          ...(hasSessions(row)
+            ? [
+                {
+                  key: "sessions",
+                  label: labels.viewSessions,
+                  icon: <RiSearchLine />,
+                  onSelect: () => onSelect(row, describe(row)),
+                },
+              ]
+            : []),
+          ...(onSaveAsFunnel && row.steps.length > 1
+            ? [
+                {
+                  key: "funnel",
+                  label: labels.saveAsFunnel,
+                  icon: <RiFilterLine />,
+                  onSelect: () => onSaveAsFunnel(row.steps),
+                },
+              ]
+            : []),
+        ],
       }}
       onRowClick={(row) => {
         if (hasSessions(row)) onSelect(row, describe(row));

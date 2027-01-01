@@ -132,6 +132,8 @@ function serializeSiteTrackingConfig(
 
   if (settings.pageUrlHookEnabled !== undefined)
     payload.pageUrlHookEnabled = settings.pageUrlHookEnabled;
+  if (settings.beforeSendEnabled !== undefined)
+    payload.beforeSendEnabled = settings.beforeSendEnabled;
   const parsedBlockingRules = parseBlockingRules(settings);
   if (parsedBlockingRules.fields.domains.source !== "versioned") {
     payload.domainWhitelist = settings.domainWhitelist;
@@ -223,11 +225,18 @@ export async function readSiteTrackingConfigVersioned(
   return { data, version: data ? await settingsVersion(data) : null };
 }
 
+export interface SiteTrackingConfigPatchInput {
+  siteDomain?: unknown;
+  settings?: unknown;
+  resolveSettings?: (existing: SiteTrackingConfig | null) => unknown;
+  blockingPatch?: unknown;
+}
+
 /** Best-effort version check, not atomic CAS. */
 export async function upsertSiteTrackingConfigVersioned(
   env: Env,
   siteId: string,
-  input: { siteDomain?: unknown; settings?: unknown; blockingPatch?: unknown },
+  input: SiteTrackingConfigPatchInput,
   expectedVersion: string,
 ) {
   const data = await upsertSiteTrackingConfig(
@@ -242,9 +251,11 @@ export async function upsertSiteTrackingConfigVersioned(
 export function previewSiteTrackingConfig(
   normalizedSiteId: string,
   existing: SiteTrackingConfig | null,
-  input: { siteDomain?: unknown; settings?: unknown; blockingPatch?: unknown },
+  input: SiteTrackingConfigPatchInput,
 ): SiteTrackingConfig {
-  const requested = input.settings;
+  const requested = input.resolveSettings
+    ? input.resolveSettings(existing)
+    : input.settings;
   if (
     requested &&
     typeof requested === "object" &&
@@ -256,11 +267,9 @@ export function previewSiteTrackingConfig(
 
   let source: Record<string, unknown> = {
     ...(existing ?? {}),
-    ...(input.settings && typeof input.settings === "object"
+    ...(requested && typeof requested === "object"
       ? Object.fromEntries(
-          Object.entries(input.settings).filter(
-            ([, value]) => value !== undefined,
-          ),
+          Object.entries(requested).filter(([, value]) => value !== undefined),
         )
       : {}),
     siteId: normalizedSiteId,
@@ -272,11 +281,11 @@ export function previewSiteTrackingConfig(
     plugins = updatePlugins(plugins, pluginPatch);
   source.plugins = plugins;
   if (
-    input.settings &&
-    typeof input.settings === "object" &&
-    "ingestPathRules" in input.settings
+    requested &&
+    typeof requested === "object" &&
+    "ingestPathRules" in requested
   ) {
-    const rules = input.settings.ingestPathRules;
+    const rules = (requested as Record<string, unknown>).ingestPathRules;
     if (rules !== undefined) assertIngestPathRules(rules);
   }
   if (input.blockingPatch !== undefined) {
@@ -301,11 +310,7 @@ export function previewSiteTrackingConfig(
 export async function upsertSiteTrackingConfig(
   env: Env,
   siteId: string,
-  input: {
-    siteDomain?: unknown;
-    settings?: unknown;
-    blockingPatch?: unknown;
-  },
+  input: SiteTrackingConfigPatchInput,
   expectedVersion?: string,
 ): Promise<SiteTrackingConfig> {
   const normalizedSiteId = normalizeSiteSettingsKey(siteId);
@@ -341,11 +346,7 @@ export async function upsertSiteTrackingConfig(
 export async function upsertSiteScriptSettings(
   env: Env,
   siteId: string,
-  input: {
-    siteDomain: unknown;
-    settings?: unknown;
-    blockingPatch?: unknown;
-  },
+  input: SiteTrackingConfigPatchInput & { siteDomain: unknown },
 ): Promise<SiteScriptSettings> {
   const normalized = await upsertSiteTrackingConfig(env, siteId, input);
   return normalizeSiteScriptSettings(normalized);

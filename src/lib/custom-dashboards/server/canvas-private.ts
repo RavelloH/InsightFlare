@@ -35,8 +35,10 @@ import type { Env } from "@/lib/edge/types";
 import { executeCanvasFixed, mergeCanvasFixed } from "./canvas-fixed";
 import {
   canvasExploreExecutor,
+  type CanvasProjectPolicy,
   canvasScopedExploreResolver,
   type CanvasScopedExploreSource,
+  restrictCanvasProjectQueries,
 } from "./canvas-host";
 import {
   type CanvasCardReadOptions,
@@ -50,6 +52,7 @@ import {
 type PrivateCanvasCardHostInput = {
   readonly session: EdgeSessionClaims;
   readonly dashboardTeamId: string | null;
+  readonly project?: Extract<CanvasProjectPolicy, { kind: "site" }>;
   readonly config: CanvasReadableConfig;
   readonly storedDefaults?: CanvasReadableConfig["defaults"];
   readonly card: DashboardCardV2;
@@ -133,12 +136,17 @@ function privateCanvasCardHost(
     session.credentialVersion ?? null,
     session.systemRole,
     dashboardTeamId,
+    ...(input.project
+      ? ["custom-analysis", input.project.siteId, input.project.revision]
+      : []),
   ];
   const memo = <T>(key: readonly unknown[], read: () => Promise<T>) =>
     memoizeRequestRead(request, JSON.stringify([...authority, ...key]), read);
   const dashboardTenant = dashboardTeamId as TeamId | null;
 
   function readSite(siteId: string) {
+    if (input.project && siteId !== input.project.siteId)
+      return Promise.resolve(null);
     return memo(["site", siteId], async () => {
       const url = new URL(request.url);
       url.searchParams.set("siteId", siteId);
@@ -157,6 +165,7 @@ function privateCanvasCardHost(
   }
 
   function readTeam(teamId: string) {
+    if (input.project) return Promise.resolve(null);
     return memo(["team", teamId], async () => {
       if (dashboardTeamId !== null && dashboardTeamId !== teamId) return null;
       const scope = await resolveTeamDashboardScope({
@@ -231,7 +240,8 @@ function privateCanvasCardHost(
 
   const authorizeSiteSet: CanvasCardReadOptions["authorizeSiteSet"] = async (
     siteIds,
-  ) => (await readSiteSet(siteIds))?.identity ?? null;
+  ) =>
+    input.project ? null : ((await readSiteSet(siteIds))?.identity ?? null);
 
   const resolveRawFixedViews: CanvasCardReadOptions["resolveRawFixedViews"] =
     dashboardTenant
@@ -325,25 +335,26 @@ function privateCanvasCardHost(
     };
   }
 
-  const resolveScopedExplore = input.allowScopedExplore
-    ? canvasScopedExploreResolver(async (source) => {
-        const scoped = await resolveScopedSubject(source);
-        const teamId = scoped?.subject.teamId;
-        if (!scoped || !teamId) return null;
-        const { siteIds } = scoped.subject;
-        return {
-          snapshot: scoped.subject,
-          context: teamQueryContext(teamId, audience, siteIds),
-          identity: scoped.identity,
-          executor: createEdgeTeamAnalyticsRuntime({
-            env,
-            teamId,
-            allowedSiteIds: siteIds,
-          }),
-          secrets: env,
-        };
-      }, nowMs)
-    : undefined;
+  const resolveScopedExplore =
+    !input.project && input.allowScopedExplore
+      ? canvasScopedExploreResolver(async (source) => {
+          const scoped = await resolveScopedSubject(source);
+          const teamId = scoped?.subject.teamId;
+          if (!scoped || !teamId) return null;
+          const { siteIds } = scoped.subject;
+          return {
+            snapshot: scoped.subject,
+            context: teamQueryContext(teamId, audience, siteIds),
+            identity: scoped.identity,
+            executor: createEdgeTeamAnalyticsRuntime({
+              env,
+              teamId,
+              allowedSiteIds: siteIds,
+            }),
+            secrets: env,
+          };
+        }, nowMs)
+      : undefined;
 
   async function executeFixed(query: DashboardQueryInput, signal: AbortSignal) {
     const { subject } = query;
@@ -370,7 +381,9 @@ function privateCanvasCardHost(
     interval: input.interval,
     reference: input.reference,
     factBrush: input.factBrush,
-    authorize,
+    authorize: input.project
+      ? restrictCanvasProjectQueries(input.project, authorize)
+      : authorize,
     authorizeSiteSet,
     ...(resolveRawFixedViews ? { resolveRawFixedViews } : {}),
     executeFixed,

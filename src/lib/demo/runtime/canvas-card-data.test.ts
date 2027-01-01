@@ -14,11 +14,20 @@ import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { CANVAS_POOL_PROOF_DASHBOARD_ID } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import { legacyDashboards } from "@/lib/custom-dashboards/presets/__tests__/answers";
+import { CARD_PRESETS } from "@/lib/custom-dashboards/presets/cards";
+import { instantiateCardPreset } from "@/lib/custom-dashboards/presets/instantiate";
 import { readCanvasCardBatch } from "@/lib/custom-dashboards/server/canvas-card-batch";
-import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
+import {
+  type CanvasCardRead,
+  readCanvasCardData,
+} from "@/lib/custom-dashboards/server/card-data";
 import { generateDemoRetention } from "@/lib/demo/analytics/retention";
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
+import { generateDemoAttributionReport } from "@/lib/demo/realtime/attribution";
 import { DEMO_CANVAS_EVENT_SITE_ID } from "@/lib/demo/realtime/canvas-events";
+import { siteGoals } from "@/lib/demo/realtime/goals";
+import { generateDemoRevenueReport } from "@/lib/demo/realtime/revenue";
+import { generateDemoSessionPaths } from "@/lib/demo/realtime/session-paths";
 
 import { executeDemoBrowserQuery } from "./browser-query";
 import { readDemoCanvasCardData } from "./canvas-card-data";
@@ -30,6 +39,108 @@ const timeRange = {
   to: "2026-12-16T00:00:00Z",
   timeZone: "UTC",
 };
+
+it("reads Revenue, Attribution and Paths presets in the isolated Demo project preview", async () => {
+  const siteId = "demo-site-002";
+  const goal = siteGoals(siteId)[0]!.id;
+  const source = { type: "site" as const, siteId };
+  const ids = ["revenue-net", "attributed-channels", "session-paths"];
+  const items = ids.map((id) => {
+    const preset = CARD_PRESETS.find((item) => item.id === id)!;
+    const values = {
+      source,
+      ...(id === "revenue-net" ? { currency: "USD" } : {}),
+      ...(id === "attributed-channels" ? { goal } : {}),
+    };
+    const built = instantiateCardPreset(preset, values, {
+      title: id,
+      cardId: id,
+    });
+    if (!built.ok) throw new Error(JSON.stringify(built.issues));
+    return built;
+  });
+  const config = dashboardConfigV2Schema.parse({
+    version: 2,
+    layout: {
+      baseColumns: 6,
+      items: items.map(({ card, size }) => ({ cardId: card.id, size })),
+    },
+    cards: items.map(({ card }) => card),
+    defaults: { comparison: { mode: "off" } },
+  });
+  const endpoint = "/api/private/custom-analyses/preview?siteId=";
+  const query = ids.map((id) => "&cardId=" + id).join("");
+  const preview = await executeDemoBrowserQuery(
+    endpoint + siteId + query,
+    "POST",
+    { config, timeRange },
+  );
+  expect(preview.status).toBe(200);
+  const { cards } = preview.payload as {
+    cards: { cardId: string; data: CanvasCardRead }[];
+  };
+  expect(cards.map(({ cardId }) => cardId)).toEqual(ids);
+  expect(cards.map(({ data }) => [data.status, data.demoSampled])).toEqual([
+    ["ok", true],
+    ["ok", true],
+    ["partial", true],
+  ]);
+  const [revenue, attribution, paths] = cards.map(
+    ({ data }) => data.datasets[0]!,
+  );
+  const params = {
+    from: Date.parse(timeRange.from),
+    to: Date.parse(timeRange.to),
+    timeZone: "UTC",
+  };
+  const amount = generateDemoRevenueReport(siteId, {
+    ...params,
+    currency: "USD",
+  });
+  const credits = generateDemoAttributionReport(siteId, {
+    ...params,
+    conversion: "goal:" + goal,
+    limit: 20,
+  });
+  const journeys = generateDemoSessionPaths(siteId, { ...params, limit: 20 });
+  if (!("data" in amount) || !("data" in credits) || !("data" in journeys))
+    throw new Error("Demo report fixture unavailable");
+  const net = amount.data.currencies.find(
+    ({ currency }) => currency === "USD",
+  )?.netMinor;
+  expect(net).toBeDefined();
+  expect(revenue?.rows[0]?.values.value).toMatchObject({ value: net });
+  expect(attribution?.rows.length).toBeGreaterThan(0);
+  const conversions = (attribution?.rows ?? []).map(
+    ({ values }) => values.value,
+  );
+  expect(
+    conversions.reduce(
+      (total, cell) =>
+        total + (cell?.kind === "value" ? Number(cell.value) : 0),
+      0,
+    ),
+  ).toBeCloseTo(credits.data.groups[0]!.conversions);
+  expect(journeys.data.sessions).toBeGreaterThan(0);
+  expect(paths?.rows.map(({ values }) => values.value)).toEqual([
+    ...journeys.data.paths.map(({ sessions }) => ({
+      kind: "value",
+      value: sessions,
+    })),
+    ...(journeys.data.other
+      ? [{ kind: "value", value: journeys.data.other.sessions }]
+      : []),
+  ]);
+  expect(
+    (
+      await executeDemoBrowserQuery(
+        endpoint + "demo-site-001" + query,
+        "POST",
+        { config, timeRange },
+      )
+    ).status,
+  ).toBe(400);
+});
 
 describe("Demo preset data", () => {
   const dashboards = demoShowcaseDashboards();

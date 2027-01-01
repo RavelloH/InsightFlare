@@ -17,6 +17,8 @@ import {
   TypedBatchRequestSchema,
   TypedBatchValidationError,
 } from "@/lib/api-v1";
+import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
+import { methodNotAllowed } from "@/lib/api-v1/contract/wire-helpers";
 import { handleServerEventIngest } from "@/lib/api-v1/events/ingest";
 import { runWithDimensionPageBatch } from "@/lib/edge/analytics/composition";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
@@ -79,6 +81,32 @@ v1Routes.use("/*", async (c, next) => {
   return authenticateApiKeyMiddleware()(c, next);
 });
 registerV1CoreRoutes(v1Routes, principal);
+for (const path of new Set(
+  apiV1CustomAnalysisRoutes.map((route) => route.path),
+)) {
+  const routes = apiV1CustomAnalysisRoutes.filter(
+    (route) => route.path === path,
+  );
+  const pattern = path.slice("/api/v1".length).replace(/\{([^}]+)\}/g, ":$1");
+  v1Routes.all(pattern, async (c) => {
+    const route = routes.find(({ method }) => method === c.req.method);
+    if (!route)
+      return methodNotAllowed(
+        c.req.raw,
+        routes.map(({ method }) => method).join(", "),
+      );
+    const { handleApiV1CustomAnalysis } =
+      await import("@/lib/api-v1/resources/custom-analyses-handler");
+    return handleApiV1CustomAnalysis(
+      c.req.raw,
+      c.env,
+      principal(c),
+      route,
+      c.req.param("projectId") ?? "",
+      c.req.param("analysisId"),
+    );
+  });
+}
 registerV1TeamAnalyticsRoutes(v1Routes, {
   resolvePrincipal: principal,
   resourceNotFound,

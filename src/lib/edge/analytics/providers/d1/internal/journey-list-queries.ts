@@ -406,6 +406,9 @@ ${visitors} AS (
     ctes,
     bindings: [...base.bindings, ...membership.bindings],
     visitRelation: visits,
+    ...(base.sessionVisitRelation
+      ? { sessionVisitRelation: base.sessionVisitRelation }
+      : {}),
     eventRelation: events,
     sessionRelation: sessions,
     visitorRelation: visitors,

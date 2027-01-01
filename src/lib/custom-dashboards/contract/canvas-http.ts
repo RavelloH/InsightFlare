@@ -155,6 +155,19 @@ export function canvasSavedCardRequest(
   };
 }
 
+export function projectSavedCardRequest(
+  siteId: string,
+  analysisId: string,
+  cardId: string,
+  selection: CanvasCardSelection,
+) {
+  const { params } = canvasSavedCardRequest(analysisId, cardId, selection);
+  return {
+    path: "/api/private/custom-analyses/" + encodeURIComponent(analysisId),
+    params: { ...params, siteId },
+  };
+}
+
 export function canvasSavedCardBatchRequest(
   dashboardId: string,
   cardIds: readonly [string, ...string[]],

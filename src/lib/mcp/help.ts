@@ -13,6 +13,9 @@ import {
   textMatchesSearch,
 } from "@/lib/agent/skills/registry";
 import { AgentValidationError } from "@/lib/agent/validation/issues";
+import { updateCustomAnalysisSchema } from "@/lib/custom-dashboards/contract/custom-analysis";
+import { mcpCreateCustomAnalysisSchema } from "@/lib/custom-dashboards/contract/custom-analysis-interfaces";
+import { canvasWriteSchema } from "@/lib/custom-dashboards/server/write-schemas";
 import {
   SCHEDULED_TASKS,
   type ScheduledTaskKey,
@@ -467,6 +470,22 @@ function describeHelp(
             }
           : {}),
       };
+    if (selectedItem === "custom_analysis") {
+      const dataSchemas =
+        detail === "schema"
+          ? {
+              create: canvasWriteSchema(mcpCreateCustomAnalysisSchema),
+              update: canvasWriteSchema(updateCustomAnalysisSchema),
+            }
+          : undefined;
+      return {
+        item,
+        ...guide,
+        ...(dataSchemas
+          ? { dataSchemas, schemaModules: schemaLinks(dataSchemas) }
+          : {}),
+      };
+    }
     if (
       !["goal", "funnel", "saved_filter", "annotation"].includes(selectedItem)
     )
