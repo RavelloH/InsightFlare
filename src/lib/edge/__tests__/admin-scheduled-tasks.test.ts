@@ -1036,6 +1036,9 @@ describe("handleScheduledTasksAdmin", () => {
         },
         DAILY_SALT_SECRET: "test-pagination-secret",
       } as unknown as Env;
+      const nowSpy = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.UTC(2026, 8, 1, 8, 0));
 
       try {
         const response = await patch(
@@ -1052,6 +1055,7 @@ describe("handleScheduledTasksAdmin", () => {
           }),
         });
       } finally {
+        nowSpy.mockRestore();
         d1.close();
       }
     });
