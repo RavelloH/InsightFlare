@@ -27,6 +27,7 @@ import {
   RiLinksLine,
   RiLogoutBoxRLine,
   RiMegaphoneLine,
+  RiMoneyDollarCircleLine,
   RiPagesLine,
   RiQuestionLine,
   RiSpeedUpLine,
@@ -59,6 +60,7 @@ import {
   insightMainSource,
   insightName,
   insightNumbers,
+  insightOrdersText,
   insightSegmentText,
   insightSubject,
   type InsightTextContext,
@@ -84,6 +86,7 @@ const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   stopped: RiErrorWarningLine,
   referrer: RiLinksLine,
   engagement: RiLinksLine,
+  revenue: RiMoneyDollarCircleLine,
   lcp: RiSpeedUpLine,
   inp: RiSpeedUpLine,
   ttfb: RiSpeedUpLine,
@@ -117,7 +120,9 @@ export function InsightCard({
   const lead = item.signals[0]!;
   const source = lead.window === "hours" ? insightMainSource(item) : undefined;
   const [cause] = insightCauseTexts(causeOfSignal(item.cause, lead), text);
-  const segment = insightSegmentText(item.signals.slice(0, 1), text);
+  const segment =
+    insightSegmentText(item.signals.slice(0, 1), text) ??
+    insightOrdersText(lead, text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -221,7 +226,7 @@ export function InsightCard({
               isPoorSource ? copy.detail.engaged : copy.detail.value,
             )}
           >
-            {insightValue(lead.metric, lead.value, locale)}
+            {insightValue(lead, lead.value, locale)}
           </Fact>
           <Fact
             label={
@@ -232,7 +237,7 @@ export function InsightCard({
                   )
             }
           >
-            {insightValue(lead.metric, lead.expected, locale)}
+            {insightValue(lead, lead.expected, locale)}
           </Fact>
           {/* The day before is shown, but it still goes on. */}
           {item.live?.active && !isLiveOnly(item) ? (
@@ -409,7 +414,7 @@ function InsightChart({
           }
           locale={locale}
           timeZone={timeZone}
-          formatValue={(value) => insightValue(lead.metric, value, locale)}
+          formatValue={(value) => insightValue(lead, value, locale)}
         />
       ) : (
         <p className="flex h-full items-center justify-center bg-muted/40 px-4 text-center text-xs text-muted-foreground">
@@ -500,10 +505,10 @@ function InsightDetails({
                     : ` · ${insightWindow(signal, text)}`}
                 </TableCell>
                 <TableCell className="text-right tabular-nums text-foreground">
-                  {insightValue(signal.metric, signal.value, locale)}
+                  {insightValue(signal, signal.value, locale)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {insightValue(signal.metric, signal.expected, locale)}
+                  {insightValue(signal, signal.expected, locale)}
                 </TableCell>
                 <TableCell className="text-right whitespace-nowrap tabular-nums">
                   {insightChange(signal, text)}

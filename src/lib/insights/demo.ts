@@ -212,8 +212,11 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
         : {}),
       signals: insight.signals.map(
         ([metric, name, share, expectedShare, window], at) => {
+          // Amounts of money are as shown as well.
           const count = (of: number) =>
-            isRate(metric) ? of : Math.round(usual * of);
+            isRate(metric) || metric === "revenue"
+              ? of
+              : Math.round(usual * of);
           const value = count(share);
           const expected = count(expectedShare);
           return {
@@ -227,6 +230,14 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
             day: lastSeen,
             ...(at === 0 && insight.segment
               ? { segment: insight.segment }
+              : {}),
+            ...(at === 0 && insight.orders
+              ? {
+                  orders: {
+                    value: insight.orders[0],
+                    expected: insight.orders[1],
+                  },
+                }
               : {}),
           };
         },

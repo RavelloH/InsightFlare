@@ -16,6 +16,7 @@ import {
   insightDayRange,
   insightName,
   insightNumbers,
+  insightOrdersText,
   insightSegmentText,
   insightSubject,
   type InsightTextContext,
@@ -95,7 +96,9 @@ export function insightItemText(
   const { insights } = context.messages;
   const colon = locale === "en" ? ": " : "：";
   const [cause] = insightCauseTexts(item.cause, context);
-  const segment = insightSegmentText([item.signal], context);
+  const segment =
+    insightSegmentText([item.signal], context) ??
+    insightOrdersText(item.signal, context);
   return {
     title: itemTitle(locale, item),
     labels: [
@@ -137,7 +140,7 @@ export function insightPicture(
   const { signal, series, hourly } = item;
   const text = {
     label: insightSubject(signal, contextOf(locale, item)),
-    formatValue: (value: number) => insightValue(signal.metric, value, locale),
+    formatValue: (value: number) => insightValue(signal, value, locale),
   };
   if (hourly && signal.window === "hours") {
     const { expected, bars, range } = insightHourBars(signal, hourly);
