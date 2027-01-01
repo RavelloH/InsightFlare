@@ -61192,7 +61192,11 @@ components:
                                       - lt
                                       - lte
                                   value:
-                                    type: number
+                                    anyOf:
+                                      - type: number
+                                      - type: string
+                                        maxLength: 512
+                                      - type: boolean
                                 required:
                                   - operator
                                   - value

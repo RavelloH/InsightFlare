@@ -209,18 +209,19 @@ export const eventPerObjectSchema = z.strictObject({
     z.strictObject({ kind: z.literal("session") }),
   ]),
   operation: z.enum(["last", "first", "min", "max", "sum", "count"]),
-  /** The value that is reduced: a number, or anything for "count", which
-   * counts the events that have it. */
+  /** The value that is reduced. "last" and "first" keep a value of any type,
+   * "count" counts the events that have one, and the others need numbers. */
   field: z.strictObject({
     kind: z.literal("property"),
     path: eventPropertyPathSchema,
     valueType: z.enum(["string", "number", "boolean"]),
   }),
-  /** Keeps only the objects whose value compares so. */
+  /** Keeps only the objects whose value compares so. Text and yes or no are
+   * only the same or not. */
   having: z
     .strictObject({
       operator: z.enum(["eq", "gt", "gte", "lt", "lte"]),
-      value: z.number().finite(),
+      value: z.union([z.number().finite(), z.string().max(512), z.boolean()]),
     })
     .optional(),
 });
@@ -326,9 +327,20 @@ export const EventExploreParamsSchema =
           "statisticRollup",
           "Values are reduced once: by object or by visitor.",
         );
+      const { operation, having } = perObject;
       const { path, valueType } = perObject.field;
-      if (valueType !== "number" && perObject.operation !== "count")
-        refuse("perObject", "Only a number can be reduced to one value.");
+      if (
+        valueType !== "number" &&
+        !["last", "first", "count"].includes(operation)
+      )
+        refuse("perObject", "Only numbers can be reduced to such a value.");
+      const kept = operation === "count" ? "number" : valueType;
+      if (
+        having &&
+        (typeof having.value !== kept ||
+          (kept !== "number" && having.operator !== "eq"))
+      )
+        refuse("perObject", "The value cannot be compared like this.");
       if (
         query.measures.some((measure) =>
           measure.operation === "count"

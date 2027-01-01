@@ -486,6 +486,24 @@ export function suggestMetrics({
     repeat && answer(repeat)[0] === "once"
       ? { each: { by: repeat.path, keep: "latest" } }
       : {};
+  // Where a record is one step of something, its last step is how it stands.
+  const state =
+    outcomes[0] ??
+    categories.find(({ path }) =>
+      named(path, ["state", "stage", "phase", "to"], /状态|狀態|阶段|階段/),
+    );
+  if (object && state)
+    suggest(`state:${state.path}`, [
+      make({
+        operation: "count",
+        each: {
+          by: object.path,
+          keep: "latest",
+          reach: { path: state.path, operator: "present", value: "" },
+        },
+        groups: [{ kind: "field", path: state.path }],
+      }),
+    ]);
   const readable = fields.filter(
     (field) =>
       usable.includes(field) ||

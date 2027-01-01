@@ -332,6 +332,7 @@ export function demoSiteEventVisits(
     throw error;
   }
 }
+type Scalar = string | number | boolean;
 type PerObject = NonNullable<EventExploreQuery["perObject"]>;
 function reduceValues(
   operation: Exclude<PerObject["operation"], "last" | "first">,
@@ -350,7 +351,7 @@ function reduceValues(
 }
 function holds(
   { operator, value }: NonNullable<PerObject["having"]>,
-  reduced: number,
+  reduced: Scalar,
 ) {
   switch (operator) {
     case "eq":
@@ -374,7 +375,7 @@ function factsPerObject(
   buckets?: ReturnType<typeof buildDemoTimeBuckets>,
 ): Fact[] {
   const keeps = operation === "last" || operation === "first";
-  const objects = new Map<string, { fact: Fact; value: number }[]>();
+  const objects = new Map<string, { fact: Fact; value: Scalar }[]>();
   for (const fact of facts) {
     const object =
       by.kind === "property"
@@ -398,7 +399,7 @@ function factsPerObject(
     const key = JSON.stringify([fact.siteId, object.value, groups]);
     const entries = objects.get(key) ?? [];
     objects.set(key, entries);
-    entries.push({ fact, value: read.value as number });
+    entries.push({ fact, value: read.value });
   }
   return [...objects.values()].flatMap((entries) => {
     entries.sort(
@@ -411,11 +412,16 @@ function factsPerObject(
       ? value
       : reduceValues(
           operation,
-          entries.map((entry) => entry.value),
+          entries.map((entry) => entry.value as number),
         );
     return having && !holds(having, reduced)
       ? []
-      : [{ ...fact, reduced: { path: field.path, value: reduced } }];
+      : [
+          // A text or a yes that was kept is read from its own event.
+          typeof reduced === "number"
+            ? { ...fact, reduced: { path: field.path, value: reduced } }
+            : fact,
+        ];
   });
 }
 function rowsFor(
