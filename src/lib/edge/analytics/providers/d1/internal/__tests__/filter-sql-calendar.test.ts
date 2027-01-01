@@ -83,6 +83,42 @@ describe("calendar-based SQL range precision for short intervals", () => {
       Date.parse("2026-01-02T05:00:00Z"),
     );
   });
+
+  it("emits 25 distinct hourly periods and aligned multi-hour periods on 2026-11-01 in America/New_York", () => {
+    const start = Date.parse("2026-11-01T04:00:00.000Z"); // 00:00 EDT
+    const end = Date.parse("2026-11-02T05:00:00.000Z"); // 00:00 EST
+    const edtHour = Date.parse("2026-11-01T05:00:00.000Z"); // 01:00 EDT
+    const estHour = Date.parse("2026-11-01T06:00:00.000Z"); // 01:00 EST
+    const postFoldHour = Date.parse("2026-11-01T07:00:00.000Z"); // 02:00 EST
+
+    const periods = sqlCalendarPeriods(duration("h", 1), {
+      nowMs: end,
+      rangeStartMs: start,
+      rangeEndExclusiveMs: end,
+      timeZone: "America/New_York",
+    });
+
+    expect(periods).toHaveLength(25);
+    expect(periods[1]).toEqual({ start: edtHour, end: estHour });
+    expect(periods[2]).toEqual({ start: estHour, end: postFoldHour });
+    expect(
+      periods.every((period) => period.end - period.start === 3_600_000),
+    ).toBe(true);
+
+    // Multi-hour window starting inside the second 01:xx (EST) aligns to 06:00Z rather than collapsing to 04:00Z
+    const foldMultiHour = sqlCalendarPeriods(duration("h", 2), {
+      nowMs: Date.parse("2026-11-01T08:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-11-01T06:30:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-11-01T08:00:00.000Z"),
+      timeZone: "America/New_York",
+    });
+    expect(foldMultiHour).toEqual([
+      {
+        start: estHour,
+        end: Date.parse("2026-11-01T08:00:00.000Z"),
+      },
+    ]);
+  });
   it("aligns milliseconds, seconds and minutes as genuine elapsed-time buckets", () => {
     const variants = [
       {

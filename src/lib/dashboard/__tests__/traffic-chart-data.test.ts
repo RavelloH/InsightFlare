@@ -157,6 +157,60 @@ describe("traffic chart data", () => {
     }
   });
 
+  it("preserves all 25 distinct hourly buckets without merging counts on 2026-11-01 in America/New_York", () => {
+    const zone = "America/New_York";
+    const from = Date.parse("2026-11-01T04:00:00.000Z"); // 00:00 EDT
+    const to = Date.parse("2026-11-02T05:00:00.000Z"); // 00:00 EST
+    const edtHour = Date.parse("2026-11-01T05:00:00.000Z"); // 01:00 EDT
+    const estHour = Date.parse("2026-11-01T06:00:00.000Z"); // 01:00 EST
+    const rows = [
+      { timestampMs: edtHour, views: 11, visitors: 7 },
+      { timestampMs: estHour, views: 13, visitors: 9 },
+    ];
+
+    const rootResult = fillMissingTrafficData(rows, "hour", zone, { from, to });
+    const productResult = productFill(rows, "hour", zone, { from, to });
+
+    expect(rootResult).toHaveLength(25);
+    expect(productResult).toEqual(rootResult);
+    expect(rootResult.find((point) => point.timestampMs === edtHour)).toEqual({
+      timestampMs: edtHour,
+      views: 11,
+      visitors: 7,
+    });
+    expect(rootResult.find((point) => point.timestampMs === estHour)).toEqual({
+      timestampMs: estHour,
+      views: 13,
+      visitors: 9,
+    });
+
+    // Verify product-ui matches root on non-hour offsets and 30-minute DST shifts
+    const lhRange = {
+      from: Date.parse("2026-04-04T14:00:00.000Z"),
+      to: Date.parse("2026-04-04T17:30:00.000Z"),
+    };
+    const lhRows = [
+      {
+        timestampMs: Date.parse("2026-04-04T14:00:00.000Z"),
+        views: 5,
+        visitors: 3,
+      },
+      {
+        timestampMs: Date.parse("2026-04-04T15:00:00.000Z"),
+        views: 8,
+        visitors: 4,
+      },
+      {
+        timestampMs: Date.parse("2026-04-04T15:30:00.000Z"),
+        views: 6,
+        visitors: 2,
+      },
+    ];
+    expect(productFill(lhRows, "hour", "Australia/Lord_Howe", lhRange)).toEqual(
+      fillMissingTrafficData(lhRows, "hour", "Australia/Lord_Howe", lhRange),
+    );
+  });
+
   it("downsamples counts without exceeding the view total", () => {
     expect(
       downsampleTrafficData(

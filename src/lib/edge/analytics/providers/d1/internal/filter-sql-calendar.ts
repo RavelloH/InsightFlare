@@ -1,6 +1,6 @@
 import {
   addZonedInterval,
-  startOfZonedInterval,
+  startOfZonedHourBlock,
   zonedParts,
   zonedTimeToUtcMs,
 } from "@/lib/analytics/time-zone";
@@ -63,17 +63,7 @@ function calendarStart(
     });
   }
   if (unit === "h") {
-    if (size === 1) return startOfZonedInterval(timestamp, "hour", zone);
-    const aligned = Math.floor(parts.hour / size) * size;
-    return zonedTimeToUtcMs(zone, {
-      year: parts.year,
-      month: parts.month,
-      day: parts.day,
-      hour: aligned,
-      minute: 0,
-      second: 0,
-      millisecond: 0,
-    });
+    return startOfZonedHourBlock(timestamp, size, zone);
   }
   const elapsed: Record<string, number> = { ms: 1, s: 1000, m: 60000 };
   const multiplier = elapsed[unit];

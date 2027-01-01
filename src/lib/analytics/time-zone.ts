@@ -21,9 +21,20 @@ export const COMMON_TIME_ZONES = [
 ] as const;
 
 const partsFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const offsetFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const subDayBucketClockCache = new Map<string, SubDayBucketClock>();
 const timeZoneNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
 const timeZoneValidityCache = new Map<string, boolean>();
 const MAX_TIME_ZONE_VALIDITY_CACHE_ENTRIES = 128;
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 3_600_000;
+
+export interface SubDayBucketClock {
+  start(ms: number): number;
+  next(ms: number): number;
+  add(ms: number, amount: number): number;
+}
 
 const canonicalUtcMillis = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const lastAnalyticsUtcMs = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
@@ -347,29 +358,182 @@ export function startOfZonedDay(timestampMs: number, timeZone: string): number {
   });
 }
 
+function getOffsetFormatter(timeZone: string): Intl.DateTimeFormat | null {
+  if (timeZone === "UTC") return null;
+  const cached = offsetFormatterCache.get(timeZone);
+  if (cached) return cached;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    timeZoneName: "longOffset",
+  });
+  offsetFormatterCache.set(timeZone, formatter);
+  return formatter;
+}
+
+/** Read the exact historical offset, in seconds, at a real instant. The same
+ * offset defines reporting-hour boundaries and describes the two sides of a
+ * fold. */
+export function createUtcOffsetReader(
+  timeZone: string,
+): (ms: number) => number {
+  // Use the offset at a real instant, not the inverse of a wall-clock time.
+  // The inverse is ambiguous in a fold and may not exist in a gap.
+  const formatter = getOffsetFormatter(timeZone);
+  return (ms: number): number => {
+    if (!formatter) return 0;
+    const name = formatter
+      .formatToParts(ms)
+      .find(({ type }) => type === "timeZoneName")?.value;
+    if (name === "GMT") return 0;
+    // ICU includes seconds for historical offsets when they are not whole
+    // minutes. Rounding them would move sub-day boundaries on the UTC axis.
+    const match = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(name ?? "");
+    if (!match) throw new RangeError("Unable to read calendar bucket offset");
+    const [, sign, hours, minutes, seconds] = match;
+    return (
+      (sign === "-" ? -1 : 1) *
+      (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0))
+    );
+  };
+}
+
+function firstOffsetChange(
+  lo: number,
+  hi: number,
+  previousOffset: number,
+  offsetAt: (ms: number) => number,
+): number {
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (offsetAt(mid) === previousOffset) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+
+export function createSubDayBucketClock(
+  widthMs: number,
+  timeZone: string,
+): SubDayBucketClock {
+  if (timeZone === "UTC") {
+    return {
+      start(ms: number) {
+        if (!Number.isFinite(ms)) return Number.NaN;
+        return Math.floor(ms / widthMs) * widthMs;
+      },
+      next(ms: number) {
+        if (!Number.isFinite(ms)) return Number.NaN;
+        return Math.floor(ms / widthMs) * widthMs + widthMs;
+      },
+      add(ms: number, amount: number) {
+        if (!Number.isFinite(ms) || !Number.isFinite(amount)) return Number.NaN;
+        const steps = Math.trunc(amount);
+        return steps === 0 ? ms : ms + steps * widthMs;
+      },
+    };
+  }
+
+  const offsetAtSeconds = createUtcOffsetReader(timeZone);
+  const offsetAt = (ms: number) => offsetAtSeconds(ms) * 1000;
+  const floorAtOffset = (ms: number, offset: number) =>
+    Math.floor((ms + offset) / widthMs) * widthMs - offset;
+
+  const start = (ms: number): number => {
+    if (!Number.isFinite(ms)) return Number.NaN;
+    const instant = Math.floor(ms);
+    const offset = offsetAt(instant);
+    const floor = floorAtOffset(instant, offset);
+    const prior = offsetAt(floor);
+    return prior === offset
+      ? floor
+      : firstOffsetChange(floor, instant, prior, offsetAt);
+  };
+
+  const next = (ms: number): number => {
+    if (!Number.isFinite(ms)) return Number.NaN;
+    const instant = Math.floor(ms);
+    const offset = offsetAt(instant);
+    const nextMs = floorAtOffset(instant, offset) + widthMs;
+    return offsetAt(nextMs) === offset
+      ? nextMs
+      : firstOffsetChange(instant, nextMs, offset, offsetAt);
+  };
+
+  const add = (ms: number, amount: number): number => {
+    if (!Number.isFinite(ms) || !Number.isFinite(amount)) return Number.NaN;
+    const steps = Math.trunc(amount);
+    if (steps === 0) return ms;
+    const originStart = start(ms);
+    const remainder = ms - originStart;
+    let cursor = originStart;
+    if (steps > 0) {
+      for (let index = 0; index < steps; index += 1) {
+        cursor = next(cursor);
+      }
+    } else {
+      for (let index = 0; index < -steps; index += 1) {
+        cursor = start(cursor - 1);
+      }
+    }
+    return cursor + remainder;
+  };
+
+  return { start, next, add };
+}
+
+function getResolvedSubDayBucketClock(
+  widthMs: number,
+  timeZone: string,
+): SubDayBucketClock {
+  const resolved = resolveReportingTimeZone(timeZone);
+  const cacheKey = `${widthMs}::${resolved}`;
+  const cached = subDayBucketClockCache.get(cacheKey);
+  if (cached) return cached;
+  const clock = createSubDayBucketClock(widthMs, resolved);
+  subDayBucketClockCache.set(cacheKey, clock);
+  return clock;
+}
+
 export function startOfZonedMinute(
   timestampMs: number,
   timeZone: string,
 ): number {
-  const parts = zonedParts(timestampMs, timeZone);
-  return zonedTimeToUtcMs(timeZone, {
-    ...parts,
-    second: 0,
-    millisecond: 0,
-  });
+  return getResolvedSubDayBucketClock(MINUTE_MS, timeZone).start(timestampMs);
 }
 
 export function startOfZonedHour(
   timestampMs: number,
   timeZone: string,
 ): number {
-  const parts = zonedParts(timestampMs, timeZone);
-  return zonedTimeToUtcMs(timeZone, {
-    ...parts,
-    minute: 0,
-    second: 0,
-    millisecond: 0,
-  });
+  return getResolvedSubDayBucketClock(HOUR_MS, timeZone).start(timestampMs);
+}
+
+export function startOfZonedHourBlock(
+  timestampMs: number,
+  hours: number,
+  timeZone: string,
+): number {
+  if (!Number.isFinite(timestampMs)) return Number.NaN;
+  if (hours <= 1) return startOfZonedHour(timestampMs, timeZone);
+  const resolved = resolveReportingTimeZone(timeZone);
+  const instant = Math.floor(timestampMs);
+  if (resolved === "UTC") {
+    const hourIndex = Math.floor(instant / HOUR_MS);
+    const localHour = ((hourIndex % 24) + 24) % 24;
+    const alignedHour = Math.floor(localHour / hours) * hours;
+    return (hourIndex - (localHour - alignedHour)) * HOUR_MS;
+  }
+  const offsetAtSeconds = createUtcOffsetReader(resolved);
+  const offsetAt = (ms: number) => offsetAtSeconds(ms) * 1000;
+  const offset = offsetAt(instant);
+  const hourIndex = Math.floor((instant + offset) / HOUR_MS);
+  const localHour = ((hourIndex % 24) + 24) % 24;
+  const alignedHour = Math.floor(localHour / hours) * hours;
+  const floor = (hourIndex - (localHour - alignedHour)) * HOUR_MS - offset;
+  const prior = offsetAt(floor);
+  return prior === offset
+    ? floor
+    : firstOffsetChange(floor, instant, prior, offsetAt);
 }
 
 export function endOfZonedDay(timestampMs: number, timeZone: string): number {
@@ -443,19 +607,19 @@ export function addZonedInterval(
   timeZone: string,
   amount = 1,
 ): number {
-  const parts = zonedParts(timestampMs, timeZone);
   if (interval === "minute") {
-    return zonedTimeToUtcMs(timeZone, {
-      ...parts,
-      minute: parts.minute + amount,
-    });
+    return getResolvedSubDayBucketClock(MINUTE_MS, timeZone).add(
+      timestampMs,
+      amount,
+    );
   }
   if (interval === "hour") {
-    return zonedTimeToUtcMs(timeZone, {
-      ...parts,
-      hour: parts.hour + amount,
-    });
+    return getResolvedSubDayBucketClock(HOUR_MS, timeZone).add(
+      timestampMs,
+      amount,
+    );
   }
+  const parts = zonedParts(timestampMs, timeZone);
   const atDayStart = timestampMs === startOfZonedDay(timestampMs, timeZone);
   const timeParts = atDayStart
     ? { hour: 0, minute: 0, second: 0, millisecond: 0 }
