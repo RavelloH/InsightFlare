@@ -20,6 +20,7 @@ import {
   rateOf,
   type Resource,
   RESOURCES,
+  STORAGE_RATES,
 } from "./pricing";
 
 const number = (value: number, digits = 0) =>
@@ -175,6 +176,40 @@ export function forecastReport(snapshot: Snapshot, growths: number[]): string {
   ].join("\n");
 }
 
+function storedReport(snapshot: Snapshot): string[] {
+  const { stored } = snapshot;
+  if (!stored) return [];
+  const added = (stored.d1Added / windowDays(snapshot)) * 30;
+  const left = STORAGE_RATES.d1.includedGb - stored.accountD1;
+  const year = stored.d1Added * 12 * STORAGE_RATES.d1.usdPerGbMonth;
+  return [
+    "",
+    "## Stored data",
+    "",
+    table(
+      ["Store", "This Worker, GB", "Account, GB", "Included, GB", "Unit price"],
+      (
+        [
+          ["d1", stored.d1, stored.accountD1],
+          ["objects", stored.objects, stored.accountObjects],
+        ] as const
+      ).map(([store, own, account]) => [
+        STORAGE_RATES[store].label,
+        number(own, 3),
+        number(account, 3),
+        number(STORAGE_RATES[store].includedGb),
+        `$${STORAGE_RATES[store].usdPerGbMonth} / GB-month`,
+      ]),
+    ),
+    "",
+    `D1 grew by ${number(stored.d1Added * 1000, 1)} MB in this window. ` +
+      `Keeping that for a year lists at ${usd(year)}.` +
+      (added > 0 && left > 0
+        ? ` At this pace the account passes the included ${STORAGE_RATES.d1.includedGb} GB in about ${number(left / added)} months.`
+        : ""),
+  ];
+}
+
 export function costReport(snapshot: Snapshot): string {
   const usage = writeUsage(snapshot);
   const tables = Object.entries(snapshot.d1Tables ?? {}).slice(0, 12);
@@ -194,6 +229,7 @@ export function costReport(snapshot: Snapshot): string {
     byStep(snapshot),
     "",
     forecastReport(snapshot, [1, 2, 5, 10, 50]),
+    ...storedReport(snapshot),
     ...(tables.length
       ? [
           "",

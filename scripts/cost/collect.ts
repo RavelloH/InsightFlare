@@ -9,7 +9,7 @@ const GB = 1e9;
 /** Log events carry their size but cannot be summed by it, so it is sampled. */
 const SAMPLES_PER_SLICE = 60;
 const SLICES = 24;
-const PARALLEL = 8;
+const PARALLEL = 10;
 /** Tables the Durable Object flushes to; the rest belongs to cron and admin. */
 const WRITE_TABLES = new Set([
   "visits",
@@ -45,6 +45,7 @@ type Row = {
   count?: number;
   dimensions: Record<string, string>;
   sum: Record<string, number>;
+  max: Record<string, number>;
 };
 
 interface LogEvent {
@@ -132,6 +133,8 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
       d1:d1AnalyticsAdaptiveGroups(limit:5000,filter:{${hours}}){dimensions{databaseId}sum{rowsRead rowsWritten}}
       statements:d1QueriesAdaptiveGroups(limit:5000,orderBy:[sum_rowsWritten_DESC],filter:{databaseId:"${databaseId}",${hours}}){dimensions{query}sum{rowsRead rowsWritten}}
       kv:kvOperationsAdaptiveGroups(limit:5000,filter:{actionType:"read",${hours}}){dimensions{namespaceId}sum{requests}}
+      d1Size:d1StorageAdaptiveGroups(limit:5000,filter:{${hours}}){dimensions{databaseId datetimeHour}max{databaseSizeBytes}}
+      objectSize:durableObjectsSqlStorageGroups(limit:5000,filter:{${hours}}){dimensions{namespaceId datetimeHour}max{storedBytes}}
       points:workersAnalyticsEngineAdaptiveGroups(limit:5000,filter:{${hours}}){count dimensions{dataset}}
     }}}`,
   })) as {
@@ -155,7 +158,22 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     );
 
   // Split by route: Workers Logs keeps one event per call for seven days.
-  const logs = async (body: Record<string, unknown>) =>
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  const logs: typeof queryLogs = async (body) => {
+    if (running >= PARALLEL)
+      await new Promise<void>((next) => waiting.push(next));
+    else running++;
+    try {
+      return await queryLogs(body);
+    } finally {
+      // Hand the slot on; only an idle queue gives it back.
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+  const queryLogs = async (body: Record<string, unknown>) =>
     (
       (await call(`${account}/workers/observability/telemetry/query`, {
         queryId: "insightflare-cost",
@@ -191,24 +209,21 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     const slice = (to - from) / SLICES;
     let bytes = 0;
     let events = 0;
-    const slices = Array.from({ length: SLICES }, (_, index) => index);
-    while (slices.length) {
-      const pages = await Promise.all(
-        slices.splice(0, PARALLEL).map((index) => {
-          // A different minute in every slice, so no cron tick is overrepresented.
-          const start = from + index * slice + ((index * 17) % 50) * 60_000;
-          return logs({
-            view: "events",
-            timeframe: { from: start, to: start + 600_000 },
-            limit: SAMPLES_PER_SLICE,
-            parameters: { datasets: ["cloudflare-workers"], filters },
-          });
-        }),
-      );
-      for (const event of pages.flatMap((page) => page.events?.events ?? [])) {
-        bytes += event.$metadata?.eventSize ?? 0;
-        events++;
-      }
+    const pages = await Promise.all(
+      Array.from({ length: SLICES }, (_, index) => {
+        // A different minute in every slice, so no cron tick is overrepresented.
+        const start = from + index * slice + ((index * 17) % 50) * 60_000;
+        return logs({
+          view: "events",
+          timeframe: { from: start, to: start + 600_000 },
+          limit: SAMPLES_PER_SLICE,
+          parameters: { datasets: ["cloudflare-workers"], filters },
+        });
+      }),
+    );
+    for (const event of pages.flatMap((page) => page.events?.events ?? [])) {
+      bytes += event.$metadata?.eventSize ?? 0;
+      events++;
     }
     sampled += events;
     if (!events) throw new Error("No log events to measure in this window");
@@ -287,46 +302,61 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
       rowsRead: 0,
       rowsWritten: 0,
     };
-    for (const filters of calls) {
-      const { count, gb } = await volume(filters);
-      result.calls += count;
-      result.callGb += gb;
-      result.cpuMs += await sum(filters, "$workers.cpuTimeMs");
-      result.wallMs += await sum(filters, "$workers.wallTimeMs");
-    }
-    for (const filters of records) {
-      const { count, gb } = await volume(filters);
-      result.records += count;
-      result.recordGb += gb;
-      result.rowsRead += await sum(filters, "performance.doSqlRowsRead");
-      result.rowsWritten += await sum(filters, "performance.doSqlRowsWritten");
-    }
+    await Promise.all([
+      ...calls.map(async (filters) => {
+        const [{ count, gb }, cpuMs, wallMs] = await Promise.all([
+          volume(filters),
+          sum(filters, "$workers.cpuTimeMs"),
+          sum(filters, "$workers.wallTimeMs"),
+        ]);
+        result.calls += count;
+        result.callGb += gb;
+        result.cpuMs += cpuMs;
+        result.wallMs += wallMs;
+      }),
+      ...records.map(async (filters) => {
+        const [{ count, gb }, read, written] = await Promise.all([
+          volume(filters),
+          sum(filters, "performance.doSqlRowsRead"),
+          sum(filters, "performance.doSqlRowsWritten"),
+        ]);
+        result.records += count;
+        result.recordGb += gb;
+        result.rowsRead += read;
+        result.rowsWritten += written;
+      }),
+    ]);
     return result;
   };
+  const [submitted, appended, woken, swept] = await Promise.all([
+    measure(sources.submit),
+    measure(sources.ingest),
+    measure(sources.alarm),
+    measure(sources.reconcile),
+  ]);
   const measured = {
-    submit: await measure(sources.submit),
-    ingest: await measure(sources.ingest),
-    alarm: await measure(sources.alarm),
-    reconcile: await measure(sources.reconcile),
+    submit: submitted,
+    ingest: appended,
+    alarm: woken,
+    reconcile: swept,
   };
   const logDelivered = await sum(
     [ours, own, is("source", "worker"), route("/submit")],
     "performance.doCalls",
   );
-  const scriptLogs =
-    (await volume([ours, fromCloudflare])).gb + (await volume([ours, own])).gb;
-  const accountLogs =
-    scriptLogs +
-    (
-      await volume([
-        {
-          key: "$workers.scriptName",
-          operation: "neq",
-          type: "string",
-          value: script,
-        },
-      ])
-    ).gb;
+  const [callLogs, ownLogs, foreignLogs] = await Promise.all([
+    volume([ours, fromCloudflare]),
+    volume([ours, own]),
+    volume([
+      {
+        key: "$workers.scriptName",
+        operation: "neq",
+        type: "string",
+        value: script,
+      },
+    ]),
+  ]);
+  const scriptLogs = callLogs.gb + ownLogs.gb;
   const logCpuMs = await sum(
     [ours, fromCloudflare, is("$workers.executionModel", "stateless")],
     "$workers.cpuTimeMs",
@@ -445,7 +475,7 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
       d1RowsWritten: total("d1", "rowsWritten", base),
       // KV is not split by Worker here; one namespace can serve several.
       kvReads: inScript ? kvReads : total("kv", "requests") - kvReads,
-      logGb: inScript ? scriptLogs : accountLogs - scriptLogs,
+      logGb: inScript ? scriptLogs : foreignLogs.gb,
       aePoints: total(
         "points",
         "count",
@@ -461,6 +491,25 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
   >)
     otherInScript[resource] = Math.max(0, value - (writeTotals[resource] ?? 0));
 
+  // Newest size of each database or namespace, and the oldest one for growth.
+  const sizes = (group: string, owner: string, field: string) => {
+    const seen = new Map<string, { first: number; last: number }>();
+    const rows = [...usage[group]!].sort((a, b) =>
+      a.dimensions.datetimeHour! < b.dimensions.datetimeHour! ? -1 : 1,
+    );
+    for (const row of rows) {
+      const id = row.dimensions[owner]!;
+      const last = row.max[field]! / GB;
+      seen.set(id, { first: seen.get(id)?.first ?? last, last });
+    }
+    return seen;
+  };
+  const d1Sizes = sizes("d1Size", "databaseId", "databaseSizeBytes");
+  const objectSizes = sizes("objectSize", "namespaceId", "storedBytes");
+  const all = (stored: Map<string, { last: number }>) =>
+    [...stored.values()].reduce((gb, { last }) => gb + last, 0);
+  const ownDatabase = d1Sizes.get(databaseId);
+
   const records = logDelivered || measured.ingest.calls;
   if (!records) throw new Error("No records were ingested in this window");
   return {
@@ -472,6 +521,13 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     steps,
     otherInScript,
     otherInAccount: totals(false),
+    stored: {
+      d1: ownDatabase?.last ?? 0,
+      objects: objectSizes.get(ingestNamespace)?.last ?? 0,
+      accountD1: all(d1Sizes),
+      accountObjects: all(objectSizes),
+      d1Added: ownDatabase ? ownDatabase.last - ownDatabase.first : 0,
+    },
     d1Tables: Object.fromEntries(
       Object.entries(d1Tables)
         .sort((a, b) => b[1] - a[1])

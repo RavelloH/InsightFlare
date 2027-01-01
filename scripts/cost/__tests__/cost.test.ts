@@ -298,6 +298,21 @@ describe("collect", () => {
                       { rowsRead: 0, rowsWritten: 40 },
                     ),
                   ],
+                  d1Size: [
+                    {
+                      dimensions: { databaseId: "db", datetimeHour: "b" },
+                      max: { databaseSizeBytes: 3e8 },
+                    },
+                    {
+                      dimensions: { databaseId: "db", datetimeHour: "a" },
+                      max: { databaseSizeBytes: 2e8 },
+                    },
+                    {
+                      dimensions: { databaseId: "db2", datetimeHour: "b" },
+                      max: { databaseSizeBytes: 1e8 },
+                    },
+                  ],
+                  objectSize: [],
                   kv: [row({ namespaceId: "kv" }, { requests: 400 })],
                   points: [
                     row({ dataset: "insightflare_request_events" }, {}, 100),
@@ -360,7 +375,7 @@ describe("collect", () => {
     }) as unknown as typeof fetch;
 
     const result = await collect({
-      accountId: "account",
+      accountId: "acct-123",
       token: "secret-token",
       script: "app",
       database: "app",
@@ -386,8 +401,11 @@ describe("collect", () => {
       aePoints: 7,
     });
     expect(result.steps.submit.logGb).toBeCloseTo((220 * 1000) / 1e9);
+    expect(result.stored!.accountD1).toBeCloseTo(0.4);
+    expect(result.stored!.d1Added).toBeCloseTo(0.1);
+    expect(costReport(result)).toContain("D1 grew by 100.0 MB");
     expect(sent.join("")).not.toContain("secret-token");
-    expect(JSON.stringify(result)).not.toContain("account");
+    expect(JSON.stringify(result)).not.toContain("acct-123");
   });
 
   it("refuses a window that is not made of full hours", async () => {

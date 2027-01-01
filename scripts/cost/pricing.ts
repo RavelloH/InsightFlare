@@ -125,6 +125,12 @@ export const RATES = {
   },
 } as const satisfies Record<string, Rate>;
 
+/** Stored data is billed by its average size, not by what a window wrote. */
+export const STORAGE_RATES = {
+  d1: { label: "D1", includedGb: 5, usdPerGbMonth: 0.75 },
+  objects: { label: "DO SQLite", includedGb: 5, usdPerGbMonth: 0.2 },
+} as const;
+
 export type Resource = keyof typeof RATES;
 export const RESOURCES = Object.keys(RATES) as Resource[];
 

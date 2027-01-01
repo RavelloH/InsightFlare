@@ -37,6 +37,15 @@ export interface Snapshot {
   otherInScript: Usage;
   /** Every other Worker, Durable Object and database of the account. */
   otherInAccount: Usage;
+  /** Stored data at the end of the window, in GB. */
+  stored?: {
+    d1: number;
+    objects: number;
+    accountD1: number;
+    accountObjects: number;
+    /** Growth of this Worker's D1 database during the window. */
+    d1Added: number;
+  };
   /** D1 rows written per table, by all statements. */
   d1Tables?: Record<string, number>;
   /** Measured twice or taken from samples; printed so nobody has to guess. */
