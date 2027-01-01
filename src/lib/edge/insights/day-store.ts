@@ -1,4 +1,10 @@
-import { isPaymentReferrer } from "@/lib/analytics/traffic-channel-rules";
+import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
+
+import {
+  buildTrafficChannelSqlExpression,
+  isAiAssistantVisit,
+  isPaymentReferrer,
+} from "@/lib/analytics/traffic-channel-rules";
 import {
   compileD1Mutation,
   createDatabaseRuntime,
@@ -87,6 +93,10 @@ const MAX_LOCAL_HOSTS = 20;
 const ENGAGED_MS = 10_000;
 /** Days that are counted again for what new sources are found in. */
 const ENGAGED_DAYS_READ = 35;
+/** Days that are counted again for what revenue is usually. */
+const REVENUE_DAYS_READ = 63;
+/** Days that are counted again for what long trends compare. */
+const TREND_DAYS_READ = 56;
 
 /** Goals read the visits and events of a day again, several times over. */
 const GOAL_ROWS_PER_ROW = 6;
@@ -103,6 +113,9 @@ interface VisitRow {
   readonly referrer: string;
   readonly country: string;
   readonly campaign: string;
+  readonly utmSource: string;
+  readonly utmMedium: string;
+  readonly query: string;
   readonly browser: string;
   readonly os: string;
   readonly timeZone: string;
@@ -122,7 +135,11 @@ SELECT started_at AS at, rowid AS id, visitor_id AS visitor,
   session_id AS session, COALESCE(duration_ms, 0) AS durationMs,
   COALESCE(hostname, '') AS host, COALESCE(pathname, '') AS page,
   COALESCE(referrer_host, '') AS referrer, COALESCE(country, '') AS country,
-  COALESCE(utm_campaign, '') AS campaign, COALESCE(browser, '') AS browser,
+  COALESCE(utm_campaign, '') AS campaign,
+  COALESCE(utm_source, '') AS utmSource, COALESCE(utm_medium, '') AS utmMedium,
+  CASE WHEN instr(LOWER(query_string), 'id=') > 0 THEN query_string
+    ELSE '' END AS query,
+  COALESCE(browser, '') AS browser,
   COALESCE(os, '') AS os, COALESCE(timezone, '') AS timeZone,
   COALESCE(device_type, '') AS device, perf_lcp_ms AS lcp,
   perf_inp_ms AS inp, perf_ttfb_ms AS ttfb, perf_cls AS cls
@@ -156,6 +173,16 @@ SELECT json_group_object(name, amount) AS event FROM (
   CROSS JOIN event_names AS names ON names.id = counted.event_name_id
   GROUP BY names.name ORDER BY amount DESC, names.name LIMIT ${MAX_INSIGHT_NAMES}
 )`;
+
+/** Purchases are confirmed by a server; TOTAL cannot overflow. */
+const REVENUE_SQL = `
+SELECT json_extract(properties_json, '$.currency') AS currency,
+  COUNT(*) AS orders, TOTAL(purchase_amount_minor_gen) AS amount
+FROM events
+WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+  AND event_name_id = ${SYSTEM_EVENT_IDS["@purchase"]}
+  AND occurred_at >= ?2 AND occurred_at < ?3
+GROUP BY 1`;
 
 /** Different visitors by name. */
 class VisitorCounter {
@@ -616,6 +643,32 @@ export async function countDayBySqlBatch(
       bindings: [siteId, startMs, endMs],
       tag: "insights.days.sql_perf_buckets",
     },
+    {
+      sql: `WITH session_first AS (
+          SELECT session_id, is_ai FROM (
+            SELECT session_id,
+              CASE WHEN ${buildTrafficChannelSqlExpression()} = 'ai_assistant' THEN 1 ELSE 0 END AS is_ai,
+              ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at, rowid) AS rn
+            FROM visits
+            WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+              AND started_at >= ?3 AND started_at < ?4
+              AND ${NOT_LOCAL_HOST_SQL}
+          ) WHERE rn = 1 AND is_ai = 1
+        )
+        SELECT COUNT(DISTINCT v.visitor_id) AS ai
+        FROM visits v
+        JOIN session_first sf ON sf.session_id = v.session_id
+        WHERE v.site_pk = ${SITE_PK_PARAM1_SQL}
+          AND v.started_at >= ?2 AND v.started_at < ?4
+          AND ${NOT_LOCAL_HOST_SQL}`,
+      bindings: [siteId, startMs, lookbackStartMs, endMs],
+      tag: "insights.days.sql_ai",
+    },
+    {
+      sql: REVENUE_SQL,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.count_revenue",
+    },
   ]);
 
   let rowsRead = priorRowsRead;
@@ -745,6 +798,15 @@ export async function countDayBySqlBatch(
     histogram[String(bucket)] = Number(amount);
   }
 
+  const aiRow = (batchResults[ownHostsOffset + 4]?.results[0] ?? {}) as {
+    ai?: number;
+  };
+  const revenueRows = (batchResults[ownHostsOffset + 5]?.results ?? []) as {
+    currency: string;
+    orders: number;
+    amount: number;
+  }[];
+
   const hasLocalHosts = allLocalHosts.length > 0;
   const events = await database.all<{ event: string }>({
     sql: eventsSql(hasLocalHosts),
@@ -763,6 +825,7 @@ export async function countDayBySqlBatch(
       visitors: Number(totals.visitors ?? 0),
       visits: Number(totals.visits ?? 0),
       sessions: Number(totals.sessions ?? 0),
+      ai: Number(aiRow.ai ?? 0),
       bounces: Number(bouncesRow.bounces ?? 0),
       durationMs: Number(totals.durationMs ?? 0),
       counts: {
@@ -784,6 +847,12 @@ export async function countDayBySqlBatch(
       landed,
       splits,
       perf,
+      revenue: Object.fromEntries(
+        revenueRows.map(({ currency, orders, amount }) => [
+          currency,
+          [Number(orders), Number(amount)],
+        ]),
+      ),
     },
     localHosts: allLocalHosts.slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -805,6 +874,8 @@ async function countDay(
   const startMs = insightDayStartMs(day, timeZone);
   const endMs = insightDayStartMs(day + 1, timeZone);
   const visitors = new Set<string>();
+  const aiSessions = new Set<string>();
+  const aiVisitors = new Set<string>();
   const sessions = new Map<string, number>();
   const durations = new Map<string, number>();
   const hosts = new Set<string>();
@@ -860,8 +931,19 @@ async function countDay(
       if (!isLocal) {
         windows.add(at, visitor);
         // Later pages of a session do not have the referrer that brought it.
-        if (!referrers.has(row.session))
+        if (!referrers.has(row.session)) {
           referrers.set(row.session, row.referrer);
+          if (
+            isAiAssistantVisit({
+              referrerHost: row.referrer,
+              queryString: row.query,
+              utmSource: row.utmSource,
+              utmMedium: row.utmMedium,
+              utmCampaign: row.campaign,
+            })
+          )
+            aiSessions.add(row.session);
+        }
       }
       // Those of the evening before only have a part in the first windows.
       if (at < startMs) continue;
@@ -873,6 +955,7 @@ async function countDay(
       durationMs += Math.max(row.durationMs, 0);
       hosts.add(host);
       visitors.add(visitor);
+      if (aiSessions.has(row.session)) aiVisitors.add(visitor);
       sessions.set(row.session, (sessions.get(row.session) ?? 0) + 1);
       durations.set(
         row.session,
@@ -910,17 +993,34 @@ async function countDay(
   const hasLocalHosts = localHosts.size > 0;
   // A visit from a local host that went on after midnight still counts when
   // the new day has no other one. Looking up each visit would cost more.
-  const events = await database.all<{ event: string }>({
-    sql: eventsSql(hasLocalHosts),
-    bindings: [
-      siteId,
-      startMs,
-      endMs,
-      ...(hasLocalHosts ? [JSON.stringify([...localHosts])] : []),
-    ],
-    tag: "insights.days.count_events",
-  });
-  rowsRead += Number(events.meta?.rows_read ?? 0);
+  // Batch events and revenue into one D1 call so a single-page day stays at 2
+  // subrequests (visits + events/revenue).
+  const [events, revenue] = await database.batch([
+    {
+      sql: eventsSql(hasLocalHosts),
+      bindings: [
+        siteId,
+        startMs,
+        endMs,
+        ...(hasLocalHosts ? [JSON.stringify([...localHosts])] : []),
+      ],
+      tag: "insights.days.count_events",
+    },
+    {
+      sql: REVENUE_SQL,
+      bindings: [siteId, startMs, endMs],
+      tag: "insights.days.count_revenue",
+    },
+  ]);
+  rowsRead +=
+    Number(events?.meta?.rows_read ?? 0) +
+    Number(revenue?.meta?.rows_read ?? 0);
+  const eventRow = (events?.results[0] ?? { event: "{}" }) as { event: string };
+  const revenueRows = (revenue?.results ?? []) as {
+    currency: string;
+    orders: number;
+    amount: number;
+  }[];
   return {
     completed: true,
     day: {
@@ -928,6 +1028,7 @@ async function countDay(
         visitors: visitors.size,
         visits,
         sessions: sessions.size,
+        ai: aiVisitors.size,
         bounces: [...sessions.values()].filter((count) => count === 1).length,
         durationMs,
         counts: {
@@ -938,13 +1039,19 @@ async function countDay(
           page: pages.top(MAX_INSIGHT_NAMES),
           country: countries.top(MAX_INSIGHT_NAMES),
           campaign: campaigns.top(MAX_INSIGHT_NAMES),
-          event: JSON.parse(events.results[0]!.event) as InsightCounts,
+          event: JSON.parse(eventRow.event) as InsightCounts,
         },
         clients: clients.top(MAX_CLIENTS),
         windows: windows.windows(),
         ...countLandings(sessions, durations, referrers, hosts),
         splits: splitVisits([...splitRows.values()], hosts),
         perf: perf.result(),
+        revenue: Object.fromEntries(
+          revenueRows.map(({ currency, orders, amount }) => [
+            currency,
+            [orders, amount],
+          ]),
+        ),
       },
       localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
       rowsRead,
@@ -1272,7 +1379,7 @@ export async function readFirstInsightDay(
  * Days of a range that have to be counted before they can be read. `outdated`
  * days only miss a goal that is new or has another condition, the times of day
  * that what happens now is compared with, what causes or new sources are found
- * in, or how fast pages were.
+ * in, how fast pages were, or who came from an AI assistant.
  */
 export async function findMissingInsightDays(
   env: Env,
@@ -1292,6 +1399,8 @@ export async function findMissingInsightDays(
       hasEngaged: number;
       hasLanded: number;
       hasPerf: number;
+      hasRevenue: number;
+      hasAi: number;
     }>(
       env,
       range,
@@ -1300,7 +1409,9 @@ export async function findMissingInsightDays(
         json_type(data_json, '$.splits') IS NOT NULL AS hasSplits,
         json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged,
         json_type(data_json, '$.landed') IS NOT NULL AS hasLanded,
-        json_type(data_json, '$.perf') IS NOT NULL AS hasPerf`,
+        json_type(data_json, '$.perf') IS NOT NULL AS hasPerf,
+        json_type(data_json, '$.revenue') IS NOT NULL AS hasRevenue,
+        json_type(data_json, '$.ai') IS NOT NULL AS hasAi`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -1321,6 +1432,8 @@ export async function findMissingInsightDays(
       ((!known.hasEngaged || !known.hasLanded) &&
         day > range.lastDay - ENGAGED_DAYS_READ) ||
       (!known.hasPerf && day > range.lastDay - PERF_DAYS_READ) ||
+      (!known.hasRevenue && day > range.lastDay - REVENUE_DAYS_READ) ||
+      (!known.hasAi && day > range.lastDay - TREND_DAYS_READ) ||
       goals.items.some(
         (goal) =>
           known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,

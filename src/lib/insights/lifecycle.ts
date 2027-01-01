@@ -22,6 +22,7 @@ import {
   REFERRER_FOLLOWED_DAYS,
   referrerSince,
 } from "./referrers";
+import { followRevenue, revenueOfDay } from "./revenue";
 import { followSlowdowns } from "./slowdowns";
 import { median } from "./statistics";
 
@@ -91,7 +92,12 @@ export interface InsightLive {
 export interface InsightRecord {
   readonly id: string;
   readonly family:
-    InsightFamily | "trend" | "referrer" | "performance" | "poorSource";
+    | InsightFamily
+    | "trend"
+    | "referrer"
+    | "performance"
+    | "poorSource"
+    | "revenue";
   readonly direction: InsightDirection;
   status: InsightStatus;
   important: boolean;
@@ -262,6 +268,7 @@ function measure(days: readonly InsightDay[], signal: InsightSignal): number {
     // These are never measured again from the counts of days.
     case "referrer":
     case "engagement":
+    case "revenue":
     case "lcp":
     case "inp":
     case "ttfb":
@@ -284,6 +291,8 @@ export function insightDayValue(
   if (isPerfMetric(signal.metric))
     return perfOfDay(day, signal.name, signal.metric);
   if (signal.metric === "engagement") return engagementOfDay(day, signal.name);
+  if (signal.metric === "revenue") return revenueOfDay(day, signal.name);
+  if (signal.metric === "ai") return day.ai ?? null;
   const of =
     signal.metric === "goal"
       ? day.goals[signal.name]?.visitors
@@ -437,6 +446,7 @@ const exclusionsOf = (insights: readonly InsightRecord[]): InsightExclusion[] =>
       family !== "referrer" &&
       family !== "performance" &&
       family !== "poorSource" &&
+      family !== "revenue" &&
       (status === "open" || status === "recovered")
         ? [
             {
@@ -606,11 +616,12 @@ export function analyzeInsightDays(input: {
     }
 
     for (const record of insights) {
-      // Slowdowns and poor sources are followed on their own.
+      // Slowdowns, poor sources and revenue are followed on their own.
       if (
         record.status !== "open" ||
         record.family === "performance" ||
-        record.family === "poorSource"
+        record.family === "poorSource" ||
+        record.family === "revenue"
       )
         continue;
       if (isLiveOnly(record)) {
@@ -708,19 +719,32 @@ export function analyzeInsightDays(input: {
       log,
     });
 
+    followRevenue({ days, insights, createId: input.createId, log });
+
     // Once a week is enough for what takes eight weeks to show.
     if (weekdayOf(today) !== 0) continue;
     const trends = detectTrends(days);
-    for (const direction of ["up", "down"] as const) {
-      const found = trends.filter((trend) => trend.direction === direction);
+    for (const [direction, isAi] of [
+      ["up", false],
+      ["down", false],
+      ["up", true],
+      ["down", true],
+    ] as const) {
+      const found = trends.filter(
+        (trend) =>
+          trend.direction === direction && (trend.metric === "ai") === isAi,
+      );
+      // A change of all traffic says nothing about AI assistants.
       const told = insights.some(
         (insight) =>
           !isLiveOnly(insight) &&
           ((insight.family === "stopped" && insight.lastDay > today - 56) ||
-            (insight.family === "traffic" &&
+            (!isAi &&
+              insight.family === "traffic" &&
               insight.lastDay >
                 today - (insight.direction === direction ? 28 : 56)) ||
             (insight.family === "trend" &&
+              (insight.signals[0]!.metric === "ai") === isAi &&
               insight.direction === direction &&
               insight.lastDay > today - 28)),
       );

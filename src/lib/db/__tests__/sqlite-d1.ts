@@ -13,6 +13,7 @@ export function createSqliteD1Database(
   trace?: SqliteD1Trace,
 ): D1Database {
   const statementSql = new WeakMap<object, string>();
+  let batchQueue: Promise<unknown> = Promise.resolve();
   return {
     prepare(sql: string) {
       trace?.preparedSql.push(sql);
@@ -54,22 +55,27 @@ export function createSqliteD1Database(
       statementSql.set(prepared, sql);
       return prepared as unknown as D1PreparedStatement;
     },
-    async batch(statements: D1PreparedStatement[]) {
-      trace?.batchStatements?.push(
-        statements.map((prepared) => statementSql.get(prepared) ?? ""),
-      );
-      database.exec("BEGIN");
-      try {
-        const results: D1Result[] = [];
-        for (const prepared of statements) {
-          results.push(await prepared.run());
+    batch(statements: D1PreparedStatement[]) {
+      const runBatch = async () => {
+        trace?.batchStatements?.push(
+          statements.map((prepared) => statementSql.get(prepared) ?? ""),
+        );
+        database.exec("BEGIN");
+        try {
+          const results: D1Result[] = [];
+          for (const prepared of statements) {
+            results.push(await prepared.run());
+          }
+          database.exec("COMMIT");
+          return results;
+        } catch (error) {
+          database.exec("ROLLBACK");
+          throw error;
         }
-        database.exec("COMMIT");
-        return results;
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
+      };
+      const next = batchQueue.then(runBatch, runBatch);
+      batchQueue = next.catch(() => {});
+      return next;
     },
   } as D1Database;
 }

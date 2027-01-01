@@ -26,6 +26,10 @@ export type InsightMetric =
   | "referrer"
   /** Percent of the sessions of a source that did more than arrive. */
   | "engagement"
+  /** Visitors that AI assistants brought. */
+  | "ai"
+  /** The amount of the purchases in one currency, in minor units. */
+  | "revenue"
   /** The p75 of a Web Vital. */
   | PerfMetric;
 /** Changes of one family and direction are one matter to the reader. */
@@ -49,6 +53,8 @@ export interface InsightSignal {
   readonly strong: boolean;
   /** The device or browser that a slowdown is mostly in. */
   readonly segment?: PerfSegment;
+  /** How many orders made up a revenue, and how many usually do. */
+  readonly orders?: { readonly value: number; readonly expected: number };
 }
 
 export interface InsightFinding {
@@ -84,7 +90,7 @@ type IsExcluded = (
 ) => boolean;
 
 export interface InsightTrend {
-  readonly metric: "visitors" | InsightDimension;
+  readonly metric: "visitors" | InsightDimension | "ai";
   readonly name: string;
   readonly direction: InsightDirection;
   /** The last 28 days and the 28 days before them. */
@@ -138,10 +144,11 @@ function missingCount(counts: InsightCounts): number {
 
 export function countOf(
   day: InsightDay,
-  metric: "visitors" | InsightDimension,
+  metric: "visitors" | InsightDimension | "ai",
   name: string,
 ): number {
   if (metric === "visitors") return day.visitors;
+  if (metric === "ai") return day.ai ?? 0;
   const counts = day.counts[metric];
   return Object.hasOwn(counts, name) ? counts[name]! : missingCount(counts);
 }
@@ -154,7 +161,7 @@ function recordedDays(days: readonly InsightDay[]): readonly InsightDay[] {
   return first < 0 ? [] : days.slice(first);
 }
 
-function testCounts(
+export function testCounts(
   values: readonly number[],
   weekdays: readonly number[],
   baselineDays: number,
@@ -715,13 +722,22 @@ export function detectTrends(days: readonly InsightDay[]): InsightTrend[] {
   if (recorded.length < LONG_BASELINE_DAYS) return [];
   const siteLevel = sum(recorded.map((day) => day.visitors)) / recorded.length;
   const trends: InsightTrend[] = [];
-  for (const metric of ["visitors", "source", "page"] as const) {
+  // Days that were not counted for it would look like a rise from nothing.
+  const hasAi = recorded.every((day) => day.ai !== undefined);
+  for (const metric of ["visitors", "source", "page", "ai"] as const) {
     const names =
       metric === "visitors"
         ? [""]
-        : new Set(recorded.flatMap((day) => Object.keys(day.counts[metric])));
+        : metric === "ai"
+          ? hasAi
+            ? ["ai_assistant"]
+            : []
+          : new Set(recorded.flatMap((day) => Object.keys(day.counts[metric])));
+    // AI assistants are still small on large sites, so no share is asked.
     const least =
-      metric === "visitors" ? 50 : Math.max(50, 0.07 * siteLevel * 28);
+      metric === "visitors" || metric === "ai"
+        ? 50
+        : Math.max(50, 0.07 * siteLevel * 28);
     for (const name of names) {
       const weeks = Array.from({ length: 8 }, (_, week) =>
         sum(

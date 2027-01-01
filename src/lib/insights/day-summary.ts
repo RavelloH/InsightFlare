@@ -66,6 +66,8 @@ export interface InsightDaySummary {
   readonly counts: Readonly<Record<InsightDimension, InsightCounts>>;
   /** Visitors per browser, system, country and time zone, as a JSON array. */
   readonly clients: InsightCounts;
+  /** Visitors that an AI assistant brought. Older days do not have it. */
+  readonly ai?: number;
   /** Days that were counted before this was added do not have it. */
   readonly windows?: InsightWindows;
   /**
@@ -80,6 +82,8 @@ export interface InsightDaySummary {
   readonly landed?: InsightLandings;
   /** Only read for the days that a cause is looked for in. */
   readonly splits?: InsightSplits;
+  /** Orders and their amount in minor units, by currency. */
+  readonly revenue?: Readonly<Record<string, readonly [number, number]>>;
   /** Read apart; older days do not have it. */
   readonly perf?: InsightPerf;
 }

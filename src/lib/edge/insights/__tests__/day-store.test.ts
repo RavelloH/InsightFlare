@@ -193,6 +193,7 @@ describe("insight days", () => {
       visitors: 2,
       visits: 3,
       sessions: 2,
+      ai: 0,
       bounces: 1,
       durationMs: 5000,
       counts: {
@@ -212,6 +213,7 @@ describe("insight days", () => {
       // Two pages of one visit.
       engaged: { "news.example": 1 },
       landed: { "news.example": [1, 1] },
+      revenue: {},
     });
     expect(next).toMatchObject({
       visitors: 1,
@@ -433,6 +435,61 @@ describe("insight days", () => {
     );
     const [day] = await count("2026-12-10");
     expect(day!.counts.event).toEqual({ "@purchase": 3 });
+  });
+
+  it("adds up the orders of a day by currency", async () => {
+    const order = (
+      id: string,
+      name: number,
+      at: string,
+      amountMinor: number,
+      currency: string,
+    ) =>
+      db
+        .prepare(
+          `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at,
+             received_at, source, properties_json, node_count, payload_bytes)
+           VALUES (?, ?, ?, ?, 1, 'server', ?, 4, 60)`,
+        )
+        .run(
+          sitePk(SITE),
+          id,
+          name,
+          Date.parse(at),
+          JSON.stringify({ refundId: id, orderId: id, amountMinor, currency }),
+        );
+    order("a", -1, "2026-12-10T10:00:00Z", 1500, "EUR");
+    order("b", -1, "2026-12-10T11:00:00Z", 500, "EUR");
+    order("c", -1, "2026-12-10T11:00:00Z", 900, "JPY");
+    // Refunds are not taken from what was earned.
+    order("d", -2, "2026-12-10T12:00:00Z", 500, "EUR");
+    order("e", -1, "2026-12-11T12:00:00Z", 100, "EUR");
+
+    const [day] = await count("2026-12-10");
+    expect(day!.revenue).toEqual({ EUR: [2, 2000], JPY: [1, 900] });
+  });
+
+  it("counts the visitors that AI assistants brought", async () => {
+    const at = "2026-12-10T10:00:00Z";
+    // By the tag alone, and the next page of that session.
+    visit(at, { utm_source: "chatgpt.com" });
+    visit("2026-12-10T10:01:00Z", { referrer_host: "example.com" });
+    visit(at, { visitor_id: "visitor-2", referrer_host: "claude.ai" });
+    // An ad on an AI assistant is paid, not brought by it.
+    visit(at, {
+      visitor_id: "visitor-3",
+      utm_source: "chatgpt.com",
+      utm_medium: "cpc",
+    });
+    visit(at, {
+      visitor_id: "visitor-4",
+      referrer_host: "perplexity.ai",
+      query_string: "?gclid=1",
+    });
+    visit(at, { visitor_id: "visitor-5" });
+
+    const [day] = await count("2026-12-10");
+    expect(day!.ai).toBe(2);
   });
 
   it("refuses ranges that are empty or too long", async () => {
@@ -713,12 +770,45 @@ describe("insight days", () => {
       referrer_host: "shop.example.com",
       duration_ms: 20_000,
     });
+    visit("2026-12-09T23:45:00Z", {
+      visitor_id: "visitor-ai-lookback",
+      session_id: "session-ai-lookback",
+      utm_source: "chatgpt.com",
+    });
+    visit("2026-12-10T00:15:00Z", {
+      visitor_id: "visitor-ai-lookback",
+      session_id: "session-ai-lookback",
+      referrer_host: "example.com",
+    });
+    visit("2026-12-10T11:45:00Z", {
+      visitor_id: "visitor-ai-ref",
+      referrer_host: "claude.ai",
+    });
+    visit("2026-12-10T11:50:00Z", {
+      visitor_id: "visitor-ai-paid",
+      utm_source: "chatgpt.com",
+      utm_medium: "cpc",
+    });
     visit("2026-12-10T12:00:00Z", {
       hostname: "localhost",
       visitor_id: "dev-1",
     });
     event("signup", "2026-12-10T10:00:00Z", first);
     event("signup", "2026-12-10T10:01:00Z");
+    db.prepare(
+      `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at,
+         received_at, source, properties_json, node_count, payload_bytes)
+       VALUES (?, ?, -1, ?, 1, 'server', ?, 4, 60)`,
+    ).run(
+      sitePk(SITE),
+      "order-sql-parity-1",
+      Date.parse("2026-12-10T10:30:00Z"),
+      JSON.stringify({
+        orderId: "order-sql-parity-1",
+        amountMinor: 2500,
+        currency: "USD",
+      }),
+    );
 
     const day = dayOf("2026-12-10");
     await buildInsightDays(env, {
@@ -747,10 +837,13 @@ describe("insight days", () => {
     const fromSql = await countDayBySqlBatch(env, SITE, TIME_ZONE, day);
 
     expect(fromSql.localHosts).toEqual(["localhost"]);
+    expect(fromJs!.ai).toBe(2);
+    expect(fromJs!.revenue).toEqual({ USD: [1, 2500] });
     expect(fromSql.summary).toEqual({
       visitors: fromJs!.visitors,
       visits: fromJs!.visits,
       sessions: fromJs!.sessions,
+      ai: fromJs!.ai,
       bounces: fromJs!.bounces,
       durationMs: fromJs!.durationMs,
       counts: fromJs!.counts,
@@ -760,6 +853,7 @@ describe("insight days", () => {
       landed: fromJs!.landed,
       splits: jsSplits.get(day),
       perf: jsPerf.get(day),
+      revenue: fromJs!.revenue,
     });
   });
 

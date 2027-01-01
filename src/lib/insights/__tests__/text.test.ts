@@ -9,6 +9,7 @@ import {
   insightDayLabel,
   insightMainSource,
   insightNumbers,
+  insightOrdersText,
   insightSlotLabel,
   insightSubject,
   insightTitle,
@@ -75,15 +76,36 @@ describe("insight texts", () => {
   });
 
   it("writes numbers in their unit and time", () => {
-    expect(insightValue("goal", 3.25, "en")).toBe("3.3%");
-    expect(insightValue("duration", 90, "en")).toMatch(/1.*30/u);
-    expect(insightValue("visitors", 1234.4, "en")).toBe("1,234");
+    expect(insightValue(signal("goal"), 3.25, "en")).toBe("3.3%");
+    expect(insightValue(signal("duration"), 90, "en")).toMatch(/1.*30/u);
+    expect(insightValue(signal("visitors"), 1234.4, "en")).toBe("1,234");
     expect(insightNumbers(signal("visitors"), context)).toBe(
       "30, usually about 10",
     );
     expect(
       insightNumbers(signal("visitors", "", { window: "week" }), context),
     ).toBe("30 in 7 days, usually about 10");
+  });
+
+  it("writes amounts in their currency and what changed them", () => {
+    const usd = signal("revenue", "USD");
+    expect(insightValue(usd, 123_456, "en")).toBe("$1,234.56");
+    expect(insightValue(signal("revenue", "JPY"), 900, "en")).toBe("¥900");
+
+    const text = (value: number, count: number) =>
+      insightOrdersText(
+        signal("revenue", "USD", {
+          value,
+          expected: 10_000,
+          orders: { value: count, expected: 10 },
+        }),
+        context,
+      )?.name;
+    expect(text(40_000, 40)).toBe("Number of orders: 40, usually about 10");
+    expect(text(40_000, 10)).toBe(
+      "Order value: $40.00 on average, usually about $10.00",
+    );
+    expect(insightOrdersText(signal("visitors"), context)).toBeUndefined();
   });
 
   it("gives no percentage of next to nothing", () => {

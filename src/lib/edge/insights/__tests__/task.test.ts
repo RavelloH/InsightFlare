@@ -1797,6 +1797,7 @@ describe("the insight task", () => {
       visitors: 10,
       visits: 10,
       sessions: 10,
+      ai: 0,
       bounces: 10,
       durationMs: 1000,
       counts: { source: {}, page: {}, country: {}, campaign: {}, event: {} },
@@ -1806,6 +1807,7 @@ describe("the insight task", () => {
       landed: {},
       splits: {},
       perf: {},
+      revenue: {},
     });
     // Pre-populate stored days up to YESTERDAY - 1 (lastDay = YESTERDAY - 3, due = YESTERDAY).
     // Day YESTERDAY is missing; recent refresh targets are [YESTERDAY - 3, YESTERDAY - 1, YESTERDAY].

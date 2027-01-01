@@ -1025,6 +1025,10 @@ describe("handleScheduledTasksAdmin", () => {
     });
 
     it("registers an unseeded daily task before updating its daily schedule", async () => {
+      // The default time follows the registration, here away from 09:30.
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.UTC(2026, 0, 1, 12));
       const d1 = new FakeD1Database();
       const basePrepare = d1.prepare.bind(d1);
       const env = {
@@ -1036,9 +1040,6 @@ describe("handleScheduledTasksAdmin", () => {
         },
         DAILY_SALT_SECRET: "test-pagination-secret",
       } as unknown as Env;
-      const nowSpy = vi
-        .spyOn(Date, "now")
-        .mockReturnValue(Date.UTC(2026, 8, 1, 8, 0));
 
       try {
         const response = await patch(
@@ -1055,8 +1056,8 @@ describe("handleScheduledTasksAdmin", () => {
           }),
         });
       } finally {
-        nowSpy.mockRestore();
         d1.close();
+        clock.mockRestore();
       }
     });
 

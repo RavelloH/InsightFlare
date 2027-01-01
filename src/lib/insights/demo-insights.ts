@@ -32,6 +32,8 @@ export interface DemoInsight extends Pick<
   readonly signals: readonly DemoSignal[];
   /** Where the leading signal of a slowdown mostly is. */
   readonly segment?: PerfSegment;
+  /** The orders of a revenue and how many are usual. */
+  readonly orders?: readonly [value: number, expected: number];
   readonly course?: readonly DemoCourse[];
   readonly handled?: readonly [how: InsightHandling, by: string];
 }
@@ -167,6 +169,16 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
   ],
   // Shop: a video brings buyers, and a coupon stops working.
   "demo-site-002": [
+    {
+      family: "revenue",
+      direction: "up",
+      status: "open",
+      important: true,
+      start: 1,
+      last: 0,
+      signals: [["revenue", "USD", 842_000, 398_000]],
+      orders: [121, 58],
+    },
     {
       family: "event",
       direction: "down",
@@ -354,6 +366,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
       start: 3,
       last: 1,
       signals: [["referrer", "lobste.rs", 0.12, 0, "month"]],
+    },
+    {
+      family: "trend",
+      direction: "up",
+      status: "trend",
+      start: 5,
+      last: 5,
+      signals: [["ai", "ai_assistant", 4.6, 1.3, "month"]],
     },
   ],
   // Turned off until someone turns it on.

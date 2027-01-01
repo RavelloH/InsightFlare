@@ -29,7 +29,7 @@ import {
   mcpErrorCode,
   throwMcpAnalyticsError,
 } from "@/lib/mcp/errors";
-import { resourceOperationScope, runExtra } from "@/lib/mcp/operations";
+import { extra, resourceOperationScope, runExtra } from "@/lib/mcp/operations";
 import {
   projectComparisonBreakdown,
   projectQueryResult,
@@ -1633,4 +1633,98 @@ it("identifies an invalid result projection by index without echoing it", () => 
     });
     expect(JSON.stringify(description)).not.toContain("unknown_private_key");
   }
+});
+
+it("preserves strict discriminated unions and unrecognized_keys diagnostics on update_site_settings and query_system schemas", () => {
+  expect(extra.update_site_settings.schema.def.type).toBe("union");
+  expect(extra.query_system.schema.def.type).toBe("union");
+
+  const baseSettings = {
+    subject: { type: "site", id: "s" },
+    id: "s",
+    expectedVersion: "v1",
+  };
+  const mismatched = extra.update_site_settings.schema.safeParse({
+    ...baseSettings,
+    type: "tracking",
+    data: { euMode: true },
+  });
+  expect(mismatched.success).toBe(false);
+  if (!mismatched.success) {
+    expect(
+      describeMcpError(mismatched.error, "update_site_settings"),
+    ).toMatchObject({
+      code: "invalid_params",
+      issues: expect.arrayContaining([
+        { path: ["data"], reason: "unrecognized_keys" },
+      ]),
+    });
+  }
+
+  const unknownTop = extra.update_site_settings.schema.safeParse({
+    ...baseSettings,
+    type: "privacy",
+    data: { euMode: true },
+    unexpected: true,
+  });
+  expect(unknownTop.success).toBe(false);
+  if (!unknownTop.success) {
+    expect(
+      describeMcpError(unknownTop.error, "update_site_settings"),
+    ).toMatchObject({
+      code: "invalid_params",
+      issues: [{ path: [], reason: "unrecognized_keys" }],
+    });
+  }
+
+  const invalidBlocking = extra.update_site_settings.schema.safeParse({
+    ...baseSettings,
+    type: "blocking",
+    data: { notAField: ["x"] },
+  });
+  expect(invalidBlocking.success).toBe(false);
+
+  for (const field of [
+    { taskKey: "visit_hourly_rollup" },
+    { status: "failed" },
+    { limit: 1 },
+    { cursor: "opaque" },
+    { extra: true },
+  ] as const) {
+    const key = Object.keys(field)[0]!;
+    const invalid = extra.query_system.schema.safeParse({
+      type: "tasks",
+      ...field,
+    });
+    expect(invalid.success, key).toBe(false);
+    if (!invalid.success) {
+      expect(describeMcpError(invalid.error, "query_system")).toMatchObject({
+        code: "invalid_params",
+        issues: [{ path: [], reason: "unrecognized_keys" }],
+      });
+    }
+  }
+
+  expect(extra.query_system.schema.parse({ type: "tasks" })).toEqual({
+    type: "tasks",
+  });
+  expect(extra.query_system.schema.parse({ type: "task_runs" })).toEqual({
+    type: "task_runs",
+    limit: 20,
+  });
+  expect(
+    extra.query_system.schema.parse({
+      type: "task_runs",
+      taskKey: "visit_hourly_rollup",
+      status: "failed",
+      limit: 10,
+      cursor: "opaque",
+    }),
+  ).toEqual({
+    type: "task_runs",
+    taskKey: "visit_hourly_rollup",
+    status: "failed",
+    limit: 10,
+    cursor: "opaque",
+  });
 });
