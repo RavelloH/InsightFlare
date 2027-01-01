@@ -54,6 +54,44 @@ describe("what is personal", () => {
 });
 
 describe("one record", () => {
+  it("looks at names and numbers as at any text", () => {
+    expect(
+      maskedExample('{"ids":[110101199003074514]}', sensitive),
+    ).toMatchObject({
+      value: { ids: [MASK] },
+      masked: true,
+    });
+    const hosts = shown({
+      hosts: { "10.0.12.7": {}, "10.0.12.8": {}, web: {} },
+    });
+    expect(hosts.masked).toBe(true);
+    expect(hosts.value).toEqual({
+      hosts: { [MASK]: {}, [`${MASK} (2)`]: {}, web: {} },
+    });
+  });
+
+  it("keeps two names apart that are cut to the same", () => {
+    const name = "n".repeat(EXAMPLE_LIMITS.name);
+    const { value, cut } = shown({ [name + "a"]: 1, [name + "b"]: 2 });
+    expect(cut).toBe(true);
+    expect(Object.values(value as object)).toEqual([1, 2]);
+  });
+
+  it("tells which fields hold something personal", () => {
+    const found: string[] = [];
+    maskedExample(
+      JSON.stringify({
+        plan: "pro",
+        note: "someone@example.com",
+        server: "10.0.12.7",
+        calls: [13800138000],
+      }),
+      sensitive,
+      (path) => found.push(path),
+    );
+    expect(found).toEqual(["/note", "/calls/*"]);
+  });
+
   it("looks at each value by itself, at any depth", () => {
     const { value, masked } = shown({
       plan: "pro",

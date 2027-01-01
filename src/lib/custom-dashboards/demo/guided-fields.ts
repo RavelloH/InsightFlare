@@ -113,6 +113,7 @@ async function readExamples(
   eventName: string | undefined,
   window: TimeWindow,
   signal: AbortSignal,
+  found: (path: string) => void,
 ) {
   try {
     const { data } = await fetchEventsRecords(siteId, window, undefined, {
@@ -131,6 +132,7 @@ async function readExamples(
         JSON.stringify(detail?.eventData ?? null),
       ),
       (path) => sensitiveField(eventKey, path),
+      found,
     );
   } catch {
     signal.throwIfAborted();
@@ -155,6 +157,15 @@ export async function readDemoGuidedFields(
   );
   const parsed = parseEventKey(eventKey);
   const eventName = parsed?.system ? eventKey : parsed?.name;
+  const personal = new Set<string>();
+  const examples = await readExamples(
+    siteId,
+    eventKey,
+    eventName,
+    window,
+    signal,
+    (path) => personal.add(path),
+  );
   const fields = await Promise.all(
     eventFields(
       data.items.map(({ path, valueType, events }) => ({
@@ -177,11 +188,15 @@ export async function readDemoGuidedFields(
         undefined,
         { limit: 20, signal, strict: true },
       );
-      return withheldField(eventKey, {
-        ...field,
-        values: values.items,
-        moreValues: values.pagination.hasMore,
-      });
+      return withheldField(
+        eventKey,
+        {
+          ...field,
+          values: values.items,
+          moreValues: values.pagination.hasMore,
+        },
+        personal.has(field.path),
+      );
     }),
   );
   const pairs = pairCandidates(eventKey, fields);
@@ -233,7 +248,7 @@ export async function readDemoGuidedFields(
         oneToOne(paired[index]!) ? [[first.path, second.path]] : [],
       ),
     },
-    examples: await readExamples(siteId, eventKey, eventName, window, signal),
+    examples,
     open: data.pagination.hasMore,
   };
 }

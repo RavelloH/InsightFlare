@@ -66,9 +66,12 @@ export const personalText = (text: string) =>
   PERSONAL.some((pattern) => pattern.test(text)) ||
   (text.match(CARD) ?? []).some(checksOut);
 
-/** The same of a number, which may be that of a phone. */
+/** The same of a number, which may be that of a phone or of a person. */
 export const personalNumber = (value: number) =>
-  PERSONAL[1].test(String(value));
+  [PERSONAL[1], PERSONAL[3]].some((pattern) => pattern.test(String(value)));
+
+/** What tells a reader nothing, or too much, without being about a person. */
+const unsaid = (text: string) => NETWORK.test(text) || opaque(text);
 
 /** An address without what a visitor carried in it. */
 const plainAddress = (text: string) =>
@@ -97,6 +100,8 @@ export function maskedExample(
   payload: string,
   /** Whether a field is personal by its name. */
   sensitive: (path: string) => boolean,
+  /** Is told of each field that holds something personal. */
+  found?: (path: string) => void,
 ): EventExample | null {
   let raw: unknown;
   try {
@@ -143,32 +148,44 @@ export function maskedExample(
         }
         return { value: items };
       }
-      const entries: [string, unknown][] = [];
+      const entries = new Map<string, unknown>();
       for (const [key, item] of shown(
         Object.entries(value),
         EXAMPLE_LIMITS.keys,
       )) {
         const inner = `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
-        const name = personalText(key)
+        const hidden = personalText(key) || unsaid(key);
+        const long = !hidden && key.length > EXAMPLE_LIMITS.name;
+        if (long) cut = true;
+        const short = hidden
           ? mask()
-          : key.slice(0, EXAMPLE_LIMITS.name);
+          : long
+            ? key.slice(0, EXAMPLE_LIMITS.name) + "…"
+            : key;
+        // Two that look alike now are still two.
+        let name = short;
+        for (let nth = 2; entries.has(name); nth++) name = `${short} (${nth})`;
         if (!fits(name)) break;
         const next = sensitive(inner)
           ? { value: mask() }
           : show(item, inner, depth + 1);
         if (!next) break;
-        entries.push([name, next.value]);
+        entries.set(name, next.value);
       }
       // Defines each key, "__proto__" as well, and never sets one.
       return { value: Object.fromEntries(entries) };
     }
     let plain = value;
-    if (typeof value === "number" && personalNumber(value)) plain = mask();
+    if (typeof value === "number" && personalNumber(value)) {
+      found?.(path);
+      plain = mask();
+    }
     if (typeof value === "string") {
       // The rest is not shown, whatever it says.
       const text = value.slice(0, LOOKED_AT);
-      if (personalText(text) || NETWORK.test(text) || opaque(text))
-        plain = mask();
+      const personal = personalText(text);
+      if (personal) found?.(path);
+      if (personal || unsaid(text)) plain = mask();
       else {
         const address = plainAddress(text);
         if (address !== text) masked = true;
@@ -195,11 +212,13 @@ const outline = (value: unknown, path = ""): string =>
 export function maskedExamples(
   payloads: readonly (string | null)[],
   sensitive: (path: string) => boolean,
+  found?: (path: string) => void,
 ): EventExample[] {
   const seen = new Map<string, EventExample>();
   for (const payload of payloads) {
     if (seen.size === EXAMPLE_LIMITS.examples) break;
-    const example = payload === null ? null : maskedExample(payload, sensitive);
+    const example =
+      payload === null ? null : maskedExample(payload, sensitive, found);
     const fields = example && outline(example.value);
     if (example && !seen.has(fields!)) seen.set(fields!, example);
   }

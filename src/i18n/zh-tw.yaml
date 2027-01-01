@@ -7455,6 +7455,7 @@ customAnalyses:
       put: "加入"
       asOf: "沒有記錄「{field}」在過去每天的情況，所以沒有趨勢。"
       noObject: "沒有欄位說明「{field}」屬於誰，所以算不出它的最新值。"
+      unlike: "「{field}」和「{other}」的單位不一致或混有多種單位，所以沒有放在一起比較。"
       reasons:
         budget: "首批卡片已滿"
         minor: "能補充的資訊不多"

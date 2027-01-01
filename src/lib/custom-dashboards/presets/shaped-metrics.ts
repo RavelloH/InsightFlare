@@ -39,7 +39,7 @@ export function compileShaped({
   readonly metric: Metric & { readonly operation: ShapedOperation };
   readonly labels: MetricLabels;
 }): MetricCard {
-  const { operation, path = "", other = "", each, conditions, unit } = metric;
+  const { operation, path = "", other = "", each, conditions } = metric;
   const refuse = (problem: MetricProblem): MetricCard => ({
     ok: false,
     problem,
@@ -70,18 +70,19 @@ export function compileShaped({
   if (operation === "reach" && !each)
     return refuse({ code: "incomplete", part: "each" });
   // One axis holds one unit.
-  if (
-    unit.kind === "currency" &&
-    unit.path &&
-    !conditions.some(
-      (entry) =>
-        entry.path === unit.path &&
-        entry.operator === "is" &&
-        entry.values.length === 1,
-    ) &&
-    (at(unit.path)?.moreValues || choicesOf(at(unit.path)).length !== 1)
-  )
-    return refuse({ code: "mixedUnits", path: unit.path });
+  for (const unit of [metric.unit, metric.otherUnit])
+    if (
+      unit?.kind === "currency" &&
+      unit.path &&
+      !conditions.some(
+        (entry) =>
+          entry.path === unit.path &&
+          entry.operator === "is" &&
+          entry.values.length === 1,
+      ) &&
+      (at(unit.path)?.moreValues || choicesOf(at(unit.path)).length !== 1)
+    )
+      return refuse({ code: "mixedUnits", path: unit.path });
   const kinds = split
     ? (conditions.find(
         (entry) => entry.path === split && entry.operator === "is",
@@ -214,7 +215,8 @@ export function compileShaped({
           q3: ["spread_q3"],
           upper: ["spread_upper"],
         },
-        styles: named({ group: axis.group }),
+        // Its lowest value is what names the axis of all five.
+        styles: named({ spread_lower: axis.value, group: axis.group }),
       });
     case "pair":
       return card({

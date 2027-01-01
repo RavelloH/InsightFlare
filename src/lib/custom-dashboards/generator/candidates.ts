@@ -57,7 +57,10 @@ export interface Candidate {
   readonly subject: string;
   readonly part: Part;
   readonly worth: number;
-  readonly state: "ready" | "pending" | "skipped" | "unsupported";
+  /** Declined is what the answers rule out; they can still be changed. */
+  readonly state: "ready" | "pending" | "skipped" | "declined" | "unsupported";
+  /** Two fields that are not put together, because their units differ. */
+  readonly unlike?: readonly [path: string, other: string];
   readonly metric?: Metric;
   /** The field whose values are units that one axis cannot hold. */
   readonly split?: string;
@@ -115,6 +118,7 @@ type Made = {
   readonly metric: Metric;
   readonly split?: string;
 } | null;
+type Unlike = Required<Pick<Candidate, "unlike">>;
 
 /** The fields of a list that were picked, or the first few of it. */
 const picked = (
@@ -157,14 +161,14 @@ export function collectCandidates(
       Candidate,
       "key" | "direction" | "subject" | "part" | "worth" | "reason"
     >,
-    build: (ask: Ask) => Made,
+    build: (ask: Ask) => Made | Unlike,
   ) => {
     if (!directions.includes(about.direction)) return;
     const questions: Question[] = [];
     const basis: Record<string, readonly string[]> = {};
     let skipped = false;
     let open = false;
-    const made = build((question) => {
+    const result = build((question) => {
       if (!questions.some(({ id }) => id === question.id))
         questions.push(question);
       const said = answerTo(question, answers);
@@ -176,8 +180,19 @@ export function collectCandidates(
       else open = true;
       return undefined;
     });
+    const made = result && "metric" in result ? result : null;
     // Nothing is missing, and it still is no figure: the answers rule it out.
-    if (!made && !open && !skipped) return;
+    if (!made && !open && !skipped) {
+      if (questions.length)
+        list.push({
+          ...about,
+          ...(result && "unlike" in result ? { unlike: result.unlike } : {}),
+          questions,
+          basis,
+          state: about.reason ? "unsupported" : "declined",
+        });
+      return;
+    }
     list.push({
       ...about,
       questions,
@@ -715,24 +730,35 @@ export function collectCandidates(
 
     /** How far a number came towards what it should be. */
     const goal = goalQuestion(entry, profile);
-    const attained = (ask: Ask) => {
+    const attained = (ask: Ask): Made | Unlike => {
       if (!isRole(ask, "goal")) return null;
       const actual = goal && ask(goal)?.[0];
       const again = repeatQuestion(profile);
       const repeat = again ? ask(again) : ["every"];
       const sure = askTests(ask);
       // What was reported twice cannot be taken once in two totals.
-      return !actual || actual === NO_OBJECT || !sure || repeat?.[0] !== "every"
-        ? null
-        : make({
-            operation: "ratio",
-            unit: { kind: "percent", recorded: "percent" },
-            parts: [
-              { operation: "sum", path: actual },
-              { operation: "sum", path },
-            ],
-            conditions: [isPresent(actual), isPresent(path)],
-          });
+      if (!actual || actual === NO_OBJECT || !sure || repeat?.[0] !== "every")
+        return null;
+      const has = unitOf(profile.at(actual)!, ask);
+      const wants = unitOf(entry, ask);
+      if (!has || !wants) return null;
+      // Seconds against milliseconds would be a share of nothing.
+      if (JSON.stringify(has) !== JSON.stringify(wants))
+        return { unlike: [actual, path] };
+      const split = splitOver(wants.split);
+      return {
+        split,
+        metric: make({
+          operation: "ratio",
+          unit: { kind: "percent", recorded: "percent" },
+          parts: [
+            { operation: "sum", path: actual },
+            { operation: "sum", path },
+          ],
+          conditions: [isPresent(actual), isPresent(path)],
+          groups: split ? [by(split)] : [],
+        }),
+      };
     };
     if (goal)
       for (const [suffix, part, worth] of [
@@ -743,9 +769,12 @@ export function collectCandidates(
         suggest(
           { ...about, key: `goal:${path}${suffix}`, part, worth: worth - less },
           (ask) => {
-            const metric = attained(ask);
-            if (!metric) return null;
-            if (!suffix) return { metric };
+            const made = attained(ask);
+            if (!made || "unlike" in made) return suffix ? null : made;
+            if (!suffix) return made;
+            // One line or bar for all units would add them up.
+            if (made.split) return null;
+            const { metric } = made;
             if (suffix === ":day") return { metric: daily(metric) };
             const split = splitFor(index, [path, metric.parts![0].path]);
             return split
@@ -863,11 +892,7 @@ export function collectCandidates(
       ({ kinds, counted }) =>
         counted && kinds >= POINTS && kinds <= MOST_POINTS,
     );
-  if (
-    points &&
-    !eachUnit(first)[0]!.only.length &&
-    !eachUnit(second)[0]!.only.length
-  )
+  if (points)
     suggest(
       {
         direction: "relations",
@@ -883,16 +908,22 @@ export function collectCandidates(
         if (!both) return null;
         const wanted = ask(relatedQuestion(first, second))?.[0] === "show";
         const sure = askTests(ask);
-        return wanted && sure
-          ? {
-              metric: make({
-                operation: "pair",
-                path: first.path,
-                other: second.path,
-                groups: [by(points.path)],
-              }),
-            }
-          : null;
+        if (!wanted || !sure) return null;
+        const units = [unitOf(first, ask), unitOf(second, ask)] as const;
+        if (!units[0] || !units[1]) return null;
+        // No point stands for the average of two units.
+        if (units.some((unit) => splitOver(unit!.split)))
+          return { unlike: [first.path, second.path] };
+        return {
+          metric: make({
+            operation: "pair",
+            path: first.path,
+            other: second.path,
+            unit: units[0].unit,
+            otherUnit: units[1].unit,
+            groups: [by(points.path)],
+          }),
+        };
       },
     );
 

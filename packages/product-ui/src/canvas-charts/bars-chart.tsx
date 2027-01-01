@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
 import {
@@ -52,6 +52,10 @@ import {
  */
 
 const DOT = 3;
+/** How much of a card the words beside its bars may take, and what is left of
+ * the names at least. */
+const WORDS = 0.7;
+const MIN_NAME = 32;
 const SHARE_TICKS = [0, 0.25, 0.5, 0.75, 1];
 
 interface Axis {
@@ -326,9 +330,27 @@ function RowsChart({
     );
     return [low, tallest > 0 ? chartFlushBarTop(low, tallest) : high];
   }, [scene, showAxes, vertical]);
-  const categoryWidth = canvasAxisWidth(
-    scene.rows.map((row) => row.label),
-    120,
+  const [width, setWidth] = useState(0);
+  const room = width ? Math.round(width * WORDS) : Infinity;
+  // The longest bar reaches the edge, so its value needs room beyond it.
+  const valueWidth =
+    scene.valueLabels && !vertical && !scene.stack
+      ? canvasAxisWidth(
+          scene.rows.flatMap((row) =>
+            Object.values(row.values).map((value) => scene.format(value)),
+          ),
+          Infinity,
+        )
+      : 0;
+  // Half a number is worse than none: the tooltip still has all of it.
+  const valueLabels = scene.valueLabels && valueWidth <= room - MIN_NAME;
+  const labelRoom = valueLabels ? valueWidth : 0;
+  const categoryWidth = Math.min(
+    canvasAxisWidth(
+      scene.rows.map((row) => row.label),
+      120,
+    ),
+    Math.max(MIN_NAME, room - labelRoom),
   );
   const rowTick = useMemo(
     () =>
@@ -342,15 +364,6 @@ function RowsChart({
     () => canvasColumnTick((key) => byKey.get(String(key))?.label ?? ""),
     [byKey],
   );
-  // The longest bar reaches the edge, so its value needs room beyond it.
-  const labelRoom =
-    scene.valueLabels && !vertical && !scene.stack
-      ? canvasAxisWidth(
-          scene.rows.flatMap((row) =>
-            Object.values(row.values).map((value) => scene.format(value)),
-          ),
-        )
-      : 0;
   const ticked = scene.compare === "tick";
   const paired = scene.compare === "pair";
   const shapes = useMemo(
@@ -391,7 +404,7 @@ function RowsChart({
             <Cell key={row.key} fill={row.colors[part.key] ?? part.color} />
           ))
         : null}
-      {scene.valueLabels ? (
+      {valueLabels ? (
         <LabelList
           dataKey={part.key}
           position={scene.stack ? "center" : vertical ? "top" : "right"}
@@ -429,7 +442,10 @@ function RowsChart({
       : scene.parts.flatMap((part) => pair.map((bar) => bar(part)));
   // The value axis and its grid only on big cards; category names always show.
   return (
-    <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
+    <ChartContainer
+      className="aspect-auto min-h-0 w-full min-w-0 flex-1"
+      onChartResize={setWidth}
+    >
       <ComposedChart
         layout={vertical ? "horizontal" : "vertical"}
         data={data}

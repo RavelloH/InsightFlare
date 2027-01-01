@@ -60,6 +60,10 @@ const COST = {
   section: 3,
 } as const;
 
+/** More cards than these are not gone through in the most ways: that takes long
+ * enough to be felt. */
+const MANY = 24;
+
 interface Wanted extends LayoutCard {
   readonly size: CardSize;
 }
@@ -106,6 +110,43 @@ function put(way: Way, size: CardSize, columns: number) {
     }
 }
 
+// All sizes but one cell are even, so that an odd number of single cells
+// always leaves one empty. Only then one of them may be wider, and two more
+// where a row stays open all the same.
+const mostWider = (wanted: readonly Wanted[], loose: boolean) =>
+  (wanted.filter(({ sizes }) => sizes[0] === "cube").length % 2) +
+  (loose ? 2 : 0);
+const isWider = ({ sizes }: Wanted, size: CardSize) =>
+  sizes[0] === "cube" && size !== "cube";
+
+/** The fewest cells that stay empty in any way, because no choice of sizes
+ * comes to full rows. */
+function leastEmpty(
+  wanted: readonly Wanted[],
+  columns: number,
+  loose: boolean,
+) {
+  const wide = mostWider(wanted, loose);
+  // What is over a full row, for each number of cards that are wider.
+  let reached = new Set([0]);
+  for (const card of wanted) {
+    const next = new Set<number>();
+    for (const entry of reached)
+      for (const size of new Set([card.size, ...card.sizes])) {
+        const widened =
+          Math.floor(entry / columns) + Number(isWider(card, size));
+        if (widened <= wide)
+          next.add(
+            widened * columns + (((entry % columns) + areaOf(size)) % columns),
+          );
+      }
+    reached = next;
+  }
+  return Math.min(
+    ...[...reached].map((entry) => (columns - (entry % columns)) % columns),
+  );
+}
+
 /** The best ways to lay out the cards, the best one first. */
 function waysOf(
   wanted: readonly Wanted[],
@@ -113,12 +154,7 @@ function waysOf(
   most: number,
   loose: boolean,
 ): Way[] {
-  // All sizes but one cell are even, so that an odd number of single cells
-  // always leaves one empty. Only then one of them may be wider, and two more
-  // where a row stays open all the same.
-  const wide =
-    (wanted.filter(({ sizes }) => sizes[0] === "cube").length % 2) +
-    (loose ? 2 : 0);
+  const wide = mostWider(wanted, loose);
   let ways: Way[] = [
     {
       placed: [],
@@ -136,7 +172,7 @@ function waysOf(
       for (const at of way.left.slice(0, REACH)) {
         const card = wanted[at]!;
         for (const size of new Set([card.size, ...card.sizes])) {
-          const wider = card.sizes[0] === "cube" && size !== "cube";
+          const wider = isWider(card, size);
           const widened = way.widened + Number(wider);
           if (widened > wide) continue;
           const { cells, row } = put(way, size, columns);
@@ -203,19 +239,21 @@ function bestOf(
   others: readonly number[] = [],
 ) {
   let best: readonly Wanted[] = wanted;
+  const least = leastEmpty(wanted, columns, loose);
   for (const most of WAYS) {
-    let least = Infinity;
+    if (most === WAYS[2] && wanted.length > MANY) break;
+    let lowest = Infinity;
     for (const { placed, cost } of waysOf(wanted, columns, most, loose)) {
       const total = others.reduce(
         (sum, other) => sum + emptyAt(placed, other) * COST.narrow,
         cost + emptyAt(placed, columns) * COST.empty,
       );
       // Only a clear gain counts, so that equal ones never alternate.
-      if (total >= least) continue;
-      least = total;
+      if (total >= lowest) continue;
+      lowest = total;
       best = placed;
     }
-    if (!emptyAt(best, columns)) break;
+    if (emptyAt(best, columns) <= least) break;
   }
   return best;
 }

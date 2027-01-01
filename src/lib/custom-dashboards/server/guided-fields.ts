@@ -61,8 +61,16 @@ export async function readGuidedAnalysisFields(
   signal.throwIfAborted();
   const samples = found?.samples;
   if (!samples) return { ok: false, code: "data_unavailable" };
+  // What the most frequent values do not show, a single record may.
+  const personal = new Set<string>();
+  const examples = maskedExamples(
+    latest?.payloads?.map(({ payload }) => payload) ?? [],
+    (path) => sensitiveField(eventKey, path),
+    (path) => personal.add(path),
+  );
   const fields = eventFields(samples.fields).map((field) => {
-    if (answerable(field)) return withheldField(eventKey, field);
+    if (answerable(field))
+      return withheldField(eventKey, field, personal.has(field.path));
     // Neither the elements of a list nor two types make one set of values.
     const { distinct: _, ...counted } = field;
     return { ...counted, values: [], moreValues: false };
@@ -100,10 +108,7 @@ export async function readGuidedAnalysisFields(
         records: samples.sources.reduce((sum, row) => sum + row.events, 0),
         twins: fieldPairs.filter((_, index) => same[index] === true),
       },
-      examples: maskedExamples(
-        latest?.payloads?.map(({ payload }) => payload) ?? [],
-        (path) => sensitiveField(eventKey, path),
-      ),
+      examples,
       open: samples.moreFields,
     },
   };
