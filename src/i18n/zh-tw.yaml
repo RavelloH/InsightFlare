@@ -1910,6 +1910,7 @@ insights:
     lcp: "LCP（{name}）"
     inp: "INP（{name}）"
     ttfb: "TTFB（{name}）"
+    engagement: "{name} 的有效造訪率"
     cls: "CLS（{name}）"
     visitors: "訪客數"
     source: "來自 {name} 的訪客數"
@@ -1926,6 +1927,7 @@ insights:
   deletedGoal: "已刪除的目標"
   titles:
     slower: "效能變慢：{subject}"
+    poorSource: "來自 {name} 的造訪大多立即離開"
     up: "{subject}明顯上升"
     down: "{subject}明顯下降"
     trendUp: "近 4 週{subject}持續上升"
@@ -1936,6 +1938,7 @@ insights:
     referrer: "新引薦來源：{subject}"
   numbers:
     p75: "p75 {value}，之前 {expected}"
+    others: "有效造訪 {value}，其他來源 {expected}"
     day: "{value}，往常約 {expected}"
     week: "7 天 {value}，往常約 {expected}"
     month: "28 天 {value}，之前 28 天 {expected}"
@@ -1951,6 +1954,9 @@ insights:
     day: "日期"
     value: "實際"
     expected: "往常"
+    engaged: "有效造訪率"
+    others: "其他來源"
+    engagedHint: "有效造訪：瀏覽了第二個頁面，或停留超過 10 秒。"
     now: "此刻"
     change: "變化"
     firstSeen: "新出現"
@@ -3481,6 +3487,7 @@ notificationEmail:
     previousPeriod: "上一時段"
     lastWeek: "上週同一時段"
     usual: "往常水準"
+    others: "其他來源"
   test:
     subject: InsightFlare 通知測試
     title: InsightFlare 通知測試

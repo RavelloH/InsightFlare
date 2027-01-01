@@ -49,6 +49,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
   // Corporate website: a company post is shared, the signup form suffers.
   "demo-site-001": [
     {
+      family: "poorSource",
+      direction: "down",
+      status: "open",
+      start: 5,
+      last: 0,
+      signals: [["engagement", "traffic-exchange.net", 4, 62, "week"]],
+    },
+    {
       family: "traffic",
       direction: "up",
       status: "open",

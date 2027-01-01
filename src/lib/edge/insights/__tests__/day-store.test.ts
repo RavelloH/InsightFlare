@@ -204,6 +204,7 @@ describe("insight days", () => {
       goals: {},
       // Two pages of one visit.
       engaged: { "news.example": 1 },
+      landed: { "news.example": [1, 1] },
     });
     expect(next).toMatchObject({
       visitors: 1,
@@ -232,6 +233,7 @@ describe("insight days", () => {
 
     const [day] = await count("2026-12-10");
     expect(day!.engaged).toEqual({ "news.example": 1 });
+    expect(day!.landed).toEqual({ "news.example": [2, 1] });
   });
 
   it("keeps which visitors had both names, by what brought them", async () => {

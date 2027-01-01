@@ -15,6 +15,7 @@ import {
   weekdayOf,
 } from "./detect";
 import { isPerfMetric, perfOfDay } from "./performance";
+import { engagementOfDay, followPoorSources } from "./poor-sources";
 import {
   findNewReferrers,
   MAX_NEW_REFERRERS,
@@ -89,7 +90,8 @@ export interface InsightLive {
 
 export interface InsightRecord {
   readonly id: string;
-  readonly family: InsightFamily | "trend" | "referrer" | "performance";
+  readonly family:
+    InsightFamily | "trend" | "referrer" | "performance" | "poorSource";
   readonly direction: InsightDirection;
   status: InsightStatus;
   important: boolean;
@@ -116,7 +118,7 @@ export interface InsightRecord {
   hourly?: InsightHours;
   /** What the leading signal of a day or a week came from. */
   cause?: InsightCause;
-  /** Of a new source: its main host and the days it was not seen in. */
+  /** Of a new or poor source: its main host and the days that were read. */
   referrer?: InsightReferrer;
 }
 
@@ -259,6 +261,7 @@ function measure(days: readonly InsightDay[], signal: InsightSignal): number {
       );
     // These are never measured again from the counts of days.
     case "referrer":
+    case "engagement":
     case "lcp":
     case "inp":
     case "ttfb":
@@ -280,6 +283,7 @@ export function insightDayValue(
 ): number | null {
   if (isPerfMetric(signal.metric))
     return perfOfDay(day, signal.name, signal.metric);
+  if (signal.metric === "engagement") return engagementOfDay(day, signal.name);
   const of =
     signal.metric === "goal"
       ? day.goals[signal.name]?.visitors
@@ -432,6 +436,7 @@ const exclusionsOf = (insights: readonly InsightRecord[]): InsightExclusion[] =>
       family !== "trend" &&
       family !== "referrer" &&
       family !== "performance" &&
+      family !== "poorSource" &&
       (status === "open" || status === "recovered")
         ? [
             {
@@ -469,6 +474,7 @@ export function analyzeInsightDays(input: {
   const changes: InsightChange[] = [];
   let newReferrers = 0;
   let newSlowPages = 0;
+  let newPoorSources = 0;
 
   for (let end = 1; end <= input.days.length; end += 1) {
     const days = input.days.slice(0, end);
@@ -600,7 +606,13 @@ export function analyzeInsightDays(input: {
     }
 
     for (const record of insights) {
-      if (record.status !== "open" || record.family === "performance") continue;
+      // Slowdowns and poor sources are followed on their own.
+      if (
+        record.status !== "open" ||
+        record.family === "performance" ||
+        record.family === "poorSource"
+      )
+        continue;
       if (isLiveOnly(record)) {
         // The whole day was nothing special. What still goes on can wait.
         if (record.lastDay > today) continue;
@@ -684,6 +696,14 @@ export function analyzeInsightDays(input: {
       days,
       insights,
       newPages: newSlowPages,
+      createId: input.createId,
+      log,
+    });
+
+    newPoorSources = followPoorSources({
+      days,
+      insights,
+      newSources: newPoorSources,
       createId: input.createId,
       log,
     });

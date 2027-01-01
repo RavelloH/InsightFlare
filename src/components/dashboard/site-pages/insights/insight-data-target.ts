@@ -21,6 +21,7 @@ const FILTER_FIELDS: Partial<Record<InsightMetric, string>> = {
   country: "geo.country",
   campaign: "utm.campaign",
   referrer: "referrer.domain",
+  engagement: "referrer.domain",
   lcp: "page.path",
   inp: "page.path",
   ttfb: "page.path",
@@ -45,6 +46,8 @@ export function insightDataTarget(
 ): { path: string; range: { from: number; to: number } } {
   const field = FILTER_FIELDS[metric];
   let params = new URLSearchParams();
+  // Only the first page of a session has its referrer.
+  if (metric === "engagement") params.set("scope", "session");
   if (metric === "goal") params.set(DETAIL_QUERY_PARAM, name);
   else if (metric === "event")
     // Events that the tracker sends itself have an address of their own.

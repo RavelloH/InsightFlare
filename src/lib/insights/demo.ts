@@ -69,7 +69,8 @@ const isRate = (metric: InsightMetric) =>
   metric === "goal" ||
   metric === "bounceRate" ||
   metric === "duration" ||
-  metric === "unknownCountry";
+  metric === "unknownCountry" ||
+  metric === "engagement";
 
 function decisionOf(id: string, { handled, last }: DemoInsight, today: number) {
   const known = handlingById.get(id);
@@ -190,8 +191,11 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
       status: insight.status,
       important: insight.important ?? false,
       automated: insight.automated ?? false,
-      // A p75 of 7 days is not a sum that hides how long it lasted.
-      weekly: weekly && insight.family !== "performance",
+      // A p75 or a share of 7 days is not a sum that hides how long it lasted.
+      weekly:
+        weekly &&
+        insight.family !== "performance" &&
+        insight.family !== "poorSource",
       startDay: lastDay - insight.start,
       lastDay: lastSeen,
       timeZone,
@@ -203,7 +207,7 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
         3 * 3_600_000,
       updatedAt: insightDayStartMs(lastSeen + 1, timeZone) + 3 * 3_600_000,
       // A new source was not seen in any of the days before.
-      ...(insight.family === "referrer"
+      ...(insight.family === "referrer" || insight.family === "poorSource"
         ? { referrer: { host: insight.signals[0]![1], days: 180 } }
         : {}),
       signals: insight.signals.map(
