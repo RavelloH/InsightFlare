@@ -2,6 +2,8 @@
  * personal data, and what a number's unit may be. */
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 
+import type { Meaning } from "@/lib/custom-dashboards/generator/meaning";
+
 import { classifiedField, payload } from "./analyses";
 import { type EventExample, personalNumber, personalText } from "./examples";
 
@@ -278,6 +280,8 @@ export interface GuidedFields {
   readonly context: GuidedContext;
   /** A few of its latest records, without what is personal in them. */
   readonly examples?: readonly EventExample[];
+  /** What was confirmed about its fields before. */
+  readonly meaning?: Meaning;
   /** Whether the event has more fields than one read lists. */
   readonly open: boolean;
 }
