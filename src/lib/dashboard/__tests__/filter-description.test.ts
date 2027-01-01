@@ -48,6 +48,10 @@ describe("filter descriptions", () => {
     expect(describeDsl('event.key contains "custom:add"')).toBe(
       'Event key contains "custom:add"',
     );
+    expect(describeDsl('event.key neq "custom:add"')).toContain("custom:add");
+    expect(describeDsl('event.key notIn ["custom:add"]')).toContain(
+      "custom:add",
+    );
     const [first, last] = ["first", "last"].map((which) =>
       describeDsl(`${which}(EVENT).key eq "custom:add"`),
     );

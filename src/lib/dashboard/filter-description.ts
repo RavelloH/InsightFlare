@@ -412,7 +412,8 @@ export function describeFilterExpression(
     const isEventKey =
       id === "event.key" &&
       isOwn &&
-      ["eq", "neq", "in", "notIn"].includes(operator) &&
+      // All but one event is more by the key than by the name.
+      ["eq", "in"].includes(operator) &&
       operand !== undefined &&
       [operand]
         .flat()
