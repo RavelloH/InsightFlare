@@ -11,6 +11,7 @@ import {
   keepPreviousData,
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -42,6 +43,7 @@ import { useRouter } from "@/lib/router";
 
 import { InsightCard } from "./insight-card";
 import { insightDataTarget } from "./insight-data-target";
+import { InsightDiscoveries, isRecentDiscovery } from "./insight-discoveries";
 import {
   InsightFilterSelects,
   InsightGroups,
@@ -130,6 +132,23 @@ export function InsightsClientPage({
     () => pages?.flatMap((page) => page.items) ?? [],
     [pages],
   );
+  const recent = useQuery({
+    queryKey: [
+      ...insightKeys.list(siteId, { category: "discovery" }),
+      "first",
+      lastRunAt,
+    ],
+    queryFn: ({ signal }) =>
+      fetchInsights(siteId, { category: "discovery" }, { signal }),
+    placeholderData: keepPreviousData,
+    enabled: !isFiltered && lastRunAt !== undefined,
+  });
+  const isDiscoveryList = filters.category === "discovery";
+  const discoveries = isFiltered
+    ? []
+    : (recent.data?.items.filter((item) =>
+        isRecentDiscovery(item, recent.dataUpdatedAt),
+      ) ?? []);
   const text: InsightTextContext = useMemo(
     () => ({
       locale,
@@ -282,6 +301,17 @@ export function InsightsClientPage({
                 </div>
               ) : null}
             </div>
+            {discoveries.length > 0 ? (
+              <InsightDiscoveries
+                collapsible
+                items={discoveries}
+                text={text}
+                isNew={(item) =>
+                  isNewInsight(item, settings, list.dataUpdatedAt)
+                }
+                onView={(_, signal, zone) => view(signal, zone)}
+              />
+            ) : null}
             <AutoResizer initial={false}>
               <AutoTransition
                 initial={false}
@@ -295,7 +325,16 @@ export function InsightsClientPage({
                 duration={0.18}
                 type="fade"
               >
-                {items.length > 0 ? (
+                {items.length > 0 && isDiscoveryList ? (
+                  <InsightDiscoveries
+                    items={items}
+                    text={text}
+                    isNew={(item) =>
+                      isNewInsight(item, settings, list.dataUpdatedAt)
+                    }
+                    onView={(_, signal, zone) => view(signal, zone)}
+                  />
+                ) : items.length > 0 ? (
                   <InsightGroups
                     items={items}
                     now={list.dataUpdatedAt}
@@ -316,7 +355,7 @@ export function InsightsClientPage({
                   <p className="py-16 text-center text-sm text-muted-foreground">
                     {copy.filteredEmpty}
                   </p>
-                ) : (
+                ) : discoveries.length > 0 ? null : (
                   <EmptyInsights settings={settings} copy={copy} />
                 )}
               </AutoTransition>

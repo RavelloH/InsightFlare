@@ -1802,6 +1802,7 @@ describe("the insight task", () => {
       counts: { source: {}, page: {}, country: {}, campaign: {}, event: {} },
       clients: {},
       windows: Array.from({ length: 48 }, () => [0, 0]),
+      engaged: {},
       splits: {},
     });
     // Pre-populate stored days up to YESTERDAY - 1 (lastDay = YESTERDAY - 3, due = YESTERDAY).
@@ -2474,6 +2475,18 @@ describe("reading insights", () => {
       );
     expect(await ids({ category: "traffic" })).toEqual(["a"]);
     expect(await ids({ category: "data" })).toEqual(["c"]);
+    // A new source is asked for on its own.
+    const columns = db
+      .prepare("SELECT name FROM pragma_table_info('site_insights')")
+      .all()
+      .map(({ name }) => String(name));
+    const copied = columns.map((name) =>
+      name === "id" ? "'r'" : name === "family" ? "'referrer'" : name,
+    );
+    db.exec(`INSERT INTO site_insights (${columns.join(", ")})
+      SELECT ${copied.join(", ")} FROM site_insights WHERE id = 'a'`);
+    expect(await ids({ category: "discovery" })).toEqual(["r"]);
+    expect(await ids({})).not.toContain("r");
     expect(await ids({ status: "recovered" })).toEqual(["b"]);
     expect(await ids({ important: true })).toEqual(["a", "c"]);
     expect(

@@ -199,6 +199,10 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
         insightDayStartMs(lastDay - insight.start + 1, timeZone) +
         3 * 3_600_000,
       updatedAt: insightDayStartMs(lastSeen + 1, timeZone) + 3 * 3_600_000,
+      // A new source was not seen in any of the days before.
+      ...(insight.family === "referrer"
+        ? { referrer: { host: insight.signals[0]![1], days: 180 } }
+        : {}),
       signals: insight.signals.map(
         ([metric, name, share, expectedShare, window]) => {
           const count = (of: number) =>
@@ -219,6 +223,7 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
       ),
     };
     const steps = stepsOf(insight, lastDay);
+    if (item.family === "referrer") return { item, steps };
     const cause = demoCause(item.signals);
     return {
       item: {
@@ -248,8 +253,9 @@ export function demoInsightPage(
           .map(({ item }) => item)
           .filter(
             (item) =>
-              (!category ||
-                INSIGHT_CATEGORY_FAMILIES[category].includes(item.family)) &&
+              (category
+                ? INSIGHT_CATEGORY_FAMILIES[category].includes(item.family)
+                : item.family !== "referrer") &&
               (!status ||
                 (status === "handled"
                   ? item.handling !== null

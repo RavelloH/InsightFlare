@@ -19,6 +19,7 @@ const FILTER_FIELDS: Partial<Record<InsightMetric, string>> = {
   page: "page.path",
   country: "geo.country",
   campaign: "utm.campaign",
+  referrer: "referrer.domain",
 };
 /** The others are told by the overview. */
 const SECTIONS: Partial<Record<InsightMetric, string>> = {

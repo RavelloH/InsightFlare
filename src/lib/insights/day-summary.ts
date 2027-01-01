@@ -62,6 +62,11 @@ export interface InsightDaySummary {
   readonly clients: InsightCounts;
   /** Days that were counted before this was added do not have it. */
   readonly windows?: InsightWindows;
+  /**
+   * Sessions with another page or 10 seconds, by the host that brought them
+   * from elsewhere. Older days do not have it.
+   */
+  readonly engaged?: InsightCounts;
   /** Only read for the days that a cause is looked for in. */
   readonly splits?: InsightSplits;
 }

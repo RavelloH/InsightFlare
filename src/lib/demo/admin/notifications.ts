@@ -256,7 +256,7 @@ export function generateDemoNotificationRules(
       schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
       condition: {
         check: "insight",
-        categories: [...INSIGHT_CATEGORIES],
+        categories: INSIGHT_CATEGORIES.filter((each) => each !== "discovery"),
         direction: "both",
         importantOnly: false,
         moments: ["live", "new", "recovered"],
