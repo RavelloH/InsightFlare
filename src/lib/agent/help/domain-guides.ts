@@ -5,6 +5,7 @@ import {
   dashboardTemplateExample,
 } from "@/lib/agent/help/dashboard-example";
 import { resourceDetails } from "@/lib/agent/help/resource-details";
+import { METRIC_SEMANTICS } from "@/lib/agent/knowledge/semantics";
 import {
   CANVAS_FORMULA_BINARY_OPERATORS,
   CANVAS_FORMULA_FUNCTIONS,
@@ -268,10 +269,10 @@ const sharedNotes: Record<string, string[]> = {
     "Report truncation or partial traversal; a page is not necessarily the complete population.",
   ],
   metrics: [
-    "Views count page views. Distinct visitors and sessions must not be added across time buckets or dimension cells.",
-    "Team totals sum site-level counts; do not claim cross-site deduplication. Report units, filters, precision and actual range.",
-    "Ratios use combined numerators and denominators, not unweighted averages. A zero denominator is undefined. Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs with compareTo is totalDurationMs divided by sessions.",
-    "Inspect source and approximateVisitors metadata. Rollup and raw results may have different coverage; never infer data quality from one discrepancy without checking range and scope.",
+    METRIC_SEMANTICS.additivity,
+    METRIC_SEMANTICS.teamTotals,
+    `${METRIC_SEMANTICS.ratios} Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs with compareTo is totalDurationMs divided by sessions.`,
+    `Inspect source and approximateVisitors metadata. ${METRIC_SEMANTICS.coverage}`,
   ],
   errors: [
     "invalid_input/invalid_params: consult the relevant schema and correct the invalid fields. conflict: fetch the latest version and reassess.",
