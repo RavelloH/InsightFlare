@@ -133,7 +133,8 @@ function datasetOf(
       );
       // A clock change makes a day shorter.
       const interval: CardInterval =
-        gap < DAY_MS * 0.9
+        gap < DAY_MS * 0.9 ||
+        (times.length === 1 && String(values[0]).includes(":"))
           ? "hour"
           : times.length < 3 || gap < DAY_MS * 6.9
             ? "day"
