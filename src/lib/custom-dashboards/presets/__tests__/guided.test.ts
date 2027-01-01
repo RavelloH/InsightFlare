@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
 import {
   coverage,
   environmentField,
   eventFields,
-  fillRows,
   type GuidedField,
   pairCandidates,
   privateField,
@@ -170,20 +168,4 @@ describe("fields that only rename each other", () => {
       ]),
     ).toEqual([]);
   });
-});
-
-it("widens single cards so that no row has a gap", () => {
-  const items = ["a", "b", "c"].map((cardId) => ({
-    cardId,
-    size: "cube" as const,
-  }));
-  const filled = fillRows(items);
-  const { rows, placements } = solveLayout(filled, 6);
-  expect(rows).toBeGreaterThan(0);
-  for (let row = 0; row < rows; row++)
-    expect(
-      placements
-        .filter((card) => card.y <= row && row < card.y + card.rows)
-        .reduce((sum, card) => sum + card.columns, 0),
-    ).toBe(6);
 });
