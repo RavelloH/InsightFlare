@@ -1871,7 +1871,7 @@ insights:
   days: "{count} 天"
   cause:
     devices:
-      desktop: "桌面端"
+      desktop: "桌面裝置"
       mobile: "行動裝置"
       tablet: "平板"
     title: "主要來自"
