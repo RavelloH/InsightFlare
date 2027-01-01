@@ -306,7 +306,7 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
       if (
         !Array.isArray(row) ||
         row.length !== 2 ||
-        !row.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= rows[i][2])
+        !row.every((n) => Number.isSafeInteger(n) && n >= 0)
       )
         return;
       visitors.push(row[0]);
@@ -492,11 +492,20 @@ function createObservedTrend(baseline: RealtimeViewsBaseline) {
     const state = identity ?? activeIdentity;
     let index = state?.firstBucket.get(sessionId);
     if (delta === 1) {
-      if (!newSession || !sessionId || index !== undefined) {
+      if (!sessionId) {
         dropBounce();
         return;
       }
-      index = find(at);
+      if (newSession) {
+        if (index !== undefined) {
+          dropBounce();
+          return;
+        }
+        index = find(at);
+      } else if (index === undefined) {
+        dropBounce();
+        return;
+      }
     } else if (index === undefined && coldSingletonBuckets) {
       // Only a proven global singleton-to-multi transition reaches here.
       // If the bucket cannot be identified uniquely, abandon this projection.
@@ -1164,11 +1173,12 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
   > | null = createDistinctIdentityDictionary();
   let distinct: {
     visitors: Set<string>;
-    sessions: Map<string, boolean>;
+    sessions: Map<string, 0 | 1 | 2>;
     bounces: number | null;
     cold?: NonNullable<ReturnType<typeof openPackedRealtimeDistinct>>;
     bloom?: NonNullable<ReturnType<typeof openRealtimeBloomDistinct>>;
     transitioned?: Set<string>;
+    zeroTransitioned?: Map<string, 1 | 2>;
   } | null = null;
   let legacyNovelVisitors: Set<string> | undefined;
   const postCutNovelSessions = afterCut ? new Set<string>() : undefined;
@@ -1182,14 +1192,15 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
   const addDistinctId = (
     kind: "visitors" | "sessions",
     id: string,
-    single = false,
+    sessionState: 0 | 1 | 2 = 2,
   ) => {
     if (distinct?.cold && id) {
       if (kind === "visitors" && distinct.cold.hasVisitor(id)) return;
       if (kind === "sessions") {
-        const single = distinct.cold.observeSession(id);
-        if (single !== null) {
-          if (single && distinct.bounces !== null) distinct.bounces--;
+        const delta = distinct.cold.observeSessionDelta(id);
+        if (delta !== null) {
+          if (delta !== 0 && distinct.bounces !== null)
+            distinct.bounces += delta;
           return;
         }
       }
@@ -1200,6 +1211,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
         const classification = distinct.bloom.classifySession(id);
         if (classification !== null) {
           const transitioned = distinct.transitioned!;
+          const zeroTransitioned = distinct.zeroTransitioned!;
           if (
             classification === "single" &&
             !transitioned.has(id) &&
@@ -1207,6 +1219,18 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
           ) {
             transitioned.add(id);
             if (distinct.bounces !== null) distinct.bounces--;
+          } else if (classification === "zero") {
+            const state = zeroTransitioned.get(id);
+            if (
+              state === undefined &&
+              zeroTransitioned.size < distinct.bloom.zeroTransitionLimit
+            ) {
+              zeroTransitioned.set(id, 1);
+              if (distinct.bounces !== null) distinct.bounces++;
+            } else if (state === 1) {
+              zeroTransitioned.set(id, 2);
+              if (distinct.bounces !== null) distinct.bounces--;
+            }
           }
           return;
         }
@@ -1215,13 +1239,15 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     const set = distinct?.[kind];
     if (!distinct || !set || !id) return;
     if (set.has(id)) {
-      if (
-        kind === "sessions" &&
-        distinct.bounces !== null &&
-        distinct.sessions.get(id)
-      ) {
-        distinct.sessions.set(id, false);
-        distinct.bounces--;
+      if (kind === "sessions" && distinct.bounces !== null) {
+        const prev = distinct.sessions.get(id);
+        if (prev === 0) {
+          distinct.sessions.set(id, 1);
+          distinct.bounces++;
+        } else if (prev === 1) {
+          distinct.sessions.set(id, 2);
+          distinct.bounces--;
+        }
       }
       return;
     }
@@ -1233,8 +1259,8 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
     const canonical = pendingDistinct.canonical(kind, index);
     if (kind === "visitors") distinct.visitors.add(canonical);
     else {
-      distinct.sessions.set(canonical, single);
-      if (single && distinct.bounces !== null) distinct.bounces++;
+      distinct.sessions.set(canonical, sessionState);
+      if (sessionState === 1 && distinct.bounces !== null) distinct.bounces++;
     }
   };
   const countDistinct = (id: string, at: number) => {
@@ -1250,7 +1276,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
       legacyNovelVisitors?.add(pair[0]);
     const priorSessions = distinct?.sessions.size;
     const priorBounces = distinct?.bounces;
-    if (distinct) addDistinctId("sessions", pair[1], true);
+    if (distinct) addDistinctId("sessions", pair[1], 1);
     if (distinct && pair[1] && postCutNovelSessions) {
       if (
         at >= fixed.endExclusiveMs &&
@@ -1706,14 +1732,16 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
         Array.isArray(membership.visitorIds) &&
         Array.isArray(membership.sessionIds) &&
         membership.visitorIds.length + membership.sessionIds.length <=
-          REALTIME_DISTINCT_MAX_IDS &&
-        membership.visitorIds.length <= historicalViews + persistedCount &&
-        membership.sessionIds.length <= historicalViews + persistedCount
+          REALTIME_DISTINCT_MAX_IDS
       ) {
         const indices = membership.singlePageSessionIndices;
+        const zeroIndices = membership.zeroVisitSessionIndices;
         let validIndices =
           Array.isArray(indices) &&
-          indices.length <= membership.sessionIds.length;
+          indices.length <= membership.sessionIds.length &&
+          (zeroIndices === undefined ||
+            (Array.isArray(zeroIndices) &&
+              zeroIndices.length <= membership.sessionIds.length));
         if (validIndices && indices) {
           let previous = -1;
           for (const index of indices) {
@@ -1727,9 +1755,35 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
             }
             previous = index;
           }
+          if (validIndices && zeroIndices) {
+            let prevZero = -1;
+            let singleCursor = 0;
+            for (const index of zeroIndices) {
+              if (
+                !Number.isSafeInteger(index) ||
+                index <= prevZero ||
+                index >= membership.sessionIds.length
+              ) {
+                validIndices = false;
+                break;
+              }
+              while (
+                singleCursor < indices.length &&
+                indices[singleCursor]! < index
+              )
+                singleCursor++;
+              if (indices[singleCursor] === index) {
+                validIndices = false;
+                break;
+              }
+              prevZero = index;
+            }
+          }
+          const zeroCount = zeroIndices?.length ?? 0;
           if (
-            2 * membership.sessionIds.length - indices.length >
-            historicalViews + persistedCount
+            validIndices &&
+            2 * (membership.sessionIds.length - zeroCount) - indices.length >
+              historicalViews + persistedCount
           )
             validIndices = false;
         }
@@ -1739,6 +1793,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
           bounces: validIndices ? 0 : null,
         };
         let singletonCursor = 0;
+        let zeroCursor = 0;
         for (const [ids, kind] of [
           [membership.visitorIds, "visitors"],
           [membership.sessionIds, "sessions"],
@@ -1755,12 +1810,17 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
               disableDistinct();
               break;
             }
-            const single =
-              kind === "sessions" &&
-              validIndices &&
-              indices?.[singletonCursor] === i;
-            if (single) singletonCursor++;
-            addDistinctId(kind, id, single);
+            let sessionState: 0 | 1 | 2 = 2;
+            if (kind === "sessions" && validIndices) {
+              if (indices?.[singletonCursor] === i) {
+                singletonCursor++;
+                sessionState = 1;
+              } else if (zeroIndices?.[zeroCursor] === i) {
+                zeroCursor++;
+                sessionState = 0;
+              }
+            }
+            addDistinctId(kind, id, sessionState);
           }
         }
         if (distinct && pendingDistinct) {
@@ -1817,6 +1877,7 @@ export function createObservedOverviewViews(scope: ObservedViewsScope) {
             bounces: bloom.bounces,
             bloom,
             transitioned: new Set(),
+            zeroTransitioned: new Map(),
           };
           trend?.installActiveIdentity(baseline, bloom.sessionCount);
           trend?.installBounce(baseline, distinct.bounces);

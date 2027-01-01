@@ -39,6 +39,8 @@ export interface RealtimeDistinctBaseline {
   readonly sessionIds: readonly string[];
   /** Sorted indices of sessions with exactly one pageview. Omitted if unavailable. */
   readonly singlePageSessionIndices?: readonly number[];
+  /** Sorted indices of event-only sessions with zero pageviews. Omitted when empty. */
+  readonly zeroVisitSessionIndices?: readonly number[];
 }
 
 /** Lossless cold membership. Fixed-width sorted bytes, not truncated hashes.
@@ -51,6 +53,8 @@ export interface RealtimePackedDistinctBaseline {
   readonly visitorHashes: string;
   readonly sessionHashes: string;
   readonly singletonBits: string;
+  /** Optional bitset of event-only sessions with zero pageviews (disjoint from singletonBits). */
+  readonly zeroVisitBits?: string;
 }
 const UUID_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -85,9 +89,11 @@ export function packRealtimeDistinct(
   bounces: number,
 ): RealtimePackedDistinctBaseline | null {
   if (
+    !Number.isSafeInteger(views) ||
+    views < 0 ||
+    !Number.isSafeInteger(bounces) ||
+    bounces < 0 ||
     visitors.size + sessions.size > REALTIME_PACKED_DISTINCT_MAX_IDS ||
-    visitors.size > views ||
-    sessions.size > views ||
     (visitors.size + sessions.size) * 16 > REALTIME_PACKED_DISTINCT_MAX_BYTES
   )
     return null;
@@ -96,7 +102,8 @@ export function packRealtimeDistinct(
     sessionIds: string[] = [];
   let bytes = sessions.size * 32 + Math.ceil(sessions.size / 8);
   let count = 0,
-    singles = 0;
+    singles = 0,
+    zeros = 0;
   for (const id of visitors) {
     if (UUID_ID.test(id)) {
       uuids.push(id);
@@ -109,11 +116,16 @@ export function packRealtimeDistinct(
   }
   if (bytes > REALTIME_PACKED_DISTINCT_MAX_BYTES) return null;
   for (const [id, pages] of sessions) {
-    if (!SHA256_ID.test(id) || !Number.isSafeInteger(pages) || pages < 1)
+    if (!SHA256_ID.test(id) || !Number.isSafeInteger(pages) || pages < 0)
       return null;
     sessionIds.push(id);
     count += pages;
     if (pages === 1) singles++;
+    else if (pages === 0) zeros++;
+  }
+  if (zeros > 0) {
+    bytes += Math.ceil(sessions.size / 8);
+    if (bytes > REALTIME_PACKED_DISTINCT_MAX_BYTES) return null;
   }
   if (!Number.isSafeInteger(count) || count > views || singles !== bounces)
     return null;
@@ -131,8 +143,12 @@ export function packRealtimeDistinct(
   };
   const sessionHashes = encode(sessionIds, 32);
   const bits = new Uint8Array(Math.ceil(sessionIds.length / 8));
+  const zeroBits =
+    zeros > 0 ? new Uint8Array(Math.ceil(sessionIds.length / 8)) : null;
   sessionIds.forEach((id, i) => {
-    if (sessions.get(id) === 1) bits[i >> 3] |= 1 << (i & 7);
+    const pages = sessions.get(id);
+    if (pages === 1) bits[i >> 3] |= 1 << (i & 7);
+    else if (pages === 0 && zeroBits) zeroBits[i >> 3] |= 1 << (i & 7);
   });
   return {
     encoding: "uuid-sha256-v1",
@@ -140,6 +156,7 @@ export function packRealtimeDistinct(
     visitorHashes: encode(hashes, 32),
     sessionHashes,
     singletonBits: encodeIdentityBytes(bits),
+    ...(zeroBits ? { zeroVisitBits: encodeIdentityBytes(zeroBits) } : {}),
   };
 }
 /** Validate and own the byte arrays. No historical strings or Map entries
@@ -155,16 +172,25 @@ export function openPackedRealtimeDistinct(
     views < 0
   )
     return null;
-  const fields = [
-    packed.visitorUuids,
-    packed.visitorHashes,
-    packed.sessionHashes,
-    packed.singletonBits,
-  ];
+  const hasZeroBits = packed.zeroVisitBits !== undefined;
+  const fields = hasZeroBits
+    ? [
+        packed.visitorUuids,
+        packed.visitorHashes,
+        packed.sessionHashes,
+        packed.singletonBits,
+        packed.zeroVisitBits!,
+      ]
+    : [
+        packed.visitorUuids,
+        packed.visitorHashes,
+        packed.sessionHashes,
+        packed.singletonBits,
+      ];
   if (
     fields.some((field) => typeof field !== "string") ||
     fields.reduce((sum, field) => sum + field.length, 0) >
-      Math.ceil(REALTIME_PACKED_DISTINCT_MAX_BYTES / 3) * 4 + 16
+      Math.ceil(REALTIME_PACKED_DISTINCT_MAX_BYTES / 3) * 4 + 20
   )
     return null;
   const decode = (input: string) => {
@@ -182,26 +208,33 @@ export function openPackedRealtimeDistinct(
       return null;
     }
   };
-  const [uuids, hashes, sessions, bits] = fields.map(decode);
+  const decoded = fields.map(decode);
+  const [uuids, hashes, sessions, bits] = decoded;
+  const zeroBits = hasZeroBits ? decoded[4] : null;
   if (
     !uuids ||
     !hashes ||
     !sessions ||
     !bits ||
+    (hasZeroBits && !zeroBits) ||
     uuids.length % 16 ||
     hashes.length % 32 ||
     sessions.length % 32 ||
-    uuids.length + hashes.length + sessions.length + bits.length >
+    uuids.length +
+      hashes.length +
+      sessions.length +
+      bits.length +
+      (zeroBits?.length ?? 0) >
       REALTIME_PACKED_DISTINCT_MAX_BYTES
   )
     return null;
   const visitorCount = uuids.length / 16 + hashes.length / 32;
   const sessionCount = sessions.length / 32;
+  const expectedBitBytes = Math.ceil(sessionCount / 8);
   if (
     visitorCount + sessionCount > REALTIME_PACKED_DISTINCT_MAX_IDS ||
-    visitorCount > views ||
-    sessionCount > views ||
-    bits.length !== Math.ceil(sessionCount / 8)
+    bits.length !== expectedBitBytes ||
+    (zeroBits && zeroBits.length !== expectedBitBytes)
   )
     return null;
   const compare = (
@@ -226,10 +259,23 @@ export function openPackedRealtimeDistinct(
       if (compare(array, at - width, array, at, width) >= 0) return null;
   if (sessionCount % 8 && bits[bits.length - 1] >> (sessionCount % 8))
     return null;
-  let bounces = 0;
-  for (let i = 0; i < sessionCount; i++)
-    if (bits[i >> 3] & (1 << (i & 7))) bounces++;
-  if (2 * sessionCount - bounces > views) return null;
+  if (
+    zeroBits &&
+    sessionCount % 8 &&
+    zeroBits[zeroBits.length - 1] >> (sessionCount % 8)
+  )
+    return null;
+  let bounces = 0,
+    zeroVisits = 0;
+  for (let i = 0; i < sessionCount; i++) {
+    const mask = 1 << (i & 7);
+    const isSingle = Boolean(bits[i >> 3] & mask);
+    const isZero = Boolean(zeroBits && zeroBits[i >> 3] & mask);
+    if (isSingle && isZero) return null;
+    if (isSingle) bounces++;
+    if (isZero) zeroVisits++;
+  }
+  if (2 * (sessionCount - zeroVisits) - bounces > views) return null;
   const lookup = (id: string, array: Uint8Array, width: number) => {
     const needle = new Uint8Array(width);
     writeIdentityBytes(id, needle, 0);
@@ -244,6 +290,23 @@ export function openPackedRealtimeDistinct(
     }
     return -1;
   };
+  const observeSessionDelta = (id: string): -1 | 0 | 1 | null => {
+    if (!SHA256_ID.test(id)) return null;
+    const index = lookup(id, sessions, 32);
+    if (index < 0) return null;
+    const byteIndex = index >> 3;
+    const mask = 1 << (index & 7);
+    if (zeroBits && zeroBits[byteIndex] & mask) {
+      zeroBits[byteIndex] &= ~mask;
+      bits[byteIndex] |= mask;
+      return 1;
+    }
+    if (bits[byteIndex] & mask) {
+      bits[byteIndex] &= ~mask;
+      return -1;
+    }
+    return 0;
+  };
   return {
     visitorCount,
     sessionCount,
@@ -255,14 +318,12 @@ export function openPackedRealtimeDistinct(
     },
     /** null: absent; true: first transition from one to multiple pageviews. */
     observeSession(id: string): boolean | null {
-      if (!SHA256_ID.test(id)) return null;
-      const index = lookup(id, sessions, 32);
-      if (index < 0) return null;
-      const mask = 1 << (index & 7);
-      const single = Boolean(bits[index >> 3] & mask);
-      bits[index >> 3] &= ~mask;
-      return single;
+      const delta = observeSessionDelta(id);
+      if (delta === null) return null;
+      return delta === -1;
     },
+    /** null: absent; +1: 0->1 (becomes bounce); -1: 1->2 (leaves bounce); 0: 2->2. */
+    observeSessionDelta,
   };
 }
 /** Initial SQL totals are exact; only subsequent membership tests are probabilistic.
@@ -279,6 +340,8 @@ export interface RealtimeBloomDistinctBaseline {
   readonly visitors: RealtimeBloomMembership;
   readonly singletonSessions: RealtimeBloomMembership;
   readonly multiPageSessions: RealtimeBloomMembership;
+  /** Optional bloom filter of event-only sessions with zero pageviews. */
+  readonly zeroVisitSessions?: RealtimeBloomMembership;
   /** Membership may cover a shorter fixed window than the exact SQL totals. */
   readonly totals?: {
     readonly visitors: number;
@@ -344,49 +407,54 @@ export function buildRealtimeBloomDistinct(
     views < 0 ||
     !Number.isSafeInteger(bounces) ||
     bounces < 0 ||
-    visitors.size > views ||
-    sessions.size > views ||
+    bounces > views ||
     bounces > sessions.size
   )
     return null;
-  const size = [visitors.size, bounces, sessions.size - bounces].map(
-    bloomByteLength,
-  );
-  if (
-    size.reduce((a, b) => a + b, 0) >
-    Math.min(maxBytes, REALTIME_BLOOM_MAX_BYTES)
-  )
-    return null;
-  const [v, one, many] = size.map((n) => new Uint8Array(n));
-  for (const id of visitors.keys()) {
-    if (!id || id.trim() !== id || id.length > 128) return null;
-    bloomAccess(v, id, true);
-  }
   let total = 0,
-    singles = 0;
+    singles = 0,
+    zeros = 0;
   for (const [id, pages] of sessions) {
     if (
       !id ||
       id.trim() !== id ||
       id.length > 128 ||
       !Number.isSafeInteger(pages) ||
-      pages < 1
+      pages < 0
     )
       return null;
     total += pages;
     if (pages === 1) singles++;
-    bloomAccess(pages === 1 ? one : many, id, true);
+    else if (pages === 0) zeros++;
   }
   if (singles !== bounces || !Number.isSafeInteger(total) || total > views)
     return null;
+  const multiCount = sessions.size - bounces - zeros;
+  const size = [visitors.size, bounces, multiCount, zeros].map(bloomByteLength);
+  if (
+    size.reduce((a, b) => a + b, 0) >
+    Math.min(maxBytes, REALTIME_BLOOM_MAX_BYTES)
+  )
+    return null;
+  const [v, one, many, zero] = size.map((n) => new Uint8Array(n));
+  for (const id of visitors.keys()) {
+    if (!id || id.trim() !== id || id.length > 128) return null;
+    bloomAccess(v, id, true);
+  }
+  for (const [id, pages] of sessions) {
+    bloomAccess(pages === 1 ? one : pages === 0 ? zero : many, id, true);
+  }
   return {
     encoding: "bloom-double-hash-v1",
     visitors: { count: visitors.size, bits: encodeIdentityBytes(v) },
     singletonSessions: { count: bounces, bits: encodeIdentityBytes(one) },
     multiPageSessions: {
-      count: sessions.size - bounces,
+      count: multiCount,
       bits: encodeIdentityBytes(many),
     },
+    ...(zeros > 0
+      ? { zeroVisitSessions: { count: zeros, bits: encodeIdentityBytes(zero) } }
+      : {}),
   };
 }
 /** Build only recent members; retain the exact whole-report scalar totals. */
@@ -419,18 +487,21 @@ export function openRealtimeBloomDistinct(
     views < 0
   )
     return null;
-  const fields = [
-    source.visitors,
-    source.singletonSessions,
-    source.multiPageSessions,
-  ];
+  const hasZeroField = source.zeroVisitSessions !== undefined;
+  const fields = hasZeroField
+    ? [
+        source.visitors,
+        source.singletonSessions,
+        source.multiPageSessions,
+        source.zeroVisitSessions!,
+      ]
+    : [source.visitors, source.singletonSessions, source.multiPageSessions];
   if (
     fields.some(
       (f) =>
         !f ||
         !Number.isSafeInteger(f.count) ||
         f.count < 0 ||
-        f.count > views ||
         typeof f.bits !== "string" ||
         f.bits.length !== Math.ceil(bloomByteLength(f.count) / 3) * 4,
     ) ||
@@ -439,9 +510,10 @@ export function openRealtimeBloomDistinct(
     fields[1].count + 2 * fields[2].count > views
   )
     return null;
+  const zeroCount = hasZeroField ? fields[3].count : 0;
   const totals = source.totals ?? {
     visitors: fields[0].count,
-    sessions: fields[1].count + fields[2].count,
+    sessions: fields[1].count + fields[2].count + zeroCount,
     bounces: fields[1].count,
     visitorFromMs: 0,
     sessionFromMs: 0,
@@ -455,12 +527,10 @@ export function openRealtimeBloomDistinct(
       totals.sessionFromMs,
     ].every((n) => Number.isSafeInteger(n) && n >= 0) ||
     totals.visitors < fields[0].count ||
-    totals.visitors > views ||
-    totals.sessions > views ||
+    totals.bounces > views ||
     totals.bounces > totals.sessions ||
     totals.bounces < fields[1].count ||
-    totals.sessions - totals.bounces < fields[2].count ||
-    2 * totals.sessions - totals.bounces > views
+    totals.sessions - totals.bounces < fields[2].count + zeroCount
   )
     return null;
   const decode = (f: RealtimeBloomMembership) => {
@@ -494,22 +564,26 @@ export function openRealtimeBloomDistinct(
       return null;
     }
   };
-  const [v, one, many] = fields.map(decode);
-  if (!v || !one || !many) return null;
+  const decoded = fields.map(decode);
+  const [v, one, many] = decoded;
+  const zero = hasZeroField ? decoded[3] : null;
+  if (!v || !one || !many || (hasZeroField && !zero)) return null;
   return {
     visitorCount: totals.visitors,
     sessionCount: totals.sessions,
     bounces: totals.bounces,
     transitionLimit: fields[1].count,
+    zeroTransitionLimit: zeroCount,
     approximate: true as const,
     hasVisitor: (id: string) => bloomAccess(v, id, false),
     // Prefer multi-page membership: a false positive may miss a bounce
     // transition, but cannot repeatedly subtract from the historical total.
-    classifySession(id: string): "multi" | "single" | null {
-      if (!one.length && !many.length) return null;
+    classifySession(id: string): "multi" | "single" | "zero" | null {
+      if (!one.length && !many.length && !zero?.length) return null;
       const hashes = bloomHashes(id);
       if (bloomAccess(many, id, false, hashes)) return "multi";
       if (bloomAccess(one, id, false, hashes)) return "single";
+      if (zero && bloomAccess(zero, id, false, hashes)) return "zero";
       return null;
     },
   };

@@ -1323,7 +1323,7 @@ describe("observed overview views union", () => {
       packRealtimeDistinct(new Set(["custom-id"]), new Map(), 1, 0),
     ).toBeNull();
     expect(
-      packRealtimeDistinct(new Set(), new Map([[sha, 0]]), 1, 0),
+      packRealtimeDistinct(new Set(), new Map([[sha, -1]]), 1, 0),
     ).toBeNull();
     expect(
       packRealtimeDistinct(new Set(), new Map([[sha, 1]]), 1, 0),
@@ -1353,6 +1353,112 @@ describe("observed overview views union", () => {
       ).toBe(true);
       expect(reducer.read()).toMatchObject({ views: 2, phase: "observed" });
       expect(reducer.read()).not.toHaveProperty("distinct");
+    }
+  });
+  it("preserves event-only zero-visit identities and handles 0->1->2 realtime session transitions for distinct and packedDistinct", () => {
+    const visitVisitor = "11111111-1111-4111-8111-111111111111";
+    const eventVisitor = "22222222-2222-4222-8222-222222222222";
+    const visitSession = "1".repeat(64);
+    const eventSession = "2".repeat(64);
+    const newVisitor = "33333333-3333-4333-8333-333333333333";
+    const newSession = "3".repeat(64);
+    const packed = packRealtimeDistinct(
+      new Set([visitVisitor, eventVisitor]),
+      new Map([
+        [visitSession, 1],
+        [eventSession, 0],
+      ]),
+      1,
+      1,
+    );
+    expect(packed).not.toBeNull();
+    expect(packed?.zeroVisitBits).toBeTruthy();
+
+    for (const mode of ["distinct", "packed"] as const) {
+      const reducer = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      const installed = reducer.installBaseline({
+        ...baseline,
+        historicalViews: 1,
+        persistedTail: [],
+        ...(mode === "distinct"
+          ? {
+              distinct: {
+                visitorIds: [visitVisitor, eventVisitor],
+                sessionIds: [visitSession, eventSession],
+                singlePageSessionIndices: [0],
+                zeroVisitSessionIndices: [1],
+              },
+            }
+          : {
+              packedDistinct: packed!,
+            }),
+      });
+      expect(installed).toBe(true);
+      expect(reducer.read()).toMatchObject({
+        views: 1,
+        phase: "observed",
+        distinct: {
+          visitors: 2,
+          sessions: 2,
+          bounces: 1,
+        },
+      });
+
+      // 1st realtime pageview for the zero-visit session: 0 -> 1 (bounce +1, no new visitor/session)
+      reducer.observeBatch([
+        {
+          ...view("live-1", 110),
+          visitorId: eventVisitor,
+          sessionId: eventSession,
+        },
+      ]);
+      expect(reducer.read()).toMatchObject({
+        views: 2,
+        distinct: {
+          visitors: 2,
+          sessions: 2,
+          bounces: 2,
+        },
+      });
+
+      // 2nd realtime pageview for that session: 1 -> 2 (bounce -1)
+      reducer.observeBatch([
+        {
+          ...view("live-2", 120),
+          visitorId: eventVisitor,
+          sessionId: eventSession,
+        },
+      ]);
+      expect(reducer.read()).toMatchObject({
+        views: 3,
+        distinct: {
+          visitors: 2,
+          sessions: 2,
+          bounces: 1,
+        },
+      });
+
+      // Brand-new visitor + session still increments visitors, sessions, bounces
+      reducer.observeBatch([
+        {
+          ...view("live-3", 130),
+          visitorId: newVisitor,
+          sessionId: newSession,
+        },
+      ]);
+      expect(reducer.read()).toMatchObject({
+        views: 4,
+        distinct: {
+          visitors: 3,
+          sessions: 3,
+          bounces: 2,
+        },
+      });
     }
   });
   it("retains exact SQL starting counts and applies bounded probabilistic session transitions only once", () => {

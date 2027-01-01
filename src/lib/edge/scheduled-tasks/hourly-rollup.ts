@@ -1,6 +1,8 @@
 import { createDatabaseRuntime, type DatabaseStatement } from "@/lib/db";
 import {
   ROLLUP_LAG_HOURS,
+  ROLLUP_MAX_INLINE_IDENTITY_BYTES,
+  ROLLUP_OVERFLOW_SCHEMA_VERSION,
   ROLLUP_SCHEMA_VERSION,
   type StoredRollupRow,
 } from "@/lib/edge/analytics/contract/hourly-rollup";
@@ -16,13 +18,14 @@ import type {
 const ROLLUP_MAX_HOURS_PER_SITE = 24 * 7;
 // Active visits ('open' and 'hidden_pending') remain mutable until finalized and
 // must hold back safeEndHour. Previously sealed visit_hourly_rollups rows are not
-// retroactively backfilled unless visit_hourly_aggregation_state is reset for
-// affected hours.
+// retroactively backfilled unless visit_hourly_aggregation_state is reset or the
+// hour is marked in event_dirty_hours.
 const ACTIVE_VISIT_STATUS_SQL = "('open', 'hidden_pending')";
 const EVENT_VISITOR_ID_SQL =
   "CASE WHEN ce.visit_id IS NULL THEN ce.visitor_id ELSE v.visitor_id END";
 const EVENT_SESSION_ID_SQL =
   "CASE WHEN ce.visit_id IS NULL THEN ce.session_id ELSE v.session_id END";
+const utf8Encoder = new TextEncoder();
 interface HourlyAggregationOptions {
   logger?: ScheduledTaskLogger;
   shouldStop?: ScheduledTaskContext["shouldStop"];
@@ -45,9 +48,13 @@ interface AggregationCandidateRow {
   sitePk: number;
   aggregatedUntilHour: number | null;
   lastError: string | null;
+  minDirtyEventHour: number | null;
 }
 interface HourBucketRow {
   hourBucket: number | null;
+}
+interface AggregatedHourMetricRow extends Omit<StoredRollupRow, "siteId"> {
+  isInline: number;
 }
 async function listAggregationCandidates(
   env: Env,
@@ -62,7 +69,13 @@ async function listAggregationCandidates(
         s.id AS siteId,
         si.site_pk AS sitePk,
         st.aggregated_until_hour AS aggregatedUntilHour,
-        st.last_error AS lastError
+        st.last_error AS lastError,
+        (
+          SELECT MIN(d.hour_bucket)
+          FROM event_dirty_hours d
+          WHERE d.site_pk = si.site_pk
+            AND d.hour_bucket <= ?
+        ) AS minDirtyEventHour
       FROM sites s
       INNER JOIN site_identities si
         ON si.site_id = s.id
@@ -85,7 +98,7 @@ async function listAggregationCandidates(
          )
       ORDER BY COALESCE(st.last_success_at, 0) ASC, s.id ASC
     `,
-    bindings: [endExclusiveMs, endExclusiveMs],
+    bindings: [endHour, endExclusiveMs, endExclusiveMs],
     tag: "scheduled-tasks.sites.all",
   });
   return result.results.map((row) => ({
@@ -99,7 +112,32 @@ async function listAggregationCandidates(
       row.lastError === null || row.lastError === undefined
         ? null
         : String(row.lastError),
+    minDirtyEventHour:
+      row.minDirtyEventHour === null || row.minDirtyEventHour === undefined
+        ? null
+        : Number(row.minDirtyEventHour),
   }));
+}
+async function readDirtyEventHours(
+  env: Env,
+  sitePk: number,
+  maxHour: number,
+): Promise<number[]> {
+  const result = await createDatabaseRuntime(env.DB).all<HourBucketRow>({
+    sql: `
+      SELECT hour_bucket AS hourBucket
+      FROM event_dirty_hours
+      WHERE site_pk = ?
+        AND hour_bucket <= ?
+      ORDER BY hour_bucket ASC
+      LIMIT ?
+    `,
+    bindings: [sitePk, maxHour, ROLLUP_MAX_HOURS_PER_SITE],
+    tag: "scheduled_tasks.hourly_rollup.dirty_hours",
+  });
+  return result.results
+    .map((row) => Number(row.hourBucket))
+    .filter((hour) => Number.isSafeInteger(hour));
 }
 async function readFirstClosedHour(
   env: Env,
@@ -194,22 +232,10 @@ async function finalizeStaleOpenVisits(
   });
   return Number(result.meta.changes ?? 0);
 }
-async function aggregateSiteHours(
-  env: Env,
-  siteId: string,
-  sitePk: number,
-  startHour: number,
-  endHour: number,
-  inputCutoffMs: number,
-): Promise<number> {
-  if (endHour < startHour) return 0;
-  const startMs = startHour * ONE_HOUR_MS;
-  const endExclusiveMs = (endHour + 1) * ONE_HOUR_MS;
-  const metrics = await createDatabaseRuntime(env.DB).all<
-    Omit<StoredRollupRow, "siteId">
-  >({
-    sql: `
-      WITH
+function buildAggregateMetricsSql(mode: "range" | "dirty"): string {
+  const sourceCtes =
+    mode === "range"
+      ? `
         bounds AS MATERIALIZED (
           SELECT ? AS hour_ms, ? AS site_pk, ? AS start_ms, ? AS end_ms
         ),
@@ -244,7 +270,53 @@ async function aggregateSiteHours(
           WHERE ce.site_pk = b.site_pk
             AND ce.occurred_at >= b.start_ms
             AND ce.occurred_at < b.end_ms
+        ),`
+      : `
+        bounds AS MATERIALIZED (
+          SELECT ? AS hour_ms, ? AS site_pk
         ),
+        dirty_hours AS MATERIALIZED (
+          SELECT CAST(value AS INTEGER) AS hour_bucket
+          FROM json_each(?)
+        ),
+        base_visits AS MATERIALIZED (
+          SELECT
+            dh.hour_bucket AS hourBucket,
+            v.duration_ms,
+            v.perf_ttfb_ms,
+            v.perf_fcp_ms,
+            v.perf_lcp_ms,
+            v.perf_cls,
+            v.perf_inp_ms,
+            TRIM(COALESCE(v.visitor_id, '')) AS visitor_id,
+            TRIM(COALESCE(v.session_id, '')) AS session_id
+          FROM bounds b
+          CROSS JOIN dirty_hours dh
+          INNER JOIN visits v
+            ON v.site_pk = b.site_pk
+           AND v.started_at >= dh.hour_bucket * b.hour_ms
+           AND v.started_at < (dh.hour_bucket + 1) * b.hour_ms
+           AND v.status NOT IN ${ACTIVE_VISIT_STATUS_SQL}
+        ),
+        base_events AS MATERIALIZED (
+          SELECT
+            dh.hour_bucket AS hourBucket,
+            TRIM(COALESCE(${EVENT_VISITOR_ID_SQL}, '')) AS visitor_id,
+            TRIM(COALESCE(${EVENT_SESSION_ID_SQL}, '')) AS session_id
+          FROM bounds b
+          CROSS JOIN dirty_hours dh
+          INNER JOIN events ce
+            ON ce.site_pk = b.site_pk
+           AND ce.occurred_at >= dh.hour_bucket * b.hour_ms
+           AND ce.occurred_at < (dh.hour_bucket + 1) * b.hour_ms
+          LEFT JOIN visits v
+            ON v.site_pk = ce.site_pk
+           AND v.visit_id = ce.visit_id
+        ),`;
+
+  return `
+      WITH
+        ${sourceCtes}
         all_hours AS (
           SELECT DISTINCT hourBucket FROM base_visits
           UNION
@@ -269,19 +341,23 @@ async function aggregateSiteHours(
           FROM base_visits
           GROUP BY hourBucket
         ),
-        visitor_hours AS (
-          SELECT
-            hourBucket,
-            COUNT(DISTINCT visitor_id) AS visitors,
-            COALESCE(json_group_array(DISTINCT visitor_id), '[]') AS visitorSetJson
+        visitor_distinct AS MATERIALIZED (
+          SELECT DISTINCT hourBucket, visitor_id
           FROM (
             SELECT hourBucket, visitor_id FROM base_visits WHERE visitor_id != ''
             UNION ALL
             SELECT hourBucket, visitor_id FROM base_events WHERE visitor_id != ''
           )
+        ),
+        visitor_stats AS MATERIALIZED (
+          SELECT
+            hourBucket,
+            COUNT(*) AS visitors,
+            COALESCE(SUM(LENGTH(CAST(visitor_id AS BLOB)) + 3), 0) + 2 AS visitorBytes
+          FROM visitor_distinct
           GROUP BY hourBucket
         ),
-        session_rollup AS (
+        session_rollup AS MATERIALIZED (
           SELECT
             hourBucket,
             session_id,
@@ -293,28 +369,52 @@ async function aggregateSiteHours(
           )
           GROUP BY hourBucket, session_id
         ),
-        session_hours AS (
+        session_stats AS MATERIALIZED (
           SELECT
             hourBucket,
             COUNT(*) AS sessions,
             SUM(CASE WHEN visit_count = 1 THEN 1 ELSE 0 END) AS bounces,
+            COALESCE(SUM(LENGTH(CAST(session_id AS BLOB)) + 16), 0) + 2 AS sessionBytes
+          FROM session_rollup
+          GROUP BY hourBucket
+        ),
+        inline_hours AS MATERIALIZED (
+          SELECT h.hourBucket
+          FROM all_hours h
+          LEFT JOIN visitor_stats vs ON vs.hourBucket = h.hourBucket
+          LEFT JOIN session_stats ss ON ss.hourBucket = h.hourBucket
+          WHERE COALESCE(vs.visitorBytes, 2) + COALESCE(ss.sessionBytes, 2) <= ${ROLLUP_MAX_INLINE_IDENTITY_BYTES}
+        ),
+        visitor_hours AS (
+          SELECT
+            hourBucket,
+            COALESCE(json_group_array(visitor_id), '[]') AS visitorSetJson
+          FROM visitor_distinct
+          WHERE hourBucket IN (SELECT hourBucket FROM inline_hours)
+          GROUP BY hourBucket
+        ),
+        session_hours AS (
+          SELECT
+            hourBucket,
             COALESCE(
               json_group_array(json_array(session_id, visit_count)),
               '[]'
             ) AS sessionCountsJson
           FROM session_rollup
+          WHERE hourBucket IN (SELECT hourBucket FROM inline_hours)
           GROUP BY hourBucket
         )
       SELECT
         h.hourBucket,
         COALESCE(vb.views, 0) AS views,
-        COALESCE(sh.sessions, 0) AS sessions,
-        COALESCE(vh.visitors, 0) AS visitors,
-        COALESCE(sh.bounces, 0) AS bounces,
+        COALESCE(ss.sessions, 0) AS sessions,
+        COALESCE(vs.visitors, 0) AS visitors,
+        COALESCE(ss.bounces, 0) AS bounces,
         COALESCE(vb.durationMsSum, 0) AS durationMsSum,
         COALESCE(vb.durationMsCount, 0) AS durationMsCount,
         COALESCE(vh.visitorSetJson, '[]') AS visitorSetJson,
         COALESCE(sh.sessionCountsJson, '[]') AS sessionCountsJson,
+        CASE WHEN ih.hourBucket IS NOT NULL THEN 1 ELSE 0 END AS isInline,
         COALESCE(vb.perfTtfbSum, 0) AS perfTtfbSum,
         COALESCE(vb.perfTtfbCount, 0) AS perfTtfbCount,
         COALESCE(vb.perfFcpSum, 0) AS perfFcpSum,
@@ -327,17 +427,35 @@ async function aggregateSiteHours(
         COALESCE(vb.perfInpCount, 0) AS perfInpCount
       FROM all_hours h
       LEFT JOIN visit_basic vb ON vb.hourBucket = h.hourBucket
+      LEFT JOIN visitor_stats vs ON vs.hourBucket = h.hourBucket
+      LEFT JOIN session_stats ss ON ss.hourBucket = h.hourBucket
+      LEFT JOIN inline_hours ih ON ih.hourBucket = h.hourBucket
       LEFT JOIN visitor_hours vh ON vh.hourBucket = h.hourBucket
       LEFT JOIN session_hours sh ON sh.hourBucket = h.hourBucket
       ORDER BY h.hourBucket ASC
-    `,
-    bindings: [ONE_HOUR_MS, sitePk, startMs, endExclusiveMs],
-    tag: "scheduled-tasks.visits.all",
-  });
-
+    `;
+}
+function buildRollupUpsertStatements(
+  rows: readonly AggregatedHourMetricRow[],
+  siteId: string,
+  sitePk: number,
+  inputCutoffMs: number,
+): DatabaseStatement[] {
   const statements: DatabaseStatement[] = [];
-  for (const row of metrics.results) {
+  for (const row of rows) {
     const hour = Number(row.hourBucket);
+    const rawVisitorJson = String(row.visitorSetJson ?? "[]");
+    const rawSessionJson = String(row.sessionCountsJson ?? "[]");
+    const isInline =
+      Number(row.isInline ?? 0) === 1 &&
+      utf8Encoder.encode(rawVisitorJson).byteLength +
+        utf8Encoder.encode(rawSessionJson).byteLength <=
+        ROLLUP_MAX_INLINE_IDENTITY_BYTES;
+    const visitorSetJson = isInline ? rawVisitorJson : "[]";
+    const sessionCountsJson = isInline ? rawSessionJson : "[]";
+    const schemaVersion = isInline
+      ? ROLLUP_SCHEMA_VERSION
+      : ROLLUP_OVERFLOW_SCHEMA_VERSION;
     statements.push({
       sql: `
           INSERT INTO visit_hourly_rollups (
@@ -382,8 +500,8 @@ async function aggregateSiteHours(
         Number(row.bounces ?? 0),
         Number(row.durationMsSum ?? 0),
         Number(row.durationMsCount ?? 0),
-        String(row.visitorSetJson ?? "[]"),
-        String(row.sessionCountsJson ?? "[]"),
+        visitorSetJson,
+        sessionCountsJson,
         Number(row.perfTtfbSum ?? 0),
         Number(row.perfTtfbCount ?? 0),
         Number(row.perfFcpSum ?? 0),
@@ -395,11 +513,63 @@ async function aggregateSiteHours(
         Number(row.perfInpSum ?? 0),
         Number(row.perfInpCount ?? 0),
         inputCutoffMs,
-        ROLLUP_SCHEMA_VERSION,
+        schemaVersion,
       ],
       tag: "scheduled_tasks.hourly_rollup.upsert_hour",
     });
   }
+  return statements;
+}
+async function recomputeDirtySiteHours(
+  env: Env,
+  siteId: string,
+  sitePk: number,
+  dirtyHours: readonly number[],
+  inputCutoffMs: number,
+): Promise<number> {
+  if (dirtyHours.length === 0) return 0;
+  const metrics = await createDatabaseRuntime(
+    env.DB,
+  ).all<AggregatedHourMetricRow>({
+    sql: buildAggregateMetricsSql("dirty"),
+    bindings: [ONE_HOUR_MS, sitePk, JSON.stringify(dirtyHours)],
+    tag: "scheduled-tasks.visits.all",
+  });
+  const statements = buildRollupUpsertStatements(
+    metrics.results,
+    siteId,
+    sitePk,
+    inputCutoffMs,
+  );
+  if (statements.length === 0) return 0;
+  await createDatabaseRuntime(env.DB).batch(statements);
+  return metrics.results.length;
+}
+async function aggregateSiteHours(
+  env: Env,
+  siteId: string,
+  sitePk: number,
+  startHour: number,
+  endHour: number,
+  inputCutoffMs: number,
+): Promise<number> {
+  if (endHour < startHour) return 0;
+  const startMs = startHour * ONE_HOUR_MS;
+  const endExclusiveMs = (endHour + 1) * ONE_HOUR_MS;
+  const metrics = await createDatabaseRuntime(
+    env.DB,
+  ).all<AggregatedHourMetricRow>({
+    sql: buildAggregateMetricsSql("range"),
+    bindings: [ONE_HOUR_MS, sitePk, startMs, endExclusiveMs],
+    tag: "scheduled-tasks.visits.all",
+  });
+
+  const statements = buildRollupUpsertStatements(
+    metrics.results,
+    siteId,
+    sitePk,
+    inputCutoffMs,
+  );
 
   statements.push({
     sql: `
@@ -508,13 +678,71 @@ export async function runHourlyAggregation(
     stopped = options.shouldStop?.() ?? null;
     if (stopped) break;
     if (!site.siteId) continue;
-    if (
+    const hasSealedCheckpoint =
       site.aggregatedUntilHour !== null &&
-      Number.isFinite(site.aggregatedUntilHour) &&
-      site.aggregatedUntilHour >= endHour &&
+      Number.isFinite(site.aggregatedUntilHour);
+    const maxDirtyHour = hasSealedCheckpoint
+      ? Math.min(site.aggregatedUntilHour!, endHour)
+      : -1;
+    const hasDirtySealedHours =
+      hasSealedCheckpoint &&
+      site.minDirtyEventHour !== null &&
+      Number.isFinite(site.minDirtyEventHour) &&
+      site.minDirtyEventHour <= maxDirtyHour;
+    let siteProcessedInRun = false;
+    if (hasDirtySealedHours) {
+      const dirtyHours = await readDirtyEventHours(
+        env,
+        site.sitePk,
+        maxDirtyHour,
+      );
+      if (dirtyHours.length > 0) {
+        const minOpenForDirty = await readFirstOpenHour(
+          env,
+          site.sitePk,
+          dirtyHours[dirtyHours.length - 1]!,
+        );
+        const safeDirtyHours =
+          minOpenForDirty === null
+            ? dirtyHours
+            : dirtyHours.filter((hour) => hour < minOpenForDirty);
+        if (safeDirtyHours.length > 0) {
+          try {
+            const dirtyRowsWritten = await recomputeDirtySiteHours(
+              env,
+              site.siteId,
+              site.sitePk,
+              safeDirtyHours,
+              cutoffMs,
+            );
+            siteProcessedInRun = true;
+            summary.sitesProcessed += 1;
+            summary.hoursAggregated += safeDirtyHours.length;
+            summary.rollupRowsWritten += dirtyRowsWritten;
+          } catch (error) {
+            summary.sitesFailed += 1;
+            await options.logger?.error(
+              "site_aggregation_failed",
+              "Failed to recompute dirty rollup hours for a site",
+              {
+                siteId: site.siteId,
+                startHour: safeDirtyHours[0]!,
+                endHour: safeDirtyHours[safeDirtyHours.length - 1]!,
+                error: error instanceof Error ? error.message : String(error),
+              },
+            );
+            await markAggregationFailed(env, site.siteId, site.sitePk, error);
+            continue;
+          }
+        }
+      }
+    }
+    if (
+      hasSealedCheckpoint &&
+      site.aggregatedUntilHour! >= endHour &&
       site.lastError === null
     ) {
-      summary.sitesAlreadyCurrent += 1;
+      if (!siteProcessedInRun) summary.sitesAlreadyCurrent += 1;
       continue;
     }
     const firstClosedHour = await readFirstClosedHour(
@@ -523,7 +751,7 @@ export async function runHourlyAggregation(
       endHour,
     );
     if (firstClosedHour === null) {
-      summary.sitesSkippedNoClosedVisit += 1;
+      if (!siteProcessedInRun) summary.sitesSkippedNoClosedVisit += 1;
       continue;
     }
     const startHour =
@@ -531,7 +759,7 @@ export async function runHourlyAggregation(
         ? firstClosedHour
         : Math.max(firstClosedHour, site.aggregatedUntilHour + 1);
     if (startHour > endHour) {
-      summary.sitesAlreadyCurrent += 1;
+      if (!siteProcessedInRun) summary.sitesAlreadyCurrent += 1;
       continue;
     }
     const batchEndHour = Math.min(
@@ -544,7 +772,7 @@ export async function runHourlyAggregation(
         ? minOpenHour - 1
         : batchEndHour;
     if (safeEndHour < startHour) {
-      summary.sitesBlockedByOpenVisit += 1;
+      if (!siteProcessedInRun) summary.sitesBlockedByOpenVisit += 1;
       continue;
     }
     try {
@@ -556,7 +784,7 @@ export async function runHourlyAggregation(
         safeEndHour,
         cutoffMs,
       );
-      summary.sitesProcessed += 1;
+      if (!siteProcessedInRun) summary.sitesProcessed += 1;
       summary.hoursAggregated += safeEndHour - startHour + 1;
       summary.rollupRowsWritten += rollupRowsWritten;
     } catch (error) {

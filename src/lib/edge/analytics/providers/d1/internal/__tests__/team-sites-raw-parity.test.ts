@@ -46,6 +46,7 @@ import { createComparisonProviders } from "@/lib/edge/analytics/providers/d1/com
 import { mapOverviewAggregate } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
+import { queryOverviewAndTrendForSitesFromHourlyRollupsPartial } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import {
   queryLatestSiteActivity,
   queryOverviewAggregate,
@@ -74,6 +75,7 @@ import { readTeamTimeseries } from "@/lib/edge/analytics/providers/d1/operations
 import { runHourlyAggregation } from "@/lib/edge/scheduled-tasks/hourly-rollup";
 import type { Env } from "@/lib/edge/types";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
+import { createObservedOverviewViews } from "@/lib/realtime/coverage";
 
 const filters = { version: 1 as const, root: null };
 const window = {
@@ -6294,10 +6296,47 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
     }
   });
 
-  it("keeps returned rows and covered-hour reads bounded up to 135,000 standalone event identities without spread overflow", async () => {
+  it("enforces D1 2,000,000-byte row/string bounds, dirty-hour recomputation, and indexed plans up to 135,002 standalone event identities", async () => {
     const db = createMigratedDatabase();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
     const returnedCounts: Array<{ sql: string; rows: number }> = [];
+    const D1_MAX_ROW_OR_STRING_BYTES = 2_000_000;
+    const utf8Encoder = new TextEncoder();
+    const assertD1ByteLimit = (value: unknown, context: string) => {
+      if (typeof value === "string") {
+        const bytes = utf8Encoder.encode(value).byteLength;
+        if (bytes > D1_MAX_ROW_OR_STRING_BYTES) {
+          throw new Error(
+            `SQLITE_TOOBIG(18): ${context} exceeded ${D1_MAX_ROW_OR_STRING_BYTES} bytes (${bytes})`,
+          );
+        }
+        return bytes;
+      }
+      if (value instanceof Uint8Array) {
+        if (value.byteLength > D1_MAX_ROW_OR_STRING_BYTES) {
+          throw new Error(
+            `SQLITE_TOOBIG(18): ${context} exceeded ${D1_MAX_ROW_OR_STRING_BYTES} bytes (${value.byteLength})`,
+          );
+        }
+        return value.byteLength;
+      }
+      return 0;
+    };
+    const assertRowByteLimit = (row: unknown, sql: string) => {
+      if (!row || typeof row !== "object") return;
+      let rowBytes = 0;
+      for (const [col, val] of Object.entries(row as Record<string, unknown>)) {
+        rowBytes += assertD1ByteLimit(
+          val,
+          `column ${col} in ${sql.slice(0, 60)}`,
+        );
+      }
+      if (rowBytes > D1_MAX_ROW_OR_STRING_BYTES) {
+        throw new Error(
+          `SQLITE_TOOBIG(18): row exceeded ${D1_MAX_ROW_OR_STRING_BYTES} bytes (${rowBytes}) in ${sql.slice(0, 60)}`,
+        );
+      }
+    };
     const baseD1 = createSqliteD1Database(db, trace);
     const instrumentedD1 = {
       prepare(sql: string) {
@@ -6305,13 +6344,33 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
         const wrap = (bound: D1PreparedStatement): D1PreparedStatement =>
           ({
             bind(...values: unknown[]) {
+              let totalBindingBytes = 0;
+              for (let i = 0; i < values.length; i++) {
+                totalBindingBytes += assertD1ByteLimit(
+                  values[i],
+                  `binding[${i}] in ${sql.slice(0, 60)}`,
+                );
+              }
+              if (totalBindingBytes > D1_MAX_ROW_OR_STRING_BYTES) {
+                throw new Error(
+                  `SQLITE_TOOBIG(18): total bindings exceeded ${D1_MAX_ROW_OR_STRING_BYTES} bytes (${totalBindingBytes})`,
+                );
+              }
               return wrap(bound.bind(...values));
             },
-            first: (...args: unknown[]) =>
-              (bound.first as (...a: unknown[]) => Promise<unknown>)(...args),
+            async first(...args: unknown[]) {
+              const row = await (
+                bound.first as (...a: unknown[]) => Promise<unknown>
+              )(...args);
+              assertRowByteLimit(row, sql);
+              return row;
+            },
             run: () => bound.run(),
             async all<T>() {
               const res = await bound.all<T>();
+              for (const row of res.results) {
+                assertRowByteLimit(row, sql);
+              }
               returnedCounts.push({ sql, rows: res.results.length });
               return res;
             },
@@ -6403,8 +6462,8 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
         );
 
       // Phase 1: Manual/legacy checkpoint (no v2 visit_hourly_rollups rows yet).
-      // Verify bounded returned rows (<= 2 rows, never 1,002 / 10,002 / 135,002)
-      // and no spread-argument RangeError across 0, 1_000, 10_000, and 135_000 identities.
+      // Verify strict 2,000,000-byte D1 row/string bound and exact counts across
+      // 0, 1_000, 10_000, and 135_000 identities (overflow falls back cleanly to exact SQL).
       db.prepare(
         `
         INSERT INTO visit_hourly_aggregation_state(site_id, site_pk, aggregated_until_hour, lag_hours)
@@ -6426,7 +6485,9 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
           "hour",
           authorizedSiteIds,
         );
-        expect(dashboard.source).toBe("rollup");
+        expect(dashboard.source).toBe(
+          targetCount === 135_000 ? "mixed" : "rollup",
+        );
         expect(dashboard.data.sites.map((s) => s.id).sort()).toEqual(
           authorizedSiteIds,
         );
@@ -6444,22 +6505,21 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
           visitors: targetCount + 1,
           bounces: 0,
         });
-        // At most 1 event_hour row per (site, hour) — strictly bounded even at 135,000 identities.
         expect(maxRollupReturnedRows()).toBeLessThanOrEqual(2);
       }
 
-      // Phase 2: Seal the hour via production v2 runHourlyAggregation.
-      // Reset checkpoints so runHourlyAggregation aggregates baseHour for both authorized sites
-      // with all 135,001 standalone identities already in events.
+      // Phase 2: Seal the hour via production runHourlyAggregation under the strict 2MB D1 guard.
+      // site-hc-a stays schema_version = 2 (inline JSON); site-hc-b (135,001 identities)
+      // stores schema_version = 3 overflow with bounded JSON ('[]') and exact scalars.
       db.exec("DELETE FROM visit_hourly_aggregation_state");
-      const aggOutcome = await runHourlyAggregation(
-        env,
-        (baseHour + 1 + 12) * hourMs,
-      );
+      const scheduledTime = (baseHour + 1 + 12) * hourMs;
+      const aggOutcome = await runHourlyAggregation(env, scheduledTime);
       expect(aggOutcome.status).toBe("success");
-      const v2Rows = db
+      const storedRows = db
         .prepare(
-          `SELECT site_id, views, sessions, visitors, bounces, schema_version
+          `SELECT site_id, views, sessions, visitors, bounces, schema_version,
+                  LENGTH(CAST(visitor_set_json AS BLOB)) AS visitorBytes,
+                  LENGTH(CAST(session_counts_json AS BLOB)) AS sessionBytes
            FROM visit_hourly_rollups
            WHERE site_pk IN (1, 2) AND hour_bucket = ?
            ORDER BY site_pk ASC`,
@@ -6471,8 +6531,10 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
         visitors: number;
         bounces: number;
         schema_version: number;
+        visitorBytes: number;
+        sessionBytes: number;
       }>;
-      expect(v2Rows).toEqual([
+      expect(storedRows).toEqual([
         {
           site_id: "site-hc-a",
           views: 1,
@@ -6480,6 +6542,8 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
           visitors: 1,
           bounces: 1,
           schema_version: 2,
+          visitorBytes: 12,
+          sessionBytes: 17,
         },
         {
           site_id: "site-hc-b",
@@ -6487,57 +6551,154 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
           sessions: 135_001,
           visitors: 135_001,
           bounces: 0,
-          schema_version: 2,
+          schema_version: 3,
+          visitorBytes: 2,
+          sessionBytes: 2,
         },
       ]);
+      for (const row of storedRows) {
+        expect(row.visitorBytes + row.sessionBytes).toBeLessThanOrEqual(
+          1_000_000,
+        );
+      }
 
-      // Prove v2 covered-hour reads do NOT visit raw `events`:
-      // Insert a post-seal sentinel event into `events` without re-aggregating;
-      // because both sites have schema_version = 2 rows covering baseHour,
-      // `event_fallback_ranges` is empty and `events` is never queried.
+      // Mark event_hourly_aggregation_state covered through baseHour so both visit and
+      // event checkpoints cover baseHour cleanly.
       db.prepare(
-        `INSERT INTO events(
-          site_pk, event_id, event_name_id, occurred_at, received_at,
-          source, visit_id, session_id, visitor_id, properties_json,
-          node_count, payload_bytes
-        ) VALUES (2, 'ev-post-seal-sentinel', 502, ?, ?, 'server', NULL, 's-sentinel', 'v-sentinel', '{}', 1, 2)`,
-      ).run(baseMs + 200_000, baseMs + 200_000);
+        `INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour)
+         VALUES (1, ?), (2, ?)`,
+      ).run(baseHour, baseHour);
 
       trace.preparedSql.length = 0;
       trace.bindings.length = 0;
       returnedCounts.length = 0;
-      const v2Dashboard = await queryTeamDashboardForTeam(
+      const cleanDashboard = await queryTeamDashboardForTeam(
         env,
         "team-hc",
         oneHourWindow,
         "hour",
         authorizedSiteIds,
       );
-      expect(v2Dashboard.source).toBe("rollup");
-      expect(v2Dashboard.data.sites.map((s) => s.id).sort()).toEqual(
-        authorizedSiteIds,
-      );
+      expect(cleanDashboard.source).toBe("rollup");
       expect(
-        v2Dashboard.data.sites.find((s) => s.id === "site-hc-a")!.overview,
-      ).toMatchObject({
-        views: 1,
-        sessions: 1,
-        visitors: 1,
-        bounces: 1,
-      });
-      // Still 135,001 (NOT 135,002) — proving raw `events` was skipped for v2-sealed hours!
-      expect(
-        v2Dashboard.data.sites.find((s) => s.id === "site-hc-b")!.overview,
+        cleanDashboard.data.sites.find((s) => s.id === "site-hc-b")!.overview,
       ).toMatchObject({
         views: 0,
         sessions: 135_001,
         visitors: 135_001,
         bounces: 0,
       });
-      // Exactly 2 stored rollup rows returned (1 per authorized site), 0 event_hour rows.
       expect(maxRollupReturnedRows()).toBe(2);
 
-      // Verify EXPLAIN QUERY PLAN for the executed rollup SQL uses indexed lookups.
+      // Phase 3: Late standalone identity arrives in the sealed hour + event_dirty_hours is set.
+      // 3a) Before the scheduler runs again, reads immediately see the dirty hour and return
+      // exact 135,002 / 135,002 matching independent raw DISTINCT SQL.
+      db.prepare(
+        `INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES (2, 'ev-late-1', 502, ?, ?, 'server', NULL, 's-late-1', 'v-late-1', '{}', 1, 2)`,
+      ).run(baseMs + 200_000, baseMs + 200_000);
+      db.prepare(
+        `INSERT INTO event_dirty_hours(site_pk, hour_bucket)
+         VALUES (2, ?)`,
+      ).run(baseHour);
+
+      const rawTruth = db
+        .prepare(
+          `SELECT COUNT(DISTINCT visitor_id) AS visitors, COUNT(DISTINCT session_id) AS sessions
+           FROM events
+           WHERE site_pk = 2 AND occurred_at >= ? AND occurred_at < ?`,
+        )
+        .get(baseMs, baseMs + hourMs) as { visitors: number; sessions: number };
+      expect(rawTruth).toEqual({ visitors: 135_002, sessions: 135_002 });
+
+      const dirtyDashboard = await queryTeamDashboardForTeam(
+        env,
+        "team-hc",
+        oneHourWindow,
+        "hour",
+        authorizedSiteIds,
+      );
+      expect(dirtyDashboard.source).toBe("mixed");
+      expect(
+        dirtyDashboard.data.sites.find((s) => s.id === "site-hc-b")!.overview,
+      ).toMatchObject({
+        views: 0,
+        sessions: 135_002,
+        visitors: 135_002,
+        bounces: 0,
+      });
+
+      // 3b) Running runHourlyAggregation once (even at the same scheduledTime where
+      // visit_hourly_aggregation_state is already current) recomputes the dirty hour
+      // in visit_hourly_rollups with bounded schema_version = 3 storage.
+      const dirtyAggOutcome = await runHourlyAggregation(env, scheduledTime);
+      expect(dirtyAggOutcome.status).toBe("success");
+      const refreshedRow = db
+        .prepare(
+          `SELECT views, sessions, visitors, bounces, schema_version,
+                  LENGTH(CAST(visitor_set_json AS BLOB)) AS visitorBytes,
+                  LENGTH(CAST(session_counts_json AS BLOB)) AS sessionBytes
+           FROM visit_hourly_rollups
+           WHERE site_pk = 2 AND hour_bucket = ?`,
+        )
+        .get(baseHour) as Record<string, number>;
+      expect(refreshedRow).toEqual({
+        views: 0,
+        sessions: 135_002,
+        visitors: 135_002,
+        bounces: 0,
+        schema_version: 3,
+        visitorBytes: 2,
+        sessionBytes: 2,
+      });
+
+      // 3c) Once event_hourly_rollup clears event_dirty_hours, queries read directly
+      // from visit_hourly_rollups (source: "rollup", 2 rows returned).
+      db.prepare(
+        "DELETE FROM event_dirty_hours WHERE site_pk = 2 AND hour_bucket = ?",
+      ).run(baseHour);
+
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      returnedCounts.length = 0;
+      const postDirtyDashboard = await queryTeamDashboardForTeam(
+        env,
+        "team-hc",
+        oneHourWindow,
+        "hour",
+        authorizedSiteIds,
+      );
+      expect(postDirtyDashboard.source).toBe("rollup");
+      expect(postDirtyDashboard.data.sites.map((s) => s.id).sort()).toEqual(
+        authorizedSiteIds,
+      );
+      expect(
+        postDirtyDashboard.data.sites.find((s) => s.id === "site-hc-a")!
+          .overview,
+      ).toMatchObject({
+        views: 1,
+        sessions: 1,
+        visitors: 1,
+        bounces: 1,
+      });
+      expect(
+        postDirtyDashboard.data.sites.find((s) => s.id === "site-hc-b")!
+          .overview,
+      ).toMatchObject({
+        views: 0,
+        sessions: 135_002,
+        visitors: 135_002,
+        bounces: 0,
+      });
+      expect(maxRollupReturnedRows()).toBe(2);
+
+      // Verify EXPLAIN QUERY PLAN for the executed rollup SQL uses indexed lookups,
+      // matching both unaliased and aliased (AS v / AS ce / AS r) scans.
+      const aliasedScanPattern =
+        /\bSCAN\s+(?:(?:visits|events|visit_hourly_rollups)(?:\s+AS\s+\w+)?|(?:v|ce|r)\b)/;
       const rollupIdx = trace.preparedSql.findIndex((sql) =>
         sql.includes("visit_hourly_rollups"),
       );
@@ -6546,9 +6707,299 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
         .prepare(`EXPLAIN QUERY PLAN ${trace.preparedSql[rollupIdx]!}`)
         .all(...trace.bindings[rollupIdx]!) as Array<{ detail: string }>;
       const planText = plan.map((row) => row.detail).join("\n");
-      expect(planText).not.toMatch(
-        /\bSCAN (?:visits|events|visit_hourly_rollups)\b/,
+      expect(planText).not.toMatch(aliasedScanPattern);
+
+      // Negative control: prove the exact same regex catches aliased full scans.
+      for (const forcedScanSql of [
+        "SELECT ce.site_pk FROM events AS ce NOT INDEXED WHERE ce.site_pk = 2",
+        "SELECT v.site_pk FROM visits AS v NOT INDEXED WHERE v.site_pk = 1",
+        "SELECT r.site_pk FROM visit_hourly_rollups AS r NOT INDEXED WHERE r.site_pk = 1",
+      ]) {
+        const forcedPlan = db
+          .prepare(`EXPLAIN QUERY PLAN ${forcedScanSql}`)
+          .all() as Array<{ detail: string }>;
+        expect(forcedPlan.map((row) => row.detail).join("\n")).toMatch(
+          aliasedScanPattern,
+        );
+      }
+    } finally {
+      db.close();
+    }
+  }, 30_000);
+
+  it("reuses unaffected clean v2 hours when a sibling hour is marked dirty in event_dirty_hours", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const hourMs = 3_600_000;
+      const hourAMs = Date.UTC(2026, 10, 2, 10, 0);
+      const hourBMs = hourAMs + hourMs;
+      const hourA = hourAMs / hourMs;
+      const hourB = hourBMs / hourMs;
+      const twoHourWindow = {
+        startMs: hourAMs,
+        endExclusiveMs: hourBMs + hourMs,
+        nowMs: hourBMs + 24 * hourMs,
+        timeZone: "UTC",
+      };
+
+      db.exec(`
+        INSERT INTO users(id, email, username, system_role)
+          VALUES ('owner-reuse', 'owner-reuse@example.test', 'owner-reuse', 'user');
+        INSERT INTO teams(id, name, slug, owner_user_id)
+          VALUES ('team-reuse', 'Reuse Team', 'team-reuse', 'owner-reuse');
+        INSERT INTO sites(id, team_id, name, domain, created_at)
+          VALUES ('site-reuse', 'team-reuse', 'Site Reuse', 'reuse.example.test', 1);
+        INSERT INTO site_identities(site_pk, site_id)
+          VALUES (1, 'site-reuse');
+        INSERT INTO event_names(site_pk, id, name)
+          VALUES (1, 601, 'checkout');
+        INSERT INTO visits(
+          site_pk, site_id, visit_id, session_id, visitor_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms
+        ) VALUES
+          (1, 'site-reuse', 'v-r-a', 'sess-r-a', 'vis-r-a', 'complete',
+            ${hourAMs + 60_000}, ${hourAMs + 120_000}, '/a', 'reuse.example.test', 1000),
+          (1, 'site-reuse', 'v-r-b', 'sess-r-b', 'vis-r-b', 'complete',
+            ${hourBMs + 60_000}, ${hourBMs + 120_000}, '/b', 'reuse.example.test', 1000);
+      `);
+
+      const env = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "vitest-reuse-secret",
+      } as Env;
+
+      const scheduledTime = (hourB + 1 + 12) * hourMs;
+      expect((await runHourlyAggregation(env, scheduledTime)).status).toBe(
+        "success",
       );
+      db.prepare(
+        `INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour)
+         VALUES (1, ?)`,
+      ).run(hourB);
+
+      // Stamp hourA aggregated_at so we can verify hourA is not rewritten.
+      db.prepare(
+        `UPDATE visit_hourly_rollups SET aggregated_at = 77777
+         WHERE site_pk = 1 AND hour_bucket = ?`,
+      ).run(hourA);
+
+      // Late standalone event arrives in hourB only + mark hourB dirty.
+      db.prepare(
+        `INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES (1, 'ev-reuse-late', 601, ?, ?, 'server', NULL, 'sess-r-late', 'vis-r-late', '{}', 1, 2)`,
+      ).run(hourBMs + 180_000, hourBMs + 180_000);
+      db.prepare(
+        `INSERT INTO event_dirty_hours(site_pk, hour_bucket)
+         VALUES (1, ?)`,
+      ).run(hourB);
+
+      // Before re-aggregation: dashboard immediately includes the late event via
+      // scoped fallback on hourB while reusing clean v2 hourA.
+      const beforeAgg = await queryTeamDashboardForTeam(
+        env,
+        "team-reuse",
+        twoHourWindow,
+        "hour",
+        ["site-reuse"],
+      );
+      expect(beforeAgg.source).toBe("rollup");
+      expect(beforeAgg.data.sites[0]!.overview).toMatchObject({
+        views: 2,
+        sessions: 3,
+        visitors: 3,
+        bounces: 2,
+      });
+
+      // Re-run hourly aggregation: only hourB is rewritten; hourA keeps aggregated_at = 77777.
+      const secondAgg = await runHourlyAggregation(env, scheduledTime);
+      expect(secondAgg.status).toBe("success");
+      expect(secondAgg.summary?.rollupRowsWritten).toBe(1);
+      const hourARow = db
+        .prepare(
+          `SELECT aggregated_at, visitors, sessions
+           FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?`,
+        )
+        .get(hourA) as Record<string, number>;
+      expect(hourARow).toEqual({
+        aggregated_at: 77777,
+        visitors: 1,
+        sessions: 1,
+      });
+
+      // Clear dirty marker (simulating event_hourly_rollup completion) and re-query.
+      db.prepare(
+        "DELETE FROM event_dirty_hours WHERE site_pk = 1 AND hour_bucket = ?",
+      ).run(hourB);
+      const afterAgg = await queryTeamDashboardForTeam(
+        env,
+        "team-reuse",
+        twoHourWindow,
+        "hour",
+        ["site-reuse"],
+      );
+      expect(afterAgg.source).toBe("rollup");
+      expect(afterAgg.data.sites[0]!.overview).toMatchObject({
+        views: 2,
+        sessions: 3,
+        visitors: 3,
+        bounces: 2,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves zero-visit event-only identities through rollup realtime viewsBaseline and handles 0->1->2 live transitions", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const hourMs = 3_600_000;
+      const baseMs = Date.UTC(2026, 10, 3, 10, 0);
+      const baseHour = baseMs / hourMs;
+      const endExclusiveMs = baseMs + 2 * hourMs;
+      const tailFromMs = endExclusiveMs - 5 * 60_000;
+      const visitVisitor = "11111111-1111-4111-8111-111111111111";
+      const eventVisitor = "22222222-2222-4222-8222-222222222222";
+      const visitSession = "a".repeat(64);
+      const eventSession = "b".repeat(64);
+
+      db.exec(`
+        INSERT INTO users(id, email, username, system_role)
+          VALUES ('owner-rt', 'owner-rt@example.test', 'owner-rt', 'user');
+        INSERT INTO teams(id, name, slug, owner_user_id)
+          VALUES ('team-rt', 'Realtime Team', 'team-rt', 'owner-rt');
+        INSERT INTO sites(id, team_id, name, domain, created_at)
+          VALUES ('site-rt', 'team-rt', 'Site RT', 'rt.example.test', 1);
+        INSERT INTO site_identities(site_pk, site_id)
+          VALUES (1, 'site-rt');
+        INSERT INTO event_names(site_pk, id, name)
+          VALUES (1, 701, 'signup');
+        INSERT INTO visits(
+          site_pk, site_id, visit_id, session_id, visitor_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms
+        ) VALUES (
+          1, 'site-rt', 'v-rt-1', '${visitSession}', '${visitVisitor}', 'complete',
+          ${baseMs + 60_000}, ${baseMs + 120_000}, '/landing', 'rt.example.test', 2500
+        );
+        INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES (
+          1, 'ev-rt-1', 701, ${baseMs + 180_000}, ${baseMs + 180_000},
+          'server', NULL, '${eventSession}', '${eventVisitor}', '{}', 1, 2
+        );
+      `);
+
+      const env = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "vitest-rt-secret",
+      } as Env;
+
+      const scheduledTime = (baseHour + 1 + 12) * hourMs;
+      expect((await runHourlyAggregation(env, scheduledTime)).status).toBe(
+        "success",
+      );
+      db.prepare(
+        `INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour)
+         VALUES (1, ?)`,
+      ).run(baseHour);
+
+      const partial =
+        await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+          env,
+          ["site-rt"],
+          {
+            startMs: baseMs,
+            endExclusiveMs,
+            nowMs: endExclusiveMs,
+            timeZone: "UTC",
+          },
+          "hour",
+          undefined,
+          {
+            viewsBaselineTailFromMs: tailFromMs,
+            includeViewsTrend: true,
+          },
+        );
+
+      expect(partial.overview.get("site-rt")).toMatchObject({
+        views: 1,
+        visitors: 2,
+        sessions: 2,
+        bounces: 1,
+      });
+      const viewsBaseline = partial.viewsBaseline;
+      expect(viewsBaseline).toBeDefined();
+      expect(
+        Boolean(viewsBaseline?.distinct?.zeroVisitSessionIndices?.length) ||
+          Boolean(viewsBaseline?.packedDistinct?.zeroVisitBits),
+      ).toBe(true);
+
+      const reducer = createObservedOverviewViews({
+        siteId: "site-rt",
+        fromMs: baseMs,
+        tailFromMs,
+        endExclusiveMs,
+      });
+      expect(reducer.installBaseline(viewsBaseline!)).toBe(true);
+      expect(reducer.read()).toMatchObject({
+        views: 1,
+        phase: "observed",
+        distinct: {
+          visitors: 2,
+          sessions: 2,
+          bounces: 1,
+        },
+      });
+
+      // 1st live pageview for the event-only zero-visit session: 0 -> 1 (bounce +1).
+      reducer.observeBatch([
+        {
+          siteId: "site-rt",
+          eventKind: "pageview",
+          eventType: "visit",
+          visitId: "live-rt-1",
+          startedAt: tailFromMs + 10_000,
+          eventAt: tailFromMs + 10_000,
+          pathname: "/app",
+          visitorId: eventVisitor,
+          sessionId: eventSession,
+        },
+      ]);
+      expect(reducer.read()).toMatchObject({
+        views: 2,
+        distinct: {
+          visitors: 2,
+          sessions: 2,
+          bounces: 2,
+        },
+      });
+
+      // 2nd live pageview for that same session: 1 -> 2 (bounce -1).
+      reducer.observeBatch([
+        {
+          siteId: "site-rt",
+          eventKind: "pageview",
+          eventType: "visit",
+          visitId: "live-rt-2",
+          startedAt: tailFromMs + 20_000,
+          eventAt: tailFromMs + 20_000,
+          pathname: "/app/settings",
+          visitorId: eventVisitor,
+          sessionId: eventSession,
+        },
+      ]);
+      expect(reducer.read()).toMatchObject({
+        views: 3,
+        distinct: {
+          visitors: 2,
+          sessions: 2,
+          bounces: 1,
+        },
+      });
     } finally {
       db.close();
     }
