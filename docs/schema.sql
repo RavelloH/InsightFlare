@@ -1007,6 +1007,27 @@ INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('visit_hourly_rollup', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
+CREATE TRIGGER notification_rule_channel_refs_same_team
+BEFORE INSERT ON notification_rule_channel_refs
+WHEN EXISTS (
+  SELECT 1
+  FROM notification_channels AS channel
+  JOIN notification_rules AS rule ON rule.id = NEW.rule_id
+  WHERE channel.id = NEW.channel_id AND channel.team_id IS NOT rule.team_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'notification channel belongs to another team');
+END;
+
+CREATE TRIGGER notification_rules_channel_refs_team_change
+BEFORE UPDATE OF team_id ON notification_rules
+WHEN NEW.team_id IS NOT OLD.team_id AND EXISTS (
+  SELECT 1 FROM notification_rule_channel_refs WHERE rule_id = OLD.id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'notification rule still refers to channels of its team');
+END;
+
 CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);
 
 INSERT INTO d1_migrations (name) VALUES

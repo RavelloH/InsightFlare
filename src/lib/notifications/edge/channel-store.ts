@@ -461,6 +461,16 @@ export async function updateNotificationChannel(
     };
   }
 
+  // Left out means all sites, which an edit has to say outright.
+  if (
+    input.scope !== undefined &&
+    !Object.prototype.hasOwnProperty.call(
+      safeParseRecord(input.scope),
+      "siteIds",
+    )
+  ) {
+    throw new Error("Invalid notification channel scope.siteIds");
+  }
   const values = {
     ...configValues,
     ...(input.name !== undefined ? { name: nameForWrite(input.name) } : {}),

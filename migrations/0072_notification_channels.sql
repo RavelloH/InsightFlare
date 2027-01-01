@@ -53,3 +53,26 @@ CREATE TABLE notification_rule_channel_refs (
 
 CREATE INDEX idx_notification_rule_channel_refs_channel
   ON notification_rule_channel_refs(channel_id);
+
+-- A rule refers to channels of its own team only. Checked here because the
+-- team of a rule or its channels can change between the read and the write.
+CREATE TRIGGER notification_rule_channel_refs_same_team
+BEFORE INSERT ON notification_rule_channel_refs
+WHEN EXISTS (
+  SELECT 1
+  FROM notification_channels AS channel
+  JOIN notification_rules AS rule ON rule.id = NEW.rule_id
+  WHERE channel.id = NEW.channel_id AND channel.team_id IS NOT rule.team_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'notification channel belongs to another team');
+END;
+
+CREATE TRIGGER notification_rules_channel_refs_team_change
+BEFORE UPDATE OF team_id ON notification_rules
+WHEN NEW.team_id IS NOT OLD.team_id AND EXISTS (
+  SELECT 1 FROM notification_rule_channel_refs WHERE rule_id = OLD.id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'notification rule still refers to channels of its team');
+END;

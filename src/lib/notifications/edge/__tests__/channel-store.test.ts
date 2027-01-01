@@ -260,6 +260,31 @@ describe("notification channels", () => {
     expect(stored("SELECT id FROM notification_rules")).toEqual([]);
   });
 
+  it("never lets a rule refer to another team's channel", async () => {
+    const channel = await webhook();
+    const rule = await ruleWith([channel.id]);
+    // As a write that read the rule before its channels were saved would.
+    expect(() =>
+      database.exec("UPDATE notification_rules SET team_id = 't2'"),
+    ).toThrow("still refers to channels");
+    database.exec("DELETE FROM notification_rule_channel_refs");
+    database.exec("UPDATE notification_rules SET team_id = 't2'");
+    expect(() =>
+      database.exec(
+        `INSERT INTO notification_rule_channel_refs VALUES ('${rule.id}', '${channel.id}')`,
+      ),
+    ).toThrow("another team");
+  });
+
+  it("does not widen a scope that an edit leaves unsaid", async () => {
+    const channel = await webhook({ scope: { siteIds: ["s1"] } });
+    for (const scope of [null, "all", {}]) {
+      await expect(
+        updateNotificationChannel(env, owner, channel.id, { scope }),
+      ).rejects.toThrow("scope.siteIds");
+    }
+  });
+
   it("goes away with its team, rules and references included", async () => {
     const channel = await webhook();
     await ruleWith([channel.id]);

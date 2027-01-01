@@ -862,6 +862,17 @@ export async function updateNotificationRule(
     ? await initialRuleState(env, nextType, nextCondition)
     : null;
   await notificationRuleDatabase(env).batch([
+    // Old references go first: a rule cannot change teams while it has them.
+    ...(input.recipient !== undefined
+      ? [
+          compileD1Mutation(
+            deleteFrom(schema.notification_rule_channel_refs, (columns) =>
+              eq(columns.rule_id, param(input.ruleId)),
+            ),
+            { tag: "notifications.channel_refs.delete" },
+          ),
+        ]
+      : []),
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
         set: {
@@ -910,15 +921,7 @@ export async function updateNotificationRule(
       { tag: "notifications.rules.update" },
     ),
     ...(input.recipient !== undefined
-      ? [
-          compileD1Mutation(
-            deleteFrom(schema.notification_rule_channel_refs, (columns) =>
-              eq(columns.rule_id, param(input.ruleId)),
-            ),
-            { tag: "notifications.channel_refs.delete" },
-          ),
-          ...channelRefInserts(input.ruleId, recipient.channels),
-        ]
+      ? channelRefInserts(input.ruleId, recipient.channels)
       : []),
   ]);
   const updated = await getNotificationRule(env, input.ruleId);
