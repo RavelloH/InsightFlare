@@ -590,12 +590,13 @@ export class ConversationAgent extends DurableObject<Env> {
           now: row.created_at,
           signal,
           results: this.store.results(row.conversation_id, turnId, details),
+          failures: this.store.failures(turnId),
           saveCard: (card) =>
             this.store.saveCard(row.conversation_id, turnId, card),
           card: (id) => this.store.card(row.conversation_id, turnId, id),
           saveProposal: (proposal) => this.store.saveProposal(turnId, proposal),
         },
-        { from: before?.next ?? 0, count },
+        { from: before?.next ?? 0, count, before: before?.text },
       );
       if (signal.aborted) return;
       const text = before ? `${before.text}\n\n${result.text}` : result.text;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { runJs } from "@/lib/edge/ai/agent/run-js";
+import type { Failures } from "@/lib/edge/ai/agent/store";
 import { type CliResult, printResult } from "@/lib/edge/ai/agent/table";
 import { runTool } from "@/lib/edge/ai/agent/tools";
 import type { Env } from "@/lib/edge/types";
@@ -20,7 +21,11 @@ const result: CliResult = {
 };
 
 describe("runTool", () => {
-  const run = (signal = new AbortController().signal) =>
+  const run = (
+    signal = new AbortController().signal,
+    failures: Failures = { calls: new Set(), lines: new Set(), inRow: 0 },
+    before?: string,
+  ) =>
     runTool(
       {
         id: "1",
@@ -43,10 +48,12 @@ describe("runTool", () => {
         now: 1,
         signal,
         results: memoryResults(),
+        failures,
         saveCard: vi.fn(),
         card: vi.fn(),
         saveProposal: vi.fn(),
       },
+      { from: 0, count: 1, before },
     );
 
   it("tells the model when a tool breaks, but not after a stop", async () => {
@@ -56,6 +63,42 @@ describe("runTool", () => {
     expect(failed.text).toContain("could not be read now");
     expect(failed.text).not.toContain("secret");
     await expect(run(AbortSignal.abort())).rejects.toThrow("secret detail");
+  });
+
+  it("sees what an earlier part of the call returned", async () => {
+    vi.mocked(runJs).mockReset();
+    vi.mocked(runJs).mockResolvedValue({ text: "Error: x", failed: true });
+    const failures = {
+      calls: new Set<string>(),
+      lines: new Set<string>(),
+      inRow: 3,
+    };
+    const { text } = await run(undefined, failures, "[r1] traffic");
+    expect(text).toBe("Error: x");
+  });
+
+  it("comes to an end when nothing works", async () => {
+    vi.mocked(runJs).mockReset();
+    vi.mocked(runJs).mockResolvedValue({ text: "Error: x", failed: true });
+    const after = async (inRow: number, calls: string[] = []) =>
+      (
+        await run(undefined, {
+          calls: new Set(calls),
+          lines: new Set(),
+          inRow,
+        })
+      ).text;
+    expect(await after(2)).toBe("Error: x");
+    expect(await after(3)).toContain("4 calls in a row failed");
+    expect(runJs).toHaveBeenCalledTimes(2);
+    expect(await after(8)).toContain("was not run");
+    expect(await after(0, ['run_js {"code":"1","why":""}'])).toContain(
+      "exactly the same failed before",
+    );
+    expect(await after(3, ['run_js {"code":"1","why":""}'])).toContain(
+      "4 calls in a row failed",
+    );
+    expect(runJs).toHaveBeenCalledTimes(2);
   });
 });
 

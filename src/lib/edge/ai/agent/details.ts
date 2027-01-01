@@ -15,12 +15,18 @@ export function assertShared(details: boolean, ...uses: boolean[]): void {
   if (!details && uses.some(Boolean)) throw new CliUsageError(NOT_SHARED);
 }
 
+const withoutValues = (condition: string) =>
+  condition.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+
 /** Whether a condition is about something that has to be shared. */
 export const usesDetails = (condition: string | undefined): boolean =>
   condition !== undefined &&
-  /\bevent\.payload\b|\bgeo\.(?:region|city)\b/i.test(
-    condition.replace(/"(?:[^"\\]|\\.)*"/g, '""'),
-  );
+  /\bpayload\b|\bgeo\.(?:region|city)\b/i.test(withoutValues(condition));
+
+/** Whether a condition is about whole sessions or visitors. */
+export const isAboutWhole = (condition: string | undefined): boolean =>
+  condition !== undefined &&
+  /\b(?:PAGE|EVENT|SESSION|VISITOR)\b/.test(withoutValues(condition));
 
 /** A saved condition, unless it names a value that is not shared. */
 export const sharedCondition = (condition: string, details: boolean): string =>
@@ -42,3 +48,6 @@ export function readablePageFilter(
     return null;
   }
 }
+
+export const WHOLE_CONDITION =
+  "A goal or a step is about a single view or event, such as 'page.path eq \"/cart\"'. For whole sessions or visitors read traffic with the condition as --filter, and without it for their share.";
