@@ -199,6 +199,10 @@ export interface AnswerCard {
   reference: readonly TypedDataset[];
 }
 
+/** One that draws a result has nothing that a dashboard could read again. */
+export const canSaveCard = ({ card }: Pick<AnswerCard, "card">) =>
+  card.queries.length > 0;
+
 /** What a condition gave when it was proposed. */
 interface ProposalResult {
   from: number;

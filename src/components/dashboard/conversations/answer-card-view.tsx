@@ -24,7 +24,7 @@ import { canvasHeaderIcon } from "@/components/dashboard/custom-dashboards/canva
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
 import { CardChromeProvider } from "@/components/dashboard/custom-dashboards/card-shell";
 import { formatDateSpan } from "@/components/dashboard/shell/dashboard-header-controls/range";
-import type { AnswerCard } from "@/lib/ai/conversations";
+import { type AnswerCard, canSaveCard } from "@/lib/ai/conversations";
 import type { TypedDataset } from "@/lib/analytics/dataset";
 import { getCanvasPreset } from "@/lib/custom-dashboards/contract/visualization-v2";
 
@@ -126,11 +126,13 @@ export function AnswerCardView({
                 label={messages.customDashboards.card.expand}
                 onClick={() => setExpanded(true)}
               />
-              <CardAction
-                icon={RiDashboardLine}
-                label={messages.conversations.cards.add}
-                onClick={() => setSaving(true)}
-              />
+              {canSaveCard(item) ? (
+                <CardAction
+                  icon={RiDashboardLine}
+                  label={messages.conversations.cards.add}
+                  onClick={() => setSaving(true)}
+                />
+              ) : null}
             </div>
           ),
         }}
@@ -138,7 +140,7 @@ export function AnswerCardView({
         <CanvasRender {...shown} note={`${about} · ${time}`} />
       </CardChromeProvider>
     ),
-    [about, card, messages, shown, time],
+    [about, card, item, messages, shown, time],
   );
   return (
     <div className="group/card h-full">
