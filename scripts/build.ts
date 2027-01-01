@@ -187,16 +187,6 @@ async function runViteBuild(
   const mode = resolveViteBuildMode(options.target);
   const resolvedSourceConfig = resolveConfigPath(options.config, root);
   const generatedArtifact = path.join(root, "dist", "server", "wrangler.json");
-  // Persist an in-progress marker outside dist/ before removing dist/ or
-  // starting Vite. Fail closed if the marker cannot be created.
-  writeFailedBuildMarker({
-    envName: options.envName,
-    reason: "build did not complete",
-    rootDir: root,
-    sourceConfigPath: resolvedSourceConfig,
-    status: "in-progress",
-    target: options.target,
-  });
   try {
     fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
     await runtime.runCommand(
@@ -290,6 +280,62 @@ async function runViteBuild(
         );
       }
     }
+    throw error;
+  }
+}
+
+export async function buildWorker(
+  argv: string[],
+  runtime: BuildRuntime,
+  env: NodeJS.ProcessEnv = process.env,
+  root = ROOT_DIR,
+): Promise<void> {
+  const options = parseCommonOptions(argv, env);
+  const startedAt = Date.now();
+  const stages: StageResult[] = [];
+  const resolvedSourceConfig = resolveConfigPath(options.config, root);
+
+  runtime.logHeader(options);
+  runtime.assertEnvironment(options);
+  assertBuildConfigAllowed(resolvedSourceConfig, options.envName, root);
+
+  // Persist an in-progress marker outside dist/ after target/config validation
+  // and before the first build stage. Fail closed if the marker cannot be created.
+  writeFailedBuildMarker({
+    envName: options.envName,
+    reason: "build did not complete",
+    rootDir: root,
+    sourceConfigPath: resolvedSourceConfig,
+    status: "in-progress",
+    target: options.target,
+  });
+
+  try {
+    stages.push(
+      await runtime.runStage(1, 4, "Verifying skills manifest", () =>
+        verifySkillsManifest(runtime, options),
+      ),
+    );
+    stages.push(
+      await runtime.runStage(2, 4, "Building UI packages", async () => {
+        if (hasFlag(argv, "skip-packages")) {
+          runtime.rlog.info("Reusing UI packages built earlier in this check.");
+          return;
+        }
+        await buildPackages(runtime, options);
+      }),
+    );
+    stages.push(
+      await runtime.runStage(3, 4, "Preparing build inputs", () =>
+        runPrebuild(runtime, options),
+      ),
+    );
+    stages.push(
+      await runtime.runStage(4, 4, "Building Cloudflare worker", () =>
+        runViteBuild(runtime, options, root),
+      ),
+    );
+  } catch (error) {
     try {
       writeFailedBuildMarker({
         envName: options.envName,
@@ -310,50 +356,6 @@ async function runViteBuild(
     }
     throw error;
   }
-}
-
-export async function buildWorker(
-  argv: string[],
-  runtime: BuildRuntime,
-  env: NodeJS.ProcessEnv = process.env,
-  root = ROOT_DIR,
-): Promise<void> {
-  const options = parseCommonOptions(argv, env);
-  const startedAt = Date.now();
-  const stages: StageResult[] = [];
-
-  runtime.logHeader(options);
-  runtime.assertEnvironment(options);
-  assertBuildConfigAllowed(
-    resolveConfigPath(options.config, root),
-    options.envName,
-    root,
-  );
-
-  stages.push(
-    await runtime.runStage(1, 4, "Verifying skills manifest", () =>
-      verifySkillsManifest(runtime, options),
-    ),
-  );
-  stages.push(
-    await runtime.runStage(2, 4, "Building UI packages", async () => {
-      if (hasFlag(argv, "skip-packages")) {
-        runtime.rlog.info("Reusing UI packages built earlier in this check.");
-        return;
-      }
-      await buildPackages(runtime, options);
-    }),
-  );
-  stages.push(
-    await runtime.runStage(3, 4, "Preparing build inputs", () =>
-      runPrebuild(runtime, options),
-    ),
-  );
-  stages.push(
-    await runtime.runStage(4, 4, "Building Cloudflare worker", () =>
-      runViteBuild(runtime, options, root),
-    ),
-  );
 
   runtime.logSummary(stages, startedAt);
   runtime.rlog.log(

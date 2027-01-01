@@ -4872,4 +4872,263 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("blocks default deploy after a real Stage-3 prebuild failure (with no dist or an old verified dist) while preserving clean, validation-error, and explicit --config behavior", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-prebuild-fail-deploy-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const marker = failedBuildMarkerPath(root);
+      const buildMetaPath = path.join(root, ".cache", "build-meta.json");
+      const assetsDir = path.join(root, "dist", "client", "assets");
+
+      // 1. Clean never-built control is allowed and falls back to wrangler.demo.toml.
+      const cleanCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-clean-control.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            cleanCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(cleanCalls).toEqual([
+        ["deploy", "--config", demoConfig, "--dry-run", "--minify"],
+      ]);
+
+      // 2. Target/config validation failure happens BEFORE marker creation and leaves the clean workspace untouched.
+      const invalidBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "invalid-target"],
+          {
+            ...invalidBase,
+            runCommand: async () => {
+              throw new Error("should not execute build stages");
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Unsupported target/);
+      expect(fs.existsSync(marker)).toBe(false);
+
+      const createRealPrebuildBuildRuntime = (
+        viteCalls: string[][],
+        emitVerifiedViteOutput: boolean,
+      ) => {
+        const base = createRuntime("build", "Build");
+        return {
+          ...base,
+          runCommand: async (
+            cmd: string,
+            args: string[],
+            cmdEnv?: NodeJS.ProcessEnv,
+            cwd?: string,
+            displayCommand?: string,
+          ) => {
+            if (
+              args.some((arg) =>
+                arg.endsWith(path.join("scripts", "check-skills.ts")),
+              )
+            ) {
+              return;
+            }
+            if (
+              args.some((arg) =>
+                arg.endsWith(path.join("scripts", "prebuild.ts")),
+              )
+            ) {
+              await base.runCommand(cmd, args, cmdEnv, root, displayCommand);
+              return;
+            }
+            if (args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))) {
+              viteCalls.push(args);
+              if (emitVerifiedViteOutput) {
+                fs.mkdirSync(path.dirname(generated), { recursive: true });
+                fs.writeFileSync(
+                  generated,
+                  JSON.stringify({
+                    main: "./index.js",
+                    name: "insightflare-demo",
+                    no_bundle: true,
+                  }),
+                );
+                fs.mkdirSync(assetsDir, { recursive: true });
+                for (const locale of SUPPORTED_LOCALES) {
+                  fs.writeFileSync(
+                    path.join(assetsDir, `locale-${locale}-test.js`),
+                    "export default {};\n",
+                  );
+                }
+              }
+              return;
+            }
+            if (
+              args.some((arg) =>
+                arg.endsWith(path.join("scripts", "prune-server-output.ts")),
+              )
+            ) {
+              return;
+            }
+            await base.runCommand(cmd, args, cmdEnv, cwd, displayCommand);
+          },
+        };
+      };
+
+      // 3. Real Stage-3 prebuild.ts failure with no dist/ (make .cache/build-meta.json a directory):
+      //    prebuild metadata write fails with exit 1, Vite never runs, marker is written,
+      //    and default deployWorker refuses with 0 dispatches.
+      fs.mkdirSync(buildMetaPath, { recursive: true });
+      const viteCallsNoDist: string[][] = [];
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+          createRealPrebuildBuildRuntime(viteCallsNoDist, false),
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Command failed with exit code 1/);
+      expect(viteCallsNoDist).toHaveLength(0);
+      expect(fs.existsSync(marker)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(marker, "utf8"))).toMatchObject({
+        status: "failed",
+        target: "demo",
+      });
+
+      const blockedNoDistCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-after-prebuild-fail.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedNoDistCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/last build failed/);
+      expect(blockedNoDistCalls).toHaveLength(0);
+
+      // Explicit --config remains allowed.
+      const explicitAfterPrebuildFail: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--config", demoConfig, "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-explicit-prebuild-fail.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            explicitAfterPrebuildFail.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(explicitAfterPrebuildFail).toEqual([
+        ["deploy", "--config", demoConfig, "--dry-run", "--minify"],
+      ]);
+
+      // 4. Remove blocker and run a verified build -> marker clears and default deploy selects dist/server/wrangler.json.
+      fs.rmSync(buildMetaPath, { recursive: true, force: true });
+      const viteCallsFirstSuccess: string[][] = [];
+      await buildWorker(
+        ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+        createRealPrebuildBuildRuntime(viteCallsFirstSuccess, true),
+        {},
+        root,
+      );
+      expect(viteCallsFirstSuccess).toHaveLength(1);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(provenance)).toBe(true);
+
+      // 5. Real Stage-3 prebuild.ts failure with an existing old verified dist/ MUST ALSO block default deploy
+      //    (must not silently select the stale verified artifact).
+      fs.rmSync(buildMetaPath, { recursive: true, force: true });
+      fs.mkdirSync(buildMetaPath, { recursive: true });
+      const viteCallsStaleDist: string[][] = [];
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+          createRealPrebuildBuildRuntime(viteCallsStaleDist, false),
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Command failed with exit code 1/);
+      expect(viteCallsStaleDist).toHaveLength(0);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(provenance)).toBe(true);
+      expect(fs.existsSync(marker)).toBe(true);
+
+      const blockedStaleDistCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(
+              root,
+              "deploy-after-stale-prebuild-fail.log",
+            ),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedStaleDistCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/last build failed/);
+      expect(blockedStaleDistCalls).toHaveLength(0);
+
+      // 6. Removing the blocker and completing a verified rebuild clears the marker and restores default deploy.
+      fs.rmSync(buildMetaPath, { recursive: true, force: true });
+      const viteCallsFinalSuccess: string[][] = [];
+      await buildWorker(
+        ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+        createRealPrebuildBuildRuntime(viteCallsFinalSuccess, true),
+        {},
+        root,
+      );
+      expect(viteCallsFinalSuccess).toHaveLength(1);
+      expect(fs.existsSync(marker)).toBe(false);
+
+      const recoveredCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-recovered-prebuild.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            recoveredCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(recoveredCalls).toEqual([
+        ["deploy", "--config", generated, "--dry-run"],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
