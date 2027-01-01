@@ -77,10 +77,12 @@ function tableOf(
       semanticType !== "display-label" && id !== "canvas-other",
   );
   return {
-    columns: shown.map(({ id, role, additivity }) => ({
+    columns: shown.map(({ id, role, additivity, unit }) => ({
       name: id,
       key: role === "dimension",
       add: additivity === "additive",
+      ...(role === "measure" &&
+        (unit === "ratio" || (unit === "ms" && !inSeconds(id))) && { unit }),
     })),
     rows: rows.map(({ values }) =>
       shown.map(({ id, type, unit }): CliValue => {
@@ -506,6 +508,12 @@ export function createCards(input: CardInput) {
         const before = data.referenceDatasets.find(
           ({ id }) => id === dataset.id,
         );
+        // One of several results can be about another time than the card.
+        const { window } = dataset.metadata;
+        const own =
+          card.queries.length === 0 && window
+            ? ranges.make(window.fromMs, window.toMs)
+            : range;
         const now = tableOf(dataset, interval, ranges, sites);
         // Most hours of a week have little to say.
         if (dataset.columns.some((x) => x.semanticType === "day-of-week"))
@@ -533,12 +541,12 @@ export function createCards(input: CardInput) {
               .map(({ name }) => name)
               .slice(0, 5)
               .join(", "),
-            range.label +
+            own.label +
               (before
                 ? `, compared with ${ranges.timeOf(2 * range.from - range.to)}..${ranges.timeOf(range.from)}`
                 : ""),
           ].join(" | "),
-          range: { from: range.from, to: range.to },
+          range: { from: own.from, to: own.to },
           siteIds,
           more: Boolean(dataset.metadata.truncated),
           notes: inMs.length

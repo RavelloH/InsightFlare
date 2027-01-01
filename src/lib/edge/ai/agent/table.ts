@@ -6,6 +6,8 @@ export interface CliColumn {
   key?: boolean;
   /** Its rows may be added up. A visitor can be in several rows. */
   add?: boolean;
+  /** What its numbers are, where the name does not say so. */
+  unit?: "ratio" | "ms";
   /** Holds everything that has no column of its own. */
   rest?: boolean;
 }

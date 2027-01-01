@@ -116,8 +116,12 @@ function tableOf(
       const same = known.filter((column) => column.name === name);
       const cells = rows.map((row) => cellOf(row[name]));
       const isText = cells.some((x) => typeof x === "string" && !isPercent(x));
+      const unit = cells.some(isPercent)
+        ? undefined
+        : same.find((column) => column.unit)?.unit;
       return {
         name,
+        ...(unit && { unit }),
         key: isText || same.some(({ key }) => key),
         // A count of its own adds up, unless it is of visitors or an average.
         add:

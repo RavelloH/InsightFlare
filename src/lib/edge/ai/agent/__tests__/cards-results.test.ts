@@ -227,10 +227,46 @@ describe("cards of results", () => {
     const { text } = await runJs("r1.rows");
     expect(text).toContain("does not have all rows");
     expect(results.get("r4")).toMatchObject({ more: true });
-    await draw({ chart: "line", data: "r4", bind: { value: "views_change" } });
-    expect(saved[2]!.datasets[0]!.rows[0]!.values).toMatchObject({
-      views_change: { value: 0.5 },
+    // The one that was drawn before, and what code made of it, keep the unit.
+    await runJs("r2.rows.map((x, i) => ({ ...x, mixed: i ? 0.5 : '+50%' }))");
+    for (const id of ["r4", "r2", "r5"]) {
+      const { text: drawn } = await draw({
+        chart: "line",
+        data: id,
+        bind: { value: "views_change" },
+      });
+      expect(drawn).toContain("is ready");
+      const [dataset] = saved.at(-1)!.datasets;
+      expect(
+        dataset!.columns.find((x) => x.id === "views_change"),
+      ).toMatchObject({ unit: "ratio" });
+      expect(dataset!.rows[0]!.values).toMatchObject({
+        views_change: { value: 0.5 },
+      });
+      if (id === "r5")
+        expect(dataset!.rows.map(({ values }) => values.mixed)).toMatchObject([
+          { value: 0.5 },
+          { value: 0.5 },
+        ]);
+    }
+  });
+
+  it("keeps the time of each result", async () => {
+    const { add, draw, results, saved } = open();
+    const day = 86_400_000;
+    const columns = [{ name: "day", key: true }, { name: "n" }];
+    const [a, b] = [LAST_7_DAYS.from, LAST_7_DAYS.from + day].map((from, i) => {
+      const range = { from, to: from + day };
+      add({ columns, rows: [[`2026-12-2${i + 1}`, 1]], range });
+      return range;
     });
+    await draw({
+      chart: "line",
+      data: ["r1", "r2"],
+      bind: { time: "q1.day", value: "q1.n" },
+    });
+    expect(saved[0]!.window).toMatchObject({ from: a!.from, to: b!.to });
+    expect(results.get("r3")!.range).toEqual(a);
   });
 
   it("joins two results of the same time", async () => {

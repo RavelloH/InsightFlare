@@ -70,11 +70,13 @@ export interface ResultData {
 }
 
 /** How the numbers of a column are read, by its name and its values. */
-function measureOf(name: string, values: readonly CliValue[]) {
+function measureOf({ name, unit }: CliColumn, values: readonly CliValue[]) {
+  if (unit) return { unit, read: Number };
   if (values.some(isPercent))
     return {
       unit: "ratio",
-      read: (value: CliValue) => Number(String(value).slice(0, -1)) / 100,
+      read: (value: CliValue) =>
+        isPercent(value) ? Number(value.slice(0, -1)) / 100 : Number(value),
     };
   const numbers = values.map(Number);
   if (
@@ -170,7 +172,7 @@ function datasetOf(
           name === "source" && v === "(direct)" ? "" : String(v),
       };
     }
-    const { unit, read } = measureOf(name, values);
+    const { unit, read } = measureOf(columns[at]!, values);
     const column: DatasetColumn = {
       ...base,
       role: "measure",
