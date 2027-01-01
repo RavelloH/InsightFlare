@@ -291,8 +291,9 @@ const trackingNotes: Record<string, string[]> = {
     "allowedDomains replaces the list; keep the primary domain first. Prefer canonical blocking fields for domain/path rules.",
   ],
   privacy: [
-    "Read current privacy settings before changing collection behavior. Only respectDoNotTrack and euMode are writable through the current MCP privacy patch.",
-    "respectDoNotTrack covers both Do Not Track and Global Privacy Control and is off by default. While it is on, visitors sending either signal are not recorded.",
+    "Read current privacy settings before changing collection behavior. Writable privacy patch fields are respectDoNotTrack, euMode, and trackingStrength (conflicting euMode and trackingStrength values are rejected).",
+    "euMode=true sets trackingStrength to weak (daily_server_hash). euMode=false transitions weak to smart (eu_daily_hash_non_eu_local_storage) and leaves smart or strong (persistent_local_storage) unchanged.",
+    "respectDoNotTrack covers both Do Not Track and Global Privacy Control and is off by default. visitorTokenMode and dataRetentionDays are deprecated legacy v1 fields; D1 traffic tables are retained indefinitely (trafficRetentionPolicy='indefinite').",
   ],
   blocking: [
     "Query parameter rules need trackQuery on. Updates that would combine them with trackQuery off fail with validation_failed.",
