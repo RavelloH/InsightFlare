@@ -14,6 +14,12 @@ import {
   perDay,
   weekdayOf,
 } from "./detect";
+import {
+  findNewReferrers,
+  MAX_NEW_REFERRERS,
+  REFERRER_FOLLOWED_DAYS,
+  referrerSince,
+} from "./referrers";
 import { median } from "./statistics";
 
 /**
@@ -81,7 +87,7 @@ export interface InsightLive {
 
 export interface InsightRecord {
   readonly id: string;
-  readonly family: InsightFamily | "trend";
+  readonly family: InsightFamily | "trend" | "referrer";
   readonly direction: InsightDirection;
   status: InsightStatus;
   important: boolean;
@@ -108,6 +114,13 @@ export interface InsightRecord {
   hourly?: InsightHours;
   /** What the leading signal of a day or a week came from. */
   cause?: InsightCause;
+  /** Of a new source: its main host and the days it was not seen in. */
+  referrer?: InsightReferrer;
+}
+
+export interface InsightReferrer {
+  readonly host: string;
+  readonly days: number;
 }
 
 /** Nothing but some hours were unusual so far. */
@@ -242,6 +255,9 @@ function measure(days: readonly InsightDay[], signal: InsightSignal): number {
           (day) => day.visitors,
         )
       );
+    // A new source is never measured again from its days.
+    case "referrer":
+      return signal.value;
     default:
       return median(
         days.map((day) =>
@@ -275,7 +291,8 @@ export function insightSeriesOf(
   days: readonly InsightDay[],
   { family, startDay, lastDay, signals, series }: InsightRecord,
 ): InsightSeries | undefined {
-  if (isLiveOnly({ signals })) return undefined;
+  // A new source is told with its numbers alone.
+  if (family === "referrer" || isLiveOnly({ signals })) return undefined;
   const until = lastDay + SERIES_DAYS_AFTER;
   if (series && series.first + series.values.length > until) return series;
   const last = Math.min(until, days.at(-1)?.day ?? 0);
@@ -403,6 +420,7 @@ const exclusionsOf = (insights: readonly InsightRecord[]): InsightExclusion[] =>
       handling === "normal" &&
       !rebased &&
       family !== "trend" &&
+      family !== "referrer" &&
       (status === "open" || status === "recovered")
         ? [
             {
@@ -438,6 +456,7 @@ export function analyzeInsightDays(input: {
   const insights = input.insights.map((insight) => ({ ...insight }));
   let levels = [...input.levels];
   const changes: InsightChange[] = [];
+  let newReferrers = 0;
 
   for (let end = 1; end <= input.days.length; end += 1) {
     const days = input.days.slice(0, end);
@@ -596,6 +615,57 @@ export function analyzeInsightDays(input: {
       record.status = "level";
       record.rebased = true;
       log(record, "level");
+    }
+
+    const reported = insights.filter(({ family }) => family === "referrer");
+    for (const record of reported) {
+      if (today - record.startDay >= REFERRER_FOLLOWED_DAYS) continue;
+      const lead = record.signals[0]!;
+      const since = referrerSince(days, lead.name, record.startDay);
+      if (!since || since.lastDay <= record.lastDay) continue;
+      record.lastDay = since.lastDay;
+      record.signals = [
+        {
+          ...lead,
+          value: since.visitors,
+          change: since.visitors,
+          day: since.lastDay,
+        },
+      ];
+    }
+    for (const found of findNewReferrers(days)) {
+      if (newReferrers >= MAX_NEW_REFERRERS) break;
+      if (reported.some(({ signals }) => signals[0]!.name === found.name))
+        continue;
+      newReferrers += 1;
+      const signal: InsightSignal = {
+        metric: "referrer",
+        name: found.name,
+        window: "month",
+        value: found.visitors,
+        expected: 0,
+        change: found.visitors,
+        strong: false,
+      };
+      const record: InsightRecord = {
+        id: input.createId(),
+        family: "referrer",
+        direction: "up",
+        status: "trend",
+        important: false,
+        startDay: found.firstDay,
+        lastDay: found.lastDay,
+        signals: [{ ...signal, day: found.lastDay }],
+        peak: 0,
+        automated: false,
+        weekly: false,
+        rebased: false,
+        handling: null,
+        handledPeak: null,
+        referrer: { host: found.host, days: days.length },
+      };
+      insights.push(record);
+      log(record, "new", signal);
     }
 
     // Once a week is enough for what takes eight weeks to show.

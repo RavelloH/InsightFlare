@@ -133,6 +133,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
         ["level", 27],
       ],
     },
+    {
+      family: "referrer",
+      direction: "up",
+      status: "trend",
+      start: 6,
+      last: 0,
+      signals: [["referrer", "perplexity.ai", 0.09, 0, "month"]],
+    },
   ],
   // Shop: a video brings buyers, and a coupon stops working.
   "demo-site-002": [
@@ -184,6 +192,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
         ["level", 12],
       ],
       handled: ["normal", "Alex Rivera"],
+    },
+    {
+      family: "referrer",
+      direction: "up",
+      status: "trend",
+      start: 11,
+      last: 2,
+      signals: [["referrer", "pinterest.com", 0.05, 0, "month"]],
     },
   ],
   // News: one story in the evening, and a source that dries up.
@@ -307,6 +323,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
         ["source", "hackernews.com", 1.05, 0.02],
         ["page", "/sdk/go", 0.88, 0.07],
       ],
+    },
+    {
+      family: "referrer",
+      direction: "up",
+      status: "trend",
+      start: 3,
+      last: 1,
+      signals: [["referrer", "lobste.rs", 0.12, 0, "month"]],
     },
   ],
   // Turned off until someone turns it on.

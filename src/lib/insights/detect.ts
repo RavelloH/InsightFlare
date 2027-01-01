@@ -20,7 +20,9 @@ export type InsightMetric =
   | "bounceRate"
   | "duration"
   | "unknownCountry"
-  | "stopped";
+  | "stopped"
+  /** A source site that had not been seen before. */
+  | "referrer";
 /** Changes of one family and direction are one matter to the reader. */
 export type InsightFamily =
   "traffic" | "event" | "quality" | "goal" | "unknownCountry" | "stopped";

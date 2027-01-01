@@ -6,13 +6,14 @@ import type {
 import type { Env } from "@/lib/edge/types";
 import { dueInsightDay, insightDayAt } from "@/lib/insights/calendar";
 import type { InsightDay } from "@/lib/insights/day-summary";
-import { type InsightLevel, MIN_INSIGHT_DAYS } from "@/lib/insights/detect";
+import type { InsightLevel } from "@/lib/insights/detect";
 import {
   analyzeInsightDays,
   type InsightRecord,
   insightSeriesOf,
   SERIES_DAYS_AFTER,
 } from "@/lib/insights/lifecycle";
+import { MIN_REFERRER_DAYS } from "@/lib/insights/referrers";
 import { sendLiveInsights } from "@/lib/notifications/edge/notification-task";
 
 import { explainInsights } from "./causes";
@@ -142,7 +143,7 @@ async function analyzeSite(
     firstDay === null
       ? lastDay + 1
       : Math.max(
-          firstDay + MIN_INSIGHT_DAYS - 1,
+          firstDay + MIN_REFERRER_DAYS - 1,
           lastDay - (isHistory ? HISTORY_DAYS : MAX_LATE_DAYS) + 1,
           after + 1,
         );

@@ -201,11 +201,36 @@ describe("insight days", () => {
         '["Chrome","Linux","DE","Europe/Berlin"]': 1,
       },
       goals: {},
+      // Two pages of one visit.
+      engaged: { "news.example": 1 },
     });
     expect(next).toMatchObject({
       visitors: 1,
       counts: { event: { signup: 1 } },
     });
+  });
+
+  it("counts the visits that did more than arrive from elsewhere", async () => {
+    const from = (
+      visitor: string,
+      referrer: string,
+      values: Record<string, string | number> = {},
+    ) =>
+      visit("2026-12-10T10:00:00Z", {
+        visitor_id: visitor,
+        referrer_host: referrer,
+        ...values,
+      });
+    from("a", "news.example");
+    from("b", "news.example", { duration_ms: 10_000 });
+    from("c", "");
+    from("d", "www.example.com", { duration_ms: 20_000 });
+    from("e", "shop.example.com", { duration_ms: 20_000 });
+    from("f", "checkout.stripe.com", { duration_ms: 20_000 });
+    from("g", "localhost", { duration_ms: 20_000 });
+
+    const [day] = await count("2026-12-10");
+    expect(day!.engaged).toEqual({ "news.example": 1 });
   });
 
   it("keeps which visitors had both names, by what brought them", async () => {

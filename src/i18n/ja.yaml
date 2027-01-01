@@ -1878,6 +1878,13 @@ insights:
     mostly: "主な発生ページ"
     visitors: "{value} 人（通常は約 {expected} 人）"
     events: "{value} 回（当日の合計 {total} 回）"
+  discoveries:
+    title: "新しい発見"
+    firstSeen: "過去 {days} 日間で初めて確認"
+    visitors: "累計 {value} 人の訪問者"
+    more: "すべて表示（{count}）"
+    less: "折りたたむ"
+    view: "データを見る"
   filters:
     category: "カテゴリ"
     importance: "重要度"
@@ -1892,6 +1899,7 @@ insights:
     goal: "目標"
     quality: "訪問の質"
     trend: "長期傾向"
+    discovery: "発見"
     data: "データの問題"
   subjects:
     visitors: "訪問者数"
@@ -1905,6 +1913,7 @@ insights:
     bounceRate: "直帰率"
     duration: "平均滞在時間"
     unknownCountry: "国・地域が不明な訪問者の割合"
+    referrer: "{name}"
   deletedGoal: "削除された目標"
   titles:
     up: "{subject}が大きく上昇"
@@ -1914,6 +1923,7 @@ insights:
     stopped: "データをほとんど受信していません"
     spike: "{subject}が急増"
     silent: "訪問を受信していません"
+    referrer: "新しい参照元：{subject}"
   numbers:
     day: "{value}、普段は約{expected}"
     week: "7日間で{value}、普段は約{expected}"

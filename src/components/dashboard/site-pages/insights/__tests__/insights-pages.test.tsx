@@ -161,14 +161,15 @@ const settings = (values: Partial<InsightSettings>): InsightSettings => ({
   historyDays: 180,
   ...values,
 });
+/** Answers the list of changes; nothing is new. */
 const answer = (values: Partial<InsightPage>) =>
-  vi.mocked(fetchInsights).mockResolvedValue({
+  vi.mocked(fetchInsights).mockImplementation(async (_, { category }) => ({
     settings: settings({}),
-    items: [],
     goals: {},
     next: null,
     ...values,
-  });
+    items: category === "discovery" ? [] : (values.items ?? []),
+  }));
 
 describe("the insights page", () => {
   it("lists changes and opens one with its data", async () => {
@@ -235,6 +236,35 @@ describe("the insights page", () => {
       expect.anything(),
     );
     expect(container.textContent).not.toContain("Visitors: clearly up");
+  });
+
+  it("lists new sources apart and leads to their visits", async () => {
+    await page();
+    await shows(copy.discoveries.title);
+    expect(container.textContent).toContain("New referrer: perplexity.ai");
+    expect(container.textContent).toContain("First seen in 180 days");
+    await act(async () =>
+      container
+        .querySelector<HTMLElement>(
+          `[aria-label^="${copy.discoveries.view} · "]`,
+        )!
+        .click(),
+    );
+    expect(navigateWithTransition).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining("perplexity.ai"),
+    );
+  });
+
+  it("shows only new sources when asked for them", async () => {
+    globalThis.window.history.replaceState(
+      null,
+      "",
+      "/en/app/t/s/insights?category=discovery",
+    );
+    await page();
+    await shows("New referrer: perplexity.ai");
+    expect(container.querySelector('[role="group"]')).toBeNull();
   });
 
   it("offers to turn insights on, but only to managers", async () => {
@@ -396,12 +426,12 @@ describe("the order of insights", () => {
     await page();
     await shows("Visitors: clearly up");
     const groups = () =>
-      Array.from(container.querySelectorAll("section[aria-labelledby]")).map(
-        (section) => [
+      Array.from(container.querySelectorAll("section[aria-labelledby]"))
+        .map((section) => [
           section.querySelector("h2")!.textContent,
           section.querySelectorAll('[role="group"]').length,
-        ],
-      );
+        ])
+        .filter(([title]) => title !== copy.discoveries.title);
     const { items } = demoInsightPage(SITE, {});
     const before = groups();
     expect(before.map(([title]) => title)).toEqual([

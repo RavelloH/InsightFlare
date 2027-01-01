@@ -33,6 +33,7 @@ export interface InsightTextMessages {
     | "important"
     | "automated"
     | "cause"
+    | "discoveries"
   > & {
     readonly detail: Pick<AppMessages["insights"]["detail"], "firstSeen">;
   };
@@ -116,6 +117,10 @@ export function insightTitle(
     return lead.window === "hours" ? titles.silent : titles.stopped;
   // The direction of an insight tells good from bad, not more from less.
   const isMore = lead.value > lead.expected;
+  if (item.family === "referrer")
+    return formatI18nTemplate(titles.referrer, {
+      subject: insightSubject(lead, context),
+    });
   const template =
     item.family === "trend"
       ? isMore
@@ -148,6 +153,11 @@ export function insightNumbers(
   signal: InsightSignal,
   { locale, messages }: TextContext,
 ): string {
+  // Nothing was usual for a source that is new.
+  if (signal.metric === "referrer")
+    return formatI18nTemplate(messages.insights.discoveries.visitors, {
+      value: insightValue(signal.metric, signal.value, locale),
+    });
   return formatI18nTemplate(messages.insights.numbers[signal.window], {
     hours: signal.hours ?? 1,
     value: insightValue(signal.metric, signal.value, locale),
