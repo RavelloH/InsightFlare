@@ -206,6 +206,67 @@ export function metricTitle(metric: Metric, copy: Copy) {
     : grouped;
 }
 
+/** Whether a condition keeps the amounts of a single currency. */
+const keepsUnit = (
+  { unit }: Metric,
+  { path, operator, values }: MetricCondition,
+) =>
+  unit.kind === "currency" &&
+  path === unit.path &&
+  operator === "is" &&
+  values.length === 1;
+const withCode = (metric: Metric, title: string) => {
+  const code = metric.conditions.find((entry) => keepsUnit(metric, entry))
+    ?.values[0];
+  return code ? `${title} · ${code}` : title;
+};
+
+/** The figure alone, as it is written at an axis. */
+export const figureName = (metric: Metric, copy: Copy) =>
+  withCode(
+    metric,
+    metricTitle(
+      {
+        ...metric,
+        groups: [],
+        conditions: [],
+        ...(metric.operation === "count" ? {} : { each: undefined }),
+      },
+      copy,
+    ),
+  );
+
+/** The same as the title, with what tells cards apart in front: a card shows
+ * the start of it, and two currencies would read alike. */
+export function plannedTitle(metric: Metric, copy: Copy) {
+  const { operation, each } = metric;
+  const conditions = metric.conditions.filter(
+    (entry) => !keepsUnit(metric, entry),
+  );
+  const once =
+    operation !== "count" && each && each.keep !== "count" ? each : undefined;
+  const short = metricTitle(
+    { ...metric, conditions: [], ...(once ? { each: undefined } : {}) },
+    copy,
+  );
+  const named = withCode(metric, short);
+  const title = once
+    ? formatI18nTemplate(copy.titles.once, {
+        title: named,
+        object: once.by.startsWith("/")
+          ? fieldName(once.by)
+          : copy.objects[once.by as "visitor" | "session"],
+        keep: copy.keeps[once.keep as keyof typeof copy.keeps],
+      })
+    : named;
+  return conditions.length
+    ? formatI18nTemplate(copy.titles.where, {
+        title,
+        conditions: conditionsText(conditions, copy),
+      })
+    : title;
+}
+
 export const metricLabels = (metric: Metric, copy: Copy): MetricLabels => ({
   title: metricTitle(metric, copy),
   raw: (title) => formatI18nTemplate(copy.titles.raw, { title }),

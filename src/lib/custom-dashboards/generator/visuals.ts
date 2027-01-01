@@ -2,6 +2,7 @@
  * a display only names a chart, its sizes and the fields that are bound. */
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { getCanvasPreset } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { fieldName } from "@/lib/custom-dashboards/presets/metric-text";
 import type {
   CompiledMetric,
   Metric,
@@ -21,6 +22,8 @@ export interface Display {
 
 /** The bars that fit a card of one row, and of two. */
 const LOW = 3;
+/** The rows that fit a table of one row, below its head. */
+const LOW_ROWS = 2;
 const HIGH = 10;
 /** Longer names than this leave no room for bars in one column. */
 const SHORT_LABEL = 10;
@@ -79,6 +82,27 @@ export function displaysOf(
             },
           ],
         };
+  const bound = [
+    ...(recipe.bind.dimensions ?? []),
+    ...(recipe.bind.category ?? []),
+    ...(recipe.bind.series ?? []),
+  ];
+  /** A table heads its columns with names, not with paths. */
+  const headed = [
+    ...(written.styles ?? []),
+    ...metric.groups
+      .filter(({ kind }) => kind !== "time")
+      .flatMap((group, index) =>
+        group.kind === "field" &&
+        bound[index] !== undefined &&
+        !styles.some(({ field }) => field === bound[index])
+          ? {
+              field: bound[index],
+              style: { label: fieldName(group.path).slice(0, LABEL_LENGTH) },
+            }
+          : [],
+      ),
+  ];
   const display = (
     chart: CardRecipe["chart"],
     sizes: readonly CardSize[],
@@ -104,7 +128,11 @@ export function displaysOf(
   if (recipe.chart === "metric-list")
     return display("metric-list", ["fat", "bigCube"]);
   if (recipe.chart === "table")
-    return display("table", rows > LOW ? ["tall", "bigCube"] : ["fat", "tall"]);
+    return display(
+      "table",
+      rows > LOW_ROWS ? ["tall", "bigCube"] : ["fat", "tall"],
+      { styles: headed },
+    );
 
   if (timed) {
     const sizes: CardSize[] = splits ? ["bigCube", "fat"] : ["fat", "bigCube"];
@@ -127,26 +155,24 @@ export function displaysOf(
             "time-bar-stacked",
           )
         : []),
-      ...(splits ? [] : display(recipe.chart, sizes)),
-      ...(recipe.chart === "line" && !splits ? [] : display("line", sizes)),
+      // A line of one row has no axis to read a value from, and bars do.
+      ...(splits ? [] : display("time-bar", sizes)),
+      ...display("line", sizes),
       ...(splits || !adds ? [] : display("area", sizes)),
     ];
   }
 
-  const bound = [
-    ...(recipe.bind.category ?? []),
-    ...(recipe.bind.series ?? []),
-  ];
   const table = display(
     "table",
     bound.length > 1 || longest > SHORT_LABEL * 2
       ? ["bigCube", "tall", "fat"]
-      : rows > LOW
+      : rows > LOW_ROWS
         ? ["tall", "bigCube", "fat"]
         : ["fat", "tall", "bigCube"],
     {
       bind: { dimensions: bound, measures: recipe.bind.value ?? [] },
       options: split ? { shading: "hide" } : {},
+      styles: headed,
     },
   );
   const bars = display(

@@ -188,6 +188,14 @@ export function collectCandidates(
     ...profile.dimensions,
     ...codes.filter((entry) => !profile.dimensions.includes(entry)),
   ];
+  /** Fields that only say what an amount is in tell little by themselves. */
+  const units = new Set(
+    numbers.flatMap((entry) => {
+      const said = known(unitQuestion(entry, profile));
+      const split = said && unitAnswer(said[0]!, profile).split;
+      return split && !fields.includes(split) ? [split] : [];
+    }),
+  );
   for (const [index, entry] of picked(
     dimensions,
     fields,
@@ -200,7 +208,7 @@ export function collectCandidates(
         ...about,
         key: `count:by:${entry.path}`,
         part: "breakdown",
-        worth: 66 - index * 5,
+        worth: 66 - index * 5 - (units.has(entry.path) ? 20 : 0),
       },
       () => ({ metric }),
     );

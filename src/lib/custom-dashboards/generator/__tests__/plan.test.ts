@@ -131,6 +131,22 @@ describe("with its answers", () => {
     );
     const total = plan.cards.find(({ key }) => key === "total:/amount")!;
     expect(total.display.id).toBe("table");
+    // What a card shows of its title tells two currencies apart.
+    const starts = plan.cards
+      .filter(({ key }) => key.startsWith("total:"))
+      .map(({ title }) => title.slice(0, 30));
+    expect(new Set(starts).size).toBe(starts.length);
+    expect(starts).toContain("Total amount by Day · CNY, one");
+    expect(
+      plan.cards.every(({ title }) => title.includes("isTest ≠ true")),
+    ).toBe(true);
+    // A narrow card cuts its title, so its axis says the currency as well.
+    const byMethod = plan.cards.find(
+      ({ key }) => key === "total:/amount:by=CNY",
+    )!;
+    expect(JSON.stringify(byMethod.display.recipe.styles)).toContain(
+      "Total amount · CNY",
+    );
     // No card puts the amounts of two currencies on one axis.
     for (const { metric, display } of plan.cards)
       if (metric.path === "/amount" && display.id !== "table")

@@ -15,16 +15,19 @@ import {
 } from "@/lib/custom-dashboards/presets/__tests__/business-events";
 import type { GuidedContext } from "@/lib/custom-dashboards/presets/guided";
 import {
+  figureName,
   metricLabels,
-  metricTitle,
+  plannedTitle,
 } from "@/lib/custom-dashboards/presets/metric-text";
 import { getMessages } from "@/lib/i18n/messages";
 
 const copy = getMessages("en").customAnalyses.metric;
 export const text: PlanText = {
-  labels: (metric) => metricLabels(metric, copy),
-  figure: (metric) =>
-    metricTitle({ ...metric, groups: [], conditions: [] }, copy),
+  labels: (metric) => ({
+    ...metricLabels(metric, copy),
+    title: plannedTitle(metric, copy),
+  }),
+  figure: (metric) => figureName(metric, copy),
 };
 
 export const readOf = (
