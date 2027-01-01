@@ -28,7 +28,6 @@ import {
   ONE_UNIT,
   type Question,
   questionsOf,
-  type Suggestion,
   suggestMetrics,
 } from "@/lib/custom-dashboards/presets/suggestions";
 import type { Locale } from "@/lib/i18n/config";
@@ -50,7 +49,6 @@ interface Row {
   readonly chosen: boolean;
   readonly written: WrittenMetric;
   readonly own: boolean;
-  readonly repeated?: Suggestion["repeated"];
 }
 
 export interface MetricPlan {
@@ -110,7 +108,7 @@ export function useMetricPlan({
   const rowOf = (
     id: string,
     metrics: readonly WrittenMetric[],
-    rest: Pick<Row, "open" | "own" | "repeated">,
+    rest: Pick<Row, "open" | "own">,
   ): Row => {
     const made = metrics.map((written) => ({
       title: metricTitle(written.metric, copy),
@@ -140,7 +138,7 @@ export function useMetricPlan({
     };
   };
   const suggested = suggestions.map((suggestion) => {
-    const { id, metrics, questions, repeated } = suggestion;
+    const { id, metrics, questions } = suggestion;
     const written = said.written[id];
     const followed = metrics.some(({ groups }) => groups[0]?.kind === "time");
     if (written)
@@ -154,7 +152,7 @@ export function useMetricPlan({
             ? [{ ...written, metric: daily(written.metric) }]
             : []),
         ],
-        { open: false, own: false, repeated },
+        { open: false, own: false },
       );
     return rowOf(
       id,
@@ -162,7 +160,6 @@ export function useMetricPlan({
       {
         open: questions.some((question) => !isAnswered(question, said.answers)),
         own: false,
-        repeated,
       },
     );
   });
@@ -213,6 +210,7 @@ function Ask({
   const values: Record<string, string | number> = {
     field: fieldName(question.path),
     ...("count" in question ? { count: question.count } : {}),
+    ...("distinct" in question ? { distinct: question.distinct } : {}),
     ...("total" in question ? { total: question.total } : {}),
     ...("value" in question ? { value: question.value } : {}),
     ...("example" in question ? { example: question.example } : {}),
@@ -224,30 +222,41 @@ function Ask({
           ["include", copy.answers.include],
           ["exclude", copy.answers.exclude],
         ]
-      : question.kind === "minor"
+      : question.kind === "repeat"
         ? [
-            ["minor", copy.answers.minor],
-            ["major", copy.answers.major],
+            ["once", copy.answers.once],
+            ["every", copy.answers.every],
           ]
-        : question.kind === "duration"
-          ? (["ms", "s", "min"] as const).map((id) => [id, copy.recordedAs[id]])
-          : question.kind === "unit"
-            ? [
-                [ONE_UNIT, copy.answers.one],
-                ...question.fields.map(
-                  (path) =>
-                    [
-                      path,
-                      formatI18nTemplate(copy.answers.unitBy, {
-                        field: fieldName(path),
-                      }),
-                    ] as const,
-                ),
-              ]
-            : [
-                ["all", formatI18nTemplate(copy.answers.all, values)],
-                ["answered", formatI18nTemplate(copy.answers.answered, values)],
-              ];
+        : question.kind === "minor"
+          ? [
+              ["minor", copy.answers.minor],
+              ["major", copy.answers.major],
+            ]
+          : question.kind === "duration"
+            ? (["ms", "s", "min"] as const).map((id) => [
+                id,
+                copy.recordedAs[id],
+              ])
+            : question.kind === "unit"
+              ? [
+                  [ONE_UNIT, copy.answers.one],
+                  ...question.fields.map(
+                    (path) =>
+                      [
+                        path,
+                        formatI18nTemplate(copy.answers.unitBy, {
+                          field: fieldName(path),
+                        }),
+                      ] as const,
+                  ),
+                ]
+              : [
+                  ["all", formatI18nTemplate(copy.answers.all, values)],
+                  [
+                    "answered",
+                    formatI18nTemplate(copy.answers.answered, values),
+                  ],
+                ];
   let options: ReactNode;
   if (question.kind === "success")
     options = question.values.map(({ value, events }) => (
@@ -376,14 +385,6 @@ export function MetricPlanSection({
                       {title}
                     </span>
                   ))}
-                  {row.repeated && (
-                    <span className="block text-xs text-muted-foreground">
-                      {formatI18nTemplate(copy.repeated, {
-                        ...row.repeated,
-                        field: fieldName(row.repeated.path),
-                      })}
-                    </span>
-                  )}
                   {row.cut && (
                     <span className="block text-xs text-muted-foreground">
                       {row.cut}

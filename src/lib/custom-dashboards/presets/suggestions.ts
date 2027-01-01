@@ -49,6 +49,12 @@ export type Question = { readonly id: string; readonly path: string } & (
         readonly events: number;
       }[];
     }
+  | {
+      /** Records of something that is handed in once, more than there are. */
+      readonly kind: "repeat";
+      readonly count: number;
+      readonly distinct: number;
+    }
   /** Whether a whole number is in cents. */
   | { readonly kind: "minor"; readonly example: number }
   | { readonly kind: "duration"; readonly example: number }
@@ -73,12 +79,6 @@ export interface Suggestion {
   readonly metrics: readonly Metric[];
   /** What it depends on, answered or not. */
   readonly questions: readonly Question[];
-  /** A field of repeated numbers, whose records all count. */
-  readonly repeated?: {
-    readonly path: string;
-    readonly count: number;
-    readonly distinct: number;
-  };
 }
 
 const words = (path: string) =>
@@ -396,13 +396,11 @@ export function suggestMetrics({
     id: string,
     metrics: readonly Metric[],
     questions: readonly Question[] = [],
-    repeated?: Suggestion["repeated"],
   ) =>
     list.push({
       id,
       metrics,
       questions: [...tests, ...questions],
-      ...(repeated ? { repeated } : {}),
     });
 
   const count = make({ operation: "count" });
@@ -476,11 +474,18 @@ export function suggestMetrics({
       field.distinct !== undefined &&
       field.distinct < field.events,
   );
-  const repeated = object && {
+  const repeat: Question | undefined = object && {
+    id: `repeat:${object.path}`,
+    kind: "repeat",
     path: object.path,
     count: object.events,
     distinct: object.distinct!,
   };
+  const repeats = repeat ? [repeat] : [];
+  const once: Pick<Metric, "each"> =
+    repeat && answer(repeat)[0] === "once"
+      ? { each: { by: repeat.path, keep: "latest" } }
+      : {};
   const readable = fields.filter(
     (field) =>
       usable.includes(field) ||
@@ -548,14 +553,14 @@ export function suggestMetrics({
     const total = make({
       operation: "sum",
       path: amount.path,
+      ...once,
       conditions: outcome ? [reached(outcome)] : [],
       ...written,
     });
     suggest(
       `sum:${amount.path}`,
       [total, ...overTime(total)],
-      [...(outcome ? [outcome] : []), ...questions],
-      repeated,
+      [...(outcome ? [outcome] : []), ...repeats, ...questions],
     );
   }
 
@@ -599,12 +604,16 @@ export function suggestMetrics({
   const added = left.find(({ path }) => isAmountOf(path) && !readsLevel(path));
   if (added) {
     const { questions, ...written } = unitOf(added, byWay);
-    const total = make({ operation: "sum", path: added.path, ...written });
+    const total = make({
+      operation: "sum",
+      path: added.path,
+      ...once,
+      ...written,
+    });
     suggest(
       `sum:${added.path}`,
       [total, ...overTime(total)],
-      questions,
-      repeated,
+      [...repeats, ...questions],
     );
   }
   // Nothing says that another number adds up, and its average always holds.
@@ -651,7 +660,18 @@ export function suggestMetrics({
       const { questions, ...written } = held;
       suggest(
         `latest:${field.path}`,
-        [make({ operation: "latest", path: field.path, ...written })],
+        [
+          make({
+            operation: "sum",
+            path: field.path,
+            each: { by: holder.path, keep: "latest" },
+            unit: written.unit,
+            groups: written.groups.filter(
+              (group) => group.kind !== "field" || group.path !== holder.path,
+            ),
+          }),
+          make({ operation: "latest", path: field.path, ...written }),
+        ],
         questions,
       );
       return;

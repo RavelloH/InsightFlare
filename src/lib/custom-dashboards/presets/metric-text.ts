@@ -1,5 +1,6 @@
 /** How a figure, its cards and what keeps it from being made are written. */
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
+import type { EventPerObject } from "@/lib/edge/analytics/contract/operations/events";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
@@ -12,7 +13,7 @@ import type {
   MetricProblem,
   MetricUnit,
 } from "./metrics";
-import { MAX_ROWS } from "./metrics";
+import { MAX_ROWS, takesEach } from "./metrics";
 
 type Copy = AppMessages["customAnalyses"]["metric"];
 
@@ -67,6 +68,51 @@ const groupText = (group: MetricGroup, copy: Copy) =>
       ? copy.groups[group.interval]
       : copy.groups[group.kind];
 
+/** Where one value of each object is taken first: what it is about. */
+function eachText({ operation, path, each }: Metric, copy: Copy) {
+  const { titles } = copy;
+  if (!each) return null;
+  const object = each.by.startsWith("/")
+    ? fieldName(each.by)
+    : copy.objects[each.by as "visitor" | "session"];
+  const records = formatI18nTemplate(titles.recordsPer, { object });
+  if (operation !== "count")
+    return each.keep === "count"
+      ? { field: records }
+      : {
+          field: fieldName(path ?? ""),
+          once: { object, keep: copy.keeps[each.keep] },
+        };
+  const { reach } = each;
+  return {
+    objects: formatI18nTemplate(titles.distinct, { field: object }),
+    reach: `${
+      each.keep === "count"
+        ? records
+        : formatI18nTemplate(titles[each.keep], {
+            field: fieldName(reach?.path ?? ""),
+          })
+    } ${SIGNS[(reach?.operator ?? "gte") as keyof typeof SIGNS]} ${reach?.value || "…"}`,
+  };
+}
+
+/** What a saved query takes of each object before it is worked out. */
+export function perObjectText(
+  { by, operation, field, having }: EventPerObject,
+  copy: Copy,
+) {
+  const sign = having && { eq: "=", ...SIGNS }[having.operator];
+  const reached = [
+    ...(operation === "count" ? [] : [fieldName(field.path)]),
+    ...(having ? [sign, having.value] : []),
+  ].join(" ");
+  return [
+    `${copy.each}: ${by.kind === "property" ? fieldName(by.path) : copy.objects[by.kind]}`,
+    copy.keepsLong[operation === "last" ? "latest" : operation],
+    ...(reached ? [reached] : []),
+  ].join(" · ");
+}
+
 /** The unit where the figures themselves do not show it. */
 function unitText(unit: MetricUnit) {
   switch (unit.kind) {
@@ -99,6 +145,7 @@ export function metricTitle(metric: Metric, copy: Copy) {
       )
     : metric.parts;
   const { titles } = copy;
+  const once = takesEach(operation) ? eachText(metric, copy) : null;
   const base =
     operation === "share"
       ? formatI18nTemplate(
@@ -109,15 +156,19 @@ export function metricTitle(metric: Metric, copy: Copy) {
         ? (parts ?? [])
             .map((part) => partText(part, copy))
             .join(operation === "ratio" ? " ÷ " : " − ")
-        : partText(
-            {
-              operation: operation as MetricPart["operation"],
-              path: metric.path,
-            },
-            copy,
-          );
+        : once?.objects
+          ? formatI18nTemplate(titles.where, {
+              title: once.objects,
+              conditions: once.reach,
+            })
+          : formatI18nTemplate(titles[operation], {
+              field: once?.field ?? fieldName(metric.path ?? ""),
+            });
   const unit = operation === "ratio" ? "" : unitText(metric.unit);
-  const named = unit ? `${base} (${unit})` : base;
+  const plain = unit ? `${base} (${unit})` : base;
+  const named = once?.once
+    ? formatI18nTemplate(titles.once, { title: plain, ...once.once })
+    : plain;
   const grouped = groups.length
     ? formatI18nTemplate(titles.by, {
         title: named,

@@ -5,7 +5,7 @@ import {
   executePrivateVisitSubjectExplore,
   matchesPrivateVisitExploreSubject,
 } from "@/lib/api-v1/analytics/explore";
-import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
+import type { CanvasExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import type {
@@ -66,7 +66,7 @@ export interface AuthorizedCanvasScopedExplore extends AuthorizedCanvasExploreSi
 }
 
 export type CanvasExplorePage = {
-  readonly input: SiteExploreQueryDto;
+  readonly input: CanvasExploreQueryDto;
   readonly filters: FilterDocument;
   readonly factBrush?: ExploreFactBrush;
 };
@@ -74,7 +74,7 @@ export type CanvasExplorePage = {
 export interface ResolvedCanvasScopedExplore {
   readonly identity: readonly unknown[];
   readonly execute: (
-    input: SiteExploreQueryDto,
+    input: CanvasExploreQueryDto,
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,

@@ -28,19 +28,24 @@ import {
 import {
   CONDITION_OPERATORS,
   type ConditionOperator,
+  countsEach,
+  EACH_KEEPS,
   fieldProblem,
   type Metric,
   METRIC_OPERATIONS,
   type MetricCondition,
+  type MetricEach,
   type MetricGroup,
   type MetricOperation,
   type MetricPart,
   type MetricUnit,
   needsField,
   needsNumber,
+  REACHES,
   readsLevel,
   splitsAlike,
   suggestedUnit,
+  takesEach,
   typedPath,
   unitsConverted,
 } from "@/lib/custom-dashboards/presets/metrics";
@@ -501,6 +506,103 @@ function Part({
   );
 }
 
+/** One value of each object in place of every record, or how many reach one. */
+function Each({
+  metric,
+  context,
+  onChange,
+  ...shared
+}: Shared & {
+  metric: Metric;
+  context: GuidedContext;
+  onChange: (each: MetricEach | undefined) => void;
+}) {
+  const copy = shared.messages.customAnalyses.metric;
+  const { each, operation } = metric;
+  const counts = operation === "count";
+  const reach = each?.reach;
+  const setReach = (next: Partial<NonNullable<MetricEach["reach"]>>) =>
+    onChange({ ...each!, reach: { ...reach!, ...next } });
+  return (
+    <>
+      <FieldChoice
+        {...shared}
+        label={copy.each}
+        value={each?.by ?? "every"}
+        use="value"
+        first={[
+          { value: "every", label: copy.every },
+          ...(["visitor", "session"] as const)
+            .filter((id) => context[`${id}s`] !== "none")
+            .map((id) => ({ value: id, label: copy.objects[id] })),
+        ]}
+        onChange={(by) =>
+          onChange(
+            by === "every"
+              ? undefined
+              : {
+                  keep: "latest",
+                  ...(counts
+                    ? { reach: { path: "", operator: "gte", value: "" } }
+                    : {}),
+                  ...each,
+                  // Only records that name an object are counted by it.
+                  ...(each?.keep === "count" && !by.startsWith("/")
+                    ? { keep: "latest" }
+                    : {}),
+                  by,
+                },
+          )
+        }
+      />
+      {each && (
+        <Choice
+          label={copy.keep}
+          value={each.keep}
+          // Records are counted by the field that names the object.
+          options={EACH_KEEPS.filter(
+            (keep) => keep !== "count" || each.by.startsWith("/"),
+          ).map((keep) => [keep, copy.keepsLong[keep]] as const)}
+          onChange={(keep) => onChange({ ...each, keep })}
+        />
+      )}
+      {each && counts && reach && (
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <span className="text-sm">{copy.reach}</span>
+          {each.keep !== "count" && (
+            <FieldChoice
+              {...shared}
+              label={copy.field}
+              value={reach.path}
+              use="number"
+              onChange={(path) => setReach({ path })}
+            />
+          )}
+          <Choice
+            label={copy.condition}
+            value={reach.operator}
+            options={CONDITION_OPERATORS.filter((id) => REACHES[id]).map(
+              (id) => [id, copy.operators[id]] as const,
+            )}
+            onChange={(operator) => setReach({ operator })}
+          />
+          <Input
+            className="w-32"
+            aria-label={copy.value}
+            placeholder={copy.value}
+            inputMode="decimal"
+            value={reach.value}
+            onChange={(event) => setReach({ value: event.target.value.trim() })}
+          />
+        </div>
+      )}
+      <p role="note" className="w-full text-xs text-muted-foreground">
+        {copy.eachHint}
+      </p>
+    </>
+  );
+}
+
 const TIMES = ["day", "week", "month"] as const;
 const groupValue = (group: MetricGroup | undefined) =>
   !group
@@ -694,17 +796,39 @@ function Unit({
   );
 }
 
+/** Only a total is brought to one unit, and the highest of several units is
+ * not known before. */
+const converts = (operation: MetricOperation, each: MetricEach | undefined) =>
+  operation === "sum" && each?.keep !== "max" && each?.keep !== "min";
+
 /** The parts of a figure that a kind of it has no use for are left out. */
 function withOperation(metric: Metric, operation: MetricOperation): Metric {
   const paired = operation === "ratio" || operation === "difference";
+  // What is reached is only asked where objects are counted.
+  const each =
+    metric.each && takesEach(operation)
+      ? {
+          by: metric.each.by,
+          keep: metric.each.keep,
+          ...(operation === "count"
+            ? {
+                reach: {
+                  path: metric.path ?? "",
+                  operator: "gte" as const,
+                  value: "",
+                },
+              }
+            : {}),
+        }
+      : undefined;
   return {
     operation,
+    ...(each ? { each } : {}),
     conditions: metric.conditions,
     groups: metric.groups,
-    // Only a total is brought to one unit from several.
     unit:
       needsNumber(operation) &&
-      (operation === "sum" || metric.unit.kind !== "convert")
+      (converts(operation, each) || metric.unit.kind !== "convert")
         ? metric.unit
         : { kind: "none" },
     ...(needsField(operation) && metric.path ? { path: metric.path } : {}),
@@ -783,7 +907,7 @@ export function MetricForm({
           ).map((id) => [id, copy.operations[id]] as const)}
           onChange={(next) => onChange(withOperation(metric, next))}
         />
-        {needsField(operation) && (
+        {needsField(operation) && !countsEach(metric) && (
           <FieldChoice
             {...shared}
             label={copy.field}
@@ -800,19 +924,41 @@ export function MetricForm({
             }
           />
         )}
-        {operation === "sum" && metric.path && readsLevel(metric.path) && (
-          <p role="note" className="w-full text-xs text-muted-foreground">
-            {formatI18nTemplate(copy.levelHint, {
-              field: fieldName(metric.path),
-            })}
-          </p>
-        )}
+        {operation === "sum" &&
+          !metric.each &&
+          metric.path &&
+          readsLevel(metric.path) && (
+            <p role="note" className="w-full text-xs text-muted-foreground">
+              {formatI18nTemplate(copy.levelHint, {
+                field: fieldName(metric.path),
+              })}
+            </p>
+          )}
         {needsNumber(operation) && field?.mixed && (
           <p role="note" className="w-full text-xs text-muted-foreground">
             {formatI18nTemplate(copy.skipped, { count: field.others ?? 0 })}
           </p>
         )}
       </Row>
+      {takesEach(operation) && (
+        <Row label={copy.each}>
+          <Each
+            {...shared}
+            context={context}
+            metric={metric}
+            onChange={(each) =>
+              onChange({
+                ...metric,
+                each,
+                unit:
+                  metric.unit.kind === "convert" && !converts(operation, each)
+                    ? { kind: "none" }
+                    : metric.unit,
+              })
+            }
+          />
+        </Row>
+      )}
       {operation === "share" && metric.share && (
         <>
           <Row label={copy.shareOf}>
@@ -917,7 +1063,7 @@ export function MetricForm({
             />
           ))}
       </Row>
-      {(measured || operation === "ratio") && (
+      {(measured || operation === "ratio") && !countsEach(metric) && (
         <Row label={copy.unit}>
           <Unit
             {...shared}
@@ -933,7 +1079,9 @@ export function MetricForm({
                     "bytes",
                     "currency",
                     "custom",
-                    ...(operation === "sum" ? (["convert"] as const) : []),
+                    ...(converts(operation, metric.each)
+                      ? (["convert"] as const)
+                      : []),
                   ]
             }
             onChange={(unit) => onChange({ ...metric, unit })}

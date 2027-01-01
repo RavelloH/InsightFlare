@@ -7,8 +7,9 @@ import {
   datasetValue,
   MISSING_DATASET_VALUE,
 } from "@/lib/analytics/dataset";
-import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
+import type { CanvasExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { QueryResultMeta, QueryTime } from "@/lib/edge/analytics/contract";
+import type { EventPerObject } from "@/lib/edge/analytics/contract/operations/events";
 import {
   type ExploreColumn,
   type ExploreResult,
@@ -41,7 +42,7 @@ export class CanvasDatasetError extends Error {
 /** Counts that add up over any grouping of each kind of row. A Session or
  * Visitor belongs to exactly one group, so its own count does too. */
 const ADDITIVE_METRICS: Readonly<
-  Record<SiteExploreQueryDto["source"], readonly string[]>
+  Record<CanvasExploreQueryDto["source"], readonly string[]>
 > = {
   event: [],
   visit: ["views", "totalDurationMs", "durationViews"],
@@ -49,9 +50,14 @@ const ADDITIVE_METRICS: Readonly<
   visitor: ["visitors", "sessions", "views"],
 };
 
+type ColumnInput = Pick<
+  CanvasExploreQueryDto,
+  "measures" | "source" | "interval"
+> & { readonly perObject?: EventPerObject };
+
 function adaptColumn(
   column: ExploreColumn,
-  input: Pick<SiteExploreQueryDto, "measures" | "source" | "interval">,
+  input: ColumnInput,
   siteLocalDistinct: boolean,
 ): DatasetColumn {
   const declared = input.measures.find((measure) => measure.id === column.id);
@@ -75,7 +81,16 @@ function adaptColumn(
       field.field === "city")
       ? field.field
       : null;
+  const { perObject } = input;
+  // An object kept whole stands in one group, one that is reduced in every
+  // group or period that it has events in.
+  const apart =
+    !perObject ||
+    ((perObject.operation === "last" || perObject.operation === "first") &&
+      !input.interval) ||
+    (perObject.operation === "sum" && column.operation === "sum");
   const additive =
+    apart &&
     !column.statistic &&
     ((metric !== null && ADDITIVE_METRICS[input.source].includes(metric)) ||
       (declared?.operation === "count" && declared.entity === "event") ||
@@ -136,14 +151,14 @@ function structured(operation: string): operation is Distribution["operation"] {
   ].includes(operation);
 }
 
-type StatisticInput = Pick<SiteExploreQueryDto, "measures" | "statistics"> & {
+type StatisticInput = Pick<CanvasExploreQueryDto, "measures" | "statistics"> & {
   readonly eventTargets?: readonly unknown[];
 };
 
 /** The unit of a statistic's field, as scalar statistic columns carry it. */
 function statisticUnit(
   input: StatisticInput,
-  field: NonNullable<SiteExploreQueryDto["statistics"]>[number]["field"],
+  field: NonNullable<CanvasExploreQueryDto["statistics"]>[number]["field"],
 ): string | null {
   // Durations are the only numeric fields of a visit, session or visitor which
   // carry a unit; the others count things.
@@ -305,7 +320,7 @@ function distributionRows(
 /** Canvas has one row grain per query; use separate queries instead of
  * replicating each grouped scalar or ratio across all distribution bins. */
 export function assertCanvasExploreGrain(
-  input: Pick<SiteExploreQueryDto, "measures" | "statistics">,
+  input: Pick<CanvasExploreQueryDto, "measures" | "statistics">,
 ) {
   const statistics = input.statistics ?? [];
   const distribution = statistics.find((stat) => structured(stat.operation));
@@ -353,7 +368,7 @@ function provenAdditiveTotals(
 }
 /** Semantic fields from the declared Explore query, independent of returned rows. */
 export function canvasExploreColumns(
-  input: StatisticInput & Pick<SiteExploreQueryDto, "source" | "interval">,
+  input: StatisticInput & ColumnInput,
   declared: readonly ExploreColumn[],
   siteLocalDistinct = false,
 ): { readonly base: DatasetColumn[]; readonly all: DatasetColumn[] } {
@@ -383,7 +398,7 @@ export function canvasExploreColumns(
 
 export function adaptExploreDatasets(
   id: string,
-  input: SiteExploreQueryDto,
+  input: CanvasExploreQueryDto,
   result: ExploreResult,
   meta: QueryResultMeta,
   siteLocalDistinct = false,

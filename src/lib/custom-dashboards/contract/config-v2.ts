@@ -13,7 +13,7 @@ import {
 } from "@/lib/custom-dashboards/calc/formula";
 import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
 import {
-  ExploreEventParamsSchema,
+  CanvasExploreEventParamsSchema,
   ExploreSessionParamsSchema,
   ExploreVisitorParamsSchema,
   ExploreVisitParamsSchema,
@@ -129,7 +129,7 @@ const {
   page: _eventPage,
   comparison: _eventCompare,
   ...eventFields
-} = ExploreEventParamsSchema.shape;
+} = CanvasExploreEventParamsSchema.shape;
 const {
   page: _sessionPage,
   comparison: _sessionCompare,
@@ -150,7 +150,7 @@ const exploreDefinition = z.discriminatedUnion("source", [
 ]);
 const EXPLORE_PARAMS = {
   visit: ExploreVisitParamsSchema,
-  event: ExploreEventParamsSchema,
+  event: CanvasExploreEventParamsSchema,
   session: ExploreSessionParamsSchema,
   visitor: ExploreVisitorParamsSchema,
 } as const;

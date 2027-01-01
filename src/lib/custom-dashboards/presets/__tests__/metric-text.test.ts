@@ -128,6 +128,40 @@ describe("a figure written out", () => {
   });
 });
 
+it.each<[string, Partial<Metric> & Pick<Metric, "operation">]>([
+  [
+    "Total amount (EUR), one per orderId (highest) by Day",
+    {
+      operation: "sum",
+      path: "/amount",
+      each: { by: "/orderId", keep: "max" },
+      unit: { kind: "currency", code: "EUR", minor: false },
+      groups: [{ kind: "time", interval: "day" }],
+    },
+  ],
+  [
+    "Average records per visitor",
+    { operation: "avg", each: { by: "visitor", keep: "count" } },
+  ],
+  [
+    "Different account, only Latest remaining ≤ 3200",
+    {
+      operation: "count",
+      each: {
+        by: "/account",
+        keep: "latest",
+        reach: { path: "/remaining", operator: "lte", value: "3200" },
+      },
+    },
+  ],
+  [
+    "Different orderId, only records per orderId ≥ …",
+    { operation: "count", each: { by: "/orderId", keep: "count" } },
+  ],
+])("says what is taken of each object: %s", (text, metric) =>
+  expect(title(metric)).toBe(text),
+);
+
 it("names the other event, and whose records a condition is about", () => {
   expect(
     metricTitle(

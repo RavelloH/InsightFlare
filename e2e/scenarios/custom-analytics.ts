@@ -447,6 +447,7 @@ async function verifyAnalysisHandoff(
 
 const MEDIAN = "Median amount, only plan = monthly";
 const PAID = "Share of all records with paid = 1 by coupon";
+const PER_PLAN = "Total amount, one per plan (highest)";
 const PER_CHECKOUT = "analysis_signup · Records ÷ Records";
 
 /** Answers what the page cannot know: that every amount is in one unit. */
@@ -768,6 +769,8 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               // All three have a median of 30.
               [MEDIAN]: "20",
               [PAID]: "summer",
+              // The higher of two monthly amounts, and the yearly one.
+              [PER_PLAN]: "80",
               // Two signups beside three checkouts.
               [PER_CHECKOUT]: "66.7%",
             },
@@ -878,6 +881,17 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
                   await pick("Split by", "coupon");
                 },
                 PAID,
+              );
+              await addMetric(
+                page,
+                async ({ choose, pick }) => {
+                  await pick("Pick an event", checkout);
+                  await choose("Work out", "Total");
+                  await pick("Field", "amount");
+                  await pick("One value per", "plan");
+                  await choose("Take", "Its highest value");
+                },
+                PER_PLAN,
               );
               await addMetric(
                 page,

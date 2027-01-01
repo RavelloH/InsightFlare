@@ -119,6 +119,14 @@ describe("the figures suggested for an event", () => {
           { value: "pending", events: 1 },
         ],
       }),
+      // One order was reported twice.
+      {
+        id: "repeat:/orderId",
+        kind: "repeat",
+        path: "/orderId",
+        count: 16,
+        distinct: 15,
+      },
     ]);
     // Everything here depends on the test record, so nothing is made yet.
     expect(build(payment).titles).toEqual([]);
@@ -126,6 +134,7 @@ describe("the figures suggested for an event", () => {
     const answers = {
       "tests:/isTest": ["exclude"],
       "success:/status": ["success"],
+      "repeat:/orderId": ["every"],
     };
     const made = build(payment, answers);
     const only = "only status = success and isTest ≠ true";
@@ -140,10 +149,14 @@ describe("the figures suggested for an event", () => {
         "Share of all records with status = success, only isTest ≠ true",
       ),
     ).resolves.toMatchObject([{ matched: 13, base: 15, value: near(13 / 15) }]);
-    expect(open.find(({ id }) => id === "sum:/amount")!.repeated).toEqual({
-      path: "/orderId",
-      count: 16,
-      distinct: 15,
+    const once = build(payment, { ...answers, "repeat:/orderId": ["once"] });
+    await expect(
+      once.by(`Total amount, one per orderId (latest), ${only}`),
+    ).resolves.toEqual({
+      CNY: near(810.5),
+      USD: near(70.25),
+      JPY: 5000,
+      KWD: near(1.234),
     });
   });
 
@@ -244,6 +257,9 @@ describe("the figures suggested for an event", () => {
     expect(
       made.titles.some((title) => /^(Average|Median) remaining/.test(title)),
     ).toBe(false);
+    expect(
+      await made.rows("Total remaining, one per account_id (latest)"),
+    ).toEqual([{ value: 10_600 }]);
     expect(await made.by("Latest remaining by account_id")).toEqual({
       "acct-0": 100,
       "acct-1": 3200,

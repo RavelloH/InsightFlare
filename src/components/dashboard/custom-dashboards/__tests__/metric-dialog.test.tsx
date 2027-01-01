@@ -176,7 +176,7 @@ afterEach(async () => {
 async function open(rows: readonly BusinessRow[], event?: string) {
   readFields.mockResolvedValue({
     fields: fieldsOf(rows),
-    context: { visitors: "none", sessions: "none", pages: false, twins: [] },
+    context: { visitors: "some", sessions: "none", pages: false, twins: [] },
     open: false,
   });
   await act(async () =>
@@ -338,6 +338,50 @@ describe("writing out a figure", () => {
     expect(metric().share).toBeUndefined();
   });
 
+  it("takes one value of each order, or counts the accounts that reach one", async () => {
+    await open(BUSINESS.quota, "custom:quota");
+    await choose(copy.each, "/account_id");
+    expect(said().textContent).toBe(copy.incomplete.each);
+    await choose(copy.field, "/remaining");
+    await choose(copy.condition, "lte");
+    await type(copy.value, "3200");
+    expect(said().textContent).toBe(
+      "Different account_id, only Latest remaining ≤ 3200",
+    );
+    // What was compared is what is added up next, and the other way round.
+    await choose(copy.keep, "count");
+    expect(all(`[aria-label="${copy.field}"]`)).toHaveLength(0);
+    await choose(copy.operation, "avg");
+    expect(metric()).toMatchObject({
+      operation: "avg",
+      each: { by: "/account_id", keep: "count" },
+    });
+    expect(metric().each!.reach).toBeUndefined();
+    expect(said().textContent).toBe("Average records per account_id");
+    expect(all(`[aria-label="${copy.unit}"]`)).toHaveLength(0);
+    await choose(copy.keep, "latest");
+    await choose(copy.field, "/remaining");
+    expect(said().textContent).toBe(
+      "Average remaining, one per account_id (latest)",
+    );
+    await choose(copy.operation, "count");
+    expect(metric().each!.reach).toEqual({
+      path: "/remaining",
+      operator: "gte",
+      value: "",
+    });
+    // A visitor is no field to count by.
+    await choose(copy.keep, "count");
+    await choose(copy.each, "visitor");
+    expect(metric().each).toMatchObject({ by: "visitor", keep: "latest" });
+    await choose(copy.each, "every");
+    expect(metric().each).toBeUndefined();
+    expect(said().textContent).toBe("Records");
+    await choose(copy.each, "/account_id");
+    await choose(copy.operation, "distinct");
+    expect(metric().each).toBeUndefined();
+  });
+
   it("writes two figures with conditions of their own", async () => {
     await open(BUSINESS.account, "custom:account");
     await choose(copy.operation, "difference");
@@ -453,7 +497,7 @@ describe("writing out a figure", () => {
     expect(said().textContent).toBe("Records, only status_code ≥ 500");
     // One that is not listed may be of any type.
     await press(copy.addCondition);
-    await press(copy.manual, 1);
+    await press(copy.manual, 2);
     await type(copy.path, "enabled");
     await choose(copy.type, "boolean");
     await press(copy.usePath);
@@ -462,7 +506,7 @@ describe("writing out a figure", () => {
       "Records, only status_code ≥ 500 and enabled = true",
     );
     // Entered again, it can be of another type.
-    await press(copy.manual, 1);
+    await press(copy.manual, 2);
     await type(copy.path, "enabled");
     expect(at(copy.type).value).toBe("boolean");
     await choose(copy.type, "number");
@@ -503,6 +547,13 @@ describe("writing out a figure", () => {
         inputs[index]!.dispatchEvent(new Event("input", { bubbles: true }));
       });
     expect(said().textContent).toBe("Total weight (kg)");
+    // Nor is the heaviest known before all are in one unit.
+    await choose(copy.each, "/weightUnit");
+    expect(metric().unit.kind).toBe("convert");
+    await choose(copy.keep, "max");
+    expect(metric().unit).toEqual({ kind: "none" });
+    await choose(copy.keep, "latest");
+    await choose(copy.unit, "convert");
     // An average cannot be brought to one unit.
     await choose(copy.operation, "avg");
     expect(metric().unit).toEqual({ kind: "none" });

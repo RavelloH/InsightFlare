@@ -82,6 +82,8 @@ export function explore(
     readonly top?: string;
     readonly event?: string;
     readonly eventTargets?: readonly string[];
+    /** One value for each object first; see the event contract. */
+    readonly perObject?: object;
   },
 ): RecipeQuery {
   const named = (fields: Fields = {}) =>
@@ -99,6 +101,7 @@ export function explore(
       ),
       measures: named(shape.measures),
       ...(shape.statistics ? { statistics: named(shape.statistics) } : {}),
+      ...(shape.perObject ? { perObject: shape.perObject } : {}),
       ...(shape.interval ? { interval: shape.interval } : {}),
       ...(shape.top ? { sort: { id: shape.top, direction: "desc" } } : {}),
       ...(shape.eventTargets

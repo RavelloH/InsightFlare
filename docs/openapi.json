@@ -40015,7 +40015,7 @@
                               "field": {
                                 "anyOf": [
                                   {
-                                    "$ref": "#/components/schemas/SharedField4"
+                                    "$ref": "#/components/schemas/SharedField5"
                                   },
                                   {
                                     "$ref": "#/components/schemas/SharedField3"
@@ -86515,6 +86515,111 @@
                               ],
                               "additionalProperties": false
                             },
+                            "perObject": {
+                              "type": "object",
+                              "properties": {
+                                "by": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "property"
+                                        },
+                                        "path": {
+                                          "type": "string",
+                                          "minLength": 2,
+                                          "maxLength": 512
+                                        },
+                                        "valueType": {
+                                          "type": "string",
+                                          "enum": [
+                                            "string",
+                                            "number"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "path",
+                                        "valueType"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "visitor"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "session"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "operation": {
+                                  "type": "string",
+                                  "enum": [
+                                    "last",
+                                    "first",
+                                    "min",
+                                    "max",
+                                    "sum",
+                                    "count"
+                                  ]
+                                },
+                                "field": {
+                                  "$ref": "#/components/schemas/SharedField4"
+                                },
+                                "having": {
+                                  "type": "object",
+                                  "properties": {
+                                    "operator": {
+                                      "type": "string",
+                                      "enum": [
+                                        "eq",
+                                        "gt",
+                                        "gte",
+                                        "lt",
+                                        "lte"
+                                      ]
+                                    },
+                                    "value": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "operator",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "by",
+                                "operation",
+                                "field"
+                              ],
+                              "additionalProperties": false
+                            },
                             "source": {
                               "type": "string",
                               "const": "event"
@@ -88863,6 +88968,34 @@
         ],
         "additionalProperties": false
       },
+      "SharedField4": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "property"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 512
+          },
+          "valueType": {
+            "type": "string",
+            "enum": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "valueType"
+        ],
+        "additionalProperties": false
+      },
       "SiteAnalyticsRequest": {
         "type": "object",
         "properties": {
@@ -89252,7 +89385,7 @@
               "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
             },
             "field": {
-              "$ref": "#/components/schemas/SharedField4"
+              "$ref": "#/components/schemas/SharedField5"
             }
           },
           "required": [
@@ -91219,7 +91352,7 @@
                   "const": "count_distinct"
                 },
                 "field": {
-                  "$ref": "#/components/schemas/SharedField4"
+                  "$ref": "#/components/schemas/SharedField5"
                 }
               },
               "required": [
@@ -93229,7 +93362,7 @@
           }
         ]
       },
-      "SharedField4": {
+      "SharedField5": {
         "oneOf": [
           {
             "type": "object",
@@ -93282,32 +93415,7 @@
             "additionalProperties": false
           },
           {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "property"
-              },
-              "path": {
-                "type": "string",
-                "minLength": 2,
-                "maxLength": 512
-              },
-              "valueType": {
-                "type": "string",
-                "enum": [
-                  "string",
-                  "number",
-                  "boolean"
-                ]
-              }
-            },
-            "required": [
-              "kind",
-              "path",
-              "valueType"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/SharedField4"
           }
         ]
       },

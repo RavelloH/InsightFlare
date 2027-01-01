@@ -1,6 +1,6 @@
 import {
-  type SiteExploreQueryDto,
-  SiteExploreQueryDtoSchema,
+  type CanvasExploreQueryDto,
+  CanvasExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   type DashboardConfigV2,
@@ -56,7 +56,7 @@ const policyProbeRange = {
   from: "2026-01-01T00:00:00Z",
   to: "2026-01-02T00:00:00Z",
   timeZone: "UTC",
-} as const satisfies SiteExploreQueryDto["timeRange"];
+} as const satisfies CanvasExploreQueryDto["timeRange"];
 
 /** Apply the authenticated host scope to every query, including operands
  * that are currently unused by the visualization. */
@@ -143,7 +143,7 @@ export async function validateProjectCanvasConfig(
           issues.push({ path, code: "host_denied" });
         continue;
       }
-      const dto = SiteExploreQueryDtoSchema.safeParse({
+      const dto = CanvasExploreQueryDtoSchema.safeParse({
         ...query.definition,
         scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
         timeRange: policyProbeRange,
@@ -170,7 +170,7 @@ export function authorizeProjectCanvasEventFields(
   siteId: string,
   eventKey: string,
 ): Promise<readonly unknown[] | null> {
-  const query = SiteExploreQueryDtoSchema.safeParse({
+  const query = CanvasExploreQueryDtoSchema.safeParse({
     source: "event",
     grain: "event",
     measures: [{ id: "count", operation: "count", entity: "event" }],

@@ -1,0 +1,267 @@
+// @vitest-environment node
+/** Figures of objects: one value of each, or how many reach one. */
+import type { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { analysisOfCards } from "@/lib/custom-dashboards/editor/metric-cards";
+import {
+  compileMetric,
+  countsEach,
+  MAX_SAMPLES,
+  type Metric,
+  type MetricEach,
+} from "@/lib/custom-dashboards/presets/metrics";
+import type { Env } from "@/lib/edge/types";
+
+import {
+  BUSINESS,
+  type BusinessRow,
+  fieldsOf,
+  recordEvents,
+  shownRows,
+} from "./business-events";
+import { openPresetDatabase } from "./real-data";
+
+let db: DatabaseSync;
+let env: Env;
+beforeEach(() => {
+  ({ db, env } = openPresetDatabase());
+});
+afterEach(() => db.close());
+
+const { payment, quota } = BUSINESS;
+type Asked = Partial<Metric> & Pick<Metric, "operation">;
+const compile = (
+  rows: readonly BusinessRow[],
+  asked: Asked,
+  fields = fieldsOf(rows),
+) =>
+  compileMetric({
+    siteId: "site-a",
+    eventKey: "custom:first",
+    fields,
+    metric: { conditions: [], groups: [], unit: { kind: "none" }, ...asked },
+    labels: {
+      title: "Metric",
+      raw: (title) => title,
+      share: "Share",
+      matched: "Matched",
+      base: "Of",
+    },
+  });
+/** Reads a figure of what was recorded before. */
+async function figures(rows: readonly BusinessRow[], asked: Asked) {
+  const made = compile(rows, asked);
+  if (!made.ok) throw new Error(JSON.stringify(made.problem));
+  const config = analysisOfCards("site-a", [made.card])!;
+  return Object.fromEntries(
+    (await shownRows(env, config, made.card.title)).map((row) => [
+      ["unit", "category", "series"]
+        .filter((name) => name in row)
+        .map((name) => row[name])
+        .join(" "),
+      row.shown ?? row.value,
+    ]),
+  );
+}
+const refused = (
+  asked: Asked,
+  rows: readonly BusinessRow[] = payment,
+  fields = fieldsOf(rows),
+) => {
+  const made = compile(rows, asked, fields);
+  return made.ok ? null : made.problem;
+};
+
+const paid = { path: "/status", operator: "is", values: ["success"] } as const;
+const real = { path: "/isTest", operator: "isNot", values: ["true"] } as const;
+const byOrder = (keep: MetricEach["keep"]) => ({ by: "/orderId", keep });
+const currency = { kind: "currency", path: "/currency", minor: false } as const;
+
+/** The orders of a currency, worked out from the rows themselves. */
+function orders(reduce: (amounts: number[]) => number) {
+  const found = new Map<string, Map<string, number[]>>();
+  for (const row of payment as readonly Record<string, any>[]) {
+    if (row.status !== "success" || row.isTest === true) continue;
+    const kept = found.get(row.currency) ?? new Map<string, number[]>();
+    kept.set(row.orderId, [...(kept.get(row.orderId) ?? []), row.amount]);
+    found.set(row.currency, kept);
+  }
+  return Object.fromEntries(
+    [...found].map(([code, kept]) => [
+      code,
+      expect.closeTo(
+        [...kept.values()].reduce((sum, amounts) => sum + reduce(amounts), 0),
+        8,
+      ) as number,
+    ]),
+  );
+}
+
+describe("one value of each object", () => {
+  it("adds up every order once, whatever is kept of it", async () => {
+    const asked = (keep: MetricEach["keep"]): Asked => ({
+      operation: "sum",
+      path: "/amount",
+      each: byOrder(keep),
+      conditions: [paid, real],
+      unit: currency,
+    });
+    recordEvents(db, "first", payment);
+    const latest = await figures(payment, asked("latest"));
+    expect(latest).toEqual(orders((amounts) => amounts.at(-1)!));
+    // 200 yuan of the one order that was reported twice are left out.
+    expect(latest.CNY).toBeCloseTo(810.5, 8);
+    for (const [keep, reduce] of [
+      ["first", (amounts: number[]) => amounts[0]!],
+      ["max", (amounts: number[]) => Math.max(...amounts)],
+      ["min", (amounts: number[]) => Math.min(...amounts)],
+      ["sum", (amounts: number[]) => amounts.reduce((a, b) => a + b, 0)],
+    ] as const) {
+      expect(await figures(payment, asked(keep))).toEqual(orders(reduce));
+    }
+  });
+
+  it("says how many records each object has, without a unit", async () => {
+    const metric: Asked = {
+      operation: "max",
+      each: byOrder("count"),
+      // What was chosen before does not matter to a number of records.
+      unit: { kind: "currency" },
+    };
+    recordEvents(db, "first", payment);
+    expect(await figures(payment, metric)).toEqual({ "": 2 });
+    expect(
+      countsEach({
+        ...metric,
+        conditions: [],
+        groups: [],
+        unit: { kind: "none" },
+      }),
+    ).toBe(true);
+  });
+
+  it("counts the objects that reach a value", async () => {
+    const low = (value: string): Asked => ({
+      operation: "count",
+      each: {
+        by: "/account_id",
+        keep: "latest",
+        reach: { path: "/remaining", operator: "lte", value },
+      },
+    });
+    recordEvents(db, "first", quota);
+    // The accounts have 100, 3200 and 7300 left.
+    expect(await figures(quota, low("3200"))).toEqual({ "": 2 });
+    expect(await figures(quota, low("99"))).toEqual({ "": 0 });
+  });
+
+  it("counts the orders that were reported twice", async () => {
+    recordEvents(db, "first", payment);
+    expect(
+      await figures(payment, {
+        operation: "count",
+        each: {
+          ...byOrder("count"),
+          reach: { path: "", operator: "gte", value: "2" },
+        },
+      }),
+    ).toEqual({ "": 1 });
+  });
+
+  it("converts what is kept, and never the highest of two units", async () => {
+    const rows = [
+      { parcel: "a", weight: 2, unit: "kg" },
+      { parcel: "a", weight: 3, unit: "kg" },
+      { parcel: "b", weight: 500, unit: "g" },
+    ];
+    const asked = (keep: MetricEach["keep"]): Asked => ({
+      operation: "sum",
+      path: "/weight",
+      each: { by: "/parcel", keep },
+      unit: {
+        kind: "convert",
+        name: "kg",
+        path: "/unit",
+        factors: { kg: "1", g: "0.001" },
+      },
+    });
+    recordEvents(db, "first", rows);
+    expect((await figures(rows, asked("latest")))[""]).toBeCloseTo(3.5, 8);
+    for (const keep of ["max", "min"] as const)
+      expect(refused(asked(keep), rows)).toEqual({
+        code: "incomplete",
+        part: "unit",
+      });
+  });
+
+  it("asks for every part, and checks each field", () => {
+    const missing = { code: "incomplete", part: "each" };
+    const count = (each: Partial<MetricEach>): Asked => ({
+      operation: "count",
+      each: { ...byOrder("latest"), ...each },
+    });
+    const reach = { path: "/amount", operator: "gte", value: "1" } as const;
+    for (const asked of [
+      count({}),
+      count({ reach: { ...reach, path: "" } }),
+      count({ reach: { ...reach, value: "" } }),
+      count({ reach: { ...reach, value: "many" } }),
+      count({ reach: { ...reach, operator: "isNot" } }),
+      count({ by: "", reach }),
+      count({ by: "/isTest", reach }),
+      count({ by: "visitor", keep: "count", reach }),
+      {
+        operation: "avg",
+        each: { by: "session", keep: "count" },
+      } satisfies Asked,
+    ])
+      expect(refused(asked)).toEqual(missing);
+    // Amounts of four currencies are not held against one number.
+    expect(refused(count({ reach }))).toMatchObject({ code: "mixedUnits" });
+    expect(refused(count({ reach: { ...reach, path: "/status" } }))).toEqual({
+      code: "notNumber",
+      path: "/status",
+    });
+    expect(refused(count({ by: "/gone", reach }))).toMatchObject({
+      code: "unknownField",
+      path: "/gone",
+    });
+    // The other figures go over records, as they did.
+    expect(
+      refused({
+        operation: "distinct",
+        path: "/orderId",
+        each: byOrder("max"),
+      }),
+    ).toBeNull();
+  });
+
+  it("takes a median of as many objects as it can read", () => {
+    const rows = quota;
+    const fields = fieldsOf(rows).map((field) => ({
+      ...field,
+      events: 2 * MAX_SAMPLES,
+      ...(field.path === "/account_id" ? { distinct: MAX_SAMPLES } : {}),
+    }));
+    const asked = (each?: MetricEach): Asked => ({
+      operation: "median",
+      path: "/remaining",
+      ...(each ? { each } : {}),
+    });
+    const by = { by: "/account_id", keep: "latest" } as const;
+    expect(refused(asked(), rows, fields)).toMatchObject({
+      code: "tooManySamples",
+      path: "/remaining",
+    });
+    expect(refused(asked(by), rows, fields)).toBeNull();
+    expect(
+      refused(
+        asked(by),
+        rows,
+        fields.map((field) => ({ ...field, distinct: MAX_SAMPLES + 1 })),
+      ),
+    ).toMatchObject({ code: "tooManySamples", path: "/account_id" });
+  });
+});
