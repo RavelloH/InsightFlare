@@ -689,7 +689,10 @@ export class ConversationAgent extends DurableObject<Env> {
       usage
         ? 0
         : estimateInputTokens([
-            { role: "user", content: JSON.stringify(messages) },
+            {
+              role: "user",
+              content: JSON.stringify([messages, agentTools(details)]),
+            },
           ]),
       details,
     );
