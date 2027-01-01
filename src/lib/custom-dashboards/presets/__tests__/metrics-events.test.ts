@@ -202,6 +202,33 @@ describe("two events", () => {
     expect(left).toEqual({ a: 1, b: 1, c: -1 });
   });
 
+  it("takes the groups of two other events from those events", async () => {
+    const asked = {
+      operation: "difference",
+      groups: [{ kind: "field", path: "/plan" }],
+      parts: [
+        { operation: "count", event: "custom:start" },
+        { operation: "count", event: "custom:stop" },
+      ],
+    } as const;
+    const others = {
+      "custom:start": [{ plan: "a" }, { plan: "a" }, { plan: "b" }],
+      "custom:stop": [{ plan: "b" }],
+    };
+    // A plan is a number here, which neither of the two is read by.
+    await expect(figures([{ plan: 1 }], asked, others)).resolves.toEqual({
+      a: 2,
+      b: 0,
+    });
+    for (const without of ["custom:start", "custom:stop"])
+      expect(
+        compile([{ plan: 1 }], asked, { ...others, [without]: [{ n: 1 }] }),
+      ).toEqual({
+        ok: false,
+        problem: { code: "otherGroup", path: "/plan", event: without },
+      });
+  });
+
   const reached = {
     operation: "count",
     conditions: [{ path: "/ok", operator: "is", values: ["true"] }],

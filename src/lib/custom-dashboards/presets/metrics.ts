@@ -407,14 +407,22 @@ export function compileMetric({
     ok: false,
     problem,
   });
-  const fieldAt = (path: string, among = fields) =>
-    among.find((field) => field.path === path)!;
-  const fieldsOf = (part?: MetricPart) =>
-    part?.event ? (others[part.event] ?? []) : fields;
-
   const paired = operation === "ratio" || operation === "difference";
   const written: readonly MetricPart[] = paired ? (metric.parts ?? []) : [];
   const apart = written.some((part) => part.event);
+  // Where the event itself is not read, its fields say nothing about the rest.
+  const home = written.every((part) => part.event)
+    ? written[0]?.event
+    : undefined;
+  const fieldsOf = ({ event = home }: Partial<MetricPart> = {}) =>
+    event ? (others[event] ?? []) : fields;
+  const fieldAt = (path: string, among = fieldsOf()) =>
+    among.find((field) => field.path === path)!;
+  const unusable = (path: string): MetricProblem | null => {
+    const code = fieldProblem(fieldsOf(), path, "value");
+    if (!code) return lacking(path);
+    return home ? { code: "otherGroup", path, event: home } : { code, path };
+  };
   // Of two events, each side keeps to its own conditions.
   const conditions = apart ? [] : metric.conditions;
   const parts = apart
@@ -492,9 +500,7 @@ export function compileMetric({
   for (const group of groups)
     if (group.kind === "field") {
       if (!group.path) return refuse({ code: "incomplete", part: "groups" });
-      const code = fieldProblem(fields, group.path, "value");
-      if (code) return refuse({ code, path: group.path });
-      const problem = lacking(group.path);
+      const problem = unusable(group.path);
       if (problem) return refuse(problem);
     }
 
@@ -541,9 +547,7 @@ export function compileMetric({
       ? unit.path
       : undefined;
   if (unitBy) {
-    const code = fieldProblem(fields, unitBy, "value");
-    if (code) return refuse({ code, path: unitBy });
-    const problem = lacking(unitBy);
+    const problem = unusable(unitBy);
     if (problem) return refuse(problem);
     // Yen among cents would be divided by a hundred as well.
     if (
