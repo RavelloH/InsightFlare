@@ -103,8 +103,8 @@ function touched(event: Event): FieldUse | null | undefined {
   if (!watchForm(form)) markPasswords(form);
   if (field.type == PW) addPassword(field);
   const type = typeOf(field);
-  if (!type || passwords.has(field) || isSensitiveField(describes(field)))
-    return null;
+  if (!type || passwords.has(field)) return null;
+  if (isSensitiveField(describes(field))) return;
   // The options of one question share a name.
   const name =
     (/^(?:radio|checkbox)$/.test(type) &&

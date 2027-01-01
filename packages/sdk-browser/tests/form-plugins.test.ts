@@ -1037,14 +1037,13 @@ describe("fields", () => {
     ]);
   });
 
-  it("caches rejected email, tel, sensitive, excluded, password, and non-form inputs and respects dynamic mutations", async () => {
+  it("caches rejected email, tel, excluded, password, and non-form inputs and respects dynamic mutations", async () => {
     const page = visit(
       ["pageview", "spa", "formField"],
       [
         '<form id="f">',
         '<input type="email" name="contact">',
         '<input type="tel" name="phone">',
-        '<input name="cardNumber">',
         '<input name="skipped">',
         '<input name="hidden_priv" data-insightflare-private>',
         '<input type="password" name="pw">',
@@ -1059,9 +1058,6 @@ describe("fields", () => {
     const tel = page.doc.querySelector(
       'input[name="phone"]',
     ) as HTMLInputElement;
-    const sensitive = page.doc.querySelector(
-      'input[name="cardNumber"]',
-    ) as HTMLInputElement;
     const skipped = page.doc.querySelector(
       'input[name="skipped"]',
     ) as HTMLInputElement;
@@ -1071,7 +1067,7 @@ describe("fields", () => {
     const pw = page.doc.querySelector('input[name="pw"]') as HTMLInputElement;
     const loose = page.doc.querySelector("#loose") as HTMLInputElement;
 
-    const cached = [email, tel, sensitive, skipped, pw, loose];
+    const cached = [email, tel, skipped, pw, loose];
     for (const el of [...cached, priv]) page.fire(el, "input");
 
     const closestSpy = vi.spyOn(page.win.Element.prototype, "closest");
@@ -1105,6 +1101,123 @@ describe("fields", () => {
       "contact",
       "hidden_priv",
     ]);
+  });
+
+  it("revalidates mutable sensitive descriptions (placeholder, aria-label, autocomplete, external label) in both directions", async () => {
+    // Direction 1: initially sensitive -> rejected on first input -> mutated to safe -> resumes tracking.
+    const toSafe = visit(
+      ["pageview", "spa", "formField"],
+      [
+        '<label id="ext-safe-lbl" for="ext-safe-in">Credit card number</label>',
+        '<form id="to-safe">',
+        '<input name="by_placeholder" placeholder="Credit card number">',
+        '<input name="by_aria" aria-label="Credit card number">',
+        '<input name="by_auto" autocomplete="cc-number">',
+        '<input id="ext-safe-in" name="by_label">',
+        '<input name="by_refocus" placeholder="Credit card number">',
+        "</form>",
+      ].join(""),
+    );
+    const sPlaceholder = toSafe.doc.querySelector(
+      'input[name="by_placeholder"]',
+    ) as HTMLInputElement;
+    const sAria = toSafe.doc.querySelector(
+      'input[name="by_aria"]',
+    ) as HTMLInputElement;
+    const sAuto = toSafe.doc.querySelector(
+      'input[name="by_auto"]',
+    ) as HTMLInputElement;
+    const sLabel = toSafe.doc.querySelector("#ext-safe-in") as HTMLInputElement;
+    const sRefocus = toSafe.doc.querySelector(
+      'input[name="by_refocus"]',
+    ) as HTMLInputElement;
+
+    // Initial input is rejected for all five sensitive fields.
+    for (const el of [sPlaceholder, sAria, sAuto, sLabel, sRefocus]) {
+      toSafe.fire(el, "input");
+    }
+
+    // Mutate only the description attribute or external label text to a safe description.
+    sPlaceholder.placeholder = "Project name";
+    toSafe.fire(sPlaceholder, "input");
+
+    sAria.setAttribute("aria-label", "Project name");
+    toSafe.fire(sAria, "input");
+
+    sAuto.setAttribute("autocomplete", "organization");
+    toSafe.fire(sAuto, "input");
+
+    toSafe.doc.querySelector("#ext-safe-lbl")!.textContent = "Project name";
+    toSafe.fire(sLabel, "input");
+
+    // Also verify refocusing after becoming safe records changed: true and hesitationMs.
+    sRefocus.placeholder = "Project name";
+    toSafe.fire(sRefocus, "focusin");
+    toSafe.wait(40);
+    toSafe.fire(sRefocus, "input");
+
+    toSafe.fire("#to-safe", "submit");
+    const safeRecords = await toSafe.named("#form_field", true);
+    expect(safeRecords.map((p) => [p.field, p.changed])).toEqual([
+      ["by_placeholder", true],
+      ["by_aria", true],
+      ["by_auto", true],
+      ["ext-safe-in", true],
+      ["by_refocus", true],
+    ]);
+    expect(safeRecords[4].hesitationMs).toBe(40);
+
+    // Direction 2: initially safe -> mutated to sensitive before first input -> blocked.
+    const toSensitive = visit(
+      ["pageview", "spa", "formField"],
+      [
+        '<label id="ext-sens-lbl" for="ext-sens-in">Project name</label>',
+        '<form id="to-sensitive">',
+        '<input name="by_placeholder" placeholder="Project name">',
+        '<input name="by_aria" aria-label="Project name">',
+        '<input name="by_auto" autocomplete="organization">',
+        '<input id="ext-sens-in" name="by_label">',
+        '<input name="focused_then_sensitive" placeholder="Project name">',
+        "</form>",
+      ].join(""),
+    );
+    const pPlaceholder = toSensitive.doc.querySelector(
+      'input[name="by_placeholder"]',
+    ) as HTMLInputElement;
+    const pAria = toSensitive.doc.querySelector(
+      'input[name="by_aria"]',
+    ) as HTMLInputElement;
+    const pAuto = toSensitive.doc.querySelector(
+      'input[name="by_auto"]',
+    ) as HTMLInputElement;
+    const pLabel = toSensitive.doc.querySelector(
+      "#ext-sens-in",
+    ) as HTMLInputElement;
+    const pFocused = toSensitive.doc.querySelector(
+      'input[name="focused_then_sensitive"]',
+    ) as HTMLInputElement;
+
+    // Focus one field while safe, then mutate all descriptions to sensitive before first input.
+    toSensitive.fire(pFocused, "focusin");
+
+    pPlaceholder.placeholder = "Credit card number";
+    pAria.setAttribute("aria-label", "Credit card number");
+    pAuto.setAttribute("autocomplete", "cc-number");
+    toSensitive.doc.querySelector("#ext-sens-lbl")!.textContent =
+      "Credit card number";
+    pFocused.placeholder = "Credit card number";
+
+    for (const el of [pPlaceholder, pAria, pAuto, pLabel, pFocused]) {
+      toSensitive.fire(el, "input");
+    }
+
+    toSensitive.fire("#to-sensitive", "submit");
+    expect(
+      (await toSensitive.named("#form_field", true)).map((p) => [
+        p.field,
+        p.changed,
+      ]),
+    ).toEqual([["focused_then_sensitive", false]]);
   });
 
   it("revalidates ancestor privacy, ancestor search, and sibling search changes during the same visit while preserving privacy when exclusions are added", async () => {
