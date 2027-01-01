@@ -126,7 +126,7 @@ describe("starting from suggested figures", () => {
       "1 records have isTest = true. Should they count?",
     );
     expect(host.textContent).toContain(
-      "16 records hold 15 different orderId. Repeated ones all count.",
+      "16 records hold 15 different orderId. Does each one count once?",
     );
     await press("Leave them out");
     // The figures that need nothing else are in, the others wait.
@@ -137,6 +137,12 @@ describe("starting from suggested figures", () => {
     ]);
     expect(plan.rows.filter(({ open }) => open)).toHaveLength(2);
     await press("success14");
+    expect(plan.rows.filter(({ open }) => open)).toHaveLength(1);
+    await press("Once, with its latest record");
+    expect(titles()).toContain(
+      "Total amount, one per orderId (latest), only status = success and isTest ≠ true",
+    );
+    await press("Every record counts");
     expect(plan.rows.every(({ chosen }) => chosen)).toBe(true);
     expect(titles()).toContain(
       "Total amount, only status = success and isTest ≠ true",

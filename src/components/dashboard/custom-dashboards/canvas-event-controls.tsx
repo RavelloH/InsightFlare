@@ -6,8 +6,10 @@ import {
   type DashboardQueryV2,
   dashboardQueryV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { perObjectText } from "@/lib/custom-dashboards/presets/metric-text";
 import type { EventFieldRef } from "@/lib/edge/analytics/contract/operations/events";
 import type { Locale } from "@/lib/i18n/config";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import { canvasCopy, canvasValueLabel } from "./canvas-editor-copy";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
@@ -333,6 +335,7 @@ export function EventControls({
   const copy = (key: Parameters<typeof canvasCopy>[1]) =>
     canvasCopy(locale, key);
   const value = (key: string) => canvasValueLabel(key, locale);
+  const metricCopy = getRuntimeMessages(locale).customAnalyses.metric;
   const definition = query.definition;
   const [rows, setRows] = useState<Rows>(() => rowsOf(definition));
   const [interval, setInterval] = useState<(typeof BUCKETS)[number]>(
@@ -405,6 +408,11 @@ export function EventControls({
       setIssue(undefined);
       onChange(parsed.data);
     } else setIssue(copy("invalid"));
+  };
+  /** Goes back to reading every record of the objects. */
+  const dropObjects = () => {
+    const { perObject: _, ...rest } = definition;
+    onChange({ ...query, definition: rest });
   };
   const applyTargets = (text: string) => {
     if (
@@ -860,6 +868,27 @@ export function EventControls({
                 );
               }}
             />
+          ) : null}
+        </Reveal>
+        <Reveal
+          id={definition.perObject ? "objects" : "no-objects"}
+          empty={!definition.perObject}
+          pull="-mt-2"
+        >
+          {definition.perObject ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                {perObjectText(definition.perObject, metricCopy)}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={dropObjects}
+              >
+                {metricCopy.every}
+              </Button>
+            </div>
           ) : null}
         </Reveal>
       </fieldset>

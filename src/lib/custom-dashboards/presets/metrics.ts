@@ -141,9 +141,38 @@ export interface MetricPart {
   readonly event?: string;
 }
 
+export const EACH_KEEPS = [
+  "latest",
+  "first",
+  "max",
+  "min",
+  "sum",
+  "count",
+] as const;
+/** One value for each object before the figure is worked out, so that an order
+ * that was reported twice counts once. */
+export interface MetricEach {
+  /** The field that names the object, or whose records they are. */
+  readonly by: string;
+  readonly keep: (typeof EACH_KEEPS)[number];
+  /** Of a count, the value that an object has to reach to be counted. */
+  readonly reach?: {
+    readonly path: string;
+    readonly operator: ConditionOperator;
+    readonly value: string;
+  };
+}
+/** Whether the figure is about how many records each object has. */
+export const countsEach = ({ operation, each }: Metric) =>
+  takesEach(operation) && each?.keep === "count";
+/** The figures that can go over objects in place of records. */
+export const takesEach = (operation: MetricOperation) =>
+  operation === "count" || (needsNumber(operation) && operation !== "latest");
+
 export interface Metric {
   readonly operation: MetricOperation;
   readonly path?: string;
+  readonly each?: MetricEach;
   /** The records whose share is taken, and of which others. */
   readonly share?: {
     readonly conditions: readonly MetricCondition[];
@@ -184,7 +213,14 @@ export type MetricProblem =
   /** The filters are longer than a query takes. */
   | { readonly code: "tooLong" };
 export type MetricPartName =
-  "field" | "share" | "parts" | "conditions" | "groups" | "object" | "unit";
+  | "each"
+  | "field"
+  | "share"
+  | "parts"
+  | "conditions"
+  | "groups"
+  | "object"
+  | "unit";
 
 export interface MetricLabels {
   readonly title: string;
@@ -216,7 +252,8 @@ const MAX_ROWS_APART = 200;
 export const MAX_GROUPS = 1000;
 export const MAX_SAMPLES = 20_000;
 const FILTER_LENGTH = 65_536;
-const NUMBER = /^-?\d+(\.\d+)?$/;
+const isNumber = (text: string) =>
+  /^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text));
 
 /** What a field cannot be used for a figure for, or null when it can. */
 export function fieldProblem(
@@ -248,6 +285,12 @@ export function fieldProblem(
 const literal = (field: GuidedField, value: string) =>
   field.valueType === "string" ? JSON.stringify(value) : value;
 
+/** How an object's value can be compared once it is known. */
+export const REACHES: Partial<
+  Record<ConditionOperator, "eq" | "gt" | "gte" | "lt" | "lte">
+> = { is: "eq", gt: "gt", gte: "gte", lt: "lt", lte: "lte" };
+/** How many periods the 90 days that a query covers can touch. */
+const PERIODS = { day: 91, week: 14, month: 5 } as const;
 const SYMBOLS = { gt: "gt", gte: "gte", lt: "lt", lte: "lte" } as const;
 
 function conditionProblem(
@@ -264,12 +307,12 @@ function conditionProblem(
   const complete =
     values.length > 0 &&
     (compares
-      ? values.length === 1 && NUMBER.test(values[0]!)
+      ? values.length === 1 && isNumber(values[0]!)
       : field.valueType === "string" ||
         values.every((value) =>
           field.valueType === "boolean"
             ? value === "true" || value === "false"
-            : NUMBER.test(value),
+            : isNumber(value),
         ));
   return complete ? null : { code: "incomplete", part };
 }
@@ -401,7 +444,12 @@ export function compileMetric({
   /** Whether each group also says how many records it was read from. */
   readonly counted?: boolean;
 }): MetricCard {
-  const { operation, groups, unit } = metric;
+  const { operation, groups } = metric;
+  // A number of objects or records is in no unit.
+  const unit: MetricUnit =
+    operation === "count" || countsEach(metric)
+      ? { kind: "none" }
+      : metric.unit;
   const source = { type: "site" as const, siteId };
   const refuse = (problem: MetricProblem): MetricCard => ({
     ok: false,
@@ -452,15 +500,35 @@ export function compileMetric({
     return refuse({ code: "incomplete", part: "parts" });
   if (operation === "share" && !metric.share?.conditions.length)
     return refuse({ code: "incomplete", part: "share" });
-  if (needsField(operation) && !metric.path)
+  if (needsField(operation) && !metric.path && !countsEach(metric))
     return refuse({ code: "incomplete", part: "field" });
   if (parts.some((part) => part.operation !== "count" && !part.path))
     return refuse({ code: "incomplete", part: "parts" });
+  const each = takesEach(operation) ? metric.each : undefined;
+  const reach = operation === "count" ? each?.reach : undefined;
+  /** The field that is reduced; records are counted by the object itself. */
+  const reduced =
+    each &&
+    (each.keep === "count"
+      ? each.by
+      : operation === "count"
+        ? reach?.path
+        : metric.path);
+  if (
+    each &&
+    (!each.by ||
+      // A yes or no names nothing.
+      fieldAt(each.by)?.valueType === "boolean" ||
+      !reduced?.startsWith("/") ||
+      (operation === "count" &&
+        !(reach && isNumber(reach.value) && REACHES[reach.operator])))
+  )
+    return refuse({ code: "incomplete", part: "each" });
 
   /** Every number that is worked out, with the records it is taken from. */
   const measured = [
-    ...(needsNumber(operation)
-      ? [{ path: metric.path!, part: undefined }]
+    ...(each?.keep !== "count" && (needsNumber(operation) || reduced)
+      ? [{ path: reduced ?? metric.path!, part: undefined }]
       : []),
     ...parts.flatMap((part) =>
       part.operation === "sum" || part.operation === "latest"
@@ -473,6 +541,7 @@ export function compileMetric({
     ...(operation === "distinct"
       ? [{ path: metric.path!, part: undefined }]
       : []),
+    ...(each?.by.startsWith("/") ? [{ path: each.by, part: undefined }] : []),
     ...parts.flatMap((part) =>
       part.operation === "distinct" ? { path: part.path!, part } : [],
     ),
@@ -522,8 +591,11 @@ export function compileMetric({
     factors = units.map((code) => [code, convert.factors[code] ?? ""]);
     if (
       operation !== "sum" ||
+      // The highest of amounts in different units is not known here.
+      each?.keep === "max" ||
+      each?.keep === "min" ||
       !factors.length ||
-      !factors.every(([, factor]) => NUMBER.test(factor))
+      !factors.every(([, factor]) => isNumber(factor))
     )
       return refuse({ code: "incomplete", part: "unit" });
   }
@@ -676,17 +748,34 @@ export function compileMetric({
       count: rows,
       limit,
     });
+  // One value of each record that has one, or of each object: kept whole, it
+  // stands in one group of every period, and reduced in all that it is in.
+  const counts = each?.by ?? metric.path;
+  const kept = each?.keep === "latest" || each?.keep === "first";
+  const places = by.reduce(
+    (total, group) =>
+      group.kind === "time"
+        ? total * PERIODS[group.interval]
+        : // How many pages and sources an object has is not known.
+          kept || group.kind === "field"
+          ? total
+          : Infinity,
+    kept ? 1 : rows,
+  );
+  const held = counts?.startsWith("/") ? fieldAt(counts) : undefined;
+  const samples = held && {
+    path: held.path,
+    count: each
+      ? Math.min(held.events, (held.distinct || 1) * places)
+      : held.events,
+  };
   if (
     SAMPLED.includes(operation) &&
     !conditions.length &&
-    fieldAt(metric.path!).events > MAX_SAMPLES
+    samples &&
+    samples.count > MAX_SAMPLES
   )
-    return refuse({
-      code: "tooManySamples",
-      path: metric.path!,
-      count: fieldAt(metric.path!).events,
-      limit: MAX_SAMPLES,
-    });
+    return refuse({ code: "tooManySamples", ...samples, limit: MAX_SAMPLES });
 
   const names = by.map((group, index) =>
     group.kind === "time"
@@ -753,6 +842,24 @@ export function compileMetric({
         ? null
         : countOf("event");
   const queries: ReturnType<typeof eventQuery>[] = [];
+  const perObject = each && {
+    by: each.by.startsWith("/")
+      ? typed(each.by)
+      : { kind: each.by as "visitor" | "session" },
+    operation: each.keep === "latest" ? "last" : each.keep,
+    field:
+      each.keep === "count"
+        ? typed(reduced!)
+        : propertyField(reduced!, "number"),
+    ...(reach
+      ? {
+          having: {
+            operator: REACHES[reach.operator]!,
+            value: Number(reach.value),
+          },
+        }
+      : {}),
+  };
   const read = (
     id: string,
     figures: Readonly<Record<string, MetricPart["operation"] | object>>,
@@ -786,9 +893,12 @@ export function compileMetric({
           : {}),
         measures: {
           ...pick(false),
-          ...(countsRecords && countedBy ? { [RECORDS]: countedBy } : {}),
+          ...(countsRecords && countedBy && !each
+            ? { [RECORDS]: countedBy }
+            : {}),
         },
         ...(Object.keys(statistics).length ? { statistics } : {}),
+        ...(perObject ? { perObject } : {}),
         ...(top && by.length && !interval ? { top } : {}),
       }),
     );
@@ -958,7 +1068,8 @@ export function compileMetric({
       );
     }
   } else {
-    const field = metric.path ? propertyField(metric.path, "number") : null;
+    const measured = each ? reduced : metric.path;
+    const field = measured ? propertyField(measured, "number") : null;
     const quantile = QUANTILES[operation];
     read(
       "figures",
