@@ -225,6 +225,12 @@ export const eventPerObjectSchema = z.strictObject({
     .optional(),
 });
 
+/** Whether what is measured is how many events an object has, and so neither
+ * an amount nor in the unit of the field. */
+export const countsPerObject = (query: {
+  readonly perObject?: Pick<z.infer<typeof eventPerObjectSchema>, "operation">;
+}) => query.perObject?.operation === "count";
+
 /** What a card may ask of events: the public query and `perObject`. */
 export const CanvasEventExploreBaseParamsSchema =
   EventExploreBaseParamsSchema.extend({
@@ -343,18 +349,22 @@ export const EventExploreParamsSchema =
         refuse("statistics", "Per object, only their one value can be read.");
     }
 
-    const statisticalMoneyFields = exploreStatisticFields(
-      query.statistics,
-    ).some(({ path }) => path === "/amountMinor");
+    const counted = countsPerObject(query);
+    const statisticalMoneyFields =
+      !counted &&
+      exploreStatisticFields(query.statistics).some(
+        ({ path }) => path === "/amountMinor",
+      );
     const hasMinorUnitMeasure =
       statisticalMoneyFields ||
-      query.perObject?.field.path === "/amountMinor" ||
-      query.measures.some(
-        (measure) =>
-          measure.operation !== "count" &&
-          measure.field.kind === "property" &&
-          measure.field.path === "/amountMinor",
-      ) ||
+      (!counted &&
+        (query.perObject?.field.path === "/amountMinor" ||
+          query.measures.some(
+            (measure) =>
+              measure.operation !== "count" &&
+              measure.field.kind === "property" &&
+              measure.field.path === "/amountMinor",
+          ))) ||
       query.dimensions.some(
         (dimension) =>
           dimension.field.kind === "property" &&
@@ -393,6 +403,7 @@ export const EventExploreParamsSchema =
 
     if (
       mayContainSystemRevenue &&
+      !counted &&
       query.measures.some(
         (m) => m.operation === "avg" && m.field.path === "/amountMinor",
       )

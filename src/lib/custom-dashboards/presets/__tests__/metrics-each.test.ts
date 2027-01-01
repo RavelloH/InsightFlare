@@ -263,5 +263,37 @@ describe("one value of each object", () => {
         fields.map((field) => ({ ...field, distinct: MAX_SAMPLES + 1 })),
       ),
     ).toMatchObject({ code: "tooManySamples", path: "/account_id" });
+
+    // By day, an account has one value on each of up to 91 days.
+    const daily = (distinct: number, keep: "latest" | "max" = "latest") =>
+      refused(
+        {
+          ...asked({ ...by, keep }),
+          groups: [{ kind: "time", interval: "day" }],
+        },
+        rows,
+        fields.map((field) => ({ ...field, distinct })),
+      );
+    expect(daily(219)).toBeNull();
+    expect(daily(220)).toMatchObject({ count: 220 * 91 });
+    expect(daily(1_000)).toMatchObject({ count: 2 * MAX_SAMPLES });
+    // And what is the highest in each plan is a value for each plan.
+    const plans = (keep: "latest" | "max") =>
+      refused(
+        {
+          ...asked({ ...by, keep }),
+          groups: [{ kind: "field", path: "/plan" }],
+        },
+        rows.map((row, index) => ({ ...row, plan: "ab"[index % 2]! })),
+        fieldsOf(
+          rows.map((row, index) => ({ ...row, plan: "ab"[index % 2]! })),
+        ).map((field) => ({
+          ...field,
+          events: 4 * MAX_SAMPLES,
+          ...(field.path === "/account_id" ? { distinct: MAX_SAMPLES } : {}),
+        })),
+      );
+    expect(plans("latest")).toBeNull();
+    expect(plans("max")).toMatchObject({ count: 2 * MAX_SAMPLES });
   });
 });

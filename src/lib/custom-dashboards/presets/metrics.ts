@@ -288,6 +288,8 @@ const literal = (field: GuidedField, value: string) =>
 export const REACHES: Partial<
   Record<ConditionOperator, "eq" | "gt" | "gte" | "lt" | "lte">
 > = { is: "eq", gt: "gt", gte: "gte", lt: "lt", lte: "lte" };
+/** How many periods the 90 days that a query covers can touch. */
+const PERIODS = { day: 91, week: 14, month: 5 } as const;
 const SYMBOLS = { gt: "gt", gte: "gte", lt: "lt", lte: "lte" } as const;
 
 function conditionProblem(
@@ -745,11 +747,21 @@ export function compileMetric({
       count: rows,
       limit,
     });
-  // One value of each object, or of each record that has one.
+  // One value of each record that has one, or of each object: kept whole, it
+  // stands in one group of every period, and reduced in all that it is in.
   const counts = each?.by ?? metric.path;
-  const samples = counts?.startsWith("/") && {
-    path: counts,
-    count: each ? (fieldAt(counts).distinct ?? 0) : fieldAt(counts).events,
+  const kept = each?.keep === "latest" || each?.keep === "first";
+  const places = by.reduce(
+    (total, group) =>
+      total * (group.kind === "time" ? PERIODS[group.interval] : 1),
+    kept ? 1 : rows,
+  );
+  const held = counts?.startsWith("/") ? fieldAt(counts) : undefined;
+  const samples = held && {
+    path: held.path,
+    count: each
+      ? Math.min(held.events, (held.distinct ?? 0) * places)
+      : held.events,
   };
   if (
     SAMPLED.includes(operation) &&

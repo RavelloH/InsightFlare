@@ -9,7 +9,10 @@ import {
 } from "@/lib/analytics/dataset";
 import type { CanvasExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { QueryResultMeta, QueryTime } from "@/lib/edge/analytics/contract";
-import type { EventPerObject } from "@/lib/edge/analytics/contract/operations/events";
+import {
+  countsPerObject,
+  type EventPerObject,
+} from "@/lib/edge/analytics/contract/operations/events";
 import {
   type ExploreColumn,
   type ExploreResult,
@@ -153,6 +156,7 @@ function structured(operation: string): operation is Distribution["operation"] {
 
 type StatisticInput = Pick<CanvasExploreQueryDto, "measures" | "statistics"> & {
   readonly eventTargets?: readonly unknown[];
+  readonly perObject?: EventPerObject;
 };
 
 /** The unit of a statistic's field, as scalar statistic columns carry it. */
@@ -173,6 +177,7 @@ function statisticUnit(
   return field &&
     "path" in field &&
     field.path === "/amountMinor" &&
+    !countsPerObject(input) &&
     input.eventTargets?.every(
       (target) =>
         typeof target === "object" &&

@@ -571,8 +571,13 @@ async function readEventRowsFromSource(
       bindings,
       cte: `, objects AS MATERIALIZED (
   SELECT ${[
-    "MIN(occurred_at) AS occurred_at",
-    "MIN(event_id) AS event_id",
+    // Statistics order the objects by their first event, as one pair.
+    ...(statistics.length
+      ? [
+          "MIN(occurred_at) AS occurred_at",
+          "substr(MIN(printf('%020d',occurred_at)||event_id),21) AS event_id",
+        ]
+      : []),
     ...(siteNamespaced ? ["site_pk"] : []),
     ...kept.map((name) => (name === result ? `${reduced} AS ${name}` : name)),
   ].join(",")}

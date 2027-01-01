@@ -136,6 +136,7 @@ function FieldChoice({
   value,
   use,
   only,
+  types = TYPES,
   first = [],
   taken = () => false,
   onChange,
@@ -147,6 +148,8 @@ function FieldChoice({
   value: string;
   use: Parameters<typeof fieldProblem>[2];
   only?: GuidedField["valueType"];
+  /** What the field can hold. */
+  types?: readonly GuidedField["valueType"][];
   /** Choices that stand before the fields. */
   first?: readonly { value: string; label: string }[];
   /** Whether something is chosen elsewhere already. */
@@ -164,10 +167,12 @@ function FieldChoice({
     .filter(
       ({ path, valueType }) => (!only || valueType === only) && !taken(path),
     )
-    .map(({ path }) => ({
+    .map(({ path, valueType }) => ({
       value: path,
       label: fieldName(path),
-      disabled: fieldProblem(fields, path, use) !== null,
+      disabled:
+        fieldProblem(fields, path, use) !== null ||
+        (types !== TYPES && !types.includes(valueType)),
     }));
   if (typing)
     return (
@@ -195,7 +200,9 @@ function FieldChoice({
           <Choice
             label={copy.type}
             value={typing.type}
-            options={TYPES.map((type) => [type, copy.types[type]] as const)}
+            options={TYPES.filter((type) => types.includes(type)).map(
+              (type) => [type, copy.types[type]] as const,
+            )}
             onChange={(type) => setTyping({ ...typing, type })}
           />
         )}
@@ -530,6 +537,8 @@ function Each({
         label={copy.each}
         value={each?.by ?? "every"}
         use="value"
+        // A yes or no names nothing.
+        types={["string", "number"]}
         first={[
           { value: "every", label: copy.every },
           ...(["visitor", "session"] as const)

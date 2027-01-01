@@ -211,12 +211,12 @@ function at<T = HTMLSelectElement>(label: string, index = 0) {
   if (!found) throw new Error(`no ${label} (${index}) in ${host.textContent}`);
   return found;
 }
+const option = (label: string, value: string, index = 0) =>
+  Array.from(at(label, index).options).find((item) => item.value === value);
 async function choose(label: string, value: string, index = 0) {
   const select = at(label, index);
-  const option = Array.from(select.options).find(
-    (item) => item.value === value,
-  );
-  if (!option || option.disabled) throw new Error(`no ${value} in ${label}`);
+  if (option(label, value, index)?.disabled !== false)
+    throw new Error(`no ${value} in ${label}`);
   await act(async () => {
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -287,8 +287,6 @@ describe("writing out a figure", () => {
   it("offers no list and no text for a figure, and one typed path of a list", async () => {
     await open(BUSINESS.api, "custom:api");
     await press(copy.addCondition);
-    const option = (label: string, value: string, index = 0) =>
-      Array.from(at(label, index).options).find((item) => item.value === value);
     expect(option(copy.field, "/tags/*")!.disabled).toBe(true);
     expect(option(copy.field, "/route")!.disabled).toBe(false);
     await press(copy.removeCondition);
@@ -339,7 +337,12 @@ describe("writing out a figure", () => {
   });
 
   it("takes one value of each order, or counts the accounts that reach one", async () => {
-    await open(BUSINESS.quota, "custom:quota");
+    await open(
+      BUSINESS.quota.map((row) => ({ ...row, low: false })),
+      "custom:quota",
+    );
+    // A yes or no names nothing.
+    expect(option(copy.each, "/low")!.disabled).toBe(true);
     await choose(copy.each, "/account_id");
     expect(said().textContent).toBe(copy.incomplete.each);
     await choose(copy.field, "/remaining");

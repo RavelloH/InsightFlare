@@ -332,25 +332,45 @@ export function demoSiteEventVisits(
     throw error;
   }
 }
-const REDUCERS = {
-  min: (values) => Math.min(...values),
-  max: (values) => Math.max(...values),
-  sum: (values) => values.reduce((sum, value) => sum + value, 0),
-  count: (values) => values.length,
-} as const satisfies Record<string, (values: readonly number[]) => number>;
-const COMPARISONS = {
-  eq: (a, b) => a === b,
-  gt: (a, b) => a > b,
-  gte: (a, b) => a >= b,
-  lt: (a, b) => a < b,
-  lte: (a, b) => a <= b,
-} as const satisfies Record<string, (a: number, b: number) => boolean>;
+type PerObject = NonNullable<EventExploreQuery["perObject"]>;
+function reduceValues(
+  operation: Exclude<PerObject["operation"], "last" | "first">,
+  values: readonly number[],
+) {
+  switch (operation) {
+    case "min":
+      return Math.min(...values);
+    case "max":
+      return Math.max(...values);
+    case "sum":
+      return values.reduce((sum, value) => sum + value, 0);
+    case "count":
+      return values.length;
+  }
+}
+function holds(
+  { operator, value }: NonNullable<PerObject["having"]>,
+  reduced: number,
+) {
+  switch (operator) {
+    case "eq":
+      return reduced === value;
+    case "gt":
+      return reduced > value;
+    case "gte":
+      return reduced >= value;
+    case "lt":
+      return reduced < value;
+    case "lte":
+      return reduced <= value;
+  }
+}
 
 /** One fact per object, as the contract of `perObject` describes. */
 function factsPerObject(
   facts: readonly Fact[],
   input: EventExploreQuery,
-  { by, operation, field, having }: NonNullable<EventExploreQuery["perObject"]>,
+  { by, operation, field, having }: PerObject,
   buckets?: ReturnType<typeof buildDemoTimeBuckets>,
 ): Fact[] {
   const keeps = operation === "last" || operation === "first";
@@ -389,8 +409,11 @@ function factsPerObject(
     const { fact, value } = entries.at(operation === "last" ? -1 : 0)!;
     const reduced = keeps
       ? value
-      : REDUCERS[operation](entries.map((entry) => entry.value));
-    return having && !COMPARISONS[having.operator](reduced, having.value)
+      : reduceValues(
+          operation,
+          entries.map((entry) => entry.value),
+        );
+    return having && !holds(having, reduced)
       ? []
       : [{ ...fact, reduced: { path: field.path, value: reduced } }];
   });
@@ -419,7 +442,11 @@ function rowsFor(
     groups.set("[]", { dimensions: {}, facts: [] });
   for (const f of facts) {
     const dimensions = Object.fromEntries(
-      (input.dimensions ?? []).map((d) => [d.id, project(f, d.field, buckets)]),
+      (input.dimensions ?? []).map((d) => [
+        d.id,
+        // What an object is grouped by is not what it was reduced to.
+        project({ ...f, reduced: undefined }, d.field, buckets),
+      ]),
     );
     const key = JSON.stringify(Object.values(dimensions));
     let group = groups.get(key);

@@ -144,6 +144,15 @@ it.each<[string, Partial<Metric> & Pick<Metric, "operation">]>([
     { operation: "avg", each: { by: "visitor", keep: "count" } },
   ],
   [
+    "Average records per orderId",
+    {
+      operation: "avg",
+      path: "/amount",
+      each: { by: "/orderId", keep: "count" },
+      unit: { kind: "currency", code: "EUR", minor: false },
+    },
+  ],
+  [
     "Different account, only Latest remaining ≤ 3200",
     {
       operation: "count",

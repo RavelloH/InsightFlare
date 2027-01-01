@@ -13,7 +13,7 @@ import type {
   MetricProblem,
   MetricUnit,
 } from "./metrics";
-import { MAX_ROWS, takesEach } from "./metrics";
+import { countsEach, MAX_ROWS, takesEach } from "./metrics";
 
 type Copy = AppMessages["customAnalyses"]["metric"];
 
@@ -164,7 +164,8 @@ export function metricTitle(metric: Metric, copy: Copy) {
           : formatI18nTemplate(titles[operation], {
               field: once?.field ?? fieldName(metric.path ?? ""),
             });
-  const unit = operation === "ratio" ? "" : unitText(metric.unit);
+  const unit =
+    operation === "ratio" || countsEach(metric) ? "" : unitText(metric.unit);
   const plain = unit ? `${base} (${unit})` : base;
   const named = once?.once
     ? formatI18nTemplate(titles.once, { title: plain, ...once.once })

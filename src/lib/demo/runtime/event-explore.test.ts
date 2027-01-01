@@ -144,6 +144,15 @@ describe("isolated demo Event Explore", () => {
         total: sum(list.map((run) => run.took)),
       });
 
+    // What an object is grouped by keeps its own value.
+    const counts: Record<string, unknown>[] = read(
+      { by, operation: "count", field: took },
+      [{ id: "took", field: took }],
+    );
+    const durations = new Set(runs.map((run) => run.took));
+    expect(counts).toHaveLength(Math.min(50, durations.size));
+    expect(new Set(counts.map((row) => row.took)).size).toBe(counts.length);
+
     const visitors = grouped(
       runs.filter(({ visitor }) => visitor),
       ({ visitor }) => visitor!,

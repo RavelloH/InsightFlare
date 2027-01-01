@@ -15,6 +15,8 @@ import {
   percentile,
   reduce,
 } from "@/lib/custom-dashboards/presets/recipes";
+import { canvasExploreColumns } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
+import { eventExploreColumns } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import type { EventPerObject } from "@/lib/edge/analytics/contract/operations/events";
 import { CanvasExploreEventParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
 import { ExploreEventParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
@@ -275,6 +277,32 @@ describe("events reduced per object", () => {
     expect(await newest("first")).toEqual([{ total: 1 }]);
   });
 
+  it("orders objects by their first event, as one pair", async () => {
+    // Both begin at one time: "x" with the first event, "y" with the second,
+    // and "y" has the event whose identifier comes first of all.
+    recordEvents(
+      db,
+      "business",
+      [
+        { orderId: "x", amount: 1 },
+        { orderId: "y", amount: 2 },
+        { orderId: "y", amount: 40 },
+      ],
+      HOUR,
+    );
+    db.exec(`UPDATE events SET event_id = 'a'
+      WHERE json_extract(properties_json,'$.amount') = 40`);
+    db.exec(`UPDATE events SET occurred_at = (SELECT min(occurred_at) FROM events
+        WHERE json_extract(properties_json,'$.amount') = 1)
+      WHERE json_extract(properties_json,'$.amount') = 2`);
+    const [row] = await read({
+      measures: { orders: countOf("event") },
+      statistics: { first: { operation: "first", field: amount } },
+      perObject: per("/orderId", "sum", "/amount"),
+    });
+    expect(row).toEqual({ orders: 2, first: 1 });
+  });
+
   it("keeps the last value of every day", async () => {
     const rows = times(12, (index) => ({ orderId: "o", amount: index }));
     recordEvents(db, "business", rows, 8 * HOUR);
@@ -371,6 +399,40 @@ describe("what may be asked per object", () => {
         statisticRollup: { by: "visitor", operation: "sum" },
       }),
     ).toBe(false);
+  });
+
+  it("treats how many events an object has as no amount of money", () => {
+    const minor = propertyField("/amountMinor", "number");
+    const asked = (
+      operation: "count" | "sum",
+      measure = "sum" as "sum" | "avg",
+    ) => ({
+      eventTargets: ["system:@purchase"],
+      measures: [{ id: "n", ...reduce(measure, minor) }],
+      statistics: [{ id: "m", ...percentile(minor, 0.5) }],
+      perObject: { by: { kind: "visitor" }, operation, field: minor },
+    });
+    expect(ok(asked("count"))).toBe(true);
+    expect(ok(asked("count", "avg"))).toBe(true);
+    expect(ok(asked("sum"))).toBe(false);
+    expect(ok({ ...asked("sum"), statistics: [] })).toBe(false);
+    const units = (operation: "count" | "sum") => {
+      const input = CanvasExploreEventParamsSchema.parse({
+        ...query,
+        ...asked(operation),
+        statistics: [],
+        dimensions: [
+          { id: "currency", field: propertyField("/currency", "string") },
+        ],
+      });
+      const columns = eventExploreColumns({
+        ...input,
+        eventTargets: [{ system: true, name: "@purchase" }],
+      });
+      return canvasExploreColumns(input, columns).base.map(({ unit }) => unit);
+    };
+    expect(units("sum")).toEqual([null, "minor-unit"]);
+    expect(units("count")).toEqual([null, null]);
   });
 
   it("is no part of the public query", () => {
