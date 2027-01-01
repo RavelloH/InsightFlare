@@ -1,4 +1,4 @@
-import type { InsightFamily, InsightSignal } from "./detect";
+import type { InsightSignal } from "./detect";
 import type {
   InsightChangeKind,
   InsightHandling,
@@ -11,20 +11,26 @@ export const INSIGHT_CATEGORIES = [
   "traffic",
   "event",
   "goal",
+  "revenue",
   "quality",
   "trend",
+  "performance",
+  "discovery",
   "data",
 ] as const;
 export type InsightCategory = (typeof INSIGHT_CATEGORIES)[number];
 
 export const INSIGHT_CATEGORY_FAMILIES: Readonly<
-  Record<InsightCategory, readonly (InsightFamily | "trend")[]>
+  Record<InsightCategory, readonly InsightRecord["family"][]>
 > = {
   traffic: ["traffic"],
   event: ["event"],
   goal: ["goal"],
-  quality: ["quality"],
+  revenue: ["revenue"],
+  quality: ["quality", "poorSource"],
   trend: ["trend"],
+  performance: ["performance"],
+  discovery: ["referrer"],
   data: ["unknownCountry", "stopped"],
 };
 export const INSIGHT_STATUSES = [
@@ -50,6 +56,8 @@ export interface InsightItem extends Pick<
   | "series"
   | "live"
   | "hourly"
+  | "cause"
+  | "referrer"
 > {
   /** Days are counted from 1970-01-01 on the calendar of this time zone. */
   readonly timeZone: string;

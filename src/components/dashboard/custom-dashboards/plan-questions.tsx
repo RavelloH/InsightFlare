@@ -1,0 +1,255 @@
+/** What to look at in an event, and what has to be known for it. */
+import { useId } from "react";
+import { Checkbox } from "@insightflare/ui/checkbox";
+import { Label } from "@insightflare/ui/label";
+import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
+
+import {
+  answerTo,
+  NO_OBJECT,
+  type Question,
+  SKIP,
+} from "@/lib/custom-dashboards/generator/semantics";
+import { fieldName } from "@/lib/custom-dashboards/presets/metric-text";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+
+import type { AnalysisDesign } from "./use-analysis-plan";
+
+type Copy = AppMessages["customAnalyses"]["metric"];
+
+const valuesOf = ({ path, seen }: Question) => ({
+  field: fieldName(path ?? ""),
+  count: seen.records ?? "",
+  total: seen.total ?? "",
+  distinct: seen.distinct ?? "",
+  example: seen.examples?.join(", ") ?? "",
+  value: seen.examples?.[0] ?? "",
+});
+
+/** An option in words; a value of the event is shown as it was recorded. */
+function optionText(question: Question, value: string, copy: Copy) {
+  const { answers } = copy;
+  if (question.kind === "reached") return value;
+  if (question.kind === "object")
+    return value === NO_OBJECT ? answers.none : fieldName(value);
+  if (value.startsWith("by:"))
+    return formatI18nTemplate(answers.unitBy, {
+      field: fieldName(value.slice(3)),
+    });
+  if (value === "ms" || value === "s" || value === "min")
+    return copy.recordedAs[value];
+  return formatI18nTemplate(
+    answers[value as keyof typeof answers],
+    valuesOf(question),
+  );
+}
+
+function Ask({
+  question,
+  design,
+  copy,
+}: {
+  readonly question: Question;
+  readonly design: AnalysisDesign;
+  readonly copy: Copy;
+}) {
+  const hint = useId();
+  const answer = answerTo(question, design.answers);
+  const chosen =
+    answer.state === "known"
+      ? answer.values
+      : answer.state === "skipped"
+        ? [SKIP]
+        : [];
+  const say = (values: readonly string[]) => design.answer(question.id, values);
+  const text = formatI18nTemplate(copy.ask[question.kind], valuesOf(question));
+  return (
+    <fieldset
+      data-open={answer.state === "open" || undefined}
+      aria-describedby={question.hint ? hint : undefined}
+      className="min-w-0 border p-3 data-open:bg-primary/10"
+    >
+      <legend className="contents">
+        <span className="text-sm wrap-break-word">{text}</span>
+      </legend>
+      {question.hint && (
+        <p id={hint} className="mt-1 text-xs text-muted-foreground">
+          {formatI18nTemplate(copy.nameSuggests, {
+            answer: optionText(question, question.hint, copy),
+          })}
+        </p>
+      )}
+      {question.multiple ? (
+        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+          {question.options.map(({ value, events }) => (
+            <Label key={value} className="flex min-w-0 gap-2">
+              <Checkbox
+                checked={chosen.includes(value)}
+                onCheckedChange={(checked) =>
+                  say(
+                    checked === true
+                      ? [...chosen.filter((item) => item !== SKIP), value]
+                      : chosen.filter((item) => item !== value),
+                  )
+                }
+              />
+              <span className="min-w-0 font-mono wrap-break-word">{value}</span>
+              {events !== undefined && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {events}
+                </span>
+              )}
+            </Label>
+          ))}
+          <Label className="flex gap-2 text-muted-foreground">
+            <Checkbox
+              checked={answer.state === "skipped"}
+              onCheckedChange={(checked) => say(checked === true ? [SKIP] : [])}
+            />
+            {copy.skip}
+          </Label>
+        </div>
+      ) : (
+        <RadioGroup
+          className="mt-3 flex flex-wrap gap-x-5 gap-y-2"
+          aria-label={text}
+          value={chosen[0] ?? ""}
+          onValueChange={(value) => say([value])}
+        >
+          {question.options.map(({ value }) => (
+            <Label key={value} className="flex min-w-0 gap-2">
+              <RadioGroupItem value={value} />
+              <span className="min-w-0 wrap-break-word">
+                {optionText(question, value, copy)}
+              </span>
+            </Label>
+          ))}
+          <Label className="flex gap-2 text-muted-foreground">
+            <RadioGroupItem value={SKIP} />
+            {copy.skip}
+          </Label>
+        </RadioGroup>
+      )}
+    </fieldset>
+  );
+}
+
+function FieldChoices({
+  kind,
+  design,
+  copy,
+}: {
+  readonly kind: "numbers" | "splits";
+  readonly design: AnalysisDesign;
+  readonly copy: Copy;
+}) {
+  const choices = design.plan!.fields[kind];
+  const chosen = choices.filter((choice) => choice.chosen);
+  // With everything in use there is nothing to choose.
+  if (chosen.length === choices.length) return null;
+  return (
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="contents">
+        <span className="text-sm">{copy.plan[kind]}</span>
+      </legend>
+      <div className="flex max-h-32 flex-wrap gap-x-5 gap-y-2 overflow-y-auto border p-3">
+        {choices.map(({ path, chosen: checked }) => (
+          <Label key={path} className="flex min-w-0 gap-2">
+            <Checkbox
+              checked={checked}
+              // To use none of them, the whole direction is left out.
+              disabled={checked && chosen.length === 1}
+              onCheckedChange={() => design.toggleField(kind, path)}
+            />
+            <span className="min-w-0 wrap-break-word">{fieldName(path)}</span>
+          </Label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+const Heading = ({ title, hint }: { title: string; hint: string }) => (
+  <div className="space-y-1">
+    <h2 className="text-sm font-medium">{title}</h2>
+    <p className="text-xs text-muted-foreground">{hint}</p>
+  </div>
+);
+
+export function PlanQuestions({
+  design,
+  messages,
+}: {
+  readonly design: AnalysisDesign;
+  readonly messages: AppMessages;
+}) {
+  const copy = messages.customAnalyses.metric;
+  const plan = design.plan!;
+  const offered = design.directions;
+  const fields = (["numbers", "splits"] as const).filter(
+    (kind) =>
+      (kind === "numbers"
+        ? offered.includes("numbers") || offered.includes("states")
+        : offered.includes("categories")) &&
+      plan.fields[kind].some(({ chosen }) => !chosen),
+  );
+  return (
+    <div className="space-y-6">
+      <section className="space-y-3" aria-label={copy.plan.look}>
+        <Heading title={copy.plan.look} hint={copy.plan.lookHint} />
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {plan.directions.map((direction) => {
+            const { name, hint } = copy.plan.directions[direction];
+            return (
+              <Label
+                key={direction}
+                className="flex cursor-pointer items-start gap-3 border p-3 transition-colors hover:bg-accent/40 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5"
+              >
+                <Checkbox
+                  aria-label={name}
+                  checked={offered.includes(direction)}
+                  onCheckedChange={() => design.toggleDirection(direction)}
+                />
+                <span className="min-w-0 flex-1 space-y-1">
+                  <span className="block">{name}</span>
+                  <span className="block text-xs/relaxed font-normal text-muted-foreground">
+                    {hint}
+                  </span>
+                </span>
+              </Label>
+            );
+          })}
+        </div>
+        {fields.length > 0 && (
+          <div className="space-y-3">
+            {fields.map((kind) => (
+              <FieldChoices
+                key={kind}
+                kind={kind}
+                design={design}
+                copy={copy}
+              />
+            ))}
+            <p className="text-xs text-muted-foreground">
+              {copy.plan.fieldsHint}
+            </p>
+          </div>
+        )}
+      </section>
+      {plan.asked.length > 0 && (
+        <section className="space-y-3" aria-label={copy.questions}>
+          <Heading title={copy.questions} hint={copy.questionsHint} />
+          {plan.asked.map((question) => (
+            <Ask
+              key={question.id}
+              question={question}
+              design={design}
+              copy={copy}
+            />
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

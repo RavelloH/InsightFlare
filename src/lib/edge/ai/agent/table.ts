@@ -6,6 +6,8 @@ export interface CliColumn {
   key?: boolean;
   /** Its rows may be added up. A visitor can be in several rows. */
   add?: boolean;
+  /** What its numbers are, where the name does not say so. */
+  unit?: "ratio" | "ms";
   /** Holds everything that has no column of its own. */
   rest?: boolean;
 }
@@ -22,12 +24,26 @@ export interface CliResult extends CliTable {
   title: string;
   /** Site, range and filter. */
   head: string;
+  /** The time it is about. Results of earlier versions do not have it. */
+  range?: { from: number; to: number };
   /** Whose data this is: access is checked again before it is reused. */
   siteIds: string[];
   /** There are more rows than were read. */
   more: boolean;
   notes: string[];
 }
+
+/** A share or a change, such as "12.5%" or "+50%". */
+export const isPercent = (value: unknown): value is string =>
+  typeof value === "string" && /^[+-]?\d+(?:\.\d+)?%$/.test(value);
+
+/** Columns with such a name are in seconds, also before a comparison. */
+export const inSeconds = (name: string) => /_s(?:_before)?$/.test(name);
+
+/** The results that code names. */
+export const usedResults = (code: string) => [
+  ...new Set(code.match(/\br\d+\b/g)),
+];
 
 /** Events are columns by their names, which can be those of other columns. */
 export function distinctColumns(columns: readonly CliColumn[]): CliColumn[] {

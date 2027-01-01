@@ -109,6 +109,39 @@ const writableResource = {
     "custom_analysis",
   ]),
 };
+const siteSettingsBase = {
+  subject,
+  id,
+  expectedVersion: id,
+  dryRun: z.boolean().default(true),
+};
+const siteSettingsDataSchemas = {
+  tracking: UpdateTrackingSettingsBodySchema,
+  privacy: UpdatePrivacySettingsBodySchema,
+  blocking: z
+    .partialRecord(
+      z.enum(BLOCKING_FIELD_IDS),
+      z.array(z.string().max(1024)).max(200),
+    )
+    .refine((value) => Object.keys(value).length > 0),
+} as const;
+const siteSettingsNonEmptySchemas = new Set<unknown>(
+  Object.values(siteSettingsDataSchemas),
+);
+const siteSettingsJsonSchemaOptions = {
+  io: "input" as const,
+  override({
+    zodSchema,
+    jsonSchema,
+  }: {
+    zodSchema: unknown;
+    jsonSchema: Record<string, unknown>;
+  }) {
+    if (siteSettingsNonEmptySchemas.has(zodSchema)) {
+      jsonSchema.minProperties = 1;
+    }
+  },
+};
 const event = {
   subject,
   type: z.enum(["event", "visitor", "session"]),
@@ -273,33 +306,19 @@ export const extra = {
       "Update tracking, privacy or blocking rules with the current version returned by get_resource(type=tracking_settings). KV version checks are best-effort, not atomic CAS.",
     schema: z.discriminatedUnion("type", [
       z.strictObject({
-        subject,
-        id,
-        expectedVersion: id,
-        dryRun: z.boolean().default(true),
+        ...siteSettingsBase,
         type: z.literal("tracking"),
-        data: UpdateTrackingSettingsBodySchema,
+        data: siteSettingsDataSchemas.tracking,
       }),
       z.strictObject({
-        subject,
-        id,
-        expectedVersion: id,
-        dryRun: z.boolean().default(true),
+        ...siteSettingsBase,
         type: z.literal("privacy"),
-        data: UpdatePrivacySettingsBodySchema,
+        data: siteSettingsDataSchemas.privacy,
       }),
       z.strictObject({
-        subject,
-        id,
-        expectedVersion: id,
-        dryRun: z.boolean().default(true),
+        ...siteSettingsBase,
         type: z.literal("blocking"),
-        data: z
-          .partialRecord(
-            z.enum(BLOCKING_FIELD_IDS),
-            z.array(z.string().max(1024)).max(200),
-          )
-          .refine((value) => Object.keys(value).length > 0),
+        data: siteSettingsDataSchemas.blocking,
       }),
     ]),
   },
@@ -405,6 +424,28 @@ export function goalWriteSchemas() {
       update: z.toJSONSchema(UpdateFunnelBodySchema, { io: "input" }),
     },
   };
+}
+export function siteSettingsWriteSchemas() {
+  return {
+    tracking: z.toJSONSchema(
+      siteSettingsDataSchemas.tracking,
+      siteSettingsJsonSchemaOptions,
+    ),
+    privacy: z.toJSONSchema(
+      siteSettingsDataSchemas.privacy,
+      siteSettingsJsonSchemaOptions,
+    ),
+    blocking: z.toJSONSchema(
+      siteSettingsDataSchemas.blocking,
+      siteSettingsJsonSchemaOptions,
+    ),
+  };
+}
+export function updateSiteSettingsHelpSchema() {
+  return z.toJSONSchema(
+    extra.update_site_settings.schema,
+    siteSettingsJsonSchemaOptions,
+  );
 }
 export function requiredScopes(scope: string) {
   return [

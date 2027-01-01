@@ -38,6 +38,11 @@ export interface CanvasReadHost {
   ) => Promise<CanvasCardRead>;
 }
 
+/** Cards of an analysis that is not saved yet are read by what they ask for,
+ * so the draft shows what its preview has read already. */
+export const draftCacheScope = (viewer: string, siteId: string) =>
+  ["project-draft", viewer, siteId, "draft"] as const;
+
 export function projectCanvasReadHost(
   viewer: string,
   siteId: string,

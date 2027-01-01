@@ -17,6 +17,48 @@ const jsonPath = (value: string) => value as CanonicalJsonPath;
 const messages = getMessages("en");
 
 describe("filter descriptions", () => {
+  it.each([
+    ['event.key eq "system:@purchase"', "Event name equals Order (@purchase)"],
+    [
+      'event.key in ["system:#share", "custom:add"]',
+      '#share (system event) or "add"',
+    ],
+    [
+      'EVENT { $.key eq "system:@refund" } exists',
+      "Event name equals Refund (@refund)",
+    ],
+    ['event.key eq "other"', "other"],
+  ])("names the events of %s", (dsl, expected) => {
+    const text = describeFilterExpression(
+      parseFilterDsl(dsl, analyticsFilterRegistry).root,
+      analyticsFilterRegistry,
+      messages,
+    );
+    expect(text).toContain(expected);
+    expect(text).not.toMatch(/(?:system|custom):/);
+  });
+
+  it("keeps the key where the name alone would say something else", () => {
+    const describeDsl = (dsl: string) =>
+      describeFilterExpression(
+        parseFilterDsl(dsl, analyticsFilterRegistry).root,
+        analyticsFilterRegistry,
+        messages,
+      );
+    expect(describeDsl('event.key contains "custom:add"')).toBe(
+      'Event key contains "custom:add"',
+    );
+    expect(describeDsl('event.key neq "custom:add"')).toContain("custom:add");
+    expect(describeDsl('event.key notIn ["custom:add"]')).toContain(
+      "custom:add",
+    );
+    const [first, last] = ["first", "last"].map((which) =>
+      describeDsl(`${which}(EVENT).key eq "custom:add"`),
+    );
+    expect(first).toContain("custom:add");
+    expect(first).not.toBe(last);
+  });
+
   it("describes nested filters with typed list and range values", () => {
     expect(
       describeFilterExpression(

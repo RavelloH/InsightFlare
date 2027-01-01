@@ -199,6 +199,10 @@ export interface AnswerCard {
   reference: readonly TypedDataset[];
 }
 
+/** One that draws a result has nothing that a dashboard could read again. */
+export const canSaveCard = ({ card }: Pick<AnswerCard, "card">) =>
+  card.queries.length > 0;
+
 /** What a condition gave when it was proposed. */
 interface ProposalResult {
   from: number;
@@ -243,6 +247,8 @@ export interface ConversationTurn {
   question: string;
   page: ConversationPage;
   status: AnswerStatus;
+  /** It is paused for what it used, not for its rounds. */
+  usedTokens?: boolean;
   /** Why it failed. */
   failure: AnswerFailure | null;
   /** The answer was longer than the model may write. */
