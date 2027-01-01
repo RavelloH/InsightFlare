@@ -26,6 +26,8 @@ export type InsightMetric =
   | "referrer"
   /** Percent of the sessions of a source that did more than arrive. */
   | "engagement"
+  /** The amount of the purchases in one currency, in minor units. */
+  | "revenue"
   /** The p75 of a Web Vital. */
   | PerfMetric;
 /** Changes of one family and direction are one matter to the reader. */
@@ -49,6 +51,8 @@ export interface InsightSignal {
   readonly strong: boolean;
   /** The device or browser that a slowdown is mostly in. */
   readonly segment?: PerfSegment;
+  /** How many orders made up a revenue, and how many usually do. */
+  readonly orders?: { readonly value: number; readonly expected: number };
 }
 
 export interface InsightFinding {
@@ -154,7 +158,7 @@ function recordedDays(days: readonly InsightDay[]): readonly InsightDay[] {
   return first < 0 ? [] : days.slice(first);
 }
 
-function testCounts(
+export function testCounts(
   values: readonly number[],
   weekdays: readonly number[],
   baselineDays: number,

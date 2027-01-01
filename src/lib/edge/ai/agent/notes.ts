@@ -1,3 +1,5 @@
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
+
 import {
   listInsights,
   readInsightGoalNames,
@@ -70,7 +72,10 @@ export async function readNotes(
               const what = metric === "goal" ? (goals[name] ?? "") : name;
               const compared =
                 metric === "engagement" ? "other sources" : "usual";
-              return `${metric}${what ? ` ${what}` : ""} ${round(value, 1)}, ${compared} ${round(expected, 1)} (${window})`;
+              // Amounts are kept in minor units of their currency.
+              const unit =
+                metric === "revenue" ? 10 ** (currencyExponent(name) ?? 0) : 1;
+              return `${metric}${what ? ` ${what}` : ""} ${round(value / unit, 1)}, ${compared} ${round(expected / unit, 1)} (${window})`;
             })
             .join("; "),
           causeText(causeOfSignal(item.cause, item.signals[0]!)),

@@ -205,6 +205,7 @@ describe("insight days", () => {
       // Two pages of one visit.
       engaged: { "news.example": 1 },
       landed: { "news.example": [1, 1] },
+      revenue: {},
     });
     expect(next).toMatchObject({
       visitors: 1,
@@ -426,6 +427,38 @@ describe("insight days", () => {
     );
     const [day] = await count("2026-12-10");
     expect(day!.counts.event).toEqual({ "@purchase": 3 });
+  });
+
+  it("adds up the orders of a day by currency", async () => {
+    const order = (
+      id: string,
+      name: number,
+      at: string,
+      amountMinor: number,
+      currency: string,
+    ) =>
+      db
+        .prepare(
+          `INSERT INTO events (site_pk, event_id, event_name_id, occurred_at,
+             received_at, source, properties_json, node_count, payload_bytes)
+           VALUES (?, ?, ?, ?, 1, 'server', ?, 4, 60)`,
+        )
+        .run(
+          sitePk(SITE),
+          id,
+          name,
+          Date.parse(at),
+          JSON.stringify({ refundId: id, orderId: id, amountMinor, currency }),
+        );
+    order("a", -1, "2026-12-10T10:00:00Z", 1500, "EUR");
+    order("b", -1, "2026-12-10T11:00:00Z", 500, "EUR");
+    order("c", -1, "2026-12-10T11:00:00Z", 900, "JPY");
+    // Refunds are not taken from what was earned.
+    order("d", -2, "2026-12-10T12:00:00Z", 500, "EUR");
+    order("e", -1, "2026-12-11T12:00:00Z", 100, "EUR");
+
+    const [day] = await count("2026-12-10");
+    expect(day!.revenue).toEqual({ EUR: [2, 2000], JPY: [1, 900] });
   });
 
   it("refuses ranges that are empty or too long", async () => {

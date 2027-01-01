@@ -698,7 +698,7 @@ describe("the form of an insight rule", () => {
       time: "09:00",
       insight: EMPTY_FORM.insight,
     });
-    expect(EMPTY_FORM.insight.categories).toHaveLength(7);
+    expect(EMPTY_FORM.insight.categories).toHaveLength(8);
     expect(formForType(chosen, "insight", sites)).toEqual({});
     expect({
       ...chosen,

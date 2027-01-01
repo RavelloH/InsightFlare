@@ -105,11 +105,12 @@ export function InsightDecision({
           <div className="flex flex-wrap gap-2">
             {button(copy.ignore, "ignored")}
             {/* A trend is told once, a new level is usual already, and how
-                fast pages were or how a source did is never left out of what
-                is usual. */}
+                fast pages were, how a source did or what was earned is never
+                left out of what is usual. */}
             {item.family === "trend" ||
             item.family === "performance" ||
             item.family === "poorSource" ||
+            item.family === "revenue" ||
             item.status === "level"
               ? null
               : button(copy.markNormal, "normal")}

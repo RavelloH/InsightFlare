@@ -1,3 +1,5 @@
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
+
 import {
   durationFormat,
   intlLocale,
@@ -17,6 +19,7 @@ import {
   perDay,
 } from "@/lib/insights/detect";
 import { isPerfMetric } from "@/lib/insights/performance";
+import { isMostlyOrders } from "@/lib/insights/revenue";
 
 const DAY_MS = 86_400_000;
 
@@ -153,11 +156,17 @@ export const isInsightShare = (metric: InsightMetric) =>
   metric === "unknownCountry" ||
   metric === "engagement";
 
+/** Amounts are kept in minor units; `name` is their currency. */
 export function insightValue(
-  metric: InsightMetric,
+  { metric, name }: NamedSignal,
   value: number,
   locale: Locale,
 ): string {
+  if (metric === "revenue")
+    return new Intl.NumberFormat(intlLocale(locale), {
+      style: "currency",
+      currency: name,
+    }).format(value / 10 ** (currencyExponent(name) ?? 0));
   if (isInsightShare(metric)) return percentFormat(locale, value / 100);
   if (metric === "duration") return durationFormat(locale, value * 1000);
   if (metric === "cls")
@@ -183,7 +192,7 @@ export function insightNumbers(
   // Nothing was usual for a source that is new.
   if (signal.metric === "referrer")
     return formatI18nTemplate(messages.insights.discoveries.visitors, {
-      value: insightValue(signal.metric, signal.value, locale),
+      value: insightValue(signal, signal.value, locale),
     });
   const { numbers } = messages.insights;
   const template = isPerfMetric(signal.metric)
@@ -193,8 +202,8 @@ export function insightNumbers(
       : numbers[signal.window];
   return formatI18nTemplate(template, {
     hours: signal.hours ?? 1,
-    value: insightValue(signal.metric, signal.value, locale),
-    expected: insightValue(signal.metric, signal.expected, locale),
+    value: insightValue(signal, signal.value, locale),
+    expected: insightValue(signal, signal.expected, locale),
   });
 }
 
@@ -261,6 +270,28 @@ export function insightSegmentText(
       segment.by === "device" && Object.hasOwn(devices, segment.name)
         ? devices[segment.name as keyof typeof devices]
         : segment.name,
+  };
+}
+
+/** Whether a change of revenue is one of the orders or of their value. */
+export function insightOrdersText(
+  signal: InsightSignal,
+  { locale, messages }: TextContext,
+): { readonly label: string; readonly name: string } | undefined {
+  const { orders, value, expected } = signal;
+  if (!orders) return undefined;
+  const { mainly, orderCount, orderValue } = messages.insights.cause;
+  const isCount = isMostlyOrders(signal);
+  const text = (amount: number, count: number) =>
+    isCount
+      ? numberFormat(locale, Math.round(count))
+      : insightValue(signal, amount / count, locale);
+  return {
+    label: mainly,
+    name: formatI18nTemplate(isCount ? orderCount : orderValue, {
+      value: text(value, orders.value),
+      expected: text(expected, orders.expected),
+    }),
   };
 }
 

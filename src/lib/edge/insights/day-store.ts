@@ -1,3 +1,5 @@
+import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
+
 import { isPaymentReferrer } from "@/lib/analytics/traffic-channel-rules";
 import {
   compileD1Mutation,
@@ -57,6 +59,8 @@ const MAX_LOCAL_HOSTS = 20;
 const ENGAGED_MS = 10_000;
 /** Days that are counted again for what new sources are found in. */
 const ENGAGED_DAYS_READ = 35;
+/** Days that are counted again for what revenue is usually. */
+const REVENUE_DAYS_READ = 63;
 
 /** Goals read the visits and events of a day again, several times over. */
 const GOAL_ROWS_PER_ROW = 6;
@@ -126,6 +130,16 @@ SELECT json_group_object(name, amount) AS event FROM (
   CROSS JOIN event_names AS names ON names.id = counted.event_name_id
   GROUP BY names.name ORDER BY amount DESC, names.name LIMIT ${MAX_INSIGHT_NAMES}
 )`;
+
+/** Purchases are confirmed by a server; TOTAL cannot overflow. */
+const REVENUE_SQL = `
+SELECT json_extract(properties_json, '$.currency') AS currency,
+  COUNT(*) AS orders, TOTAL(purchase_amount_minor_gen) AS amount
+FROM events
+WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
+  AND event_name_id = ${SYSTEM_EVENT_IDS["@purchase"]}
+  AND occurred_at >= ?2 AND occurred_at < ?3
+GROUP BY 1`;
 
 /** Different visitors by name. */
 class VisitorCounter {
@@ -305,6 +319,16 @@ async function countDay(
     tag: "insights.days.count_events",
   });
   rowsRead += Number(events.meta?.rows_read ?? 0);
+  const revenue = await database.all<{
+    currency: string;
+    orders: number;
+    amount: number;
+  }>({
+    sql: REVENUE_SQL,
+    bindings: [siteId, startMs, endMs],
+    tag: "insights.days.count_revenue",
+  });
+  rowsRead += Number(revenue.meta?.rows_read ?? 0);
   return {
     summary: {
       visitors: visitors.size,
@@ -327,6 +351,12 @@ async function countDay(
       ...countLandings(sessions, durations, referrers, hosts),
       splits: splitVisits([...splitRows.values()], hosts),
       perf: perf.result(),
+      revenue: Object.fromEntries(
+        revenue.results.map(({ currency, orders, amount }) => [
+          currency,
+          [orders, amount],
+        ]),
+      ),
     },
     localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -503,6 +533,7 @@ export async function findMissingInsightDays(
       hasEngaged: number;
       hasLanded: number;
       hasPerf: number;
+      hasRevenue: number;
     }>(
       env,
       range,
@@ -511,7 +542,8 @@ export async function findMissingInsightDays(
         json_type(data_json, '$.splits') IS NOT NULL AS hasSplits,
         json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged,
         json_type(data_json, '$.landed') IS NOT NULL AS hasLanded,
-        json_type(data_json, '$.perf') IS NOT NULL AS hasPerf`,
+        json_type(data_json, '$.perf') IS NOT NULL AS hasPerf,
+        json_type(data_json, '$.revenue') IS NOT NULL AS hasRevenue`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -532,6 +564,7 @@ export async function findMissingInsightDays(
       ((!known.hasEngaged || !known.hasLanded) &&
         day > range.lastDay - ENGAGED_DAYS_READ) ||
       (!known.hasPerf && day > range.lastDay - PERF_DAYS_READ) ||
+      (!known.hasRevenue && day > range.lastDay - REVENUE_DAYS_READ) ||
       goals.items.some(
         (goal) =>
           known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,
