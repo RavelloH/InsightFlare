@@ -186,6 +186,11 @@ privateConversationRoutes.all("/:id", async (c) => {
       return jsonSuccess(await agent.stop(id, data.turnId), { request });
     case "rename":
       return jsonSuccess(await agent.rename(id, data.title), { request });
+    case "created":
+      return jsonSuccess(
+        await agent.markCreated(id, data.turnId, data.proposalId, data.created),
+        { request },
+      );
     case "read":
       return jsonSuccess(await agent.markRead(id), { request });
   }

@@ -57,6 +57,7 @@ const turn = (
   steps: [],
   text: "",
   cards: [],
+  proposals: [],
   createdAt: 1,
   finishedAt: null,
   inputTokens: 0,

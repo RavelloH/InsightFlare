@@ -82,6 +82,8 @@ export function explore(
     readonly top?: string;
     readonly event?: string;
     readonly eventTargets?: readonly string[];
+    /** One value for each object first; see the event contract. */
+    readonly perObject?: object;
   },
 ): RecipeQuery {
   const named = (fields: Fields = {}) =>
@@ -99,6 +101,7 @@ export function explore(
       ),
       measures: named(shape.measures),
       ...(shape.statistics ? { statistics: named(shape.statistics) } : {}),
+      ...(shape.perObject ? { perObject: shape.perObject } : {}),
       ...(shape.interval ? { interval: shape.interval } : {}),
       ...(shape.top ? { sort: { id: shape.top, direction: "desc" } } : {}),
       ...(shape.eventTargets
@@ -248,21 +251,24 @@ export function byCategory(
       });
 }
 
-/** Rows of two datasets with the same key, side by side. */
+/** Rows of two datasets with the same keys, side by side. A left join keeps the
+ * first one's rows, those without a value included. Without a key, both have
+ * one row. */
 export const align = (
   id: string,
   inputs: readonly [string, string],
-  key: string,
+  key: string | readonly string[],
   rightFields: Readonly<Record<string, string>>,
+  mode: "inner" | "left" | "full" = "inner",
 ): RecipeStep => ({
   id,
   kind: "align",
   inputs,
   params: {
-    mode: "inner",
-    keys: [{ left: key, right: key }],
-    matchAbsent: "never",
-    broadcast: "none",
+    mode: key.length ? mode : "inner",
+    keys: [key].flat().map((name) => ({ left: name, right: name })),
+    matchAbsent: key.length && mode !== "inner" ? "tagged" : "never",
+    broadcast: key.length ? "none" : "right",
     rightFields: Object.entries(rightFields).map(([fieldId, as]) => ({
       fieldId,
       as,

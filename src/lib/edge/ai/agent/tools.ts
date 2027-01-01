@@ -1,4 +1,8 @@
-import type { AnswerCard, ConversationPage } from "@/lib/ai/conversations";
+import type {
+  AnswerCard,
+  AnswerProposal,
+  ConversationPage,
+} from "@/lib/ai/conversations";
 import type { ChatToolCall } from "@/lib/edge/ai/chat-api";
 import {
   currentInvocationLogger,
@@ -9,7 +13,7 @@ import type { Env } from "@/lib/edge/types";
 import type { AgentSite } from "./access";
 import { canReuse, type CliResults, createCli } from "./cli";
 import { readablePageFilter } from "./details";
-import { cardsIn, isAgentTool, TOOL_INPUTS, toolInput } from "./store";
+import { isAgentTool, listIn, TOOL_INPUTS, toolInput } from "./store";
 
 export interface ToolContext {
   env: Env;
@@ -23,6 +27,9 @@ export interface ToolContext {
   signal: AbortSignal;
   results: CliResults;
   saveCard: (card: AnswerCard) => void;
+  /** A card of the conversation. */
+  card: (id: string) => AnswerCard | null;
+  saveProposal: (proposal: Omit<AnswerProposal, "created">) => void;
 }
 
 /**
@@ -82,9 +89,17 @@ export async function runTool(
     if (name === "cards") {
       const { createCards } = await import("./cards");
       return await createCards({ ...common, save: context.saveCard }).exec(
-        cardsIn(input),
+        listIn(input),
         part,
       );
+    }
+    if (name === "propose") {
+      const { createProposals } = await import("./proposals");
+      return await createProposals({
+        ...common,
+        card: context.card,
+        save: context.saveProposal,
+      }).exec(listIn(input));
     }
     const { text, failed, next } = await createCli(common).exec(input, part);
     return { text, failed: failed > 0, next };

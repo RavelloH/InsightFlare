@@ -17,8 +17,8 @@ import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-valu
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import {
-  type SiteExploreQueryDto,
-  SiteExploreQueryDtoSchema,
+  type CanvasExploreQueryDto,
+  CanvasExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   calculatedParamsSchema,
@@ -1527,7 +1527,7 @@ export type CanvasQueryIntent =
   | {
       readonly kind: "explore";
       readonly siteId: string;
-      readonly input: SiteExploreQueryDto;
+      readonly input: CanvasExploreQueryDto;
       readonly pageSeriesLimit?: number;
       readonly filters: FilterDocument;
       readonly factBrush?: ExploreFactBrush;
@@ -1586,7 +1586,7 @@ export interface CanvasCardReadOptions {
   ) => Promise<ResolvedCanvasScopedExplore | null>;
   readonly executeExplore?: (
     siteId: string,
-    input: SiteExploreQueryDto,
+    input: CanvasExploreQueryDto,
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
@@ -1797,7 +1797,7 @@ function prepareCanvasExplorePage(
       status: "error",
       code: "invalid_reference_range",
     };
-  const parsed = SiteExploreQueryDtoSchema.safeParse({
+  const parsed = CanvasExploreQueryDtoSchema.safeParse({
     ...rankedDefinition(query.definition),
     timeRange: { kind: "absolute", ...absoluteCanvasRange(window) },
     scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
@@ -2000,7 +2000,7 @@ async function exploreCanvasQuery(
   if (plan.status === "error") return plan;
   const { input, compare, filters, factBrush } = plan;
   const readPage = (
-    pageInput: SiteExploreQueryDto,
+    pageInput: CanvasExploreQueryDto,
     pageFilters = filters,
   ): Promise<CanvasExploreResult> => {
     if (scoped)

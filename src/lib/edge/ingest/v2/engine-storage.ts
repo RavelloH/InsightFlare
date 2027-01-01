@@ -101,11 +101,29 @@ export class LogDoStorageEngine {
     return readWalMeta(this.storage)!.checkpointSeq;
   }
 
+  private get empty(): boolean {
+    const state = this.state;
+    return (
+      state.visits.size === 0 &&
+      state.coldDirectory.size === 0 &&
+      state.sessions.size === 0 &&
+      state.events.size === 0 &&
+      state.dependencies.size === 0 &&
+      state.pendingSubmitVisits.size === 0 &&
+      state.detachedVisitorCandidates.size === 0 &&
+      state.dirtyWatermark.size === 0
+    );
+  }
+
+  /** Nothing is retained, but the last checkpoint does not say so yet. */
+  get closingCheckpointDue(): boolean {
+    return this.empty && this.sealedSeq !== this.state.seq;
+  }
+
   /** Narrow proof used only at terminal GC and cold start. */
   get fullyCheckpointedIdle(): boolean {
     const state = this.state;
     return (
-      this.sealedSeq === state.seq &&
       state.visits.size === 0 &&
       state.coldDirectory.size === 0 &&
       state.sessions.size === 0 &&
@@ -118,7 +136,9 @@ export class LogDoStorageEngine {
       state.pendingPerformanceByVisit.size === 0 &&
       state.pendingSubmitVisits.size === 0 &&
       state.quarantined.size === 0 &&
-      state.frozen.size === 0
+      state.frozen.size === 0 &&
+      // Read storage last: scheduling asks this after every append.
+      this.sealedSeq === state.seq
     );
   }
 
@@ -263,16 +283,7 @@ export class LogDoStorageEngine {
     return this.mutate(() => {
       const meta = readWalMeta(this.storage);
       if (!meta) throw new Error("LogDO WAL metadata disappeared");
-      const empty =
-        this.state.visits.size === 0 &&
-        this.state.coldDirectory.size === 0 &&
-        this.state.sessions.size === 0 &&
-        this.state.events.size === 0 &&
-        this.state.dependencies.size === 0 &&
-        this.state.pendingSubmitVisits.size === 0 &&
-        this.state.detachedVisitorCandidates.size === 0 &&
-        this.state.dirtyWatermark.size === 0;
-      if (!shouldCheckpoint(meta, empty)) return null;
+      if (!shouldCheckpoint(meta, this.empty)) return null;
       return this.persistCheckpoint();
     });
   }

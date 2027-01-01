@@ -183,6 +183,48 @@ describe("private project analysis transport over migrated SQLite", () => {
         })
       ).status,
     ).toBe(400);
+    const range = {
+      kind: "absolute",
+      from: new Date(clock - 1000).toISOString(),
+      to: new Date(clock + 1000).toISOString(),
+      timeZone: "UTC",
+    };
+    const eventKey = "custom:checkout";
+    const read = (body: object, headers?: Record<string, string>) =>
+      call("/fields?siteId=site-a", "POST", body, headers);
+    const fields = await read({ eventKey, timeRange: range });
+    expect(fields.status).toBe(200);
+    expect(await fields.json()).toEqual({
+      data: {
+        fields: [
+          {
+            path: "/plan",
+            valueType: "string",
+            events: 1,
+            values: [{ value: "basic", events: 1 }],
+            moreValues: false,
+            distinct: 1,
+          },
+        ],
+        context: {
+          visitors: "none",
+          sessions: "none",
+          pages: false,
+          records: 1,
+          twins: [],
+        },
+        open: false,
+      },
+    });
+    const wide = { ...range, from: "2020-01-01T00:00:00.000Z" };
+    expect((await read({ eventKey: "", timeRange: range })).status).toBe(400);
+    expect((await read({ eventKey, timeRange: wide })).status).toBe(400);
+    const viewer = { "x-fixture-user": "viewer" };
+    expect((await read({ eventKey, timeRange: range }, viewer)).status).toBe(
+      403,
+    );
+    db.exec("DROP TABLE visits");
+    expect((await read({ eventKey, timeRange: range })).status).toBe(503);
     expect(
       (
         await call("/preview?siteId=site-a&cardId=missing", "POST", {

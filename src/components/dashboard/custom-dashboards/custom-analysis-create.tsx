@@ -8,13 +8,6 @@ import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@insightflare/ui/select";
-import {
   RiArrowRightLine,
   RiBriefcaseLine,
   RiFileAddLine,
@@ -28,12 +21,12 @@ import {
   analysisHref,
   readCustomAnalysisCatalog,
   readCustomAnalysisDraft,
-  readGuidedFields,
 } from "@/lib/custom-dashboards/client/custom-analyses";
 import {
   type DashboardConfigV2,
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { analysisOfCards } from "@/lib/custom-dashboards/editor/metric-cards";
 import {
   ANALYSIS_PRESETS,
   instantiateAnalysisPreset,
@@ -41,25 +34,11 @@ import {
   sampleAnalysisPreset,
 } from "@/lib/custom-dashboards/presets/analyses";
 import {
-  answerable,
-  answerWith,
-  type CountUnit,
-  type FieldAnswer,
-  generateGuidedAnalysis,
-  guessField,
-  needsSumScope,
-  redundantFields,
-  resolved,
-  scopeFields,
-  suggestedSplit,
-  type SumScope,
-  sumScopeResolved,
-} from "@/lib/custom-dashboards/presets/guided";
-import {
   getOfficialAnalysis,
   instantiateLocalizedOfficialAnalysis,
   officialAnalysisText,
 } from "@/lib/custom-dashboards/presets/official-analyses";
+import { isAnswered } from "@/lib/custom-dashboards/presets/suggestions";
 import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
@@ -80,7 +59,8 @@ import {
   useProjectCanvasCatalog,
 } from "./custom-analysis-pages";
 import { DashboardBody } from "./dashboard-page";
-import { GuidedEventFields, GuidedSumScope } from "./guided-event-fields";
+import { guidedFieldsQuery } from "./metric-dialog";
+import { MetricPlanSection, useMetricPlan } from "./metric-plan";
 import { useShownPeriod } from "./use-saved-defaults";
 
 const blank = dashboardConfigV2Schema.parse({
@@ -207,13 +187,6 @@ function AnalysisDraftForm({
   const [presetId, setPresetId] = useState(ANALYSIS_PRESETS[0]!.id);
   const [values, setValues] = useState<CardPresetValues>({});
   const [eventSearch, setEventSearch] = useState("");
-  const [edited, setEdited] = useState<
-    Record<string, Record<string, FieldAnswer>>
-  >({});
-  const [unit, setUnit] = useState<CountUnit>("event");
-  // Unset follows the suggestion; empty is the owner's "no split".
-  const [splitBy, setSplitBy] = useState<string>();
-  const [sumScopes, setSumScopes] = useState<Record<string, SumScope>>({});
   const [presetSearch, setPresetSearch] = useState("");
   const preset = ANALYSIS_PRESETS.find((entry) => entry.id === presetId)!;
   const labels: Readonly<Record<string, string>> = copy.presetNames;
@@ -270,26 +243,14 @@ function AnalysisDraftForm({
   const needsFields =
     mode === "preset" && preset.params.some(({ kind }) => kind === "property");
   const eventKeyChosen = mode === "generate" ? (eventKeys[0] ?? "") : "";
-  const guidedFields = useQuery({
-    queryKey: [
-      "analysis-guided-fields",
-      viewer,
-      site.id,
-      eventKeyChosen,
-      ...range,
-    ],
-    queryFn: ({ signal }) =>
-      readGuidedFields(
-        site.id,
-        eventKeyChosen,
-        {
-          ...window,
-          from: Math.max(window.from, window.to - 30 * 86_400_000),
-        },
-        signal,
-      ),
-    enabled: Boolean(eventKeyChosen),
-    staleTime: 60_000,
+  const guidedFields = useQuery(
+    guidedFieldsQuery(viewer, site.id, eventKeyChosen, window),
+  );
+  const plan = useMetricPlan({
+    siteId: site.id,
+    eventKey: eventKeyChosen,
+    read: guidedFields.data,
+    messages,
   });
   const fields = useQuery({
     queryKey: ["analysis-field-catalog", viewer, site.id, eventKeys, ...range],
@@ -309,104 +270,33 @@ function AnalysisDraftForm({
   const fieldAnswers = Object.fromEntries(
     fields.data?.map(({ entry, fields }) => [entry.eventKey, fields]) ?? [],
   );
-  const guided = guidedFields.data?.fields;
-  const context = guidedFields.data?.context;
-  const answers: Record<string, FieldAnswer> = {};
-  for (const field of guided ?? []) {
-    if (!answerable(field)) continue;
-    const guess = guessField(eventKeyChosen, field, guided!);
-    answers[field.path] =
-      edited[eventKeyChosen]?.[field.path] ?? answerWith(guess.role, guess);
-  }
-  const asksScope = Boolean(guided && needsSumScope(guided, answers));
-  const chosenScope = sumScopes[eventKeyChosen];
-  // A scope on a field that no longer qualifies has to be answered again.
-  const sumScope =
-    chosenScope === "all" ||
-    scopeFields(guided ?? [], answers).some(
-      ({ path }) => path === chosenScope?.path,
-    )
-      ? chosenScope
-      : undefined;
-  const pending =
-    Object.values(answers).filter((answer) => !resolved(answer)).length +
-    Number(asksScope && !sumScopeResolved(sumScope));
-  const redundant = redundantFields(guided ?? [], answers, context?.twins);
-  const categoryPaths = Object.keys(answers).filter(
-    (path) => answers[path]!.role === "category" && !redundant.has(path),
-  );
-  const split =
-    splitBy ?? suggestedSplit(guided ?? [], answers, context?.twins);
-  const units = (["event", "visitor", "session"] as const).filter(
-    (id) => id === "event" || (context?.[`${id}s`] ?? "all") === "all",
-  );
   const ready = !needsFields || !fields.isFetching;
   const chosenValues = {
     ...values,
     source: { type: "site" as const, siteId: site.id },
     event: eventKeys[0],
   };
-  const fieldName = (path: string) => path.slice(1).replaceAll("/", " / ");
-  const titled = (template: string) => (field: string) =>
-    formatI18nTemplate(template, { field });
-  const titles = copy.guided.titles;
   const result =
-    mode === "generate"
-      ? guided && !pending
-        ? generateGuidedAnalysis({
+    mode === "preset"
+      ? instantiateAnalysisPreset(
+          presetId,
+          {
             siteId: site.id,
-            eventKey: eventKeyChosen,
-            fields: guided,
-            answers,
-            unit,
-            splitBy,
-            context,
-            sumScope: asksScope ? sumScope : undefined,
-            titles: {
-              activity: titles.activity,
-              trend: titles.trend,
-              page: titles.page,
-              total: titled(titles.total),
-              dailyTotal: titled(titles.dailyTotal),
-              statistics: titled(titles.statistics),
-              distribution: titled(titles.distribution),
-              successRate: (field, values) =>
-                formatI18nTemplate(titles.successRate, { field, values }),
-              share: titled(titles.share),
-              overTime: titled(titles.overTime),
-              byValue: titled(titles.byValue),
-              distinct: titled(titles.distinct),
-              averageBy: (field, group) =>
-                formatI18nTemplate(titles.averageBy, { field, group }),
-              totalBy: (field, group) =>
-                formatI18nTemplate(titles.totalBy, { field, group }),
-              dailyAverage: titled(titles.dailyAverage),
-              scoped: (title, values) =>
-                formatI18nTemplate(titles.scoped, { title, values }),
-              rawValue: (title) =>
-                formatI18nTemplate(titles.rawValue, { title }),
-            },
-          })
-        : null
-      : mode === "preset"
-        ? instantiateAnalysisPreset(
-            presetId,
-            {
-              siteId: site.id,
-              eventKeys: limit > 0 ? eventKeys : [],
-              values: chosenValues,
-            },
-            names,
-          )
-        : null;
+            eventKeys: limit > 0 ? eventKeys : [],
+            values: chosenValues,
+          },
+          names,
+        )
+      : null;
   const sample =
     mode === "preset" ? sampleAnalysisPreset(presetId, names) : null;
   // The chosen events' own cards once they can be built, before that the outline.
-  const sampleConfig = result?.ok
-    ? result.config
-    : sample?.ok
-      ? sample.config
+  const generated =
+    mode === "generate" && plan.cards.length
+      ? analysisOfCards(site.id, plan.cards)
       : null;
+  const built = result?.ok ? result.config : generated;
+  const sampleConfig = built ? built : sample?.ok ? sample.config : null;
   const config =
     mode === "official" && official
       ? () =>
@@ -416,8 +306,8 @@ function AnalysisDraftForm({
           )
       : mode === "blank"
         ? () => blank
-        : result?.ok
-          ? () => result.config
+        : built
+          ? () => built
           : null;
   const eventChoices = new Map(
     events.data?.items.map((item) => [
@@ -440,7 +330,6 @@ function AnalysisDraftForm({
     else if (limit === 1) setEventKeys([key]);
     else if (eventKeys.length < limit) setEventKeys([...eventKeys, key]);
     setValues({});
-    setSplitBy(undefined);
     // The name follows the event until it is written by hand.
     const previous = parseEventKey(eventKeys[0] ?? "")?.name ?? "";
     if (mode === "generate" && (!name.trim() || name === previous))
@@ -667,108 +556,42 @@ function AnalysisDraftForm({
               duration={0.15}
               initial={false}
               transitionKey={
-                guided
+                guidedFields.data
                   ? eventKeyChosen
                   : guidedFields.isError
                     ? "error"
                     : "load"
               }
             >
-              {guided ? (
-                <section className="space-y-3">
-                  <div className="space-y-1">
-                    <h2 className="text-sm font-medium">{copy.guided.title}</h2>
-                    <p className="text-xs text-muted-foreground">
-                      {copy.guided.description}
-                    </p>
-                  </div>
-                  <GuidedEventFields
-                    eventKey={eventKeyChosen}
-                    fields={guided}
-                    answers={answers}
-                    messages={messages}
-                    onAnswer={(path, answer) =>
-                      setEdited((current) => ({
-                        ...current,
-                        [eventKeyChosen]: {
-                          ...current[eventKeyChosen],
-                          [path]: answer,
-                        },
-                      }))
-                    }
-                  />
-                  {asksScope && (
-                    <GuidedSumScope
-                      fields={guided}
-                      answers={answers}
-                      scope={sumScope}
-                      messages={messages}
-                      onChange={(scope) =>
-                        setSumScopes((current) => ({
-                          ...current,
-                          [eventKeyChosen]: scope,
-                        }))
-                      }
-                    />
-                  )}
-                  <div className="flex flex-wrap gap-x-6 gap-y-3">
-                    <div className="space-y-2">
-                      <Label>{copy.guided.unit}</Label>
-                      <Select
-                        value={units.includes(unit) ? unit : "event"}
-                        onValueChange={(value) => setUnit(value as CountUnit)}
-                      >
-                        <SelectTrigger
-                          className="w-48"
-                          aria-label={copy.guided.unit}
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {units.map((id) => (
-                            <SelectItem key={id} value={id}>
-                              {copy.guided.units[id]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    {categoryPaths.length > 0 && (
-                      <div className="space-y-2">
-                        <Label>{copy.guided.split}</Label>
-                        <Select
-                          value={categoryPaths.includes(split) ? split : "none"}
-                          onValueChange={(value) =>
-                            setSplitBy(value === "none" ? "" : value)
-                          }
-                        >
-                          <SelectTrigger
-                            className="w-48"
-                            aria-label={copy.guided.split}
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="none">
-                              {copy.guided.noSplit}
-                            </SelectItem>
-                            {categoryPaths.map((path) => (
-                              <SelectItem key={path} value={path}>
-                                {fieldName(path)}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    )}
-                  </div>
-                </section>
+              {guidedFields.data ? (
+                <MetricPlanSection
+                  key={eventKeyChosen}
+                  plan={plan}
+                  siteId={site.id}
+                  viewer={viewer}
+                  selection={selection}
+                  locale={locale}
+                  messages={messages}
+                />
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  {guidedFields.isError
-                    ? copy.catalog.unavailable
-                    : messages.common.loading}
-                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {guidedFields.isError
+                      ? copy.catalog.unavailable
+                      : messages.common.loading}
+                  </p>
+                  {guidedFields.isError && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={guidedFields.isFetching}
+                      onClick={() => void guidedFields.refetch()}
+                    >
+                      {messages.customDashboards.presets.retry}
+                    </Button>
+                  )}
+                </div>
               )}
             </AutoTransition>
           </AutoResizer>
@@ -845,21 +668,12 @@ function AnalysisDraftForm({
           </AutoTransition>
         </AutoResizer>
         <div className="flex items-center justify-end gap-2 border-t pt-4">
-          {mode === "generate" && pending > 0 && (
+          {mode === "generate" && plan.rows.some(({ open }) => open) && (
             <p role="status" className="mr-auto text-xs text-muted-foreground">
-              {formatI18nTemplate(copy.guided.remaining, { count: pending })}
-            </p>
-          )}
-          {mode === "generate" && result && !result.ok && (
-            <p role="alert" className="mr-auto text-xs text-destructive">
-              {formatI18nTemplate(copy.guided.failed, {
-                detail: result.issues
-                  .slice(0, 1)
-                  .map(
-                    (issue) =>
-                      ("detail" in issue && issue.detail) || issue.code,
-                  )
-                  .join(""),
+              {formatI18nTemplate(copy.metric.remaining, {
+                count: plan.questions.filter(
+                  (question) => !isAnswered(question, plan.answers),
+                ).length,
               })}
             </p>
           )}

@@ -112,8 +112,8 @@ const commandsOf = (details: boolean) => ({
   props: `props EVENT — the properties that an event carries, with their type.${details ? "" : " Only their names can be read."}`,
   goal: `goal [NAME | 'CONDITION'] [--by day|${filteredBy}] — conversion of a saved goal, of any condition, or of orders (goal @purchase). Without a name: lists the saved goals and funnels.
   Example: goal 'event.name eq "add_to_cart"' --filter 'client.deviceType eq "mobile"'`,
-  funnel:
-    "funnel NAME — sessions that reached each step of a saved funnel. goal lists the names.",
+  funnel: `funnel NAME | 'CONDITION' 'CONDITION' ... — sessions that reached each step, in order, of a saved funnel or of any steps. For how many did one thing after another. goal lists the names.
+  Example: funnel 'event.name eq "add_to_cart"' 'event.name eq "@purchase"'`,
   revenue: `revenue [--by ${Object.keys(REVENUE_BY).join("|")}] — orders, revenue, average order, buyers and their share of visitors.`,
   attribution: `attribution purchase|EVENT|GOAL [--by ${Object.keys(ATTRIBUTION_BY).join("|")}] — which earlier source gets the credit for conversions (last source that is not direct, 30 days back).
   --by path: the channels of the visits before a conversion, in order (--and source|campaign|landing for those instead). --by visits: how many visits it took. --by delay: how long it took.

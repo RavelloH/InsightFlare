@@ -47,7 +47,7 @@ const CARD_MS = 250;
 const WRITE_MS = 60;
 const LETTERS = 6;
 /** The number goes up when the shape of what is kept changes. */
-const STORAGE_KEY = "insightflare-demo-conversations:2";
+const STORAGE_KEY = "insightflare-demo-conversations:3";
 
 const QUESTIONS = ["summary", "compare", "sources", "pages"] as const;
 type Question = (typeof QUESTIONS)[number];
@@ -541,6 +541,7 @@ export function createDemoConversations(
       steps: [],
       text: "",
       cards: [],
+      proposals: [],
       createdAt: now,
       finishedAt: null,
       inputTokens: 0,

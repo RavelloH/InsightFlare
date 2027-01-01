@@ -107,6 +107,8 @@ const DEFAULT_DEMO_CHAT_PROVIDER: PublicChatProvider = {
   dailyLimit: 2_000_000,
   userDailyLimit: null,
   shareDetails: false,
+  assist: false,
+  backgroundDailyLimit: null,
   testedAt: Date.UTC(2026, 11, 1),
 };
 /** Kept until the page reloads. No key is kept, and nothing is sent. */

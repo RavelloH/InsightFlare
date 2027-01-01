@@ -1950,6 +1950,54 @@ describe("P3 Explore statistics in the real SQLite providers", () => {
     }
   });
 
+  it("reduces events to one value for each visitor or session", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec("INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'spent')");
+      for (const [id, at, visitorId, sessionId, amount] of [
+        ["a", 100, "v1", "s1", 10],
+        ["b", 105, "v2", "s2", 7],
+        ["c", 110, "v1", "s3", 5],
+        // Nothing was said, so the one before still holds.
+        ["d", 120, "v2", "s2", null],
+        ["e", 130, undefined, undefined, 100],
+      ] as const)
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "spent-" + id,
+          eventNameId: 4,
+          occurredAt: at,
+          visitorId,
+          sessionId,
+          properties: { amount },
+        });
+      const run = async (
+        kind: "visitor" | "session",
+        operation: "last" | "sum" | "count",
+      ) =>
+        (
+          await queryEventExploreFromD1(
+            env,
+            "site-a",
+            query({
+              eventTargets: ["spent"],
+              measures: [
+                { id: "n", operation: "count", entity: "event" },
+                { id: "total", operation: "sum", field: field("/amount") },
+              ],
+              perObject: { by: { kind }, operation, field: field("/amount") },
+            }),
+          )
+        ).value.rows[0]?.measures;
+      expect(await run("visitor", "last")).toEqual({ n: 2, total: "12" });
+      expect(await run("visitor", "sum")).toEqual({ n: 2, total: "22" });
+      expect(await run("visitor", "count")).toEqual({ n: 2, total: "3" });
+      expect(await run("session", "last")).toEqual({ n: 3, total: "22" });
+    } finally {
+      db.close();
+    }
+  });
+
   it("buckets actual Event X/Y pairs, preserves explicit null and missing, and excludes other sites", async () => {
     const { db, env } = fixture();
     try {

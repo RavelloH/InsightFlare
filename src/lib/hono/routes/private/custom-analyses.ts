@@ -167,6 +167,31 @@ async function customAnalyses(c: Context<AppEnv>) {
     );
     return Response.json({ data }, { headers: noStore });
   }
+  if (c.req.routePath.endsWith("/fields")) {
+    const [
+      { guidedFieldsSchema },
+      { resolveAnalysisCatalogTime },
+      { readGuidedAnalysisFields },
+    ] = await Promise.all([
+      import("@/lib/custom-dashboards/contract/custom-analysis-interfaces"),
+      import("@/lib/custom-dashboards/server/custom-analysis-principal"),
+      import("@/lib/custom-dashboards/server/guided-fields"),
+    ]);
+    const parsed = guidedFieldsSchema.safeParse(body?.json);
+    if (!parsed.success) return fail("invalid_input", 400);
+    const time = resolveAnalysisCatalogTime(parsed.data.timeRange);
+    if (!time) return fail("invalid_range", 400);
+    const read = await readGuidedAnalysisFields(
+      c.env,
+      siteQueryContext(site.id, "private-dashboard"),
+      parsed.data.eventKey,
+      time,
+      c.req.raw.signal,
+    );
+    return read.ok
+      ? Response.json({ data: read.data }, { headers: noStore })
+      : fail(read.code, read.code === "forbidden" ? 403 : 503);
+  }
   const version = c.req.header("if-match")?.match(/^"([a-f0-9]{64})"$/)?.[1];
   const identity = [
     "private-custom-analysis",
@@ -286,6 +311,7 @@ privateCustomAnalysisRoutes.get("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/preview", customAnalyses);
 privateCustomAnalysisRoutes.post("/catalog", customAnalyses);
+privateCustomAnalysisRoutes.post("/fields", customAnalyses);
 privateCustomAnalysisRoutes.get("/official/:officialId", customAnalyses);
 privateCustomAnalysisRoutes.get("/:analysisId", customAnalyses);
 privateCustomAnalysisRoutes.patch("/:analysisId", customAnalyses);

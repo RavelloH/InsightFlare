@@ -16,6 +16,7 @@ import {
 import {
   type CanvasBoundField,
   canvasFieldValue,
+  canvasUnitText,
   durationValueHasUnit,
   formatCanvasFieldCell,
   sameCanvasDataset,
@@ -60,11 +61,9 @@ const COLOR_STEPS = 5;
 /** An axis is named for its field, with a unit its ticks do not imply. */
 function axisName(props: CanvasPlotProps, field: CanvasBoundField) {
   const { column } = field;
-  return column.unit &&
-    column.unit !== "count" &&
-    column.unit !== "ratio" &&
-    !durationValueHasUnit(field, props.model.visual)
-    ? `${column.label} (${column.unit})`
+  const unit = canvasUnitText(column.unit);
+  return unit && !durationValueHasUnit(field, props.model.visual)
+    ? `${column.label} (${unit})`
     : column.label;
 }
 

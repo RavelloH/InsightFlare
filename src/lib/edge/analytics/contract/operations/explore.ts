@@ -8,6 +8,7 @@ import type { BaseQuery } from "@/lib/edge/analytics/contract/types";
 import type { FilterScopePreference } from "@/lib/filter-contract/scope-preference";
 
 import {
+  CanvasEventExploreBaseParamsSchema,
   EventExploreBaseParamsSchema,
   type EventExploreColumn,
   EventExploreParamsSchema,
@@ -280,14 +281,14 @@ export function normalizeExploreEventTarget(
   return eventTargetFromKey(target);
 }
 
-export const ExploreEventParamsSchema = EventExploreBaseParamsSchema.extend({
-  source: z.literal("event"),
-}).superRefine((input, context) => {
+function checkEventExplore(
+  input: { readonly eventTargets?: readonly EventTargetInput[] },
+  context: z.RefinementCtx,
+) {
   const query = Object.fromEntries(
-    Object.keys(EventExploreBaseParamsSchema.shape).map((key) => [
-      key,
-      input[key as keyof typeof input],
-    ]),
+    Object.entries(input).filter(
+      ([key]) => key in CanvasEventExploreBaseParamsSchema.shape,
+    ),
   );
   const eventTargets = input.eventTargets?.map(normalizeExploreEventTarget);
   const checked = EventExploreParamsSchema.safeParse({
@@ -302,7 +303,15 @@ export const ExploreEventParamsSchema = EventExploreBaseParamsSchema.extend({
         message: issue.message,
       });
   }
-});
+}
+export const ExploreEventParamsSchema = EventExploreBaseParamsSchema.extend({
+  source: z.literal("event"),
+}).superRefine(checkEventExplore);
+/** The same for a card, which may also reduce events per object. */
+export const CanvasExploreEventParamsSchema =
+  CanvasEventExploreBaseParamsSchema.extend({
+    source: z.literal("event"),
+  }).superRefine(checkEventExplore);
 /** Rules shared by every Explore whose rows are Visits or built from them. */
 function checkVisitExplore(
   query: {
@@ -427,7 +436,9 @@ export const ExploreParamsSchema = z.discriminatedUnion("source", [
   ExploreSessionParamsSchema,
   ExploreVisitorParamsSchema,
 ]);
-export type ExploreParams = z.infer<typeof ExploreParamsSchema>;
+export type ExploreParams =
+  | z.infer<typeof ExploreParamsSchema>
+  | z.infer<typeof CanvasExploreEventParamsSchema>;
 /** Closed scoped series. No grouping by delivery, Visit, property or raw timestamp. */
 export const SCOPED_EVENT_HOUR = {
   dimensions: [{ id: "hour", field: { kind: "event", field: "occurredAt" } }],
@@ -443,6 +454,7 @@ export function isTargetedEventHourly(
     | "dimensions"
     | "statistics"
     | "statisticRollup"
+    | "perObject"
     | "interval"
     | "sort"
   > & { readonly eventTargets?: readonly unknown[] },
@@ -464,7 +476,8 @@ export function isTargetedEventHourly(
     input.sort?.id === "hour" &&
     input.sort.direction === "asc" &&
     !input.statistics?.length &&
-    !input.statisticRollup
+    !input.statisticRollup &&
+    !input.perObject
   );
 }
 export type VisitExploreParams = z.infer<typeof ExploreVisitParamsSchema>;

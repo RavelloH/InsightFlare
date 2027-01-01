@@ -30,7 +30,7 @@ import { RiArrowUpLine, RiSparkling2Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import type {
-  AiFailure,
+  AssistFailure,
   ChartExplainInput,
   ChartExplainResult,
   ChartExplainStatus,
@@ -56,6 +56,8 @@ interface ChartExplainer {
   messages: AppMessages;
   /** False when only questions can be asked. */
   explains: boolean;
+  /** Whether charts with `detailed` rows can be explained too. */
+  explainsDetailed: boolean;
   ask: ((question: string, chart: PlaceChart) => void) | null;
 }
 
@@ -88,12 +90,20 @@ export function ChartExplainerProvider({
   });
   const explains = isDemo || status.data?.available === true;
   const asks = isDemo || status.data?.conversations === true;
+  const explainsDetailed = status.data?.detailed !== false;
   const value = useMemo(
     () =>
       explains || (asks && ask)
-        ? { siteId, locale, messages, explains, ask: (asks && ask) || null }
+        ? {
+            siteId,
+            locale,
+            messages,
+            explains,
+            explainsDetailed,
+            ask: (asks && ask) || null,
+          }
         : null,
-    [explains, asks, ask, siteId, locale, messages],
+    [explains, explainsDetailed, asks, ask, siteId, locale, messages],
   );
   return (
     <ChartExplainerContext.Provider value={value}>
@@ -108,7 +118,7 @@ export function useChartExplainer(): ChartExplainer | null {
 }
 
 class ExplainError extends Error {
-  constructor(readonly reason: AiFailure) {
+  constructor(readonly reason: AssistFailure) {
     super(reason);
   }
 }
@@ -427,11 +437,17 @@ export function ExplainChartButton({
   detailed?: boolean;
   disabled?: boolean;
 }) {
-  const explainer = useChartExplainer();
+  const context = useChartExplainer();
   const latestClick = useRef(0);
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState<ChartExplainInput | null>(null);
-  if (!explainer) return null;
+  if (!context) return null;
+  // What is not shared is not sent to be explained, but can be asked about.
+  const explainer =
+    detailed && !context.explainsDetailed
+      ? { ...context, explains: false }
+      : context;
+  if (!explainer.explains && !explainer.ask) return null;
   const { messages } = explainer;
   const t = messages.aiCharts;
   const action = explainer.explains ? t.action : t.ask;
@@ -447,7 +463,7 @@ export function ExplainChartButton({
               const click = (latestClick.current += 1);
               const next = await getInput();
               if (!next || click !== latestClick.current) return;
-              setInput(next);
+              setInput({ ...next, detailed });
               setOpen(true);
             }}
           >

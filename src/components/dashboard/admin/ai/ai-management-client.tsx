@@ -62,7 +62,12 @@ export function AiManagementClient({
     />
   );
   const settings = workersAi ? (
-    <AiSettingsClient key="settings" messages={messages} userId={userId} />
+    <AiSettingsClient
+      key="settings"
+      messages={messages}
+      userId={userId}
+      assisting={provider?.provider?.assist}
+    />
   ) : (
     <AiChatProviderSettingsClient
       key="settings"

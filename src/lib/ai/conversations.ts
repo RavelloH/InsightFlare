@@ -142,6 +142,16 @@ export const ConversationActionSchema = z.discriminatedUnion("action", [
     title: z.string().trim().min(1).max(MAX_CONVERSATION_TITLE),
   }),
   z.strictObject({ action: z.literal("read") }),
+  /** The user saved what an answer proposed, maybe under another name. */
+  z.strictObject({
+    action: z.literal("created"),
+    turnId,
+    proposalId: z.string().min(1).max(40),
+    created: z.strictObject({
+      id: z.string().min(1).max(120),
+      name: z.string().trim().min(1).max(500),
+    }),
+  }),
 ]);
 export type ConversationAction = z.infer<typeof ConversationActionSchema>;
 
@@ -159,10 +169,10 @@ export type AnswerFailure =
 export interface AnswerStep {
   /** Of the call of the tool. */
   id: string;
-  tool: "cli" | "run_js" | "cards" | "other";
+  tool: "cli" | "run_js" | "cards" | "propose" | "other";
   /** Written by the model for the user. */
   why: string;
-  /** The commands, the code, or the cards as JSON. */
+  /** The commands, the code, or the cards or proposals as JSON. */
   input: string;
   state: "running" | "done" | "failed";
 }
@@ -189,6 +199,45 @@ export interface AnswerCard {
   reference: readonly TypedDataset[];
 }
 
+/** What a condition gave when it was proposed. */
+interface ProposalResult {
+  from: number;
+  to: number;
+  /** All sessions and those that reach a goal, or the count of each step. */
+  counts: number[];
+}
+export type ProposedChange =
+  | { kind: "goal"; name: string; filterDsl: string; result: ProposalResult }
+  | {
+      kind: "funnel";
+      name: string;
+      progressionScope: "session" | "visitor";
+      conversionWindowMs: number | null;
+      steps: { id: string; name?: string; filterDsl: string }[];
+      result: ProposalResult;
+    }
+  | {
+      kind: "annotation";
+      name: string;
+      description: string;
+      occurredAt: number;
+      timeZone: string;
+    }
+  | {
+      kind: "dashboard";
+      name: string;
+      cards: { card: DashboardCardV2; size: CardSize }[];
+    };
+
+/** Something new that the user can save. The model itself saves nothing. */
+export interface AnswerProposal {
+  id: string;
+  /** Null for a dashboard, which belongs to the user. */
+  site: { id: string; name: string } | null;
+  change: ProposedChange;
+  created: { id: string; name: string } | null;
+}
+
 export interface ConversationTurn {
   id: number;
   question: string;
@@ -203,6 +252,8 @@ export interface ConversationTurn {
   text: string;
   /** The ones that the text shows, once it is complete. */
   cards: AnswerCard[];
+  /** For the user to decide on, once the answer is complete. */
+  proposals: AnswerProposal[];
   createdAt: number;
   finishedAt: number | null;
   inputTokens: number;

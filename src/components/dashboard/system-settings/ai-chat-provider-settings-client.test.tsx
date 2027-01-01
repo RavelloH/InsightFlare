@@ -33,6 +33,8 @@ const provider: PublicChatProvider = {
   dailyLimit: 1000,
   userDailyLimit: null,
   shareDetails: false,
+  assist: false,
+  backgroundDailyLimit: null,
   testedAt: 1,
 };
 const resultOf = (
@@ -179,6 +181,33 @@ describe("chat provider settings card", () => {
     await act(async () => share.click());
     await click(messages.systemSettings.save);
     expect(sent()).toEqual([["PATCH", { shareDetails: true }]]);
+  });
+
+  it("tests the service before it takes over the other tasks", async () => {
+    let saved = provider;
+    reply = (method, body) => {
+      if (method === "PATCH") saved = { ...saved, ...body };
+      return resultOf(saved);
+    };
+    await render();
+    expect(field("background-limit")).toBeNull();
+    const assist = () =>
+      document.querySelector<HTMLElement>("#ai-chat-assist")!;
+    await act(async () => assist().click());
+    expect(field("background-limit").placeholder).toBe("250");
+    // A limit of the field that is hidden again is not saved.
+    await type("background-limit", "0");
+    expect(button(t.testAndSave).disabled).toBe(true);
+    await act(async () => assist().click());
+    expect(button(messages.systemSettings.save).disabled).toBe(true);
+    await act(async () => assist().click());
+    await type("background-limit", "200");
+    await click(t.testAndSave);
+    expect(sent()).toEqual([
+      ["PATCH", { assist: true, backgroundDailyLimit: 200 }],
+    ]);
+    await click(messages.systemSettings.delete);
+    expect(document.body.textContent).toContain(t.deleteConfirmAssist);
   });
 
   it("restores the hint of the saved key when no new one is typed", async () => {

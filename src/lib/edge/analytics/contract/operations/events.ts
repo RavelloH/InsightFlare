@@ -182,8 +182,61 @@ export const EventExploreBaseParamsSchema = z
   })
   .strict();
 
+const objectField = z.strictObject({
+  kind: z.literal("property"),
+  path: eventPropertyPathSchema,
+  valueType: z.enum(["string", "number"]),
+});
+
+/**
+ * One value for each object that events are about, such as an order or an
+ * account, before anything is worked out: its events are reduced first, then
+ * every measure and statistic goes over the objects.
+ *
+ * "last" and "first" keep one event of each object, per period when the query
+ * has an interval, so that an object stands in one group only. The others work
+ * inside each group. Events without the object or the field are left out, and
+ * all of it is about the queried time: what came before is not known.
+ *
+ * Only for cards. The public query does not take it.
+ */
+export const eventPerObjectSchema = z.strictObject({
+  by: z.discriminatedUnion("kind", [
+    objectField,
+    z.strictObject({ kind: z.literal("visitor") }),
+    z.strictObject({ kind: z.literal("session") }),
+  ]),
+  operation: z.enum(["last", "first", "min", "max", "sum", "count"]),
+  /** The value that is reduced: a number, or anything for "count", which
+   * counts the events that have it. */
+  field: z.strictObject({
+    kind: z.literal("property"),
+    path: eventPropertyPathSchema,
+    valueType: z.enum(["string", "number", "boolean"]),
+  }),
+  /** Keeps only the objects whose value compares so. */
+  having: z
+    .strictObject({
+      operator: z.enum(["eq", "gt", "gte", "lt", "lte"]),
+      value: z.number().finite(),
+    })
+    .optional(),
+});
+
+/** Whether what is measured is how many events an object has, and so neither
+ * an amount nor in the unit of the field. */
+export const countsPerObject = (query: {
+  readonly perObject?: Pick<z.infer<typeof eventPerObjectSchema>, "operation">;
+}) => query.perObject?.operation === "count";
+
+/** What a card may ask of events: the public query and `perObject`. */
+export const CanvasEventExploreBaseParamsSchema =
+  EventExploreBaseParamsSchema.extend({
+    perObject: eventPerObjectSchema.optional(),
+  });
+
 export const EventExploreParamsSchema =
-  EventExploreBaseParamsSchema.superRefine((query, context) => {
+  CanvasEventExploreBaseParamsSchema.superRefine((query, context) => {
     validateExploreStatistics(query, context);
     if (query.statisticRollup && !query.statistics?.length)
       context.addIssue({
@@ -260,17 +313,56 @@ export const EventExploreParamsSchema =
       }
     }
 
-    const statisticalMoneyFields = exploreStatisticFields(
-      query.statistics,
-    ).some(({ path }) => path === "/amountMinor");
+    const { perObject } = query;
+    if (perObject) {
+      const refuse = (path: string, message: string) =>
+        context.addIssue({ code: "custom", path: [path], message });
+      if (query.grain !== "event")
+        refuse("perObject", "Objects are reduced from events only.");
+      if (query.statisticRollup)
+        refuse(
+          "statisticRollup",
+          "Values are reduced once: by object or by visitor.",
+        );
+      const { path, valueType } = perObject.field;
+      if (valueType !== "number" && perObject.operation !== "count")
+        refuse("perObject", "Only a number can be reduced to one value.");
+      if (
+        query.measures.some((measure) =>
+          measure.operation === "count"
+            ? measure.entity !== "event"
+            : measure.operation === "count_distinct" ||
+              measure.field.path !== path,
+        )
+      )
+        refuse(
+          "measures",
+          "Per object, only the objects and their one value can be measured.",
+        );
+      if (
+        exploreStatisticFields(query.statistics).some(
+          (field) => field.path !== path,
+        )
+      )
+        refuse("statistics", "Per object, only their one value can be read.");
+    }
+
+    const counted = countsPerObject(query);
+    const statisticalMoneyFields =
+      !counted &&
+      exploreStatisticFields(query.statistics).some(
+        ({ path }) => path === "/amountMinor",
+      );
     const hasMinorUnitMeasure =
       statisticalMoneyFields ||
-      query.measures.some(
-        (measure) =>
-          measure.operation !== "count" &&
-          measure.field.kind === "property" &&
-          measure.field.path === "/amountMinor",
-      ) ||
+      (!counted &&
+        (query.perObject?.field.path === "/amountMinor" ||
+          query.measures.some(
+            (measure) =>
+              measure.operation !== "count" &&
+              measure.field.kind === "property" &&
+              measure.field.path === "/amountMinor",
+          ))) ||
       query.dimensions.some(
         (dimension) =>
           dimension.field.kind === "property" &&
@@ -309,6 +401,7 @@ export const EventExploreParamsSchema =
 
     if (
       mayContainSystemRevenue &&
+      !counted &&
       query.measures.some(
         (m) => m.operation === "avg" && m.field.path === "/amountMinor",
       )
@@ -363,6 +456,7 @@ export const EventExploreParamsSchema =
 export type EventFieldRef = z.infer<typeof EventFieldRefSchema>;
 export type EventMeasure = z.infer<typeof EventMeasureSchema>;
 export type EventDimension = z.infer<typeof EventDimensionSchema>;
+export type EventPerObject = z.infer<typeof eventPerObjectSchema>;
 export type EventExploreParams = z.infer<typeof EventExploreParamsSchema>;
 export type EventExploreStatisticField = z.infer<typeof eventStatisticField>;
 
@@ -379,6 +473,8 @@ export interface EventExploreQuery extends BaseQuery {
   readonly statistics?: readonly ExploreStatistic<EventExploreStatisticField>[];
   /** Reduce facts per visitor before the statistics; see the contract. */
   readonly statisticRollup?: ExploreStatisticRollup;
+  /** Reduce facts per object before anything else; see the contract. */
+  readonly perObject?: EventPerObject;
   readonly dimensions?: readonly EventDimension[];
   readonly interval?: EventExploreInterval;
   readonly page?: PageRequest;
