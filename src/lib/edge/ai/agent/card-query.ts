@@ -500,6 +500,10 @@ function trafficQuery(from: string, input: Json): Json | undefined {
   if (
     !metric ||
     groups.every((word) => TIME_WORDS.has(word)) ||
+    // A report tells places of the same name apart, and rows do not.
+    groups.some((word) =>
+      /^geo\.(?:region|city)$/.test(reportGroup("traffic.views", word)),
+    ) ||
     (groups.length === 1 &&
       dimensionsFor(from).includes(reportGroup(from, groups[0]!)))
   )

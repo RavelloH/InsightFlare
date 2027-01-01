@@ -96,7 +96,7 @@ describe("cards", () => {
       expect(
         await refused(line({ from: "traffic.views", by: ["day", by] })),
       ).toContain('"from":"sessions"');
-    for (const by of ["client.osVersion", "geo.city"])
+    for (const by of ["client.osVersion", "geo.city", "city", "region"])
       expect(
         await refused(line({ from: "traffic.views", by: ["day", by] })),
       ).toContain('takes one "by"');
