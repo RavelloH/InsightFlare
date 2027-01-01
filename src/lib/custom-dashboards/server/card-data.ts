@@ -2507,6 +2507,21 @@ async function fixedCanvasQuery(
   };
 }
 
+/** The queries behind what comes out of a `group` step, those joined to it
+ * later included. */
+function groupedQueries(
+  steps: DashboardCardV2["transforms"],
+): ReadonlySet<string> {
+  const grouped = new Set<string>();
+  for (const { id, kind, inputs } of steps)
+    if (kind === "group" || inputs.some((input) => grouped.has(input)))
+      grouped.add(id);
+  // What a grouped result reads, back to the queries.
+  for (const { id, inputs } of [...steps].reverse())
+    if (grouped.has(id)) for (const input of inputs) grouped.add(input);
+  return grouped;
+}
+
 /** Each subscriber passes trusted authority independently. A request-owned
  * scheduler may share provider results, but not transformed datasets or caps. */
 async function readCanvasCardQueries(
@@ -2713,30 +2728,40 @@ async function readCanvasCardQueries(
       ? card.queries.filter(({ id }) => live.has(id))
       : card.queries;
   const queries: CanvasQueryRead[] = Array(requested.length);
-  // Every query reads at most itself and one reference before continuing to
-  // further pages. When those certainly fit, the queries cannot compete for
-  // the card's budget and are read together; otherwise stored order decides.
   // Steps that only accept a period known to be complete.
-  const separateReference = card.transforms.some(
+  const steps = card.transforms.filter(({ id }) => !live || live.has(id));
+  const everyReference = steps.some(
     (step) =>
-      (!live || live.has(step.id)) &&
-      (step.kind === "window" ||
-        step.kind === "gapFill" ||
-        (step.kind === "group" && step.params.time)),
+      step.kind === "window" ||
+      step.kind === "gapFill" ||
+      (step.kind === "group" && step.params.time),
   );
   /** Reads each query may add for its reference period. A comparison one read
    * answers may turn out too large, and is then read as two periods. */
-  const references = requested.map((query) => {
-    if (query.kind === "realtime") return { sure: 0, most: 0 };
-    if (headerReference(query, options)) return { sure: 1, most: 1 };
-    if (comparisonMode(config, query) !== "previous")
-      return { sure: 0, most: 0 };
-    return query.kind === "explore" && !separateReference
-      ? { sure: 0, most: 2 }
-      : { sure: 1, most: 1 };
-  });
-  const firstReads =
-    requested.length + references.reduce((sum, { most }) => sum + most, 0);
+  const referenceReads = (separate: ReadonlySet<string>) =>
+    requested.map((query) => {
+      if (query.kind === "realtime") return { sure: 0, most: 0 };
+      if (headerReference(query, options)) return { sure: 1, most: 1 };
+      if (comparisonMode(config, query) !== "previous")
+        return { sure: 0, most: 0 };
+      return query.kind === "explore" &&
+        !everyReference &&
+        !separate.has(query.id)
+        ? { sure: 0, most: 2 }
+        : { sure: 1, most: 1 };
+    });
+  const mostReads = (reads: ReturnType<typeof referenceReads>) =>
+    requested.length + reads.reduce((sum, { most }) => sum + most, 0);
+  // Groups added up again need the same, but never at the cost of a query that
+  // the card's budget would no longer reach.
+  let separate = groupedQueries(steps);
+  if (mostReads(referenceReads(separate)) > DASHBOARD_CARD_QUERY_LIMIT)
+    separate = new Set();
+  const references = referenceReads(separate);
+  // Every query reads at most itself and one reference before continuing to
+  // further pages. When those certainly fit, the queries cannot compete for
+  // the card's budget and are read together; otherwise stored order decides.
+  const firstReads = mostReads(references);
   const together =
     requested.length > 1 &&
     requested.length * 2 <= DASHBOARD_CARD_QUERY_LIMIT &&
@@ -2799,7 +2824,7 @@ async function readCanvasCardQueries(
           undefined,
           (window, pageSize) =>
             pushedCanvasFilter(card, query, live, window, pageSize),
-          separateReference,
+          everyReference || separate.has(query.id),
           options.privateDashboard
             ? pushedPageSeriesLimit(card, query)
             : undefined,

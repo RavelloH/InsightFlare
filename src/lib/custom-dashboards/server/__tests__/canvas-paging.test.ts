@@ -949,6 +949,88 @@ describe("Independent Canvas queries", () => {
     expect(result.referenceDatasets?.map(({ id }) => id)).toContain("sorted-a");
   });
 
+  describe("when groups are added up again", () => {
+    const grouped = {
+      id: "total-a",
+      kind: "group",
+      inputs: ["a"],
+      params: {
+        keys: ["path"],
+        measures: [{ fieldId: "views", as: "total", operator: "sum" }],
+      },
+    };
+    /** Which periods each query asks for, and the result. */
+    const readWith = async (names: readonly string[], ...steps: object[]) => {
+      const fixture = compared(names);
+      const [original] = fixture.cards;
+      const reads: string[] = [];
+      const result = await readCard(
+        dashboardConfigV2Schema.parse({
+          ...fixture,
+          cards: [
+            { ...original, transforms: [...original!.transforms, ...steps] },
+          ],
+        }),
+        async (_id, input, filters) => {
+          const name = nameOf(filters);
+          reads.push(`${name} ${periodOf(input)}`);
+          const page = pageOf(name, 2, input.page?.cursor);
+          return page.ok && input.comparison
+            ? {
+                ...page,
+                data: {
+                  ...page.data,
+                  comparison: { referenceTime: time, rows: page.data.rows },
+                },
+              }
+            : page;
+        },
+      );
+      return { reads: reads.sort(), result };
+    };
+    const references = (result: Awaited<ReturnType<typeof readCard>>) =>
+      result.referenceDatasets?.map(({ id }) => id);
+
+    it("reads each period of theirs on its own, and no other query's", async () => {
+      const { reads, result } = await readWith(["a", "b"], grouped);
+      expect(reads).toEqual(["a current", "a reference", "b both"]);
+      expect(result.status).toBe("ok");
+      expect(references(result)).toEqual(
+        expect.arrayContaining(["total-a", "sorted-b"]),
+      );
+    });
+
+    it("reads what is joined to them the same way", async () => {
+      const { reads, result } = await readWith(["a", "b"], grouped, {
+        id: "joined",
+        kind: "align",
+        inputs: ["b", "total-a"],
+        params: {
+          mode: "left",
+          keys: [{ left: "path", right: "path" }],
+          matchAbsent: "tagged",
+          broadcast: "none",
+          rightFields: [{ fieldId: "total", as: "total" }],
+        },
+      });
+      expect(reads).toEqual([
+        "a current",
+        "a reference",
+        "b current",
+        "b reference",
+      ]);
+      expect(references(result)).toContain("joined");
+    });
+
+    it("never gives up a query for it", async () => {
+      const names = ["a", "b", "c", "d"];
+      const { reads, result } = await readWith(names, grouped);
+      expect(reads).toEqual(names.map((name) => `${name} both`));
+      expect(result.queries.map(({ status }) => status)).not.toContain("error");
+      expect(result.datasets.map(({ id }) => id)).toContain("total-a");
+    });
+  });
+
   it("does not read or compute what a view leaves out", async () => {
     const reads: string[] = [];
     const execute: Execute = async (_id, _input, filters) => {

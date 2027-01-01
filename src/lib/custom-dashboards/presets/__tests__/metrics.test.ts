@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { executeCanvasCardTransforms } from "@/lib/analytics/canvas-transforms";
+import type { TypedDataset } from "@/lib/analytics/dataset";
 import {
   type AnalysisCard,
   assembleAnalysis,
@@ -325,6 +326,59 @@ describe("the questions a single event answers", () => {
         (list) => rate(list, failed),
       ),
     );
+  });
+
+  it("sets a share by group beside the period before, as its card asks", async () => {
+    const DAY = 24 * HOUR;
+    const rows = times(280, (index) => ({
+      plan: ["free", "team", "new"][index < 140 ? index % 2 : index % 3],
+      ok: index % 7 > (index < 140 ? 3 : 1),
+    }));
+    // Twenty-eight days: this report's fourteen, and those before them.
+    recordEvents(db, "business", rows, (28 * DAY) / rows.length);
+    recorded = rows;
+    const compiled = compile(rows, {
+      operation: "share",
+      share: { conditions: [is("/ok", "true")], base: "all" },
+      groups: [by("/plan")],
+    });
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.problem));
+    const config = configOf(compiled.card);
+    const card = config.cards[0]!;
+    const read = await readProjectPresetCard(env, config, {
+      ...card,
+      queries: card.queries.map((query) => ({
+        ...query,
+        context: { ...query.context, comparison: "previous" },
+      })) as typeof card.queries,
+    });
+    const { queries } = read as unknown as {
+      queries: { current: TypedDataset; reference: TypedDataset }[];
+    };
+    const shown = executeCanvasCardTransforms(
+      queries.map(({ current }) => current),
+      queries.map(({ reference }) => reference),
+      card.transforms,
+    );
+    const shares = ({ issues, datasets }: typeof shown.current) => {
+      expect(issues).toEqual([]);
+      return Object.fromEntries(
+        datasets
+          .at(-1)!
+          .rows.map(({ values: { category, value } }) => [
+            category?.kind === "value" && category.value,
+            value?.kind === "value" && Number(value.value),
+          ]),
+      );
+    };
+    const byPlan = (list: typeof rows) =>
+      per(
+        list,
+        (row) => row.plan!,
+        (own) => rate(own, (row) => row.ok),
+      );
+    expect(shares(shown.current)).toEqual(byPlan(rows.slice(140)));
+    expect(shares(shown.reference!)).toEqual(byPlan(rows.slice(0, 140)));
   });
 
   it("takes a share of all records, or of those with the field", async () => {
