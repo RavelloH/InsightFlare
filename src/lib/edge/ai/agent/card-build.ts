@@ -263,7 +263,8 @@ const beforeHint = (name: string) =>
 
 /** The role that is meant by a name that the chart does not have. */
 const ROLE_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  value: ["weight", "frequency", "y", "size"],
+  value: ["values", "weight", "frequency", "y", "size"],
+  values: ["value"],
   weight: ["value"],
   category: ["label", "bin", "group", "location"],
   label: ["category", "group"],
@@ -582,6 +583,16 @@ export async function buildCard(
       "string"
   )
     options.orientation = "horizontal";
+  if (
+    ["stacked", "percent"].includes(String(options.stack)) &&
+    !bindings.series?.length &&
+    (bindings.value?.length ?? 0) > 1
+  ) {
+    options.stack = "grouped";
+    notes.push(
+      "Several figures do not add up to one bar, so they stand beside each other. To stack parts, use one figure with a second group.",
+    );
+  }
   const styles = new Map<string, { ref: ColumnRef; style: object }>();
   const styleAs = (name: string, style: unknown) => {
     const ref = refOf(name);

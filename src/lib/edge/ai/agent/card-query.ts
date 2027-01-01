@@ -213,7 +213,7 @@ function groupField(
   if (!by.includes(name))
     refuse(
       name === "channel"
-        ? `${from} have no channel. Use "from":"traffic.sessions" with "by":"source.channel".`
+        ? `${from} have no channel. Use "from":"traffic.sessions" with "by":"source.channel", which takes no second group.`
         : /hour|week/i.test(name)
           ? `${from} cannot be grouped by "${name}". For hours and weekdays use {"from":"traffic.views","by":"hour_of_week"} with the chart heatmap.`
           : `${from} cannot be grouped by "${name}". By: ${[...INTERVALS, ...groupsOf(from, details)].join(", ")}.`,
@@ -363,6 +363,8 @@ async function factQuery(
     refuse(`${from} needs "measures", e.g. ["${metrics[0]!}"].`);
   const dimensions: Record<string, object> = {};
   let interval: CardInterval | undefined;
+  // The largest by time are only ranked when the time comes first.
+  groups.sort((a, b) => Number(TIME_WORDS.has(b)) - Number(TIME_WORDS.has(a)));
   for (const word of groups) {
     if (TIME_WORDS.has(word)) {
       interval = isInterval(word) ? word : "day";
@@ -448,6 +450,17 @@ const reportGroup = (from: string, word: string) =>
       (group === REPORT_ALIASES[word] || group.endsWith(`.${word}`)),
   ) ?? word;
 
+/** Rows have no channel, but the reports do. */
+function channelReport(input: Json): (Json & { from: string }) | undefined {
+  const [measure, ...others] = listOf(input.measures);
+  return ["visits", "sessions"].includes(String(input.from)) &&
+    /^(?:source\.)?channel$/.test(String(listOf(input.by))) &&
+    others.length === 0 &&
+    ["views", "sessions", "visitors"].includes(String(measure))
+    ? { ...input, from: `traffic.${String(measure)}`, by: "source.channel" }
+    : undefined;
+}
+
 /** Reports of events are of all events, and of the whole time. */
 function eventQuery(from: string, input: Json): Json | undefined {
   const metric = {
@@ -456,11 +469,57 @@ function eventQuery(from: string, input: Json): Json | undefined {
     visitors: "visitors",
   }[/^event\.(\w+)$/.exec(from)?.[1] ?? ""];
   const [by] = listOf(input.by);
+  if (from === "event.types" && by !== undefined)
+    return { ...input, from: "events", by: ["event"], measures: ["events"] };
   return metric &&
     (input.event !== undefined ||
       (by !== undefined && by !== "event.name" && from !== "event.count"))
     ? { ...input, from: "events", measures: [metric] }
     : undefined;
+}
+
+/** The groups of reports that rows have as well. */
+const ROW_GROUPS: Readonly<Record<string, string>> = {
+  "page.path": "pathname",
+  "page.title": "title",
+  "page.hostname": "hostname",
+  "page.entry": "entryPage",
+  "page.exit": "exitPage",
+  "source.domain": "referrerHost",
+  "client.browser": "browser",
+  "client.osVersion": "os",
+  "client.deviceType": "deviceType",
+  "geo.country": "country",
+  "geo.region": "region",
+  "geo.city": "city",
+};
+/** A report takes one group, and not every one. */
+function trafficQuery(from: string, input: Json): Json | undefined {
+  const metric = /^traffic\.(views|sessions|visitors)$/.exec(from)?.[1];
+  const groups = listOf(input.by).map(String);
+  if (
+    !metric ||
+    groups.every((word) => TIME_WORDS.has(word)) ||
+    (groups.length === 1 &&
+      dimensionsFor(from).includes(reportGroup(from, groups[0]!)))
+  )
+    return undefined;
+  const by = groups.map((word) =>
+    TIME_WORDS.has(word)
+      ? word
+      : (ROW_GROUPS[REPORT_ALIASES[word] ?? word] ??
+        ROW_GROUPS[reportGroup("traffic.views", word)] ??
+        FIELD_ALIASES[word] ??
+        word),
+  );
+  // Where a visit came from is where its session did.
+  const rows = (["visits", "sessions"] as const).find(
+    (name) =>
+      FACTS[name].metrics.includes(metric) &&
+      !(name === "visits" && by.includes("referrerHost")) &&
+      by.every((word) => TIME_WORDS.has(word) || FACTS[name].by.includes(word)),
+  );
+  return rows && { ...input, from: rows, by, measures: [metric] };
 }
 
 /** A map takes countries as visits have them. */
@@ -562,18 +621,20 @@ async function reportQuery(
 
 /** One entry of `data` as a query of a dashboard. */
 export async function buildQuery(
-  input: unknown,
+  entry: unknown,
   index: number,
   card: Json,
   lookup: CardLookup,
 ): Promise<BuiltQuery> {
-  if (!isObject(input) || typeof input.from !== "string")
+  if (!isObject(entry) || typeof entry.from !== "string")
     return refuse(
       `Each entry of "data" says what to read with "from": ${Object.keys(FACTS).join(", ")}, or a report such as performance.lcp. Rows cannot be written by hand; use a table in the text for those.`,
     );
-  onlyKeys(input, DATA_KEYS, "data");
+  onlyKeys(entry, DATA_KEYS, "data");
+  const input = channelReport(entry) ?? { ...entry, from: entry.from };
   const rows =
     eventQuery(input.from, input) ??
+    trafficQuery(input.from, input) ??
     (card.chart === "geo-map" ? mapQuery(input.from, input) : undefined);
   if (rows) {
     const built = await buildQuery(rows, index, card, lookup);
@@ -584,6 +645,10 @@ export async function buildQuery(
         ["geo.country", "country"],
         ["category", "country"],
         ["value", textsOf(rows.measures, "measures")[0]!],
+        ...textsOf(input.by, "by").flatMap((word, i): [string, string][] => {
+          const field = built.names.get(String(listOf(rows.by)[i]));
+          return field ? [[word, field]] : [];
+        }),
       ]),
     };
   }
@@ -628,9 +693,9 @@ export const cardQueries = (cards: unknown): number[] =>
         listOf(card.data).reduce<number>(
           (sum, data) =>
             sum + ((isObject(data) && data.compare) || card.compare ? 7 : 4),
-          // A ranking of its own.
+          // A ranking of its own, and then only the largest again.
           listOf(card.steps).some((step) => isObject(step) && "top" in step)
-            ? 6
+            ? 24
             : 2,
         ),
       ),

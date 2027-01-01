@@ -34,6 +34,7 @@ import type { CliColumn, CliTable, CliValue } from "./table";
 
 const DAY_MS = 86_400_000;
 const MAX_PART_DAYS = 62;
+const TIMES = ["day", "hour", "hour_of_day", "weekday"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** One saved goal or funnel of a site. */
@@ -209,8 +210,10 @@ export async function readCommand(
     by === "hour" ? ranges.hourOf(ms) : ranges.dayOf(ms);
 
   /** The largest values of a breakdown that filters can select. */
-  const largest = async (field: string): Promise<string[]> => {
-    const size = MAX_FILTERED_VALUES;
+  const largest = async (
+    field: string,
+    size = MAX_FILTERED_VALUES,
+  ): Promise<string[]> => {
     // One more of these, as visits without a referrer have no domain to select.
     const list = async (view: string, params: object, label: string) =>
       (
@@ -248,8 +251,9 @@ export async function readCommand(
   const forEach = async (
     field: string,
     read: (part: ReadInput) => Promise<CliTable>,
+    size?: number,
   ) => {
-    const values = await largest(field);
+    const values = await largest(field, size);
     return Promise.all(
       values.map(async (value) => ({
         value,
@@ -366,21 +370,29 @@ export async function readCommand(
       };
     }
     // Filters on these keep whole sessions. One on a page keeps its views only,
-    // whose referrer is mostly the page before, so a page is never the outer one.
-    const outer = ["channel", "source", ...Object.keys(DIMENSIONS)].find(
-      (field) => FILTERED[field] && pair.includes(field),
-    );
+    // whose referrer is mostly the page before, so a page is only the outer one
+    // when the other is a time.
+    const byTime = pair.some((field) => TIMES.includes(field!));
+    const outer = [
+      "channel",
+      "source",
+      ...Object.keys(DIMENSIONS),
+      ...(byTime ? ["page"] : []),
+    ].find((field) => FILTERED[field] && pair.includes(field));
     if (!outer)
       throw new CliUsageError(
         `${by} and ${and} cannot be combined. Use --by ${by} with a --filter on the other.`,
       );
     const inner = outer === by ? and : by;
-    const parts = await forEach(outer, (part) =>
-      readCommand(
-        { ...part, options: { by: inner }, part: true },
-        time,
-        Math.min(limit, 10),
-      ),
+    const parts = await forEach(
+      outer,
+      (part) =>
+        readCommand(
+          { ...part, options: { by: inner }, part: true },
+          time,
+          Math.min(limit, 10),
+        ),
+      byTime ? Math.min(limit, MAX_FILTERED_VALUES) : undefined,
     );
     const [first] = parts;
     const swap = outer === and;
@@ -398,7 +410,7 @@ export async function readCommand(
       ]),
     );
     const sessions = 2 + columns.findIndex(({ name }) => name === "sessions");
-    if (["day", "hour", "hour_of_day", "weekday"].includes(inner)) {
+    if (byTime) {
       if (swap && inner !== "weekday")
         rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     } else rows.sort((a, b) => Number(b[sessions]) - Number(a[sessions]));

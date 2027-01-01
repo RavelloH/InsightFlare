@@ -125,6 +125,24 @@ describe("cards", () => {
       { category: "q1.category", weight: "q1.value" },
     ],
     [
+      "the channel of rows, which only reports have",
+      visits("channel", ["sessions"]),
+      "donut",
+      { category: "q1.category", weight: "q1.value" },
+    ],
+    [
+      "a group that only rows have",
+      { from: "traffic.sessions", by: "referrerHost" },
+      "category-bar",
+      { category: "q1.referrerHost", value: "q1.sessions" },
+    ],
+    [
+      "events by their names",
+      { from: "event.types", by: "event.name" },
+      "category-bar",
+      { category: "q1.event", value: "q1.events" },
+    ],
+    [
       "hours of a week",
       { from: "traffic.views", by: "hour_of_week" },
       "heatmap",
@@ -373,6 +391,22 @@ describe("cards", () => {
     });
   });
 
+  it("puts several figures beside each other, as they have no sum", async () => {
+    const { text, options } = await card({
+      chart: "time-bar",
+      data: visits("day", ["views", "sessions"]),
+      options: { stack: "stacked" },
+    });
+    expect(options).toMatchObject({ stack: "grouped" });
+    expect(text).toContain("beside each other");
+    const { roles } = await card({
+      chart: "metric-list",
+      data: visits([], ["views", "sessions"]),
+      bind: { value: ["views", "sessions"] },
+    });
+    expect(roles).toEqual({ values: "q1.views q1.sessions" });
+  });
+
   it("leaves out what a chart does not have, and says so", async () => {
     const { text, options, saved, roles } = await card({
       chart: "metric-list",
@@ -418,7 +452,10 @@ describe("cards", () => {
       { chart: "line", data: visits("day", ["count_distinct(views)"]) },
       "cannot measure",
     ],
-    [{ chart: "pie", data: visits("channel", ["views"]) }, "source.channel"],
+    [
+      { chart: "pie", data: visits(["day", "channel"], ["views"]) },
+      "source.channel",
+    ],
     [{ chart: "pie", data: visits("weekday", ["views"]) }, "hour_of_week"],
     [{ chart: "pie", data: visits("colour", ["views"]) }, "cannot be grouped"],
     [
@@ -434,7 +471,10 @@ describe("cards", () => {
       "It can by: page.path",
     ],
     [
-      { chart: "line", data: { from: "traffic.views", by: ["day", "page"] } },
+      {
+        chart: "line",
+        data: { from: "traffic.views", by: ["day", "language"] },
+      },
       'takes one "by"',
     ],
     [{ chart: "line", data: { from: "traffic.revenue" } }, "There is no data"],
