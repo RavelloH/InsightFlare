@@ -1874,6 +1874,13 @@ insights:
     mostly: "大多发生在"
     visitors: "{value} 人，往常约 {expected} 人"
     events: "{value} 次，当天共 {total} 次"
+  discoveries:
+    title: "新发现"
+    firstSeen: "过去 {days} 天首次出现"
+    visitors: "累计 {value} 访客"
+    more: "展开全部（{count}）"
+    less: "收起"
+    view: "查看数据"
   filters:
     category: "类别"
     importance: "重要程度"
@@ -1888,6 +1895,7 @@ insights:
     goal: "目标"
     quality: "访问质量"
     trend: "长期趋势"
+    discovery: "发现"
     data: "数据异常"
   subjects:
     visitors: "访客数"
@@ -1901,6 +1909,7 @@ insights:
     bounceRate: "跳出率"
     duration: "平均停留时长"
     unknownCountry: "未知国家/地区的访客占比"
+    referrer: "{name}"
   deletedGoal: "已删除的目标"
   titles:
     up: "{subject}明显上升"
@@ -1910,6 +1919,7 @@ insights:
     stopped: "几乎没有收到数据"
     spike: "{subject}突然上升"
     silent: "没有收到访问"
+    referrer: "新引荐来源：{subject}"
   numbers:
     day: "{value}，往常约 {expected}"
     week: "7 天 {value}，往常约 {expected}"

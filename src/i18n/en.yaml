@@ -1887,6 +1887,13 @@ insights:
     mostly: "Mostly on"
     visitors: "{value} visitors, usually about {expected}"
     events: "{value} of {total} that day"
+  discoveries:
+    title: "New discoveries"
+    firstSeen: "First seen in {days} days"
+    visitors: "{value} visitors so far"
+    more: "Show all ({count})"
+    less: "Show fewer"
+    view: "View data"
   filters:
     category: "Category"
     importance: "Importance"
@@ -1901,6 +1908,7 @@ insights:
     goal: "Goals"
     quality: "Visit quality"
     trend: "Long-term trend"
+    discovery: "Discoveries"
     data: "Data problems"
   subjects:
     visitors: "Visitors"
@@ -1914,6 +1922,7 @@ insights:
     bounceRate: "Bounce rate"
     duration: "Average duration"
     unknownCountry: "Share of visitors from unknown countries"
+    referrer: "{name}"
   deletedGoal: "Deleted goal"
   titles:
     up: "{subject}: clearly up"
@@ -1923,6 +1932,7 @@ insights:
     stopped: "Almost no data received"
     spike: "{subject}: sudden rise"
     silent: "No visits arriving"
+    referrer: "New referrer: {subject}"
   numbers:
     day: "{value}, usually about {expected}"
     week: "{value} in 7 days, usually about {expected}"

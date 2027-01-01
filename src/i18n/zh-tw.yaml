@@ -1877,6 +1877,13 @@ insights:
     mostly: "大多發生在"
     visitors: "{value} 人，往常約 {expected} 人"
     events: "{value} 次，當天共 {total} 次"
+  discoveries:
+    title: "新發現"
+    firstSeen: "過去 {days} 天首次出現"
+    visitors: "累計 {value} 位訪客"
+    more: "展開全部（{count}）"
+    less: "收合"
+    view: "查看資料"
   filters:
     category: "類別"
     importance: "重要程度"
@@ -1891,6 +1898,7 @@ insights:
     goal: "目標"
     quality: "造訪品質"
     trend: "長期趨勢"
+    discovery: "發現"
     data: "資料異常"
   subjects:
     visitors: "訪客數"
@@ -1904,6 +1912,7 @@ insights:
     bounceRate: "跳出率"
     duration: "平均停留時長"
     unknownCountry: "未知國家/地區的訪客占比"
+    referrer: "{name}"
   deletedGoal: "已刪除的目標"
   titles:
     up: "{subject}明顯上升"
@@ -1913,6 +1922,7 @@ insights:
     stopped: "幾乎沒有收到資料"
     spike: "{subject}突然上升"
     silent: "沒有收到造訪"
+    referrer: "新引薦來源：{subject}"
   numbers:
     day: "{value}，往常約 {expected}"
     week: "7 天 {value}，往常約 {expected}"

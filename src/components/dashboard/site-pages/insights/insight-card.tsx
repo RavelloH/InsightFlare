@@ -80,6 +80,7 @@ const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   duration: RiTimerLine,
   unknownCountry: RiQuestionLine,
   stopped: RiErrorWarningLine,
+  referrer: RiLinksLine,
 };
 
 interface InsightCardProps {

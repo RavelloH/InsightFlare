@@ -1,3 +1,4 @@
+import { isPaymentReferrer } from "@/lib/analytics/traffic-channel-rules";
 import {
   compileD1Mutation,
   createDatabaseRuntime,
@@ -46,6 +47,10 @@ export const INSIGHT_DAY_CHUNK = 7;
 export const MAX_INSIGHT_GOALS = 20;
 const MAX_CLIENTS = 100;
 const MAX_LOCAL_HOSTS = 20;
+/** Longer than this and a visit did more than arrive. */
+const ENGAGED_MS = 10_000;
+/** Days that are counted again for what new sources are found in. */
+const ENGAGED_DAYS_READ = 35;
 
 /** Goals read the visits and events of a day again, several times over. */
 const GOAL_ROWS_PER_ROW = 6;
@@ -133,6 +138,40 @@ class VisitorCounter {
   }
 }
 
+/** Sessions that did more than arrive, by the host they came from elsewhere. */
+function countEngaged(
+  sessions: ReadonlyMap<string, number>,
+  durations: ReadonlyMap<string, number>,
+  referrers: ReadonlyMap<string, string>,
+  hosts: ReadonlySet<string>,
+): InsightCounts {
+  const bare = (host: string) => host.replace(/^www\./u, "");
+  const own = [...hosts].map(bare);
+  const isElsewhere = (host: string) =>
+    host !== "" &&
+    !LOCAL_HOST.test(host) &&
+    !isPaymentReferrer(host) &&
+    !own.some((other) => {
+      const name = bare(host);
+      return (
+        name === other ||
+        name.endsWith(`.${other}`) ||
+        other.endsWith(`.${name}`)
+      );
+    });
+  const counts = new Map<string, number>();
+  for (const [session, pages] of sessions) {
+    const host = referrers.get(session)!;
+    if (pages < 2 && durations.get(session)! < ENGAGED_MS) continue;
+    if (isElsewhere(host)) counts.set(host, (counts.get(host) ?? 0) + 1);
+  }
+  return Object.fromEntries(
+    [...counts]
+      .sort(([, left], [, right]) => right - left)
+      .slice(0, MAX_INSIGHT_NAMES),
+  );
+}
+
 interface CountedDay {
   readonly summary: InsightDaySummary;
   readonly localHosts: string[];
@@ -150,6 +189,7 @@ async function countDay(
   const endMs = insightDayStartMs(day + 1, timeZone);
   const visitors = new Set<string>();
   const sessions = new Map<string, number>();
+  const durations = new Map<string, number>();
   const hosts = new Set<string>();
   const localHosts = new Set<string>();
   const sources = new VisitorCounter();
@@ -192,6 +232,10 @@ async function countDay(
       hosts.add(host);
       visitors.add(visitor);
       sessions.set(row.session, (sessions.get(row.session) ?? 0) + 1);
+      durations.set(
+        row.session,
+        (durations.get(row.session) ?? 0) + Math.max(row.durationMs, 0),
+      );
       sources.add(row.referrer, visitor);
       pages.add(row.page, visitor);
       countries.add(country, visitor);
@@ -246,6 +290,7 @@ async function countDay(
       },
       clients: clients.top(MAX_CLIENTS),
       windows: windows.windows(),
+      engaged: countEngaged(sessions, durations, referrers, hosts),
       splits: splitVisits([...splitRows.values()], hosts),
     },
     localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
@@ -419,19 +464,21 @@ export async function findMissingInsightDays(
       goals: string;
       hasWindows: number;
       hasSplits: number;
+      hasEngaged: number;
     }>(
       env,
       range,
       `day, goals_json AS goals,
         json_type(data_json, '$.windows') IS NOT NULL AS hasWindows,
-        json_type(data_json, '$.splits') IS NOT NULL AS hasSplits`,
+        json_type(data_json, '$.splits') IS NOT NULL AS hasSplits,
+        json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
   const byDay = new Map(
-    stored.map(({ day, goals: json, hasWindows, hasSplits }) => [
+    stored.map(({ day, goals: json, ...has }) => [
       day,
-      { goals: JSON.parse(json) as StoredGoals, hasWindows, hasSplits },
+      { goals: JSON.parse(json) as StoredGoals, ...has },
     ]),
   );
   const missing: number[] = [];
@@ -442,6 +489,7 @@ export async function findMissingInsightDays(
     else if (
       (!known.hasWindows && day > range.lastDay - LIVE_DAYS_READ) ||
       (!known.hasSplits && day > range.lastDay - CAUSE_DAYS_READ) ||
+      (!known.hasEngaged && day > range.lastDay - ENGAGED_DAYS_READ) ||
       goals.items.some(
         (goal) =>
           known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,

@@ -21,6 +21,7 @@ import {
   keepPreviousData,
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -44,6 +45,7 @@ import { useRouter } from "@/lib/router";
 
 import { InsightCard } from "./insight-card";
 import { insightDataTarget } from "./insight-data-target";
+import { InsightDiscoveries, isRecentDiscovery } from "./insight-discoveries";
 import {
   ALL_INSIGHTS,
   InsightFilterSelects,
@@ -100,6 +102,23 @@ export function TeamInsightsClientPage({
     () => pages?.flatMap((page) => page.items) ?? [],
     [pages],
   );
+  const isWithoutFilters = Object.keys(filters).length === 0;
+  const recent = useQuery({
+    queryKey: [
+      ...insightKeys.feed([teamId], siteId, { category: "discovery" }),
+      "first",
+    ],
+    queryFn: ({ signal }) =>
+      fetchInsightFeed([teamId], { category: "discovery" }, { siteId, signal }),
+    placeholderData: keepPreviousData,
+    enabled: isWithoutFilters,
+  });
+  const isDiscoveryList = filters.category === "discovery";
+  const discoveries = isWithoutFilters
+    ? (recent.data?.items.filter((item) =>
+        isRecentDiscovery(item, recent.dataUpdatedAt),
+      ) ?? [])
+    : [];
   const text: InsightTextContext = useMemo(
     () => ({
       locale,
@@ -126,6 +145,8 @@ export function TeamInsightsClientPage({
     },
     [known, router, setCustomRange, teamPath],
   );
+  const isNewItem = (item: InsightFeedItem) =>
+    isNewInsight(item, states.get(item.siteId) ?? null, list.dataUpdatedAt);
   const sentinel = useInfiniteTableSentinel({
     enabled: Boolean(
       list.hasNextPage && !list.isFetching && !list.isFetchNextPageError,
@@ -194,6 +215,16 @@ export function TeamInsightsClientPage({
                 </Button>
               ) : null}
             </div>
+            {discoveries.length > 0 ? (
+              <InsightDiscoveries
+                collapsible
+                items={discoveries}
+                text={text}
+                siteName={(item) => known.get(item.siteId)?.name}
+                isNew={isNewItem}
+                onView={view}
+              />
+            ) : null}
             <AutoResizer initial={false}>
               <AutoTransition
                 initial={false}
@@ -203,7 +234,15 @@ export function TeamInsightsClientPage({
                 duration={0.18}
                 type="fade"
               >
-                {items.length > 0 ? (
+                {items.length > 0 && isDiscoveryList ? (
+                  <InsightDiscoveries
+                    items={items}
+                    text={text}
+                    siteName={(item) => known.get(item.siteId)?.name}
+                    isNew={isNewItem}
+                    onView={view}
+                  />
+                ) : items.length > 0 ? (
                   <InsightGroups
                     items={items}
                     now={list.dataUpdatedAt}
@@ -214,11 +253,7 @@ export function TeamInsightsClientPage({
                         siteId={item.siteId}
                         siteName={known.get(item.siteId)?.name}
                         item={item}
-                        isNew={isNewInsight(
-                          item,
-                          states.get(item.siteId) ?? null,
-                          list.dataUpdatedAt,
-                        )}
+                        isNew={isNewItem(item)}
                         canManage={canManage}
                         text={text}
                         onView={(signal, zone) => view(item, signal, zone)}
@@ -229,7 +264,7 @@ export function TeamInsightsClientPage({
                   <p className="py-16 text-center text-sm text-muted-foreground">
                     {copy.filteredEmpty}
                   </p>
-                ) : (
+                ) : discoveries.length > 0 ? null : (
                   <ResourceEmptyState
                     title={copy.team.empty}
                     description={copy.emptyHint}
