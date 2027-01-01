@@ -208,6 +208,7 @@ describe("one value of each object", () => {
       count({ reach: { ...reach, path: "" } }),
       count({ reach: { ...reach, value: "" } }),
       count({ reach: { ...reach, value: "many" } }),
+      count({ reach: { ...reach, value: "1" + "0".repeat(309) } }),
       count({ reach: { ...reach, operator: "isNot" } }),
       count({ by: "", reach }),
       count({ by: "/isTest", reach }),

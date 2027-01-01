@@ -252,7 +252,8 @@ const MAX_ROWS_APART = 200;
 export const MAX_GROUPS = 1000;
 export const MAX_SAMPLES = 20_000;
 const FILTER_LENGTH = 65_536;
-const NUMBER = /^-?\d+(\.\d+)?$/;
+const isNumber = (text: string) =>
+  /^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text));
 
 /** What a field cannot be used for a figure for, or null when it can. */
 export function fieldProblem(
@@ -306,12 +307,12 @@ function conditionProblem(
   const complete =
     values.length > 0 &&
     (compares
-      ? values.length === 1 && NUMBER.test(values[0]!)
+      ? values.length === 1 && isNumber(values[0]!)
       : field.valueType === "string" ||
         values.every((value) =>
           field.valueType === "boolean"
             ? value === "true" || value === "false"
-            : NUMBER.test(value),
+            : isNumber(value),
         ));
   return complete ? null : { code: "incomplete", part };
 }
@@ -520,7 +521,7 @@ export function compileMetric({
       fieldAt(each.by)?.valueType === "boolean" ||
       !reduced?.startsWith("/") ||
       (operation === "count" &&
-        !(reach && NUMBER.test(reach.value) && REACHES[reach.operator])))
+        !(reach && isNumber(reach.value) && REACHES[reach.operator])))
   )
     return refuse({ code: "incomplete", part: "each" });
 
@@ -594,7 +595,7 @@ export function compileMetric({
       each?.keep === "max" ||
       each?.keep === "min" ||
       !factors.length ||
-      !factors.every(([, factor]) => NUMBER.test(factor))
+      !factors.every(([, factor]) => isNumber(factor))
     )
       return refuse({ code: "incomplete", part: "unit" });
   }
