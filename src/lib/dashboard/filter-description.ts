@@ -1,4 +1,5 @@
 import { countryFilterLabel } from "@/lib/dashboard/filter-country-values";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   type FilterComparisonValue,
   type FilterCondition,
@@ -400,7 +401,17 @@ export function describeFilterExpression(
     context: Context,
   ): string => {
     const { target, operator, value: operand } = condition;
-    const field = targetText(target, context);
+    const id = targetField(target, context);
+    // Events are named by what they are, never by their identity key.
+    const isEventKey =
+      id === "event.key" &&
+      operand !== undefined &&
+      [operand]
+        .flat()
+        .every((key) => typeof key === "string" && parseEventKey(key));
+    const field = isEventKey
+      ? fieldLabel("event.name")
+      : targetText(target, context);
     if (operator === "exists" || operator === "notExists") {
       const relation = relationText(target, context);
       if (relation)
@@ -460,7 +471,6 @@ export function describeFilterExpression(
         return phrase(key, { field, value: operand });
       }
     }
-    const id = targetField(target, context);
     const unit = id ? registry.get(id)?.unit : undefined;
     if (
       (operator === "exists" || operator === "notExists") &&
@@ -481,13 +491,22 @@ export function describeFilterExpression(
         : phrase("negate", {
             description: phrase("nested", { description: field }),
           });
+    const eventText = (key: string) => {
+      const { name, system } = parseEventKey(key)!;
+      if (!system) return JSON.stringify(name);
+      if (name === "@purchase") return copy.orderEvent;
+      if (name === "@refund") return copy.refundEvent;
+      return phrase("systemEvent", { name });
+    };
     const format = (v: FilterComparisonValue) =>
-      id === "geo.country" && typeof v === "string"
-        ? countryFilterLabel(
-            v,
-            resolveLocale(messages.filterBuilder.valueLocale),
-          )
-        : value(v, context, unit);
+      isEventKey
+        ? eventText(v as string)
+        : id === "geo.country" && typeof v === "string"
+          ? countryFilterLabel(
+              v,
+              resolveLocale(messages.filterBuilder.valueLocale),
+            )
+          : value(v, context, unit);
     const v = operand as FilterConditionValue | undefined;
     const list = Array.isArray(v)
       ? (v as readonly FilterComparisonValue[])

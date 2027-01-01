@@ -17,6 +17,27 @@ const jsonPath = (value: string) => value as CanonicalJsonPath;
 const messages = getMessages("en");
 
 describe("filter descriptions", () => {
+  it.each([
+    ['event.key eq "system:@purchase"', "Event name equals Order (@purchase)"],
+    [
+      'event.key in ["system:#share", "custom:add"]',
+      '#share (system event) or "add"',
+    ],
+    [
+      'EVENT { $.key eq "system:@refund" } exists',
+      "Event name equals Refund (@refund)",
+    ],
+    ['event.key eq "other"', "other"],
+  ])("names the events of %s", (dsl, expected) => {
+    const text = describeFilterExpression(
+      parseFilterDsl(dsl, analyticsFilterRegistry).root,
+      analyticsFilterRegistry,
+      messages,
+    );
+    expect(text).toContain(expected);
+    expect(text).not.toMatch(/(?:system|custom):/);
+  });
+
   it("describes nested filters with typed list and range values", () => {
     expect(
       describeFilterExpression(
