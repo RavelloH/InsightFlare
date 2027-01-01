@@ -19,6 +19,7 @@ import {
 import {
   queryEventFieldSamplesFromD1,
   queryEventFieldTwinsFromD1,
+  queryEventPayloadsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-field-samples";
 import {
   queryEventFieldsPageFromD1,
@@ -307,12 +308,14 @@ export function registerEventProviders(
               },
               ...(request.catalogMode === "field-samples"
                 ? { samples: await queryEventFieldSamplesFromD1(...read) }
-                : {
-                    twins: await queryEventFieldTwinsFromD1(
-                      ...read,
-                      request.fieldPairs ?? [],
-                    ),
-                  }),
+                : request.catalogMode === "payloads"
+                  ? { payloads: await queryEventPayloadsFromD1(...read) }
+                  : {
+                      twins: await queryEventFieldTwinsFromD1(
+                        ...read,
+                        request.fieldPairs ?? [],
+                      ),
+                    }),
             },
           };
         }

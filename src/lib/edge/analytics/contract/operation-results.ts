@@ -479,6 +479,11 @@ export interface EventFieldSamples {
     readonly pages: number;
   }[];
 }
+/** One record as it was sent, which never leaves the server like this. */
+export interface EventPayload {
+  /** Null where it is too long to be read. */
+  readonly payload: string | null;
+}
 export type CanonicalEventFieldsResult = {
   readonly eventName: string | undefined;
   readonly data: CanonicalEventFieldPage;
@@ -486,6 +491,8 @@ export type CanonicalEventFieldsResult = {
   readonly samples?: EventFieldSamples;
   /** Only for catalogMode "field-twins", in the order of the asked pairs. */
   readonly twins?: readonly boolean[];
+  /** Only for catalogMode "payloads", newest first. */
+  readonly payloads?: readonly EventPayload[];
 };
 export type CanonicalEventContextResult = {
   readonly eventName: string;
