@@ -25,7 +25,7 @@ afterAll(() => world.db.close());
 
 const trend = {
   id: "trend",
-  card: { title: "Trend" },
+  card: { title: "Trend", queries: [{}] },
   size: "fat",
 } as unknown as AnswerCard;
 
@@ -291,7 +291,7 @@ describe("proposals", () => {
         change: {
           kind: "dashboard",
           name: "Board",
-          cards: [{ card: { title: "Trend" }, size: "fat" }],
+          cards: [{ card: { title: "Trend", queries: [{}] }, size: "fat" }],
         },
       },
     ]);

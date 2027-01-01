@@ -64,7 +64,7 @@ const toolsOf = (details: boolean): readonly ChatTool[] => [
     function: {
       name: "run_js",
       description:
-        "Runs JavaScript over results you already have, for sums, shares, averages, rankings and forecasts. r1.rows is a list of objects whose keys are the columns of result r1. change(now, before) gives a percentage; day('2026-12-27') gives the weekday, 0 is Sunday. End with a value or use console.log. Each run starts empty: only results stay, no variables. It cannot query, wait or read the time.",
+        "Runs JavaScript over results you already have, for sums, shares, averages, rankings and forecasts. r1.rows is a list of objects whose keys are the columns of result r1. change(now, before) gives a percentage; day('2026-12-27') gives the weekday, 0 is Sunday. End with a value or use console.log. A list of objects with plain values at the end becomes a new result, which a card can draw; write days as 2026-12-27. Each run starts empty: only results stay, no variables. It cannot query, wait or read the time.",
       parameters: {
         type: "object",
         properties: { code: { type: "string" }, why: why("works out") },

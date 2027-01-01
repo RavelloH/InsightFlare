@@ -49,6 +49,35 @@ export class Ranges {
     return this.timeOf(at - HOUR_MS) === text ? `${text} (again)` : text;
   }
 
+  /** The reverse of these three, also for a month. Null for any other text. */
+  at(text: string): number | null {
+    const match =
+      /^(\d{4})-(\d\d)(?:-(\d\d)(?:[ T](\d\d):(\d\d)(?::00(?:\.000)?)?( \(again\))?)?)?$/.exec(
+        text,
+      );
+    if (!match) return null;
+    const [year, month, day = 1, hour = 0, minute = 0] = match
+      .slice(1, 6)
+      .map((part) => (part === undefined ? undefined : Number(part)));
+    const at = zonedTimeToUtcMs(this.timeZone, {
+      year: year!,
+      month: month!,
+      day,
+      hour,
+      minute,
+      second: 0,
+      millisecond: 0,
+    });
+    if (Number.isNaN(at) || !this.dayOf(at).startsWith(text.slice(0, 10)))
+      return null;
+    // The hour that a clock change repeats has one text for both, and which of
+    // them was found depends on the time zone.
+    const same = [at - HOUR_MS, at, at + HOUR_MS].filter(
+      (other) => this.timeOf(other) === this.timeOf(at),
+    );
+    return match[6] ? Math.max(...same) : Math.min(...same);
+  }
+
   /** The same time of day, some calendar days away. */
   shift(at: number, days: number): number {
     const parts = zonedParts(at, this.timeZone);

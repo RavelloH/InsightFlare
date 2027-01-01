@@ -870,6 +870,7 @@ export function createCli(input: CliInput) {
         range.label + (before ? ` compared with ${before.label}` : ""),
         filter ? `filter: ${filter}` : "no filter",
       ].join(" | "),
+      range: { from: range.from, to: range.to },
       siteIds: site ? [site.id] : sites.map(({ id }) => id),
       more,
       notes: [...notes],

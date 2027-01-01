@@ -1,7 +1,8 @@
-import type {
-  AnswerCard,
-  AnswerProposal,
-  ProposedChange,
+import {
+  type AnswerCard,
+  type AnswerProposal,
+  canSaveCard,
+  type ProposedChange,
 } from "@/lib/ai/conversations";
 import { DASHBOARD_NAME_MAX } from "@/lib/custom-dashboards/contract/resource";
 import {
@@ -259,6 +260,10 @@ export function createProposals(input: ProposalInput) {
         if (!card)
           return refuse(
             `There is no card "${cardId}" in this conversation. Make it with cards first.`,
+          );
+        if (!canSaveCard(card))
+          refuse(
+            `The card "${cardId}" draws a result, which a dashboard cannot read again. Make one with data that it reads itself. When no such data has it, tell the user that a dashboard cannot show this, and stop.`,
           );
         return { card: card.card, size: card.size };
       });
