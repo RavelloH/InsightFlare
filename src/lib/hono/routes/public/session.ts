@@ -5,19 +5,32 @@ import {
   handleLegacyAuthLogin,
   handleLegacyAuthLogout,
 } from "@/lib/edge/auth/legacy-auth";
-import { safeLoginNext } from "@/lib/form-helpers";
+import {
+  BODY_SIZE_LIMITS,
+  parseBoundedRequestBody,
+  payloadTooLargeResponse,
+  safeLoginNext,
+} from "@/lib/form-helpers";
 import type { AppEnv } from "@/lib/hono/types";
-import { jsonResponseFor, nf as notFound } from "@/lib/response";
+import { bad, jsonResponseFor, nf as notFound } from "@/lib/response";
 const isDemoBuild = import.meta.env.VITE_DEMO_MODE === "1";
 export const publicSessionRoutes = new Hono<AppEnv>();
 async function demoLogin(request: Request): Promise<Response> {
-  let body: Record<string, unknown> = {};
-  try {
-    body = (await request.clone().json()) as Record<string, unknown>;
-  } catch {
-    // Demo login intentionally accepts an empty credential payload.
+  const parsed = await parseBoundedRequestBody(
+    request,
+    BODY_SIZE_LIMITS.LOGIN,
+    {
+      allowEmpty: true,
+      fallbackJsonWithoutContentType: true,
+    },
+  );
+  if (!parsed.ok) {
+    if (parsed.reason === "too_large") {
+      return payloadTooLargeResponse(BODY_SIZE_LIMITS.LOGIN);
+    }
+    return bad("Invalid request body", "invalid_body", request);
   }
-  const next = safeLoginNext(body.next);
+  const next = safeLoginNext(parsed.body.next);
   const { getDemoTeams, getDemoUser } = await import("@/lib/demo/admin/users");
   const response = jsonResponseFor(request, {
     ok: true,

@@ -304,6 +304,7 @@ describe("thin Hono route modules", () => {
         "event_schema_exploration",
         "funnel_analysis_and_management",
         "goal_analysis_and_management",
+        "custom_analysis_management",
         "site_annotation_management",
         "retention_analysis",
         "visitor_and_session_investigation",

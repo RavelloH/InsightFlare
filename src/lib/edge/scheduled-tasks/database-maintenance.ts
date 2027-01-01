@@ -1,5 +1,11 @@
 import { createDatabaseRuntime } from "@/lib/db";
 import { aiLedger } from "@/lib/edge/ai/workers-ai";
+import { reconcilePayloadIndexOwnership } from "@/lib/edge/events/payload-index-lifecycle";
+import { managePayloadIndexes } from "@/lib/edge/events/payload-index-maintenance";
+import {
+  expireSmartIndexCandidates,
+  readSmartIndexEnabled,
+} from "@/lib/edge/events/smart-index-diagnostics";
 import { cleanupOAuth } from "@/lib/oauth/maintenance";
 
 import { loadRetentionConfig } from "./retention-config";
@@ -182,10 +188,71 @@ export async function runDatabaseMaintenance(
     );
   const aiUsageDaysDeleted = await deleteOldAiUsage(context);
   const insightsDeleted = await deleteOldInsights(context);
+  const smartIndexCandidatesDeleted = context.shouldStop?.()
+    ? null
+    : await expireSmartIndexCandidates(
+        createDatabaseRuntime(env.DB),
+        now,
+      ).catch(async () => {
+        await logger.warn(
+          "smart_index_cleanup_failed",
+          "Smart Index candidate cleanup failed",
+        );
+        return null;
+      });
+  const smartIndexOwnership = context.shouldStop?.()
+    ? null
+    : await reconcilePayloadIndexOwnership(
+        createDatabaseRuntime(env.DB),
+        now,
+        context.shouldStop,
+      ).catch(async () => {
+        await logger.warn(
+          "smart_index_reconcile_failed",
+          "Smart Index ownership reconciliation failed",
+        );
+        return null;
+      });
+  const smartIndexAction =
+    env.DEMO_MODE !== "1" && !context.shouldStop?.()
+      ? await readSmartIndexEnabled(createDatabaseRuntime(env.DB))
+          .then((enabled) =>
+            managePayloadIndexes(
+              createDatabaseRuntime(env.DB),
+              now,
+              context.shouldStop,
+              enabled,
+            ),
+          )
+          .catch(async () => {
+            await logger.warn(
+              "smart_index_maintenance_failed",
+              "Smart Index maintenance failed",
+            );
+            return null;
+          })
+      : null;
   const summary = {
     oauthDeleted,
     ...(aiUsageDaysDeleted === null ? {} : { aiUsageDaysDeleted }),
     ...(insightsDeleted === null ? {} : { insightsDeleted }),
+    ...(smartIndexCandidatesDeleted === null
+      ? {}
+      : { smartIndexCandidatesDeleted }),
+    ...(smartIndexOwnership === null
+      ? {}
+      : {
+          smartIndexRepairs: smartIndexOwnership.repaired,
+          smartIndexOrphans: smartIndexOwnership.orphaned,
+          smartIndexOwnershipConflicts: smartIndexOwnership.conflicts,
+        }),
+    ...(smartIndexAction
+      ? {
+          smartIndexCreated: Number(smartIndexAction === "created"),
+          smartIndexPromoted: Number(smartIndexAction === "effective"),
+          smartIndexDropped: Number(smartIndexAction === "dropped"),
+        }
+      : {}),
     ...deleted,
     staleRunsMarkedFailed,
   };

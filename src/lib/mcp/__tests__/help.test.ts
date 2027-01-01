@@ -375,6 +375,7 @@ describe("agent help contracts", () => {
       "annotation",
       "saved_filter",
       "dashboard",
+      "custom_analysis",
     ]) {
       expect(
         help({ topic: "save_resource", item, detail: "schema" }).dataSchemas
@@ -606,12 +607,24 @@ describe("agent help contracts", () => {
 describe("shared agent skills", () => {
   it("preserves every legacy recipe and maps only actual tools and queries", () => {
     const api = skillDirectory().filter((x) => x.interfaces.api);
-    expect(api.map(({ id }) => id)).toContain("scoped_visit_scalars");
-    expect(api.filter(({ id }) => id !== "scoped_visit_scalars")).toHaveLength(
-      29,
+    const addedSkills = ["scoped_visit_scalars", "custom_analysis_management"];
+    expect(api.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(addedSkills),
     );
+    expect(api.filter(({ id }) => !addedSkills.includes(id))).toHaveLength(29);
     expect(readAgentSkill("scoped_visit_scalars", "mcp")).toMatchObject({
       mcp: { tools: ["discover", "get_help", "query_scoped_explore"] },
+    });
+    expect(readAgentSkill("custom_analysis_management", "mcp")).toMatchObject({
+      mcp: {
+        tools: [
+          "discover",
+          "get_help",
+          "get_resource",
+          "save_resource",
+          "delete_resource",
+        ],
+      },
     });
     expect(new Set(agentSkills.map((x) => x.id)).size).toBe(agentSkills.length);
     expect(

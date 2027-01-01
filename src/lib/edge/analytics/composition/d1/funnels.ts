@@ -2,7 +2,12 @@ import type { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application
 import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider-registry";
 import {
   EMPTY_FILTER_DOCUMENT,
+  type FilterDocument,
   type FunnelConfigV2,
+  prepareScopedQuery,
+  type QueryContext,
+  type QueryInput,
+  type QueryTime,
 } from "@/lib/edge/analytics/contract";
 import {
   decodeFunnelDefinitionCursor,
@@ -19,6 +24,31 @@ export {
   queryFunnelDefinition,
   updateFunnelDefinition,
 } from "@/lib/edge/analytics/providers/d1/internal/funnels";
+/**
+ * Reads a funnel that is not saved. The provider only knows filters that were
+ * prepared, and reads everything for others, so this prepares them first.
+ */
+export function queryUnsavedFunnel(
+  env: D1SiteRuntimeBindings["env"],
+  siteId: string,
+  time: QueryTime,
+  filters: FilterDocument,
+  config: FunnelConfigV2,
+) {
+  const query: QueryInput & { time: QueryTime } = {
+    context: { subject: { kind: "site", siteId } } as QueryContext,
+    time,
+    filters,
+  };
+  const prepared = prepareScopedQuery("funnel-analysis", query);
+  return queryFunnelAnalysis(
+    env,
+    siteId,
+    timeWindow(prepared.time),
+    prepared.filters ?? EMPTY_FILTER_DOCUMENT,
+    config,
+  );
+}
 export function registerFunnelProvider(
   registry: AnalyticsProviderRegistry,
   options: D1SiteRuntimeBindings,

@@ -399,17 +399,6 @@ ORDER BY ${plan.orderBy}
 LIMIT ?`;
 }
 
-interface PendingDimensionPage {
-  readonly plan: DimensionPagePlan;
-  readonly signal?: AbortSignal;
-  readonly resolve: (rows: DimensionRawRow[] | undefined) => void;
-}
-interface DimensionPageGroup {
-  readonly env: Env;
-  readonly entries: PendingDimensionPage[];
-  readonly collector?: HotspotCollector;
-  timer?: ReturnType<typeof setTimeout>;
-}
 interface PendingVisitCard {
   readonly card: VisitCard;
   readonly signal?: AbortSignal;
@@ -433,14 +422,12 @@ interface SessionEdgeGroup {
   timer?: ReturnType<typeof setTimeout>;
 }
 const dimensionPageBatch = new AsyncLocalStorage<{
-  groups: Map<string, DimensionPageGroup>;
   visitCards: Map<string, VisitCardGroup>;
   sessionEdges: Map<string, SessionEdgeGroup>;
   audience: "api-v1" | "private-dashboard";
   maxVisitCards: number;
   collector?: HotspotCollector;
 }>();
-const MAX_DIMENSION_BATCH_SIZE = 4;
 // The cards and the map that the overview shows first.
 const MAX_VISIT_CARDS = 5;
 // A late card costs a scan of its own, which takes longer than this wait.
@@ -455,7 +442,6 @@ export function runWithDimensionPageBatch<T>(
 ): Promise<T> {
   return dimensionPageBatch.run(
     {
-      groups: new Map(),
       visitCards: new Map(),
       sessionEdges: new Map(),
       audience,
@@ -464,151 +450,6 @@ export function runWithDimensionPageBatch<T>(
     },
     action,
   );
-}
-
-async function flushDimensionPageGroup(
-  group: DimensionPageGroup,
-): Promise<void> {
-  const active = group.entries.filter((entry) => !entry.signal?.aborted);
-  for (const entry of group.entries) {
-    if (entry.signal?.aborted) {
-      group.collector?.recordDimensionBatch("cancelled");
-      entry.resolve(undefined);
-    }
-  }
-  if (active.length < 2) {
-    for (const entry of active) {
-      group.collector?.recordDimensionBatch("singleton");
-      entry.resolve(undefined);
-    }
-    return;
-  }
-  let fallback: DimensionBatchOutcome = "budgetFallback";
-  try {
-    // Source compatibility has already been established by the group key.
-    // Reuse only byte-equivalent page plans; each caller still maps and signs
-    // its own response. No materialization or cross-request caching is needed.
-    const unique: PendingDimensionPage[] = [];
-    const slots = new Map<string, number>();
-    const entrySlots = active.map((entry) => {
-      const { plan } = entry;
-      const key = JSON.stringify([
-        plan.selectExpr,
-        plan.includeTotalViews,
-        plan.pageWhere,
-        plan.pageBindings,
-        plan.orderBy,
-        plan.limit,
-      ]);
-      const existing = slots.get(key);
-      if (existing !== undefined) return existing;
-      const slot = unique.length;
-      slots.set(key, slot);
-      unique.push(entry);
-      return slot;
-    });
-    const first = unique[0]!.plan;
-    const ctes = unique.flatMap(({ plan }, index) => [
-      dimensionPageRollup(plan, `dimension_rollup_${index}`),
-      `dimension_page_${index} AS (${dimensionPageSelect(plan, `dimension_rollup_${index}`)})`,
-    ]);
-    const hasTotalViews = unique.some(({ plan }) => plan.includeTotalViews);
-    const totalViewsColumn = hasTotalViews ? ", total_views" : "";
-    const union = unique
-      .map(
-        ({ plan }, index) =>
-          `SELECT ${index} AS slot, value, views, sessions, visitors${hasTotalViews ? (plan.includeTotalViews ? ", total_views" : ", NULL AS total_views") : ""} FROM dimension_page_${index}`,
-      )
-      .join("\nUNION ALL\n");
-    // Each page has already applied its own cursor, ORDER BY and LIMIT.
-    // The outer order must reproduce that page's order, not the first card's.
-    // COUNT metrics are nonnegative integers, so negation preserves descending
-    // order without relying on JS string collation or unstable SQL row order.
-    const uniform = unique.every(({ plan }) => plan.orderBy === first.orderBy);
-    const sortCase = (key: "primary" | "secondary") =>
-      `CASE slot ${unique.map(({ plan }, index) => `WHEN ${index} THEN ${plan.sortDirection === "desc" ? "-" : ""}${plan[key]}`).join(" ")} END`;
-    const sql = `${dimensionPageSource(first, true)},
-${ctes.join(",\n")}
-${uniform ? `${union}\nORDER BY slot ASC, ${first.orderBy}` : `SELECT slot, value, views, sessions, visitors${totalViewsColumn} FROM (\n${union}\n)\nORDER BY slot ASC, ${sortCase("primary")} ASC, ${sortCase("secondary")} ASC, value ASC`}`;
-    const bindings = [
-      ...first.sourceBindings,
-      ...unique.flatMap(({ plan }) => plan.pageBindings),
-    ];
-    assertD1StatementBudget({ sql, bindings });
-    fallback = "queryFallback";
-    const rows = await queryD1All<DimensionRawRow>(
-      group.env,
-      sql,
-      bindings,
-      undefined,
-      { id: "analytics.dimension.batch", variant: "raw.filtered" },
-    );
-    fallback = "resultFallback";
-    const pages = unique.map(() => [] as DimensionRawRow[]);
-    for (const row of rows) {
-      const slot = row.slot;
-      if (
-        typeof slot !== "number" ||
-        !Number.isInteger(slot) ||
-        slot < 0 ||
-        slot >= unique.length
-      ) {
-        throw new Error("invalid_dimension_batch_slot");
-      }
-      const page = pages[slot]!;
-      if (page.length >= unique[slot]!.plan.limit + 1)
-        throw new Error("invalid_dimension_batch_size");
-      page.push(row);
-    }
-    group.collector?.recordDimensionBatch(
-      active.length === 2
-        ? "merged2"
-        : active.length === 3
-          ? "merged3"
-          : "merged4",
-      active.length,
-    );
-    active.forEach((entry, index) => entry.resolve(pages[entrySlots[index]!]!));
-  } catch {
-    group.collector?.recordDimensionBatch(fallback, active.length);
-    // Retry independently in each caller's own query context. No completed
-    // child is executed twice.
-    for (const entry of active) entry.resolve(undefined);
-  }
-}
-
-function enqueueDimensionPage(
-  env: Env,
-  key: string,
-  plan: DimensionPagePlan,
-  signal?: AbortSignal,
-): Promise<DimensionRawRow[] | undefined> | undefined {
-  const scope = dimensionPageBatch.getStore();
-  if (!scope || signal?.aborted) return undefined;
-  let group = scope.groups.get(key);
-  if (group && group.env.DB !== env.DB) {
-    scope.collector?.recordDimensionBatch("dbMismatch");
-    return undefined;
-  }
-  if (!group) {
-    group = { env, entries: [], collector: scope.collector };
-    scope.groups.set(key, group);
-    const pending = group;
-    group.timer = setTimeout(() => {
-      scope.groups.delete(key);
-      void flushDimensionPageGroup(pending);
-    }, 5);
-  }
-  const pending = group;
-  const result = new Promise<DimensionRawRow[] | undefined>((resolve) => {
-    pending.entries.push({ plan, signal, resolve });
-  });
-  if (pending.entries.length === MAX_DIMENSION_BATCH_SIZE) {
-    clearTimeout(pending.timer);
-    scope.groups.delete(key);
-    void flushDimensionPageGroup(pending);
-  }
-  return result;
 }
 
 async function flushVisitCards(
@@ -648,6 +489,7 @@ async function flushVisitCards(
       { id: "analytics.dimension", variant: "batch" },
       () => queryD1All<DimensionRawRow>(group.env, sql, bindings),
     );
+    fallback = "resultFallback";
     const pages = active.map(() => [] as DimensionRawRow[]);
     for (const row of rows) pages[Number(row.slot)]!.push(row);
     collector?.recordDimensionBatch(
@@ -769,21 +611,16 @@ export async function queryDimensionPageFromD1(
           ? "audience"
           : filters.root && !dataset
             ? "unprepared"
-            : filters.root &&
-                audience === "api-v1" &&
-                dataset?.scope === "event" &&
-                !dataset.materializedEventFacts
-              ? "eventScope"
-              : !Number.isInteger(limit) ||
-                  limit < 1 ||
-                  limit >
-                    (batchScope.audience === "private-dashboard"
-                      ? 100
-                      : MAX_DIMENSION_BATCH_PAGE_LIMIT)
-                ? "pageLimit"
-                : undefined;
+            : !Number.isInteger(limit) ||
+                limit < 1 ||
+                limit >
+                  (batchScope.audience === "private-dashboard"
+                    ? 100
+                    : MAX_DIMENSION_BATCH_PAGE_LIMIT)
+              ? "pageLimit"
+              : undefined;
     if (skipped) batchScope.collector?.recordDimensionBatch(skipped);
-    else if (!filters.root || audience === "private-dashboard") {
+    else
       rows = await readWithVisitCards(
         env,
         siteId,
@@ -799,23 +636,6 @@ export async function queryDimensionPageFromD1(
         audience,
         batch?.signal,
       );
-    } else {
-      const key = JSON.stringify([
-        siteId,
-        audience,
-        window.startMs,
-        window.endExclusiveMs,
-        window.timeZone,
-        dataset!.scope,
-        filterFingerprint(filters, analyticsFilterRegistry),
-        plan.sourceCtes,
-        plan.sourceRelation,
-        plan.sourceWhere,
-        plan.sourceBindings,
-      ]);
-      const pending = enqueueDimensionPage(env, key, plan, batch?.signal);
-      if (pending) rows = await pending;
-    }
   }
   if (batch?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
   rows ??= await queryD1All<DimensionRawRow>(

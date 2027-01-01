@@ -239,4 +239,19 @@ describe("the address of a picture", () => {
       await notificationImageUrl(env, "https://app.test", longest, "neutral"),
     ).not.toBeNull();
   });
+
+  it("refuses to sign an invalid chart", async () => {
+    for (const invalid of [
+      { ...lines, marks: [-1] },
+      { ...lines, marks: [lines.values.length] },
+      { ...chart, times: [1, 2] },
+      { ...chart, values: [1] },
+      { ...chart, values: [1, Number.NaN, 3, 4] },
+      { ...lines, marks: [0, 0, 0, 0, 0] },
+    ] as NotificationChart[]) {
+      expect(
+        await notificationImageUrl(env, "https://app.test", invalid, "neutral"),
+      ).toBeNull();
+    }
+  });
 });

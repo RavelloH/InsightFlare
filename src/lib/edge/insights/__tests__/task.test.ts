@@ -771,7 +771,7 @@ describe("the insight task", () => {
     await enable({});
     const nowSec = Math.trunc(NOW / 1000);
     db.prepare(
-      `INSERT INTO scheduled_task_schedule_state
+      `INSERT OR REPLACE INTO scheduled_task_schedule_state
          (task_key, enabled, next_run_at, schedule_anchor_at)
        VALUES ('site_insights', 1, ?, ?)`,
     ).run(nowSec, nowSec);
@@ -1002,7 +1002,7 @@ describe("the insight task", () => {
     const nowSec = Math.trunc(NOW / 1000);
     const claimToken = "claim-fail-mark";
     db.prepare(
-      `INSERT INTO scheduled_task_schedule_state
+      `INSERT OR REPLACE INTO scheduled_task_schedule_state
          (task_key, enabled, next_run_at, schedule_anchor_at, claim_token, claim_expires_at)
        VALUES ('site_insights', 1, ?, ?, ?, ?)`,
     ).run(nowSec, nowSec, claimToken, nowSec + 600);
@@ -1273,7 +1273,7 @@ describe("the insight task", () => {
 
     const nowSec = Math.trunc(NOW / 1000);
     db.prepare(
-      `INSERT INTO scheduled_task_schedule_state
+      `INSERT OR REPLACE INTO scheduled_task_schedule_state
          (task_key, enabled, next_run_at, schedule_anchor_at)
        VALUES ('site_insights', 1, ?, ?)`,
     ).run(nowSec, nowSec);
@@ -1381,7 +1381,7 @@ describe("the insight task", () => {
 
       const nowSec = Math.trunc(NOW / 1000);
       db.prepare(
-        `INSERT INTO scheduled_task_schedule_state
+        `INSERT OR REPLACE INTO scheduled_task_schedule_state
          (task_key, enabled, next_run_at, schedule_anchor_at)
        VALUES ('site_insights', 1, ?, ?)`,
       ).run(nowSec, nowSec);
@@ -1502,7 +1502,7 @@ describe("the insight task", () => {
     await enable({});
     const nowSec = Math.trunc(NOW / 1000);
     db.prepare(
-      `INSERT INTO scheduled_task_schedule_state
+      `INSERT OR REPLACE INTO scheduled_task_schedule_state
          (task_key, enabled, next_run_at, schedule_anchor_at)
        VALUES ('site_insights', 1, ?, ?)`,
     ).run(nowSec, nowSec);
@@ -1630,7 +1630,7 @@ describe("the insight task", () => {
     const nowSec = Math.trunc(NOW / 1000);
     const claimToken = "claim-full-log-flush";
     db.prepare(
-      `INSERT INTO scheduled_task_schedule_state
+      `INSERT OR REPLACE INTO scheduled_task_schedule_state
          (task_key, enabled, next_run_at, schedule_anchor_at, claim_token, claim_expires_at)
        VALUES ('site_insights', 1, ?, ?, ?, ?)`,
     ).run(nowSec, nowSec, claimToken, nowSec + 600);

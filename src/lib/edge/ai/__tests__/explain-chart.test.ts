@@ -4,7 +4,11 @@ import {
   type ChartExplainInput,
   ChartExplainInputSchema,
 } from "@/lib/ai/chart-explanation";
-import { AI_MODELS, defaultAiConfig } from "@/lib/ai/config";
+import {
+  AI_MODELS,
+  defaultAiConfig,
+  SYSTEM_AI_CONFIG_KEY,
+} from "@/lib/ai/config";
 import { findUnknownNumbers, parseFindings } from "@/lib/edge/ai/chart-answer";
 import { buildChartFacts } from "@/lib/edge/ai/chart-facts";
 import { explainChart } from "@/lib/edge/ai/explain-chart";
@@ -637,9 +641,11 @@ describe("Workers AI requests", () => {
   });
 
   it("does not ask again after AI was turned off", async () => {
-    vi.mocked(readConfig)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValue({ enabled: false });
+    // Turned off after the first attempt has read it.
+    let reads = 0;
+    vi.mocked(readConfig).mockImplementation(async (_env, key) =>
+      key === SYSTEM_AI_CONFIG_KEY && reads++ > 0 ? { enabled: false } : null,
+    );
     run.mockResolvedValue(answer("- Google 有 9,999 次浏览。"));
     expect(await explainChart(env, "alice", table())).toEqual({
       status: "error",

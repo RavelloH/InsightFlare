@@ -226,7 +226,7 @@ export async function createSiteWithDefaultSettings(
   try {
     await upsertSiteScriptSettings(env, siteId, {
       siteDomain: domain,
-      settings: DEFAULT_SITE_SCRIPT_SETTINGS,
+      settings: { ...DEFAULT_SITE_SCRIPT_SETTINGS, beforeSendEnabled: false },
     });
   } catch (error) {
     await database(env).run(
@@ -501,6 +501,15 @@ export async function handleSiteConfigAdmin(
       return jsonResponseFor(
         req,
         { ok: false, error: "Invalid page URL hook setting" },
+        422,
+      );
+    if (
+      cfg.beforeSendEnabled !== undefined &&
+      typeof cfg.beforeSendEnabled !== "boolean"
+    )
+      return jsonResponseFor(
+        req,
+        { ok: false, error: "Invalid beforeSend setting" },
         422,
       );
     if (

@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { dashboardCanvasReadHost } from "@/components/dashboard/custom-dashboards/canvas-read-host";
+import {
+  dashboardCanvasReadHost,
+  projectCanvasReadHost,
+} from "@/components/dashboard/custom-dashboards/canvas-read-host";
 import {
   createCardReadScheduler,
   siteGoalsQueryOptions,
@@ -105,6 +108,79 @@ describe("Canvas read host ownership and cancellation", () => {
       draft,
       transport,
     );
+  });
+});
+
+describe("Project analysis read host", () => {
+  const config = dashboardConfigV2Schema.parse({
+    version: 2,
+    defaults: {},
+    cards: [],
+    layout: { baseColumns: 6, items: [] },
+  });
+  const signal = new AbortController().signal;
+  const stream = () =>
+    vi.fn<typeof fetch>(
+      async (input) =>
+        new Response(
+          new URL(String(input), "https://example.test").searchParams
+            .getAll("cardId")
+            .map((cardId) => JSON.stringify({ cardId, data: { cardId } }))
+            .concat('{"done":true}', "")
+            .join("\n"),
+          { headers: { "content-type": "application/x-ndjson" } },
+        ),
+    );
+
+  it("reads the cards of an official report together, never from the page's first response", async () => {
+    const fetchMock = stream();
+    vi.stubGlobal("fetch", fetchMock);
+    const host = projectCanvasReadHost("viewer", "site", "links", "1:en", {
+      locale: "en",
+      config,
+    });
+    expect(host.cacheScope).toEqual([
+      "official-analysis",
+      "viewer",
+      "site:links",
+      "1:en",
+    ]);
+    const transport = vi.fn() as unknown as PrivateReadTransport;
+    await expect(
+      Promise.all([
+        host.read("a", {}, { signal, transport }),
+        host.read("b", {}, { signal }),
+      ]),
+    ).resolves.toEqual([{ cardId: "a" }, { cardId: "b" }]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("/official/links?");
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("takes a saved card from the page's first response and falls back to its own read", async () => {
+    const fetchMock = stream();
+    vi.stubGlobal("fetch", fetchMock);
+    const host = projectCanvasReadHost("viewer", "site", "saved/1", "v2");
+    const streamed = vi.fn(async () => ({ data: { cardId: "a" } }));
+    await expect(
+      host.read(
+        "a",
+        {},
+        { signal, transport: streamed as unknown as PrivateReadTransport },
+      ),
+    ).resolves.toEqual({ cardId: "a" });
+    expect(streamed.mock.calls[0]).toMatchObject([
+      "/api/private/custom-analyses/saved%2F1",
+      { siteId: "site", cardId: "a" },
+      { signal },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const missing = (async (_path, _params, options) =>
+      options!.deferredFallback!(_path, _params)) as PrivateReadTransport;
+    await expect(
+      host.read("a", {}, { signal, transport: missing }),
+    ).resolves.toEqual({ cardId: "a" });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
 

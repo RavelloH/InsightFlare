@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { attributionQuery } from "@/lib/attribution/results";
 import { CANVAS_CARD_BATCH_LIMIT } from "@/lib/custom-dashboards/contract/canvas-http";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
@@ -17,6 +18,8 @@ import {
   type AnalyticsResult,
   createQueryTime,
   type QueryContext,
+  type QueryInput,
+  type QueryTime,
 } from "@/lib/edge/analytics/contract";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { previousComparableRange } from "@/lib/edge/analytics/contract/helpers";
@@ -25,7 +28,17 @@ import {
   projectRealtimeOnlineTrend,
   REALTIME_ONLINE_TREND_LOOKBACK_MS,
 } from "@/lib/realtime/presence";
+import { sessionPathOptions } from "@/lib/session-paths/results";
 
+import {
+  type CanvasDomainRead,
+  canvasDomainRequestAllowed,
+  parseDomainRequest,
+  projectCanvasAttribution,
+  projectCanvasRevenue,
+  projectCanvasRevenueBreakdown,
+  projectCanvasSessionPaths,
+} from "./canvas-domain";
 import type { CanvasCardReadOptions, DashboardQueryInput } from "./card-data";
 
 type CanvasAudience = "private-dashboard" | "api-v1";
@@ -167,6 +180,11 @@ export async function executeCanvasFixed(
   const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
   const base = { context, time, filters, scopePreference };
   switch (query.type) {
+    case "revenue_report":
+    case "revenue_currency_breakdown":
+    case "attribution_report":
+    case "session_paths":
+      return executeCanvasDomain(runtime, query, base, execution);
     case "team_sites":
       throw new Error("capability-denied");
     case "overview":
@@ -406,4 +424,90 @@ export async function executeCanvasFixed(
 /** Retention start/return events travel as event keys; anything else is ignored. */
 function retentionEventKey(value: unknown): string | undefined {
   return typeof value === "string" && parseEventKey(value) ? value : undefined;
+}
+
+async function executeCanvasDomain(
+  runtime: ReturnType<typeof createEdgeSiteAnalyticsRuntime>,
+  query: DashboardQueryInput,
+  base: QueryInput & { time: QueryTime },
+  execution: { signal: AbortSignal; capturedAtMs: number },
+): Promise<CanvasDomainRead> {
+  const read = parseDomainRequest(query);
+  if (!read || !canvasDomainRequestAllowed(query, base.context))
+    throw Error("capability-denied");
+  const { domain, shape, interval } = read;
+  switch (domain.kind) {
+    case "revenue": {
+      if (shape === "category-series") {
+        const result = unwrap(
+          await runtime.execute(
+            "revenue-currency-breakdown",
+            {
+              ...base,
+              dimension: domain.dimension,
+              limit: domain.limit,
+              currency: domain.currency,
+              convert: domain.convertTo,
+            },
+            execution,
+          ),
+        );
+        return projectCanvasRevenueBreakdown(result.data, read, result.meta);
+      }
+      const result = unwrap(
+        await runtime.execute(
+          "revenue-report",
+          {
+            ...base,
+            currency: domain.currency,
+            convert: domain.convertTo ?? null,
+            ...(shape === "time-series" ? { interval } : {}),
+          },
+          execution,
+        ),
+      );
+      return projectCanvasRevenue(result.data, read, result.meta);
+    }
+    case "attribution": {
+      const result = unwrap(
+        await runtime.execute(
+          "attribution-report",
+          {
+            ...base,
+            ...attributionQuery(domain),
+            visitors: true,
+            ...(shape === "time-series"
+              ? {
+                  interval,
+                  ...(domain.creditedValue === undefined
+                    ? {}
+                    : {
+                        match: {
+                          dimension: domain.dimension,
+                          value: domain.creditedValue,
+                        },
+                      }),
+                }
+              : {}),
+          },
+          execution,
+        ),
+      );
+      return projectCanvasAttribution(result.data, read, result.meta);
+    }
+    case "path": {
+      const result = unwrap(
+        await runtime.execute(
+          "session-paths",
+          {
+            ...base,
+            ...sessionPathOptions(domain),
+            limit: domain.limit,
+          },
+          execution,
+        ),
+      );
+      return projectCanvasSessionPaths(result.data, read, result.meta);
+    }
+  }
 }

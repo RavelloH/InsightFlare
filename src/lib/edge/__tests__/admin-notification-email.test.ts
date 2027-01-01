@@ -52,7 +52,7 @@ function statement(options: { first?: unknown } = {}): MockStatement {
       return this;
     }),
     first: vi.fn().mockResolvedValue(options.first ?? null),
-    run: vi.fn().mockResolvedValue({ success: true }),
+    run: vi.fn().mockResolvedValue({ success: true, meta: { changes: 1 } }),
   };
   return stmt;
 }

@@ -14,6 +14,14 @@ import {
   type DatasetValue,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  canvasFieldValue,
+  canvasNumber,
+  canvasUnitText,
+  type CanvasViewModel,
+  formatCanvasFieldCell,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { SIGNED_CHART_TOKENS } from "@/lib/dashboard/chart-colors";
 import { type TimeWindow } from "@/lib/dashboard/query-state";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
@@ -30,13 +38,6 @@ import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import { canvasComparisonColor } from "./canvas-palette";
 import { referenceByRow, referenceTipRows } from "./canvas-plot-fields";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  canvasFieldValue,
-  canvasNumber,
-  type CanvasViewModel,
-  formatCanvasFieldCell,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
 
 interface CanvasSpecializedProps {
@@ -283,10 +284,10 @@ function CanvasGeo({
   });
   markers.sort((first, second) => second.value - first.value);
   const cap = focus ? 1000 : 20;
-  const axis =
-    value.column.unit && value.column.unit !== "count"
-      ? `${value.column.label} (${value.column.unit})`
-      : value.column.label;
+  const valueUnit = canvasUnitText(value.column.unit);
+  const axis = valueUnit
+    ? `${value.column.label} (${valueUnit})`
+    : value.column.label;
   const projection =
     model.visual.mode === "preset"
       ? (model.visual.options.projection ?? "flat")

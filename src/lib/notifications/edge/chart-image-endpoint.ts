@@ -1,4 +1,7 @@
-import type { NotificationChart } from "@/lib/notifications/chart";
+import {
+  type NotificationChart,
+  notificationChartOf,
+} from "@/lib/notifications/chart";
 import {
   decodeNotificationChart,
   drawNotificationChart,
@@ -40,10 +43,12 @@ export async function notificationImageUrl(
   chart: NotificationChart,
   tone: NotificationTone,
 ): Promise<string | null> {
+  if (!notificationChartOf(chart)) return null;
   const key = await signingKey(source);
   if (!key) return null;
   const data = encodeNotificationChart(notificationChartShape(chart, tone));
-  if (data.length > MAX_DATA_LENGTH) return null;
+  if (data.length > MAX_DATA_LENGTH || !decodeNotificationChart(data))
+    return null;
   const signature = new Uint8Array(
     await crypto.subtle.sign("HMAC", key, signedText(data)),
   );

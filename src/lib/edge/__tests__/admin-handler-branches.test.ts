@@ -665,7 +665,7 @@ describe("admin handler low branches", () => {
       "00000000-0000-4000-8000-000000000456",
       {
         siteDomain: "docs.example.test",
-        settings: DEFAULT_SITE_SCRIPT_SETTINGS,
+        settings: { ...DEFAULT_SITE_SCRIPT_SETTINGS, beforeSendEnabled: false },
       },
     );
     siteUuid.mockRestore();

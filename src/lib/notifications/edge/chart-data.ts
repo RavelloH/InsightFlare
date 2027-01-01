@@ -113,6 +113,12 @@ async function readHours(
 
 const lastFullHour = (nowMs: number) => Math.floor(nowMs / HOUR_MS) * HOUR_MS;
 
+function finiteNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /** The windows of a condition up to now, each as long as the one it checks. */
 async function windowsChart(
   env: Env,
@@ -123,6 +129,7 @@ async function windowsChart(
   timeZone: string,
   current: number,
 ): Promise<NotificationChart | undefined> {
+  if (!Number.isFinite(current)) return undefined;
   const { window } = condition;
   const windowNow = metricWindowFor({ window, now, timezone: timeZone });
   let interval: Interval;
@@ -151,7 +158,12 @@ async function windowsChart(
       metric,
     );
   }
-  if (!read) return undefined;
+  if (
+    !read ||
+    read.values.length === 0 ||
+    read.times.length !== read.values.length
+  )
+    return undefined;
   const { times } = read;
   // The message has the exact one, which can end at half past.
   const values = [...read.values.slice(0, -1), current];
@@ -247,7 +259,7 @@ async function metricChart(
     metric,
     now,
     timezone,
-    Number(data.value),
+    finiteNumber(data.value) ?? Number.NaN,
   );
   if (!chart) return undefined;
   if (type === "change") return { ...chart, marks: [chart.values.length - 1] };
@@ -272,6 +284,9 @@ async function milestoneChart(
   data: Record<string, unknown>,
   now: number,
 ): Promise<NotificationChart | undefined> {
+  const current = finiteNumber(data.value);
+  const level = finiteNumber(data.bucket);
+  if (current === null || level === null) return undefined;
   const metric = data.metric as "views" | "visitors" | "sessions";
   const read = await readHours(env, siteId, {
     end: lastFullHour(now * 1000),
@@ -280,12 +295,17 @@ async function milestoneChart(
     metric,
     isTotal: true,
   });
-  if (!read) return undefined;
-  const values = [...read.values.slice(0, -1), Number(data.value)];
-  const level = Number(data.bucket);
+  if (
+    !read ||
+    read.values.length < 2 ||
+    read.times.length !== read.values.length
+  )
+    return undefined;
+  const values = [...read.values.slice(0, -1), current];
   // A new site starts with its first visit.
   const from = Math.max(0, values.findIndex((value) => Number(value) > 0) - 1);
   const shown = values.slice(from);
+  const mark = shown.findIndex((value) => value !== null && value >= level);
   return {
     kind: "lines",
     metric,
@@ -293,7 +313,7 @@ async function milestoneChart(
     times: read.times.slice(from),
     values: shown,
     level,
-    marks: [shown.findIndex((value) => Number(value) >= level)],
+    ...(mark >= 0 ? { marks: [mark] } : {}),
     total: true,
   };
 }

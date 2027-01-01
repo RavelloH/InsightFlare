@@ -1,8 +1,9 @@
 import { comparisonMetricRegistry } from "@/lib/edge/analytics/contract/comparison-metrics";
-import type {
-  EventExploreColumn,
-  EventExploreQuery,
-  EventExploreRow,
+import {
+  countsPerObject,
+  type EventExploreColumn,
+  type EventExploreQuery,
+  type EventExploreRow,
 } from "@/lib/edge/analytics/contract/operations/events";
 import {
   type EntityExploreQuery,
@@ -42,9 +43,10 @@ function statisticColumn<F>(
 export function eventExploreColumns(
   input: Pick<
     EventExploreQuery,
-    "dimensions" | "measures" | "statistics" | "eventTargets"
+    "dimensions" | "measures" | "statistics" | "eventTargets" | "perObject"
   >,
 ): EventExploreColumn[] {
+  const counted = countsPerObject(input);
   return [
     ...(input.dimensions ?? []).map((d): EventExploreColumn => ({
       id: d.id,
@@ -70,6 +72,7 @@ export function eventExploreColumns(
       valueType: countsRows(m.operation) ? "integer" : "decimal",
       nullable: !countsRows(m.operation),
       unit:
+        !counted &&
         m.operation !== "count" &&
         m.operation !== "count_distinct" &&
         m.operation !== "count_present" &&
@@ -84,6 +87,7 @@ export function eventExploreColumns(
     })),
     ...(input.statistics ?? []).flatMap((stat): EventExploreColumn[] => {
       const unit =
+        !counted &&
         stat.field.path === "/amountMinor" &&
         input.eventTargets?.every(
           (t) =>

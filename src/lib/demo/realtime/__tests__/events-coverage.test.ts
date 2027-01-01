@@ -11,6 +11,7 @@ import {
 } from "@/lib/demo/realtime/events";
 import type * as FactBuilder from "@/lib/demo/realtime/fact-builder";
 import {
+  generateDemoRevenueCurrencyBreakdown,
   generateDemoRevenueOrders,
   generateDemoRevenueReport,
 } from "@/lib/demo/realtime/revenue";
@@ -428,6 +429,41 @@ describe("mock/events coverage", () => {
     const summary = generateDemoRevenueReport(site, params) as any;
     expect(summary.ok).toBe(true);
     expect(summary.data.currencies).toHaveLength(3);
+    const breakdown = generateDemoRevenueCurrencyBreakdown(site, {
+      ...params,
+      dimension: "country",
+    }) as any;
+    const orders = (rows: any[]) =>
+      Object.fromEntries(
+        rows.map(({ currency, items, other, orders }) => [
+          currency,
+          orders ??
+            [...items, ...(other ? [other] : [])].reduce(
+              (sum: number, row: any) => sum + row.orders,
+              0,
+            ),
+        ]),
+      );
+    // Every currency keeps its own places and orders.
+    expect(orders(breakdown.data.currencies)).toEqual(
+      orders(summary.data.currencies),
+    );
+    const [first] = breakdown.data.currencies;
+    expect(
+      (
+        generateDemoRevenueCurrencyBreakdown(site, {
+          ...params,
+          dimension: "country",
+          currency: first.currency,
+        }) as any
+      ).data.currencies,
+    ).toEqual([first]);
+    expect(
+      generateDemoRevenueCurrencyBreakdown(site, {
+        ...params,
+        dimension: "nothing",
+      }),
+    ).toMatchObject({ ok: false, error: { message: "Invalid dimension" } });
     const totals = new Map<
       string,
       { gross: bigint; refunds: bigint; orders: number; refundCount: number }

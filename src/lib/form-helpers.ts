@@ -1,3 +1,5 @@
+import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
+
 export function parseFormBool(value: unknown, fallback = false): boolean {
   if (value === null || value === undefined) return fallback;
   if (typeof value === "boolean") return value;
@@ -69,6 +71,99 @@ export async function parseRequestBody(
   return result;
 }
 
+export type BoundedRequestBodyResult =
+  | { readonly ok: true; readonly body: Record<string, unknown> }
+  | { readonly ok: false; readonly reason: "too_large" | "invalid_body" };
+
+export interface ParseBoundedRequestBodyOptions {
+  readonly allowEmpty?: boolean;
+  readonly fallbackJsonWithoutContentType?: boolean;
+}
+
+/**
+ * Read and parse a request body within maxSize bytes.
+ * Supports application/json, application/x-www-form-urlencoded, and multipart/form-data.
+ */
+export async function parseBoundedRequestBody(
+  request: Request,
+  maxSize: number,
+  options?: ParseBoundedRequestBodyOptions,
+): Promise<BoundedRequestBodyResult> {
+  let bounded: Awaited<ReturnType<typeof readBoundedBody>>;
+  try {
+    bounded = await readBoundedBody(request, maxSize);
+  } catch {
+    return { ok: false, reason: "invalid_body" };
+  }
+  if (!bounded.ok) {
+    if (bounded.reason === "too_large") {
+      return { ok: false, reason: "too_large" };
+    }
+    if (options?.allowEmpty) {
+      return { ok: true, body: {} };
+    }
+    return { ok: false, reason: "invalid_body" };
+  }
+
+  const rawContentType = request.headers.get("content-type") || "";
+  const ct = rawContentType.toLowerCase();
+
+  if (
+    ct.includes("application/json") ||
+    (options?.fallbackJsonWithoutContentType &&
+      (ct.trim().length === 0 || ct.startsWith("text/plain")))
+  ) {
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(
+        bounded.bytes,
+      );
+      if (options?.allowEmpty && text.trim().length === 0) {
+        return { ok: true, body: {} };
+      }
+      const parsed: unknown = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, reason: "invalid_body" };
+      }
+      return { ok: true, body: parsed as Record<string, unknown> };
+    } catch {
+      return { ok: false, reason: "invalid_body" };
+    }
+  }
+
+  if (ct.includes("application/x-www-form-urlencoded")) {
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(
+        bounded.bytes,
+      );
+      const params = new URLSearchParams(text);
+      const result: Record<string, unknown> = {};
+      params.forEach((value, key) => {
+        result[key] = value;
+      });
+      return { ok: true, body: result };
+    } catch {
+      return { ok: false, reason: "invalid_body" };
+    }
+  }
+
+  if (ct.includes("multipart/form-data")) {
+    try {
+      const formData = await new Response(new Uint8Array(bounded.bytes), {
+        headers: { "content-type": rawContentType },
+      }).formData();
+      const result: Record<string, unknown> = {};
+      formData.forEach((value, key) => {
+        result[key] = value;
+      });
+      return { ok: true, body: result };
+    } catch {
+      return { ok: false, reason: "invalid_body" };
+    }
+  }
+
+  return { ok: false, reason: "invalid_body" };
+}
+
 /** Safely read a string field from the parsed body. */
 export function bodyStr(body: Record<string, unknown>, key: string): string {
   return String(body[key] ?? "").trim();
@@ -80,6 +175,20 @@ export const BODY_SIZE_LIMITS = {
   LOGIN: 16 * 1024, // Bounded login continuation plus security token
   ADMIN_API: 256 * 1024, // 256KB - 管理 API
 } as const;
+
+export function payloadTooLargeResponse(maxSize: number): Response {
+  return new Response(
+    JSON.stringify({
+      ok: false,
+      error: "Payload Too Large",
+      maxSize,
+    }),
+    {
+      status: 413,
+      headers: { "content-type": "application/json" },
+    },
+  );
+}
 
 /**
  * 检查请求 body 大小是否超过限制
@@ -95,17 +204,7 @@ export function assertContentSize(
   if (contentLength) {
     const size = Number(contentLength);
     if (Number.isFinite(size) && size > maxSize) {
-      return new Response(
-        JSON.stringify({
-          ok: false,
-          error: "Payload Too Large",
-          maxSize,
-        }),
-        {
-          status: 413,
-          headers: { "content-type": "application/json" },
-        },
-      );
+      return payloadTooLargeResponse(maxSize);
     }
   }
   return null;

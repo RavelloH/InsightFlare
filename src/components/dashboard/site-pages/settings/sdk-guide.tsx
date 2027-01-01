@@ -58,6 +58,11 @@ export function SdkGuide({
   // Shown with the install script, since options must come before it.
   const beforeScript = (code: string) =>
     `<script>\n${code.replace(/^/gm, "  ")}\n</script>${script && `\n${script}`}`;
+  const requires = (setting: string) =>
+    formatI18nTemplate(guide.required, {
+      section: copy.sections.collection.title,
+      setting,
+    });
   const topics: CodeGuideTopic[] = [
     {
       ...guide.events,
@@ -93,7 +98,11 @@ export function SdkGuide({
     {
       ...guide.beforeSend,
       icon: RiFilter3Line,
-      notes: [guide.beforeSend.usage, guide.options],
+      notes: [
+        requires(copy.beforeSendLabel),
+        guide.beforeSend.usage,
+        guide.options,
+      ],
       samples: [
         { code: beforeScript(SDK_EXAMPLES.beforeSend), language: "html" },
       ],
@@ -102,10 +111,7 @@ export function SdkGuide({
       ...guide.transformUrl,
       icon: RiLinksLine,
       notes: [
-        formatI18nTemplate(guide.transformUrl.required, {
-          section: copy.sections.collection.title,
-          setting: copy.pageUrlHookLabel,
-        }),
+        requires(copy.pageUrlHookLabel),
         guide.transformUrl.usage,
         guide.options,
       ],

@@ -64,6 +64,9 @@ const LOCALE_LABEL_SETS: Record<"en" | "zh" | "zh-tw" | "ja", UiLabels> = {
     loading: "加载中",
     breadcrumb: "面包屑导航",
     more: "更多",
+    copy: "复制",
+    copied: "已复制",
+    copyFailed: "复制失败",
   },
   "zh-tw": {
     sidebarTitle: "側邊欄",
@@ -73,6 +76,9 @@ const LOCALE_LABEL_SETS: Record<"en" | "zh" | "zh-tw" | "ja", UiLabels> = {
     loading: "載入中",
     breadcrumb: "麵包屑導航",
     more: "更多",
+    copy: "複製",
+    copied: "已複製",
+    copyFailed: "複製失敗",
   },
   ja: {
     sidebarTitle: "サイドバー",
@@ -82,6 +88,9 @@ const LOCALE_LABEL_SETS: Record<"en" | "zh" | "zh-tw" | "ja", UiLabels> = {
     loading: "読み込み中",
     breadcrumb: "パンくずリスト",
     more: "その他",
+    copy: "コピー",
+    copied: "コピーしました",
+    copyFailed: "コピーに失敗しました",
   },
 };
 

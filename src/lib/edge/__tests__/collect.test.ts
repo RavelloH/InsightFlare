@@ -11,6 +11,7 @@ import {
 } from "@/lib/edge/collector/collect";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
 import type { TrackerClientPayload } from "@/lib/edge/types";
+import { BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import type * as SiteSettingsModule from "@/lib/site-settings";
 import type { SiteSettingsJsonValue } from "@/lib/site-settings";
 // Holds what KV may contain; the real reader brings it up to date.
@@ -1559,5 +1560,198 @@ describe("collect route", () => {
     expect(response.status).toBe(204);
     await expect(ctx.waitUntil.mock.calls[0]?.[0]).resolves.toBeUndefined();
     expect(console.log).not.toHaveBeenCalled();
+  });
+
+  it("rejects streaming bodies over BODY_SIZE_LIMITS.COLLECT when Content-Length is missing or understated", async () => {
+    const encoder = new TextEncoder();
+
+    const makeStreamedCollectRequest = (
+      chunks: Uint8Array[],
+      extraHeaders: Record<string, string> = {},
+      onCancel?: () => void,
+    ) => {
+      let index = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = chunks[index++];
+          if (!next) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(next);
+        },
+        cancel() {
+          onCancel?.();
+        },
+      });
+      return new Request("https://collector.test/collect", {
+        method: "POST",
+        headers: {
+          "cf-connecting-ip": "203.0.113.10",
+          "content-type": "application/json",
+          ...extraHeaders,
+        },
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+    };
+
+    let missingCancelled = false;
+    const missingClRequest = makeStreamedCollectRequest(
+      [
+        encoder.encode("a".repeat(BODY_SIZE_LIMITS.COLLECT)),
+        encoder.encode("b"),
+        encoder.encode("c".repeat(1024)),
+      ],
+      {},
+      () => {
+        missingCancelled = true;
+      },
+    );
+    const missingClResponse = await handleCollectRequest(
+      missingClRequest,
+      env as never,
+      ctx as never,
+      new URL(missingClRequest.url),
+    );
+    expect(missingClResponse.status).toBe(413);
+    await expect(missingClResponse.json()).resolves.toEqual({
+      ok: false,
+      error: "Payload Too Large",
+      maxSize: BODY_SIZE_LIMITS.COLLECT,
+    });
+    expect(missingCancelled).toBe(true);
+
+    let understatedCancelled = false;
+    const understatedClRequest = makeStreamedCollectRequest(
+      [
+        encoder.encode("a".repeat(BODY_SIZE_LIMITS.COLLECT)),
+        encoder.encode("b"),
+      ],
+      { "content-length": "16" },
+      () => {
+        understatedCancelled = true;
+      },
+    );
+    const understatedClResponse = await handleCollectRequest(
+      understatedClRequest,
+      env as never,
+      ctx as never,
+      new URL(understatedClRequest.url),
+    );
+    expect(understatedClResponse.status).toBe(413);
+    await expect(understatedClResponse.json()).resolves.toEqual({
+      ok: false,
+      error: "Payload Too Large",
+      maxSize: BODY_SIZE_LIMITS.COLLECT,
+    });
+    expect(understatedCancelled).toBe(true);
+    expect(readSiteTrackingConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts a valid JSON body at exact BODY_SIZE_LIMITS.COLLECT bytes and empty bodies", async () => {
+    const basePayload = await makePayload({ pathname: "/" });
+    const baseJson = JSON.stringify(basePayload);
+    const padLength = BODY_SIZE_LIMITS.COLLECT - baseJson.length;
+    expect(padLength).toBeGreaterThan(0);
+    const exactPayload = {
+      ...basePayload,
+      pathname: `/${"a".repeat(padLength)}`,
+    };
+    const exactJson = JSON.stringify(exactPayload);
+    expect(new TextEncoder().encode(exactJson).byteLength).toBe(
+      BODY_SIZE_LIMITS.COLLECT,
+    );
+
+    const exactRequest = makeRuntimeRequest({
+      origin: "https://example.com",
+      body: exactJson,
+    });
+    const exactResponse = await handleCollectRequest(
+      exactRequest,
+      env as never,
+      ctx as never,
+      new URL(exactRequest.url),
+    );
+    expect(exactResponse.status).toBe(204);
+
+    const emptyRequest = makeRuntimeRequest({
+      url: "https://collector.test/collect?siteId=site-1",
+      origin: "https://example.com",
+    });
+    const emptyResponse = await handleCollectRequest(
+      emptyRequest,
+      env as never,
+      ctx as never,
+      new URL(emptyRequest.url),
+    );
+    expect(emptyResponse.status).toBe(204);
+  });
+
+  it("rejects invalid UTF-8 bytes with HTTP 400 and CORS headers", async () => {
+    const request = new Request("https://collector.test/collect", {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": "203.0.113.10",
+        "content-type": "application/json",
+      },
+      body: new Uint8Array([0xff, 0xfe]),
+    });
+    const getHeader = request.headers.get.bind(request.headers);
+    vi.spyOn(request.headers, "get").mockImplementation((name) =>
+      name.toLowerCase() === "origin" ? "https://example.com" : getHeader(name),
+    );
+
+    const response = await handleCollectRequest(
+      request,
+      env as never,
+      ctx as never,
+      new URL(request.url),
+    );
+    expect(response.status).toBe(400);
+    expect(response.headers.get("access-control-allow-origin")).toBe(
+      "https://example.com",
+    );
+    await expect(response.json()).resolves.toEqual({
+      ok: false,
+      error: "Invalid JSON payload",
+    });
+    expect(readSiteTrackingConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("returns HTTP 400 with CORS headers when the collect body stream reader rejects", async () => {
+    const request = new Request("https://collector.test/collect", {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": "203.0.113.10",
+        "content-type": "application/json",
+      },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("stream read failed"));
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    const getHeader = request.headers.get.bind(request.headers);
+    vi.spyOn(request.headers, "get").mockImplementation((name) =>
+      name.toLowerCase() === "origin" ? "https://example.com" : getHeader(name),
+    );
+
+    const response = await handleCollectRequest(
+      request,
+      env as never,
+      ctx as never,
+      new URL(request.url),
+    );
+    expect(response.status).toBe(400);
+    expect(response.headers.get("access-control-allow-origin")).toBe(
+      "https://example.com",
+    );
+    await expect(response.json()).resolves.toEqual({
+      ok: false,
+      error: "Invalid JSON payload",
+    });
+    expect(readSiteTrackingConfigMock).not.toHaveBeenCalled();
   });
 });

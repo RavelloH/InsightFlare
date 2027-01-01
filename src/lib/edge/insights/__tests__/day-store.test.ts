@@ -521,7 +521,7 @@ describe("insight days", () => {
     // combined) to force queryGoalSummariesFromD1 to recursively split per day.
     for (let g = 0; g < 16; g += 1) {
       const clauses = Array.from(
-        { length: 8 },
+        { length: 16 },
         (_, k) => `event.payload("/p_${k}") eq "v_${g}_${k}"`,
       ).join(" OR ");
       goal(`complex-${g}`, `event.name eq "ev_${g}" AND (${clauses})`);
@@ -758,11 +758,11 @@ describe("insight days", () => {
 
   it("includes local-host exclusion in findMissingInsightDays goal-call estimate", async () => {
     const day = dayOf("2026-12-10");
-    // 6 goals with 7 OR clauses each: fits in 1 query without local-host
+    // 6 goals with 14 OR clauses each: fits in 1 query without local-host
     // exclusions, but requires >= 2 queries when local hosts are excluded.
     for (let g = 0; g < 6; g += 1) {
       const clauses = Array.from(
-        { length: 7 },
+        { length: 14 },
         (_, k) => `event.payload("/p_${k}") eq "v_${g}_${k}"`,
       ).join(" OR ");
       goal(`local-host-goal-${g}`, `event.name eq "ev_${g}" AND (${clauses})`);
