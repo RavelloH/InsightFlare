@@ -626,6 +626,9 @@ filterBuilder:
     without_type_mismatch: "行为序列中的步骤或排除项必须是页面或事件集合。"
     invalid_condition_entity_domain: "当前筛选条件不能用于此实体的作用域。"
   naturalDescription:
+    orderEvent: "订单 (@purchase)"
+    refundEvent: "退款 (@refund)"
+    systemEvent: "{name}（系统事件）"
     namedEvent: "名为 {name} 的事件"
     singularUnits:
       ms: "毫秒"
@@ -4732,7 +4735,7 @@ conversations:
     cards: "{count} 张卡片"
     goalResult: "{range}：{total} 次会话中有 {count} 次达成（{rate}）"
     funnelSessions: "{range}：{rate} 的会话完成了全部步骤"
-    funnelVisitors: "{range}：{rate} 的访客在 {hours} 小时内完成了全部步骤"
+    funnelVisitors: "{range}：{rate} 的访客在 {duration}内完成了全部步骤"
   cards:
     add: "添加到仪表盘"
     addAll: "将全部卡片添加到仪表盘"

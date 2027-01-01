@@ -630,6 +630,9 @@ filterBuilder:
     without_type_mismatch: "Sequence steps and exclusions must select pages or events."
     invalid_condition_entity_domain: "This condition is incompatible with the entity scope."
   naturalDescription:
+    orderEvent: "Order (@purchase)"
+    refundEvent: "Refund (@refund)"
+    systemEvent: "{name} (system event)"
     namedEvent: "events named {name}"
     singularUnits:
       ms: "millisecond"
@@ -4836,7 +4839,7 @@ conversations:
     cards: "Cards ({count})"
     goalResult: "{range}: {count} of {total} sessions reach it ({rate})"
     funnelSessions: "{range}: {rate} of sessions complete all steps"
-    funnelVisitors: "{range}: {rate} of visitors complete all steps within {hours} hours"
+    funnelVisitors: "{range}: {rate} of visitors complete all steps within {duration}"
   cards:
     add: "Add to a dashboard"
     addAll: "Add all cards to a dashboard"

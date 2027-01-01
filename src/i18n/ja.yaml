@@ -628,6 +628,9 @@ filterBuilder:
     without_type_mismatch: "シーケンスのステップや除外にはページまたはイベントの集合が必要です。"
     invalid_condition_entity_domain: "この条件はエンティティのスコープに適合しません。"
   naturalDescription:
+    orderEvent: "注文 (@purchase)"
+    refundEvent: "返金 (@refund)"
+    systemEvent: "{name}（システムイベント）"
     namedEvent: "名前が{name}のイベント"
     singularUnits:
       ms: "ミリ秒"
@@ -4746,7 +4749,7 @@ conversations:
     cards: "カード {count} 枚"
     goalResult: "{range}：{total} セッション中 {count} 件が達成（{rate}）"
     funnelSessions: "{range}：セッションの {rate} が全ステップを完了"
-    funnelVisitors: "{range}：訪問者の {rate} が {hours} 時間以内に全ステップを完了"
+    funnelVisitors: "{range}：訪問者の {rate} が {duration}以内に全ステップを完了"
   cards:
     add: "ダッシュボードに追加"
     addAll: "すべてのカードをダッシュボードに追加"
