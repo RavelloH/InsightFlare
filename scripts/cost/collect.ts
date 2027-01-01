@@ -229,19 +229,27 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     const slice = (to - from) / SLICES;
     let bytes = 0;
     let events = 0;
-    const pages = await Promise.all(
-      Array.from({ length: SLICES }, (_, index) => {
-        // A different minute in every slice, so no cron tick is overrepresented.
-        const start = from + index * slice + ((index * 17) % 50) * 60_000;
-        return logs({
+    const page = async (start: number, end: number) =>
+      (
+        await logs({
           view: "events",
-          timeframe: { from: start, to: start + 600_000 },
+          timeframe: { from: start, to: end },
           limit: SAMPLES_PER_SLICE,
           parameters: { datasets: ["cloudflare-workers"], filters },
-        });
-      }),
-    );
-    for (const event of pages.flatMap((page) => page.events?.events ?? [])) {
+        })
+      ).events?.events ?? [];
+    let sample = (
+      await Promise.all(
+        Array.from({ length: SLICES }, (_, index) => {
+          // A different minute in every slice, so no cron tick is overrepresented.
+          const start = from + index * slice + ((index * 17) % 50) * 60_000;
+          return page(start, start + 600_000);
+        }),
+      )
+    ).flat();
+    // A rare route can miss every slice.
+    if (!sample.length) sample = await page(from, to);
+    for (const event of sample) {
       bytes += event.$metadata?.eventSize ?? 0;
       events++;
     }
