@@ -267,6 +267,8 @@ type InsightData = Pick<
   | "series"
   | "live"
   | "hourly"
+  | "cause"
+  | "referrer"
 >;
 
 function recordOf(row: InsightRow): InsightRecord {
@@ -376,6 +378,8 @@ function foundInsightStatements(
               series,
               live,
               hourly,
+              cause,
+              referrer,
               handling: _handling,
               ...columns
             } = insight;
@@ -388,6 +392,8 @@ function foundInsightStatements(
               series,
               live,
               hourly,
+              cause,
+              referrer,
             };
             return { ...columns, data: JSON.stringify(data) };
           }),
@@ -550,7 +556,12 @@ export async function listInsights(
   const { results } = await createDatabaseRuntime(env.DB).all<InsightRow>({
     sql: `SELECT ${INSIGHT_COLUMNS} FROM site_insights
       WHERE site_id IN (SELECT value FROM json_each(?))
-        ${families.length > 0 ? `AND family IN (${families.map(() => "?").join(", ")})` : ""}
+        ${
+          families.length > 0
+            ? `AND family IN (${families.map(() => "?").join(", ")})`
+            : // Discoveries are asked for on their own.
+              "AND family <> 'referrer'"
+        }
         ${status ? STATUS_SQL[status] : ""}
         ${important ? "AND important = 1" : ""}
         ${fromDay === undefined ? "" : "AND last_day >= ?"}

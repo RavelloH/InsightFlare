@@ -2,10 +2,6 @@
  * personal data, and what a number's unit may be. */
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 
-import type { LayoutItem } from "@/lib/custom-dashboards/contract/config";
-import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
-import { solveLayout } from "@/lib/custom-dashboards/layout/solver";
-
 import { classifiedField, payload } from "./analyses";
 
 export const SCALES = [1, 100, 1000, 1000000, 1048576] as const;
@@ -409,24 +405,3 @@ export const matching = (field: GuidedField, values: readonly string[]) =>
   field.valueType === "string"
     ? `(${payload(field.path)} in ${JSON.stringify(values)})`
     : `(${values.map((value) => `${payload(field.path)} eq ${value}`).join(" OR ")})`;
-
-/** Only a cube is one column wide, so widening one closes a gap. */
-export function fillRows(items: readonly LayoutItem[]): LayoutItem[] {
-  const filled = [...items];
-  for (;;) {
-    const { rows, placements } = solveLayout(filled, BASE_LAYOUT_COLUMNS);
-    let widen: string | undefined;
-    for (let row = 0; row < rows && !widen; row++) {
-      const width = placements
-        .filter((card) => card.y <= row && row < card.y + card.rows)
-        .reduce((sum, card) => sum + card.columns, 0);
-      if (width < BASE_LAYOUT_COLUMNS)
-        widen = placements
-          .filter((card) => card.size === "cube" && card.y <= row)
-          .pop()?.cardId;
-    }
-    if (!widen) return filled;
-    const index = filled.findIndex(({ cardId }) => cardId === widen);
-    filled[index] = { cardId: widen, size: "fat" };
-  }
-}

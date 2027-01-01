@@ -190,7 +190,7 @@ function insightTextOutput(
       Record<string, unknown>
     >;
     const { deletedGoal, subjects, titles, numbers, detail } = insights;
-    const { changes, important, automated, mainSource } = insights;
+    const { changes, important, automated, cause, discoveries } = insights;
     return [
       locale,
       {
@@ -205,7 +205,8 @@ function insightTextOutput(
           changes,
           important,
           automated,
-          mainSource,
+          cause,
+          discoveries,
         },
       },
     ];

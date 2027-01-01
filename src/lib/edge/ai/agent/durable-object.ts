@@ -625,7 +625,7 @@ export class ConversationAgent extends DurableObject<Env> {
       this.sendTurn(turnId);
       return;
     }
-    if (row.rounds >= row.max_rounds) {
+    if (this.store.isUsedUp(row)) {
       this.finish(turnId, "paused");
       return;
     }
@@ -689,7 +689,10 @@ export class ConversationAgent extends DurableObject<Env> {
       usage
         ? 0
         : estimateInputTokens([
-            { role: "user", content: JSON.stringify(messages) },
+            {
+              role: "user",
+              content: JSON.stringify([messages, agentTools(details)]),
+            },
           ]),
       details,
     );

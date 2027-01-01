@@ -6,21 +6,25 @@ import type {
 import type { Env } from "@/lib/edge/types";
 import { dueInsightDay, insightDayAt } from "@/lib/insights/calendar";
 import type { InsightDay } from "@/lib/insights/day-summary";
-import { type InsightLevel, MIN_INSIGHT_DAYS } from "@/lib/insights/detect";
+import type { InsightLevel } from "@/lib/insights/detect";
 import {
   analyzeInsightDays,
   type InsightRecord,
   insightSeriesOf,
   SERIES_DAYS_AFTER,
 } from "@/lib/insights/lifecycle";
+import { PERF_DAYS_READ } from "@/lib/insights/performance";
+import { MIN_REFERRER_DAYS } from "@/lib/insights/referrers";
 import { sendLiveInsights } from "@/lib/notifications/edge/notification-task";
 
+import { explainInsights } from "./causes";
 import {
   buildInsightDays,
   findMissingInsightDays,
   INSIGHT_DAY_CHUNK,
   readFirstInsightDay,
   readInsightDays,
+  readInsightPerf,
 } from "./day-store";
 import {
   type InsightSettingsRow,
@@ -42,6 +46,8 @@ const DAYS_BEFORE = 62;
 /** An insight that started a month ago is compared with the month before it. */
 const DAYS_READ = 100;
 const DAYS_KEPT = 130;
+/** Days of page speed that a chart shows before the weeks that are compared. */
+const PERF_CHART_DAYS = 28;
 /**
  * Rows that all sites together may read in one UTC day to count days that are
  * long past. The free plan of D1 has 5 million for everything.
@@ -124,6 +130,34 @@ async function addMissingSeries(
   });
 }
 
+/** The days to judge from `from` on, with how fast pages were. */
+async function readDaysWithPerf(
+  env: Env,
+  { siteId, timeZone }: InsightSettingsRow,
+  from: number,
+  lastDay: number,
+): Promise<InsightDay[]> {
+  const [days, perf] = await Promise.all([
+    readInsightDays(env, {
+      siteId,
+      timeZone,
+      firstDay: from - DAYS_READ,
+      lastDay,
+    }),
+    // Further back than is judged, for the charts.
+    readInsightPerf(env, {
+      siteId,
+      timeZone,
+      firstDay: from - PERF_DAYS_READ - PERF_CHART_DAYS,
+      lastDay,
+    }),
+  ]);
+  return withoutGaps(days, lastDay).map((day) => {
+    const found = perf.get(day.day);
+    return found ? { ...day, perf: found } : day;
+  });
+}
+
 async function analyzeSite(
   env: Env,
   settings: InsightSettingsRow,
@@ -141,7 +175,7 @@ async function analyzeSite(
     firstDay === null
       ? lastDay + 1
       : Math.max(
-          firstDay + MIN_INSIGHT_DAYS - 1,
+          firstDay + MIN_REFERRER_DAYS - 1,
           lastDay - (isHistory ? HISTORY_DAYS : MAX_LATE_DAYS) + 1,
           after + 1,
         );
@@ -196,18 +230,14 @@ async function analyzeSite(
   const before = new Map(
     known.map((insight) => [insight.id, JSON.stringify(insight)]),
   );
+  const days =
+    from <= lastDay || settings.pending === "run"
+      ? await readDaysWithPerf(env, settings, Math.min(from, lastDay), lastDay)
+      : [];
   const analysis =
     from <= lastDay
       ? analyzeInsightDays({
-          days: withoutGaps(
-            await readInsightDays(env, {
-              siteId,
-              timeZone,
-              firstDay: from - DAYS_READ,
-              lastDay,
-            }),
-            lastDay,
-          ),
+          days,
           firstDay: from,
           insights: known,
           levels,
@@ -222,6 +252,28 @@ async function analyzeSite(
           ({ id }) => !analysis.insights.some((insight) => insight.id === id),
         )
       : [];
+  const isChanged = (insight: InsightRecord) =>
+    before.get(insight.id) !== JSON.stringify(insight);
+  // Someone who asks for an analysis also gets causes that were not found yet,
+  // also when there is no new day to judge.
+  const judged = [...analysis.insights, ...withCharts];
+  const results =
+    settings.pending === "run"
+      ? [
+          ...judged,
+          ...known.filter(({ id }) => !judged.some((each) => each.id === id)),
+        ]
+      : judged;
+  await explainInsights(
+    env,
+    settings,
+    days,
+    results.filter(
+      (insight) =>
+        insight.family !== "performance" &&
+        (isChanged(insight) || (settings.pending === "run" && !insight.cause)),
+    ),
+  );
   const open = new Set(
     analysis.insights
       .filter(({ status }) => status === "open")
@@ -233,9 +285,7 @@ async function analyzeSite(
     settings,
     firstDay,
     lastDay: Math.max(lastDay, after),
-    insights: [...analysis.insights, ...withCharts].filter(
-      (insight) => before.get(insight.id) !== JSON.stringify(insight),
-    ),
+    insights: results.filter(isChanged),
     reopened: known
       .filter(({ id, handling }) => handling && isReopened(id))
       .map(({ id }) => id),

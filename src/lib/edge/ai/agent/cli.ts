@@ -224,7 +224,10 @@ export function queriesOf(
     const together = [DIMENSIONS, SESSION_FIELDS].some(
       (fields) => fields[by] && fields[and],
     );
+    // By time, all groups may be too many, and then the largest are read.
     if (!together) queries = groups;
+    else if ((by === "day" || and === "day") && (FILTERED[by] || FILTERED[and]))
+      queries = 4 + groups;
   } else if (by === "weekday" || by === "hour_of_day") queries = 15;
   else if (
     by &&
@@ -392,6 +395,7 @@ export function createCli(input: CliInput) {
       params: object | undefined,
       time: { from: number; to: number },
       filter: string | undefined,
+      onMore: () => void = cut,
     ) =>
       limited(async () => {
         signal.throwIfAborted();
@@ -415,7 +419,7 @@ export function createCli(input: CliInput) {
         const { pagination } = (data ?? {}) as {
           pagination?: { hasMore?: boolean };
         };
-        if (pagination?.hasMore) cut();
+        if (pagination?.hasMore) onMore();
         if (data === null) throw new Error("data_unavailable");
         return data;
       });
@@ -866,6 +870,7 @@ export function createCli(input: CliInput) {
         range.label + (before ? ` compared with ${before.label}` : ""),
         filter ? `filter: ${filter}` : "no filter",
       ].join(" | "),
+      range: { from: range.from, to: range.to },
       siteIds: site ? [site.id] : sites.map(({ id }) => id),
       more,
       notes: [...notes],
