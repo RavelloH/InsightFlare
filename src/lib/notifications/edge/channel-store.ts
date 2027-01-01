@@ -1,0 +1,566 @@
+import {
+  and,
+  compileD1Mutation,
+  compileD1Query,
+  createD1DatabaseClient,
+  deleteFrom,
+  eq,
+  filter,
+  inList,
+  insert,
+  join,
+  limit,
+  param,
+  project,
+  scan,
+  schema,
+  sort,
+  update,
+} from "@/lib/db";
+import {
+  canManageTeam,
+  canReadSite,
+  isTeamMemberOrOwner,
+  siteTeam,
+} from "@/lib/edge/admin/access";
+import type { Actor } from "@/lib/edge/admin/auth";
+import {
+  decryptNotificationSecret,
+  encryptNotificationSecret,
+} from "@/lib/edge/auth/secret-encryption";
+import { appNow } from "@/lib/edge/runtime/e2e-clock";
+import type { Env } from "@/lib/edge/types";
+import { clampString } from "@/lib/edge/utils";
+import {
+  isNotificationChannelProvider,
+  type NotificationChannelConfig,
+  notificationChannelHint,
+  type NotificationChannelProvider,
+  notificationChannelTarget,
+  parseNotificationChannelConfig,
+} from "@/lib/notifications/channel-config";
+import { safeJsonStringify, safeParseRecord } from "@/lib/notifications/json";
+
+const CHANNELS_PER_OWNER = 100;
+
+export type NotificationChannelOwner = { teamId: string } | { userId: string };
+
+/** Null means everything, including what is added later. */
+export interface NotificationChannelScope {
+  /** Only personal channels choose teams. */
+  teamIds: string[] | null;
+  siteIds: string[] | null;
+}
+
+export type NotificationChannelDisclosure = "alert" | "summary" | "full";
+
+export interface NotificationChannel {
+  id: string;
+  owner: NotificationChannelOwner;
+  provider: string;
+  name: string;
+  enabled: boolean;
+  hint: string;
+  scope: NotificationChannelScope;
+  locale: string;
+  timeZone: string;
+  disclosure: NotificationChannelDisclosure;
+  configVersion: number;
+  targetVersion: number;
+  rules: Array<{ id: string; name: string }>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NotificationChannelInput {
+  name?: unknown;
+  enabled?: unknown;
+  config?: unknown;
+  scope?: unknown;
+  locale?: unknown;
+  timeZone?: unknown;
+  disclosure?: unknown;
+}
+
+export function notificationChannelsEnabled(env: Env): boolean {
+  return env.INSIGHTFLARE_NOTIFICATION_CHANNELS === "1";
+}
+
+export function requireNotificationChannelsEnabled(env: Env): void {
+  if (!notificationChannelsEnabled(env)) {
+    throw new Error("Notification channels are not enabled");
+  }
+}
+
+function database(env: Env) {
+  return createD1DatabaseClient(env.DB);
+}
+
+function channelRows() {
+  const channels = scan(schema.notification_channels);
+  return project(channels, {
+    id: channels.columns.id,
+    teamId: channels.columns.team_id,
+    userId: channels.columns.user_id,
+    name: channels.columns.name,
+    provider: channels.columns.provider,
+    enabled: channels.columns.enabled,
+    configEncrypted: channels.columns.config_encrypted,
+    targetHint: channels.columns.target_hint,
+    configVersion: channels.columns.config_version,
+    targetVersion: channels.columns.target_version,
+    scopeJson: channels.columns.scope_json,
+    locale: channels.columns.locale,
+    timeZone: channels.columns.time_zone,
+    disclosure: channels.columns.disclosure,
+    createdAt: channels.columns.created_at,
+    updatedAt: channels.columns.updated_at,
+  });
+}
+
+function ids(value: unknown): string[] | null {
+  if (value === null) return null;
+  // Anything unreadable is nothing, never everything.
+  return Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === "string"))]
+    : [];
+}
+
+function readScope(json: string): NotificationChannelScope {
+  const raw = safeParseRecord(json);
+  return { teamIds: ids(raw.teamIds), siteIds: ids(raw.siteIds) };
+}
+
+async function getRow(env: Env, channelId: string) {
+  const rows = channelRows();
+  const matching = filter(rows, eq(rows.columns.id, param(channelId)));
+  return database(env).first(
+    compileD1Query(limit(matching, 1), {
+      tag: "notifications.channels.first",
+    }),
+  );
+}
+
+type ChannelRow = NonNullable<Awaited<ReturnType<typeof getRow>>>;
+
+function toChannel(
+  row: ChannelRow,
+  rules: NotificationChannel["rules"],
+): NotificationChannel {
+  return {
+    id: String(row.id),
+    owner: row.teamId ? { teamId: row.teamId } : { userId: String(row.userId) },
+    provider: row.provider,
+    name: row.name,
+    enabled: row.enabled === 1,
+    hint: row.targetHint,
+    scope: readScope(row.scopeJson),
+    locale: row.locale,
+    timeZone: row.timeZone,
+    disclosure: row.disclosure as NotificationChannelDisclosure,
+    configVersion: row.configVersion,
+    targetVersion: row.targetVersion,
+    rules,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+async function rulesUsing(
+  env: Env,
+  channelIds: readonly string[],
+): Promise<Map<string, NotificationChannel["rules"]>> {
+  const found = new Map<string, NotificationChannel["rules"]>();
+  for (let offset = 0; offset < channelIds.length; offset += 90) {
+    const refs = scan(schema.notification_rule_channel_refs);
+    const rules = scan(schema.notification_rules);
+    const joined = join(
+      refs,
+      rules,
+      eq(refs.columns.rule_id, rules.columns.id),
+    );
+    const matching = filter(
+      joined,
+      inList(
+        joined.columns.left_channel_id,
+        channelIds.slice(offset, offset + 90),
+      ),
+    );
+    const { results } = await database(env).all(
+      compileD1Query(
+        project(matching, {
+          channelId: matching.columns.left_channel_id,
+          id: matching.columns.right_id,
+          name: matching.columns.right_name,
+        }),
+        { tag: "notifications.channels.rules" },
+      ),
+    );
+    for (const row of results) {
+      const list = found.get(row.channelId) ?? [];
+      list.push({ id: String(row.id), name: row.name });
+      found.set(row.channelId, list);
+    }
+  }
+  return found;
+}
+
+/** Team channels belong to its managers, personal ones to nobody else. */
+async function canManage(
+  env: Env,
+  actor: Actor,
+  owner: NotificationChannelOwner,
+): Promise<boolean> {
+  return "teamId" in owner
+    ? canManageTeam(env, actor, owner.teamId)
+    : owner.userId === actor.user.id;
+}
+
+async function requireManageable(
+  env: Env,
+  actor: Actor,
+  channelId: string,
+): Promise<ChannelRow> {
+  const row = await getRow(env, channelId);
+  if (!row) throw new Error("Not Found");
+  const owner = row.teamId
+    ? { teamId: row.teamId }
+    : { userId: String(row.userId) };
+  // Somebody else's personal channel is not even said to exist.
+  if (!(await canManage(env, actor, owner))) {
+    throw new Error(row.teamId ? "Forbidden" : "Not Found");
+  }
+  return row;
+}
+
+function selection(value: unknown, field: string): string[] | null {
+  if (value === undefined || value === null) return null;
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > 200 ||
+    !value.every((id) => typeof id === "string" && id)
+  ) {
+    throw new Error(`Invalid notification channel scope.${field}`);
+  }
+  return [...new Set(value as string[])];
+}
+
+async function scopeForWrite(
+  env: Env,
+  actor: Actor,
+  owner: NotificationChannelOwner,
+  input: unknown,
+): Promise<NotificationChannelScope> {
+  const raw = safeParseRecord(input);
+  // Reaching all teams, also later ones, has to be said.
+  if ("userId" in owner && raw.teamIds === undefined) {
+    throw new Error("Invalid notification channel scope.teamIds");
+  }
+  const teamIds = selection(raw.teamIds, "teamIds");
+  const siteIds = selection(raw.siteIds, "siteIds");
+  if ("teamId" in owner) {
+    if (teamIds) throw new Error("Invalid notification channel scope.teamIds");
+    for (const siteId of siteIds ?? []) {
+      if ((await siteTeam(env, siteId)) !== owner.teamId) {
+        throw new Error("Forbidden");
+      }
+    }
+    return { teamIds: null, siteIds };
+  }
+  for (const teamId of teamIds ?? []) {
+    if (!(await isTeamMemberOrOwner(env, teamId, owner.userId))) {
+      throw new Error("Forbidden");
+    }
+  }
+  for (const siteId of siteIds ?? []) {
+    if (!(await canReadSite(env, actor, siteId))) throw new Error("Forbidden");
+  }
+  return { teamIds, siteIds };
+}
+
+function nameForWrite(value: unknown): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (!name) throw new Error("Invalid notification channel name");
+  return clampString(name, 120);
+}
+
+function disclosureForWrite(value: unknown): NotificationChannelDisclosure {
+  if (value === undefined) return "summary";
+  if (value === "alert" || value === "summary" || value === "full") {
+    return value;
+  }
+  throw new Error("Invalid notification channel disclosure");
+}
+
+function textForWrite(value: unknown): string {
+  return typeof value === "string" ? clampString(value.trim(), 64) : "";
+}
+
+export async function listNotificationChannels(
+  env: Env,
+  actor: Actor,
+  owner: NotificationChannelOwner,
+): Promise<NotificationChannel[]> {
+  if (!(await canManage(env, actor, owner))) throw new Error("Forbidden");
+  const rows = channelRows();
+  const matching = filter(
+    rows,
+    "teamId" in owner
+      ? eq(rows.columns.teamId, param(owner.teamId))
+      : eq(rows.columns.userId, param(owner.userId)),
+  );
+  const { results } = await database(env).all(
+    compileD1Query(
+      limit(
+        sort(matching, [
+          { expression: matching.columns.createdAt, direction: "ASC" },
+        ]),
+        CHANNELS_PER_OWNER,
+      ),
+      { tag: "notifications.channels.all" },
+    ),
+  );
+  const rules = await rulesUsing(
+    env,
+    results.map((row) => String(row.id)),
+  );
+  return results.map((row) => toChannel(row, rules.get(String(row.id)) ?? []));
+}
+
+async function readChannel(
+  env: Env,
+  channelId: string,
+): Promise<NotificationChannel> {
+  const row = await getRow(env, channelId);
+  if (!row) throw new Error("Not Found");
+  const rules = await rulesUsing(env, [channelId]);
+  return toChannel(row, rules.get(channelId) ?? []);
+}
+
+export async function createNotificationChannel(
+  env: Env,
+  actor: Actor,
+  owner: NotificationChannelOwner,
+  input: NotificationChannelInput & { provider?: unknown },
+): Promise<NotificationChannel> {
+  requireNotificationChannelsEnabled(env);
+  if (!(await canManage(env, actor, owner))) throw new Error("Forbidden");
+  if (!isNotificationChannelProvider(input.provider)) {
+    throw new Error("Invalid notification channel provider");
+  }
+  const existing = await listNotificationChannels(env, actor, owner);
+  if (existing.length >= CHANNELS_PER_OWNER) {
+    throw new Error("Too many notification channels");
+  }
+  const config = parseNotificationChannelConfig(
+    input.provider,
+    safeParseRecord(input.config),
+  );
+  const scope = await scopeForWrite(env, actor, owner, input.scope);
+  const id = crypto.randomUUID();
+  const now = Math.floor(appNow() / 1000);
+  await database(env).run(
+    compileD1Mutation(
+      insert(schema.notification_channels, {
+        id,
+        team_id: "teamId" in owner ? owner.teamId : null,
+        user_id: "userId" in owner ? owner.userId : null,
+        created_by_user_id: actor.user.id,
+        name: nameForWrite(input.name),
+        provider: config.provider,
+        enabled: input.enabled === false ? 0 : 1,
+        config_encrypted: await encryptNotificationSecret(
+          env,
+          safeJsonStringify(config.settings),
+        ),
+        target_hint: notificationChannelHint(config),
+        scope_json: safeJsonStringify(scope),
+        locale: textForWrite(input.locale),
+        time_zone: textForWrite(input.timeZone),
+        disclosure: disclosureForWrite(input.disclosure),
+        created_at: now,
+        updated_at: now,
+      }),
+      { tag: "notifications.channels.insert" },
+    ),
+  );
+  return readChannel(env, id);
+}
+
+/** Null when the saved settings can no longer be read. */
+async function savedConfig(
+  env: Env,
+  row: ChannelRow,
+): Promise<NotificationChannelConfig | null> {
+  try {
+    const settings = safeParseRecord(
+      await decryptNotificationSecret(env, row.configEncrypted),
+    );
+    return parseNotificationChannelConfig(
+      row.provider as NotificationChannelProvider,
+      settings,
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function updateNotificationChannel(
+  env: Env,
+  actor: Actor,
+  channelId: string,
+  input: NotificationChannelInput & {
+    configVersion?: unknown;
+    confirmTargetChange?: unknown;
+  },
+): Promise<NotificationChannel> {
+  const row = await requireManageable(env, actor, channelId);
+  const conflict = "Notification channel changed, reload and try again";
+  if (
+    input.configVersion !== undefined &&
+    input.configVersion !== row.configVersion
+  ) {
+    throw new Error(conflict);
+  }
+  const owner = row.teamId
+    ? { teamId: row.teamId }
+    : { userId: String(row.userId) };
+
+  let configValues = {};
+  if (input.config !== undefined) {
+    // Turning channels off must still allow disabling and renaming them.
+    requireNotificationChannelsEnabled(env);
+    if (!isNotificationChannelProvider(row.provider)) {
+      throw new Error("Invalid notification channel provider");
+    }
+    const saved = await savedConfig(env, row);
+    const config = parseNotificationChannelConfig(
+      row.provider,
+      safeParseRecord(input.config),
+      saved?.settings,
+    );
+    const moved =
+      !saved ||
+      notificationChannelTarget(saved) !== notificationChannelTarget(config);
+    if (moved && input.confirmTargetChange !== true) {
+      const used = (await rulesUsing(env, [channelId])).get(channelId);
+      if (used) {
+        throw new Error(
+          `Confirm the new target: ${used.length} rules will send there`,
+        );
+      }
+    }
+    configValues = {
+      config_encrypted: await encryptNotificationSecret(
+        env,
+        safeJsonStringify(config.settings),
+      ),
+      target_hint: notificationChannelHint(config),
+      target_version: row.targetVersion + (moved ? 1 : 0),
+    };
+  }
+
+  const values = {
+    ...configValues,
+    ...(input.name !== undefined ? { name: nameForWrite(input.name) } : {}),
+    ...(typeof input.enabled === "boolean"
+      ? { enabled: Number(input.enabled) }
+      : {}),
+    ...(input.scope !== undefined
+      ? {
+          scope_json: safeJsonStringify(
+            await scopeForWrite(env, actor, owner, input.scope),
+          ),
+        }
+      : {}),
+    ...(input.locale !== undefined
+      ? { locale: textForWrite(input.locale) }
+      : {}),
+    ...(input.timeZone !== undefined
+      ? { time_zone: textForWrite(input.timeZone) }
+      : {}),
+    ...(input.disclosure !== undefined
+      ? { disclosure: disclosureForWrite(input.disclosure) }
+      : {}),
+  };
+  const result = await database(env).run(
+    compileD1Mutation(
+      update(schema.notification_channels, (columns) => ({
+        set: {
+          ...values,
+          config_version: row.configVersion + 1,
+          updated_at: Math.floor(appNow() / 1000),
+        },
+        where: and(
+          eq(columns.id, param(channelId)),
+          eq(columns.config_version, param(row.configVersion)),
+        ),
+      })),
+      { tag: "notifications.channels.update" },
+    ),
+  );
+  if (!result.meta.changes) throw new Error(conflict);
+  return readChannel(env, channelId);
+}
+
+function inUse(rules: NotificationChannel["rules"] | undefined): Error {
+  const names = rules?.map((rule) => rule.name).join(", ");
+  return new Error(
+    `Notification channel is used by rules${names ? `: ${names}` : ""}`,
+  );
+}
+
+export async function deleteNotificationChannel(
+  env: Env,
+  actor: Actor,
+  channelId: string,
+): Promise<void> {
+  await requireManageable(env, actor, channelId);
+  const used = (await rulesUsing(env, [channelId])).get(channelId);
+  if (used) throw inUse(used);
+  try {
+    await database(env).run(
+      compileD1Mutation(
+        deleteFrom(schema.notification_channels, (columns) =>
+          eq(columns.id, param(channelId)),
+        ),
+        { tag: "notifications.channels.delete" },
+      ),
+    );
+  } catch (error) {
+    // A rule took the channel after it was looked at.
+    if (String(error).includes("FOREIGN KEY")) throw inUse(undefined);
+    throw error;
+  }
+}
+
+/** Refuses channels a rule of this team and site may not send to. */
+export async function requireRuleChannels(
+  env: Env,
+  rule: { teamId: string; siteId: string | null },
+  channelIds: readonly string[],
+): Promise<void> {
+  if (channelIds.length === 0) return;
+  const rows = channelRows();
+  const matching = filter(
+    rows,
+    and(
+      eq(rows.columns.teamId, param(rule.teamId)),
+      inList(rows.columns.id, channelIds),
+    ),
+  );
+  const { results } = await database(env).all(
+    compileD1Query(matching, { tag: "notifications.channels.for_rule" }),
+  );
+  const found = new Map(results.map((row) => [row.id, row]));
+  channelIds.forEach((channelId, index) => {
+    const row = found.get(channelId);
+    const field = `recipient.channels[${index}].channelId`;
+    if (!row) throw new Error(`Unknown notification channel at ${field}`);
+    const { siteIds } = readScope(row.scopeJson);
+    if (rule.siteId && siteIds && !siteIds.includes(rule.siteId)) {
+      throw new Error(`Notification channel cannot see the site at ${field}`);
+    }
+  });
+}
