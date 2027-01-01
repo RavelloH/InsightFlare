@@ -146,6 +146,8 @@ jobs:
         id: packages
         run: pnpm run build:packages
       - name: Typecheck application
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         run: pnpm exec tsc --noEmit -p tsconfig.json
       - name: Typecheck package tests
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
