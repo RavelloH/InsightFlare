@@ -1911,6 +1911,7 @@ insights:
     lcp: "LCP（{name}）"
     inp: "INP（{name}）"
     ttfb: "TTFB（{name}）"
+    engagement: "{name}の有効訪問率"
     cls: "CLS（{name}）"
     visitors: "訪問者数"
     source: "{name}からの訪問者数"
@@ -1927,6 +1928,7 @@ insights:
   deletedGoal: "削除された目標"
   titles:
     slower: "表示速度の低下：{subject}"
+    poorSource: "{name}からの訪問はほとんどがすぐに離脱"
     up: "{subject}が大きく上昇"
     down: "{subject}が大きく低下"
     trendUp: "過去4週間、{subject}が上昇傾向"
@@ -1937,6 +1939,7 @@ insights:
     referrer: "新しい参照元：{subject}"
   numbers:
     p75: "p75 {value}、以前は {expected}"
+    others: "有効訪問 {value}、他の参照元 {expected}"
     day: "{value}、普段は約{expected}"
     week: "7日間で{value}、普段は約{expected}"
     month: "28日間で{value}、その前の28日間は{expected}"
@@ -1952,6 +1955,9 @@ insights:
     day: "日付"
     value: "実際"
     expected: "普段"
+    engaged: "有効訪問率"
+    others: "他の参照元"
+    engagedHint: "有効訪問：2ページ目を閲覧したか、10秒を超えて滞在した訪問。"
     now: "現在"
     change: "変化"
     firstSeen: "新規"
@@ -3488,6 +3494,7 @@ notificationEmail:
     previousPeriod: "前の期間"
     lastWeek: "先週の同じ時間帯"
     usual: "通常の水準"
+    others: "他の参照元"
   test:
     subject: InsightFlare 通知テスト
     title: InsightFlare 通知テスト

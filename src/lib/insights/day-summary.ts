@@ -5,6 +5,10 @@ export type InsightCounts = Readonly<Record<string, number>>;
 export type InsightDimension =
   "source" | "page" | "country" | "campaign" | "event";
 
+export type InsightLandings = Readonly<
+  Record<string, readonly [sessions: number, engaged: number]>
+>;
+
 export interface InsightGoalCounts {
   readonly visitors: number;
   readonly converted: number;
@@ -69,6 +73,11 @@ export interface InsightDaySummary {
    * from elsewhere. Older days do not have it.
    */
   readonly engaged?: InsightCounts;
+  /**
+   * Sessions and those that did more than arrive, by the host that brought
+   * them from elsewhere. Older days do not have it.
+   */
+  readonly landed?: InsightLandings;
   /** Only read for the days that a cause is looked for in. */
   readonly splits?: InsightSplits;
   /** Read apart; older days do not have it. */

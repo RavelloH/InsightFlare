@@ -28,6 +28,7 @@ import {
   type InsightDay,
   type InsightDaySummary,
   type InsightGoalCounts,
+  type InsightLandings,
   type InsightSplits,
   MAX_INSIGHT_NAMES,
 } from "@/lib/insights/day-summary";
@@ -150,13 +151,16 @@ class VisitorCounter {
   }
 }
 
-/** Sessions that did more than arrive, by the host they came from elsewhere. */
-function countEngaged(
+/**
+ * Sessions by the host they came from elsewhere, and of those the ones that did
+ * more than arrive.
+ */
+function countLandings(
   sessions: ReadonlyMap<string, number>,
   durations: ReadonlyMap<string, number>,
   referrers: ReadonlyMap<string, string>,
   hosts: ReadonlySet<string>,
-): InsightCounts {
+): { engaged: InsightCounts; landed: InsightLandings } {
   const bare = (host: string) => host.replace(/^www\./u, "");
   const own = [...hosts].map(bare);
   const isElsewhere = (host: string) =>
@@ -171,17 +175,26 @@ function countEngaged(
         other.endsWith(`.${name}`)
       );
     });
-  const counts = new Map<string, number>();
+  const counts = new Map<string, [number, number]>();
   for (const [session, pages] of sessions) {
     const host = referrers.get(session)!;
-    if (pages < 2 && durations.get(session)! < ENGAGED_MS) continue;
-    if (isElsewhere(host)) counts.set(host, (counts.get(host) ?? 0) + 1);
+    if (!isElsewhere(host)) continue;
+    const count = counts.get(host) ?? [0, 0];
+    count[0] += 1;
+    if (pages >= 2 || durations.get(session)! >= ENGAGED_MS) count[1] += 1;
+    counts.set(host, count);
   }
-  return Object.fromEntries(
+  const largest = (of: 0 | 1) =>
     [...counts]
-      .sort(([, left], [, right]) => right - left)
-      .slice(0, MAX_INSIGHT_NAMES),
-  );
+      .filter(([, count]) => count[of] > 0)
+      .sort(([, left], [, right]) => right[of] - left[of])
+      .slice(0, MAX_INSIGHT_NAMES);
+  return {
+    engaged: Object.fromEntries(
+      largest(1).map(([host, [, engaged]]) => [host, engaged]),
+    ),
+    landed: Object.fromEntries(largest(0)),
+  };
 }
 
 interface CountedDay {
@@ -311,7 +324,7 @@ async function countDay(
       },
       clients: clients.top(MAX_CLIENTS),
       windows: windows.windows(),
-      engaged: countEngaged(sessions, durations, referrers, hosts),
+      ...countLandings(sessions, durations, referrers, hosts),
       splits: splitVisits([...splitRows.values()], hosts),
       perf: perf.result(),
     },
@@ -488,6 +501,7 @@ export async function findMissingInsightDays(
       hasWindows: number;
       hasSplits: number;
       hasEngaged: number;
+      hasLanded: number;
       hasPerf: number;
     }>(
       env,
@@ -496,6 +510,7 @@ export async function findMissingInsightDays(
         json_type(data_json, '$.windows') IS NOT NULL AS hasWindows,
         json_type(data_json, '$.splits') IS NOT NULL AS hasSplits,
         json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged,
+        json_type(data_json, '$.landed') IS NOT NULL AS hasLanded,
         json_type(data_json, '$.perf') IS NOT NULL AS hasPerf`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
@@ -514,7 +529,8 @@ export async function findMissingInsightDays(
     else if (
       (!known.hasWindows && day > range.lastDay - LIVE_DAYS_READ) ||
       (!known.hasSplits && day > range.lastDay - CAUSE_DAYS_READ) ||
-      (!known.hasEngaged && day > range.lastDay - ENGAGED_DAYS_READ) ||
+      ((!known.hasEngaged || !known.hasLanded) &&
+        day > range.lastDay - ENGAGED_DAYS_READ) ||
       (!known.hasPerf && day > range.lastDay - PERF_DAYS_READ) ||
       goals.items.some(
         (goal) =>

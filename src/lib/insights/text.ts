@@ -126,6 +126,8 @@ export function insightTitle(
     return formatI18nTemplate(titles.slower, {
       subject: insightSubject(lead, context),
     });
+  if (item.family === "poorSource")
+    return formatI18nTemplate(titles.poorSource, { name: lead.name });
   if (item.family === "referrer")
     return formatI18nTemplate(titles.referrer, {
       subject: insightSubject(lead, context),
@@ -146,7 +148,10 @@ export function insightTitle(
 }
 
 export const isInsightShare = (metric: InsightMetric) =>
-  metric === "goal" || metric === "bounceRate" || metric === "unknownCountry";
+  metric === "goal" ||
+  metric === "bounceRate" ||
+  metric === "unknownCountry" ||
+  metric === "engagement";
 
 export function insightValue(
   metric: InsightMetric,
@@ -180,9 +185,12 @@ export function insightNumbers(
     return formatI18nTemplate(messages.insights.discoveries.visitors, {
       value: insightValue(signal.metric, signal.value, locale),
     });
+  const { numbers } = messages.insights;
   const template = isPerfMetric(signal.metric)
-    ? messages.insights.numbers.p75
-    : messages.insights.numbers[signal.window];
+    ? numbers.p75
+    : signal.metric === "engagement"
+      ? numbers.others
+      : numbers[signal.window];
   return formatI18nTemplate(template, {
     hours: signal.hours ?? 1,
     value: insightValue(signal.metric, signal.value, locale),

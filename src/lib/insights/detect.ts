@@ -24,6 +24,8 @@ export type InsightMetric =
   | "stopped"
   /** A source site that had not been seen before. */
   | "referrer"
+  /** Percent of the sessions of a source that did more than arrive. */
+  | "engagement"
   /** The p75 of a Web Vital. */
   | PerfMetric;
 /** Changes of one family and direction are one matter to the reader. */

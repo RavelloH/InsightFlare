@@ -83,6 +83,7 @@ const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   unknownCountry: RiQuestionLine,
   stopped: RiErrorWarningLine,
   referrer: RiLinksLine,
+  engagement: RiLinksLine,
   lcp: RiSpeedUpLine,
   inp: RiSpeedUpLine,
   ttfb: RiSpeedUpLine,
@@ -158,6 +159,7 @@ export function InsightCard({
       </Badge>
     ),
   ].filter(Boolean);
+  const isPoorSource = item.family === "poorSource";
   const window = insightWindow(lead, text);
   const inWindow = (label: string) =>
     window === null
@@ -214,14 +216,20 @@ export function InsightCard({
         ) : null}
         <InsightChart item={item} text={text} />
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 border-t pt-3 text-xs sm:grid-cols-2">
-          <Fact label={inWindow(copy.detail.value)}>
+          <Fact
+            label={inWindow(
+              isPoorSource ? copy.detail.engaged : copy.detail.value,
+            )}
+          >
             {insightValue(lead.metric, lead.value, locale)}
           </Fact>
           <Fact
             label={
               lead.window === "month"
                 ? copy.detail.before
-                : inWindow(copy.detail.expected)
+                : inWindow(
+                    isPoorSource ? copy.detail.others : copy.detail.expected,
+                  )
             }
           >
             {insightValue(lead.metric, lead.expected, locale)}
@@ -392,7 +400,13 @@ function InsightChart({
               : "var(--color-metric-negative)"
           }
           label={insightSubject(lead, text)}
-          expectedLabel={lead.window === "month" ? copy.before : copy.expected}
+          expectedLabel={
+            item.family === "poorSource"
+              ? copy.others
+              : lead.window === "month"
+                ? copy.before
+                : copy.expected
+          }
           locale={locale}
           timeZone={timeZone}
           formatValue={(value) => insightValue(lead.metric, value, locale)}
@@ -461,7 +475,11 @@ function InsightDetails({
               <TableHead>{copy.day}</TableHead>
               <TableHead className="text-right">{copy.value}</TableHead>
               <TableHead className="text-right">
-                {allMonth ? copy.before : copy.expected}
+                {item.family === "poorSource"
+                  ? copy.others
+                  : allMonth
+                    ? copy.before
+                    : copy.expected}
               </TableHead>
               <TableHead className="text-right">{copy.change}</TableHead>
               <TableHead className="w-10">
@@ -493,7 +511,15 @@ function InsightDetails({
                 <TableCell>
                   <TableActionButton
                     label={copy.view}
-                    onClick={() => onView(signal, timeZone)}
+                    onClick={() =>
+                      // Filters match the host, not the site of a source.
+                      onView(
+                        item.family === "poorSource" && item.referrer
+                          ? { ...signal, name: item.referrer.host }
+                          : signal,
+                        timeZone,
+                      )
+                    }
                   >
                     <RiArrowRightUpLine className="size-4" />
                   </TableActionButton>
@@ -502,6 +528,7 @@ function InsightDetails({
             ))}
           </TableBody>
         </Table>
+        {item.family === "poorSource" ? <p>{copy.engagedHint}</p> : null}
       </DetailSection>
       {item.status === "trend" ? null : (
         <DetailSection title={copy.course}>

@@ -25,7 +25,7 @@ export const INSIGHT_CATEGORY_FAMILIES: Readonly<
   traffic: ["traffic"],
   event: ["event"],
   goal: ["goal"],
-  quality: ["quality"],
+  quality: ["quality", "poorSource"],
   trend: ["trend"],
   performance: ["performance"],
   discovery: ["referrer"],
