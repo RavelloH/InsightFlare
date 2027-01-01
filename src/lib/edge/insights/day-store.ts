@@ -37,6 +37,11 @@ import {
   WINDOW_LOOKBACK_MS,
   WindowCounter,
 } from "@/lib/insights/live";
+import {
+  type InsightPerf,
+  PERF_DAYS_READ,
+  PerfCounter,
+} from "@/lib/insights/performance";
 
 import { LOCAL_HOST } from "./local-host";
 import { type SplitVisit, splitVisits } from "./splits";
@@ -70,6 +75,11 @@ interface VisitRow {
   readonly browser: string;
   readonly os: string;
   readonly timeZone: string;
+  readonly device: string;
+  readonly lcp: number | null;
+  readonly inp: number | null;
+  readonly ttfb: number | null;
+  readonly cls: number | null;
 }
 /**
  * The visits are counted here instead of in SQL: D1 also bills the rows that
@@ -82,7 +92,9 @@ SELECT started_at AS at, rowid AS id, visitor_id AS visitor,
   COALESCE(hostname, '') AS host, COALESCE(pathname, '') AS page,
   COALESCE(referrer_host, '') AS referrer, COALESCE(country, '') AS country,
   COALESCE(utm_campaign, '') AS campaign, COALESCE(browser, '') AS browser,
-  COALESCE(os, '') AS os, COALESCE(timezone, '') AS timeZone
+  COALESCE(os, '') AS os, COALESCE(timezone, '') AS timeZone,
+  COALESCE(device_type, '') AS device, perf_lcp_ms AS lcp,
+  perf_inp_ms AS inp, perf_ttfb_ms AS ttfb, perf_cls AS cls
 FROM visits
 WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
   AND started_at >= ?2 AND started_at < ?4
@@ -200,6 +212,7 @@ async function countDay(
   const referrers = new Map<string, string>();
   const splitRows = new Map<string, SplitVisit>();
   const windows = new WindowCounter(startMs, endMs);
+  const perf = new PerfCounter();
   let visits = 0;
   let durationMs = 0;
   let rowsRead = 0;
@@ -248,6 +261,14 @@ async function countDay(
         campaign: row.campaign,
       };
       splitRows.set(JSON.stringify(Object.values(split)), split);
+      perf.add({
+        page: row.page,
+        visitor,
+        country,
+        browser: row.browser,
+        device: row.device,
+        values: row,
+      });
       clients.add(
         JSON.stringify([row.browser, row.os, country, row.timeZone]),
         visitor,
@@ -292,6 +313,7 @@ async function countDay(
       windows: windows.windows(),
       engaged: countEngaged(sessions, durations, referrers, hosts),
       splits: splitVisits([...splitRows.values()], hosts),
+      perf: perf.result(),
     },
     localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
     rowsRead,
@@ -452,7 +474,8 @@ export async function readFirstInsightDay(
 /**
  * Days of a range that have to be counted before they can be read. `outdated`
  * days only miss a goal that is new or has another condition, the times of day
- * that what happens now is compared with, or what causes are found in.
+ * that what happens now is compared with, what causes or new sources are found
+ * in, or how fast pages were.
  */
 export async function findMissingInsightDays(
   env: Env,
@@ -465,13 +488,15 @@ export async function findMissingInsightDays(
       hasWindows: number;
       hasSplits: number;
       hasEngaged: number;
+      hasPerf: number;
     }>(
       env,
       range,
       `day, goals_json AS goals,
         json_type(data_json, '$.windows') IS NOT NULL AS hasWindows,
         json_type(data_json, '$.splits') IS NOT NULL AS hasSplits,
-        json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged`,
+        json_type(data_json, '$.engaged') IS NOT NULL AS hasEngaged,
+        json_type(data_json, '$.perf') IS NOT NULL AS hasPerf`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -490,6 +515,7 @@ export async function findMissingInsightDays(
       (!known.hasWindows && day > range.lastDay - LIVE_DAYS_READ) ||
       (!known.hasSplits && day > range.lastDay - CAUSE_DAYS_READ) ||
       (!known.hasEngaged && day > range.lastDay - ENGAGED_DAYS_READ) ||
+      (!known.hasPerf && day > range.lastDay - PERF_DAYS_READ) ||
       goals.items.some(
         (goal) =>
           known.goals[goal.id]?.fingerprint !== goal.semanticFingerprint,
@@ -538,7 +564,8 @@ export async function readInsightDays(
     readStoredDays<{ day: number; data: string; goals: string }>(
       env,
       range,
-      "day, json_remove(data_json, '$.splits') AS data, goals_json AS goals",
+      `day, json_remove(data_json, '$.splits', '$.perf') AS data,
+        goals_json AS goals`,
     ),
     queryGoalDefinitionsPage(env, range.siteId, MAX_INSIGHT_GOALS),
   ]);
@@ -582,6 +609,23 @@ export async function readInsightSplits(
   return new Map(
     results.flatMap(({ day, splits }) =>
       splits ? [[day, JSON.parse(splits) as InsightSplits]] : [],
+    ),
+  );
+}
+
+/** How fast pages were, by day; days without that are left out. */
+export async function readInsightPerf(
+  env: Env,
+  range: InsightDayRange,
+): Promise<Map<number, InsightPerf>> {
+  const rows = await readStoredDays<{ day: number; perf: string | null }>(
+    env,
+    range,
+    "day, json_extract(data_json, '$.perf') AS perf",
+  );
+  return new Map(
+    rows.flatMap(({ day, perf }) =>
+      perf ? [[day, JSON.parse(perf) as InsightPerf]] : [],
     ),
   );
 }

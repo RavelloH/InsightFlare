@@ -20,6 +20,7 @@ import {
 } from "./demo-insights";
 import { type InsightMetric, weekdayOf } from "./detect";
 import type { InsightHandling } from "./lifecycle";
+import { isPerfMetric } from "./performance";
 
 /** Shows what the page looks like when insights are turned off. */
 const OFF_SITE = "demo-site-006";
@@ -64,6 +65,7 @@ function demoSettings(siteId: string): InsightSettings {
 }
 
 const isRate = (metric: InsightMetric) =>
+  isPerfMetric(metric) ||
   metric === "goal" ||
   metric === "bounceRate" ||
   metric === "duration" ||
@@ -188,7 +190,8 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
       status: insight.status,
       important: insight.important ?? false,
       automated: insight.automated ?? false,
-      weekly,
+      // A p75 of 7 days is not a sum that hides how long it lasted.
+      weekly: weekly && insight.family !== "performance",
       startDay: lastDay - insight.start,
       lastDay: lastSeen,
       timeZone,
@@ -204,7 +207,7 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
         ? { referrer: { host: insight.signals[0]![1], days: 180 } }
         : {}),
       signals: insight.signals.map(
-        ([metric, name, share, expectedShare, window]) => {
+        ([metric, name, share, expectedShare, window], at) => {
           const count = (of: number) =>
             isRate(metric) ? of : Math.round(usual * of);
           const value = count(share);
@@ -218,6 +221,9 @@ function demoItems(siteId: string, lastDay: number, timeZone: string) {
             change: (value - expected) / Math.max(expected, 1),
             strong: true,
             day: lastSeen,
+            ...(at === 0 && insight.segment
+              ? { segment: insight.segment }
+              : {}),
           };
         },
       ),

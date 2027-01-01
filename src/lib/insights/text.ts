@@ -16,6 +16,7 @@ import {
   type InsightSignal,
   perDay,
 } from "@/lib/insights/detect";
+import { isPerfMetric } from "@/lib/insights/performance";
 
 const DAY_MS = 86_400_000;
 
@@ -87,6 +88,10 @@ export function insightName(
   if (metric === "goal") return goals[name] ?? messages.insights.deletedGoal;
   if (metric === "source") return name || messages.overview.direct;
   if (metric === "page") return decodeUrlDisplayValue(name);
+  if (isPerfMetric(metric))
+    return name
+      ? decodeUrlDisplayValue(name)
+      : messages.insights.subjects.wholeSite;
   return name;
 }
 
@@ -117,6 +122,11 @@ export function insightTitle(
     return lead.window === "hours" ? titles.silent : titles.stopped;
   // The direction of an insight tells good from bad, not more from less.
   const isMore = lead.value > lead.expected;
+  // Several metrics share a card, so the title names the page alone.
+  if (item.family === "performance")
+    return formatI18nTemplate(titles.slower, {
+      subject: insightName(lead, context),
+    });
   if (item.family === "referrer")
     return formatI18nTemplate(titles.referrer, {
       subject: insightSubject(lead, context),
@@ -146,6 +156,19 @@ export function insightValue(
 ): string {
   if (isInsightShare(metric)) return percentFormat(locale, value / 100);
   if (metric === "duration") return durationFormat(locale, value * 1000);
+  if (metric === "cls")
+    return new Intl.NumberFormat(intlLocale(locale), {
+      maximumFractionDigits: 3,
+    }).format(value);
+  if (isPerfMetric(metric)) {
+    const isLong = value >= 1000;
+    return new Intl.NumberFormat(intlLocale(locale), {
+      style: "unit",
+      unit: isLong ? "second" : "millisecond",
+      unitDisplay: "short",
+      maximumFractionDigits: isLong ? 1 : 0,
+    }).format(isLong ? value / 1000 : value);
+  }
   return numberFormat(locale, Math.round(value));
 }
 
@@ -158,7 +181,10 @@ export function insightNumbers(
     return formatI18nTemplate(messages.insights.discoveries.visitors, {
       value: insightValue(signal.metric, signal.value, locale),
     });
-  return formatI18nTemplate(messages.insights.numbers[signal.window], {
+  const template = isPerfMetric(signal.metric)
+    ? messages.insights.numbers.p75
+    : messages.insights.numbers[signal.window];
+  return formatI18nTemplate(template, {
     hours: signal.hours ?? 1,
     value: insightValue(signal.metric, signal.value, locale),
     expected: insightValue(signal.metric, signal.expected, locale),
@@ -180,7 +206,8 @@ export function insightChange(
   { locale, messages }: TextContext,
 ): string {
   // A percentage of next to nothing says nothing.
-  const least = isInsightShare(metric) ? Number.MIN_VALUE : 0.5;
+  const least =
+    isInsightShare(metric) || isPerfMetric(metric) ? Number.MIN_VALUE : 0.5;
   if (expected < least) return messages.insights.detail.firstSeen;
   return new Intl.NumberFormat(intlLocale(locale), {
     style: "percent",
@@ -211,6 +238,23 @@ export interface InsightCauseText {
   readonly name: string;
   /** The numbers behind it. */
   readonly numbers: string;
+}
+
+/** The device or browser that a slowdown is mostly in. */
+export function insightSegmentText(
+  signals: readonly InsightSignal[],
+  { messages }: TextContext,
+): { readonly label: string; readonly name: string } | undefined {
+  const segment = signals.find((signal) => signal.segment)?.segment;
+  if (!segment) return undefined;
+  const { mostly, devices } = messages.insights.cause;
+  return {
+    label: mostly,
+    name:
+      segment.by === "device" && Object.hasOwn(devices, segment.name)
+        ? devices[segment.name as keyof typeof devices]
+        : segment.name,
+  };
 }
 
 /** What a change came from, or where events happened, the clearest first. */

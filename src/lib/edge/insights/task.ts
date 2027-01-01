@@ -13,6 +13,7 @@ import {
   insightSeriesOf,
   SERIES_DAYS_AFTER,
 } from "@/lib/insights/lifecycle";
+import { PERF_DAYS_READ } from "@/lib/insights/performance";
 import { MIN_REFERRER_DAYS } from "@/lib/insights/referrers";
 import { sendLiveInsights } from "@/lib/notifications/edge/notification-task";
 
@@ -23,6 +24,7 @@ import {
   INSIGHT_DAY_CHUNK,
   readFirstInsightDay,
   readInsightDays,
+  readInsightPerf,
 } from "./day-store";
 import {
   type InsightSettingsRow,
@@ -44,6 +46,8 @@ const DAYS_BEFORE = 62;
 /** An insight that started a month ago is compared with the month before it. */
 const DAYS_READ = 100;
 const DAYS_KEPT = 130;
+/** Days of page speed that a chart shows before the weeks that are compared. */
+const PERF_CHART_DAYS = 28;
 /**
  * Rows that all sites together may read in one UTC day to count days that are
  * long past. The free plan of D1 has 5 million for everything.
@@ -126,6 +130,34 @@ async function addMissingSeries(
   });
 }
 
+/** The days to judge from `from` on, with how fast pages were. */
+async function readDaysWithPerf(
+  env: Env,
+  { siteId, timeZone }: InsightSettingsRow,
+  from: number,
+  lastDay: number,
+): Promise<InsightDay[]> {
+  const [days, perf] = await Promise.all([
+    readInsightDays(env, {
+      siteId,
+      timeZone,
+      firstDay: from - DAYS_READ,
+      lastDay,
+    }),
+    // Further back than is judged, for the charts.
+    readInsightPerf(env, {
+      siteId,
+      timeZone,
+      firstDay: from - PERF_DAYS_READ - PERF_CHART_DAYS,
+      lastDay,
+    }),
+  ]);
+  return withoutGaps(days, lastDay).map((day) => {
+    const found = perf.get(day.day);
+    return found ? { ...day, perf: found } : day;
+  });
+}
+
 async function analyzeSite(
   env: Env,
   settings: InsightSettingsRow,
@@ -200,15 +232,7 @@ async function analyzeSite(
   );
   const days =
     from <= lastDay || settings.pending === "run"
-      ? withoutGaps(
-          await readInsightDays(env, {
-            siteId,
-            timeZone,
-            firstDay: Math.min(from, lastDay) - DAYS_READ,
-            lastDay,
-          }),
-          lastDay,
-        )
+      ? await readDaysWithPerf(env, settings, Math.min(from, lastDay), lastDay)
       : [];
   const analysis =
     from <= lastDay
@@ -246,7 +270,8 @@ async function analyzeSite(
     days,
     results.filter(
       (insight) =>
-        isChanged(insight) || (settings.pending === "run" && !insight.cause),
+        insight.family !== "performance" &&
+        (isChanged(insight) || (settings.pending === "run" && !insight.cause)),
     ),
   );
   const open = new Set(

@@ -13,6 +13,7 @@ export const INSIGHT_CATEGORIES = [
   "goal",
   "quality",
   "trend",
+  "performance",
   "discovery",
   "data",
 ] as const;
@@ -26,6 +27,7 @@ export const INSIGHT_CATEGORY_FAMILIES: Readonly<
   goal: ["goal"],
   quality: ["quality"],
   trend: ["trend"],
+  performance: ["performance"],
   discovery: ["referrer"],
   data: ["unknownCountry", "stopped"],
 };
