@@ -13,6 +13,7 @@ import {
   readCustomAnalysisCatalog,
   readCustomAnalysisDraft,
   readGuidedFields,
+  saveEventMeaning,
   updateCustomAnalysis,
 } from "@/lib/custom-dashboards/client/custom-analyses";
 import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
@@ -41,6 +42,24 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("keeps more answers than one request takes", async () => {
+  const sizes: number[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (_url, init) => {
+      sizes.push(Object.keys(JSON.parse(String(init?.body)).change).length);
+      return Response.json({ data: { object: sizes.length } });
+    }),
+  );
+  const change = Object.fromEntries(
+    Array.from({ length: 65 }, (_, at) => [`tests:/t${at}`, null]),
+  );
+  await expect(saveEventMeaning("site-a", "custom:x", change)).resolves.toEqual(
+    { object: 2 },
+  );
+  expect(sizes).toEqual([64, 1]);
 });
 
 it("preserves resource scope, pagination and conflict information in the HTTP client", async () => {

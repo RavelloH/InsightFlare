@@ -453,8 +453,30 @@ it("keeps answers only when it is asked to, and can forget them", async () => {
   const answer = [asked!.hint ?? asked!.options[0]!.value];
   await act(async () => design.answer(asked!.id, answer));
   expect(saveMeaning).not.toHaveBeenCalled();
+  // A read that began before the answers were kept comes back after that.
+  let late = () => {};
+  const stale = client
+    .fetchQuery({
+      queryKey: [
+        "analysis-guided-fields",
+        "viewer",
+        "site-a",
+        "custom:shipment",
+        1,
+      ],
+      queryFn: () =>
+        new Promise<GuidedFields>((done) => {
+          late = () => done(READS.shipment!);
+        }),
+    })
+    .catch(() => null);
   await press(copy.memory.save);
   await vi.waitFor(() => expect(design.remembers).toBe(true));
+  await act(async () => {
+    late();
+    await stale;
+  });
+  expect(design.remembers).toBe(true);
   expect(Object.keys(kept)).toEqual([asked!.id]);
   expect(host.textContent).toContain(copy.memory.kept);
 

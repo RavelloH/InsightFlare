@@ -14,9 +14,10 @@ import type {
   CustomAnalysisList,
   updateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis";
-import type {
-  Meaning,
-  MeaningChange,
+import {
+  type Meaning,
+  MEANING_LIMITS,
+  type MeaningChange,
 } from "@/lib/custom-dashboards/generator/meaning";
 import type { GuidedFields } from "@/lib/custom-dashboards/presets/guided";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
@@ -324,12 +325,22 @@ export async function saveEventMeaning(
     return saveDemoEventMeaning(siteId, eventKey, change);
   }
   const url = path(siteId, "/meaning");
-  return change
-    ? mutation<Meaning>(url, "POST", { eventKey, change })
-    : mutation<Meaning>(
-        url + "&eventKey=" + encodeURIComponent(eventKey),
-        "DELETE",
-      );
+  if (!change)
+    return mutation<Meaning>(
+      url + "&eventKey=" + encodeURIComponent(eventKey),
+      "DELETE",
+    );
+  // One request takes no more; the answer to each tells all that is kept.
+  const entries = Object.entries(change);
+  let meaning: Meaning = {};
+  for (let at = 0; at < entries.length; at += MEANING_LIMITS.answers)
+    meaning = await mutation<Meaning>(url, "POST", {
+      eventKey,
+      change: Object.fromEntries(
+        entries.slice(at, at + MEANING_LIMITS.answers),
+      ),
+    });
+  return meaning;
 }
 
 export async function readCustomAnalysisDraft(

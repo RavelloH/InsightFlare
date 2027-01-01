@@ -53,8 +53,9 @@ export async function saveEventMeaning(
   const result = await createDatabaseRuntime(env.DB).run({
     sql: `INSERT INTO analysis_definitions (id, site_id, kind, name, config_json, config_version, created_at, updated_at)
 SELECT ?, ?, ?, ?, json_patch('{}', ?), ?, ?, ?
-WHERE EXISTS (SELECT 1 FROM analysis_definitions WHERE id = ?)
-  OR NOT EXISTS (SELECT 1 FROM analysis_definitions WHERE site_id = ? AND kind = ? LIMIT 1 OFFSET ?)
+WHERE length(CAST(json_patch('{}', ?) AS BLOB)) <= ?
+  AND (EXISTS (SELECT 1 FROM analysis_definitions WHERE id = ?)
+    OR NOT EXISTS (SELECT 1 FROM analysis_definitions WHERE site_id = ? AND kind = ? LIMIT 1 OFFSET ?))
 ON CONFLICT(id) DO UPDATE SET
   config_json = json_patch(config_json, ?),
   updated_at = excluded.updated_at
@@ -69,6 +70,8 @@ WHERE config_version = excluded.config_version
       VERSION,
       now,
       now,
+      patch,
+      MAX_BYTES,
       id,
       siteId,
       KIND,

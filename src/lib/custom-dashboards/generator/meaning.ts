@@ -1,5 +1,6 @@
 /** What was confirmed about an event and is kept for the next analysis of it.
  * It says what fields mean, never what was read: that changes with the time. */
+import { personalText } from "@/lib/custom-dashboards/presets/examples";
 import type { GuidedField } from "@/lib/custom-dashboards/presets/guided";
 
 import { hashOf } from "./profile";
@@ -86,6 +87,15 @@ export function recall(
   );
 }
 
+/** One that is too long or personal is left out, not cut, and the others are
+ * kept without it. */
+const fits = (id: string, { values, types }: KeptAnswer) =>
+  values.length <= MEANING_LIMITS.values &&
+  values.every((value) => !personalText(value)) &&
+  [id, ...values, ...types.map(([path]) => path)].every(
+    ({ length }) => length <= MEANING_LIMITS.text,
+  );
+
 const alike = (first: readonly string[], second: readonly string[]) =>
   first.length === second.length &&
   first.every((value) => second.includes(value));
@@ -113,30 +123,28 @@ export function meaningChange(
       if (kept[id] && alike(kept[id], values)) return [];
       const paths = new Set([
         ...(path ? [path] : []),
-        ...values.flatMap(namedBy),
+        // A result may look like a field, as "/paid" does.
+        ...(kind === "reached" ? [] : values.flatMap(namedBy)),
       ]);
-      return [
-        [
-          id,
-          {
-            values,
-            types: [...paths].flatMap((entry) => {
-              const field = at.get(entry);
-              return field ? [[entry, typeOf(field)] as const] : [];
-            }),
-            seen:
-              kind === "reached"
-                ? [
-                    ...new Set([
-                      ...question.options.map(({ value }) => markOf(value)),
-                      // Other times have had other values.
-                      ...(meaning?.[id]?.seen ?? []),
-                    ]),
-                  ].slice(0, MEANING_LIMITS.seen)
-                : [],
-          },
-        ],
-      ];
+      const next: KeptAnswer = {
+        values,
+        types: [...paths].flatMap((entry) => {
+          const field = at.get(entry);
+          return field ? [[entry, typeOf(field)] as const] : [];
+        }),
+        seen:
+          kind === "reached"
+            ? [
+                ...new Set([
+                  ...question.options.map(({ value }) => markOf(value)),
+                  // Other times have had other values.
+                  ...(meaning?.[id]?.seen ?? []),
+                ]),
+              ].slice(0, MEANING_LIMITS.seen)
+            : [],
+      };
+      if (fits(id, next)) return [[id, next]];
+      return kept[id] ? [[id, null]] : [];
     }),
   );
 }

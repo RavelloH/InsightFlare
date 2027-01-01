@@ -82,6 +82,23 @@ describe("what is kept about an event", () => {
     expect(JSON.stringify(change)).not.toContain("failed");
   });
 
+  it("takes a result for no field, and leaves out what cannot be kept", () => {
+    const id = "reached:/status";
+    const rows = orders("/paid", "failed").map((row) => ({ ...row, paid: 1 }));
+    expect(keep(rows, { [id]: ["/paid"] })[id]!.types).toEqual([
+      ["/status", "string"],
+    ]);
+    const long = "x".repeat(600);
+    expect(
+      Object.keys(
+        keep(orders(long, "failed"), {
+          [id]: [long],
+          "role:/amount": ["measures"],
+        }),
+      ),
+    ).toEqual(["role:/amount"]);
+  });
+
   it("asks again when a field has another type or is gone", () => {
     const meaning = merge(
       {},

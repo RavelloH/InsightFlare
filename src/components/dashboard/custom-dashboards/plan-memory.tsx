@@ -28,13 +28,21 @@ export function PlanMemory({
     /** Without a change, everything about the event is forgotten. */
     mutationFn: (change?: MeaningChange) =>
       saveEventMeaning(siteId, eventKey, change),
-    onSuccess: (meaning, change) => {
+    onSuccess: async (meaning, change) => {
+      const queryKey = ["analysis-guided-fields", viewer, siteId, eventKey];
+      // One that began before this would bring back what was there then.
+      await queryClient.cancelQueries({ queryKey });
       // What was answered stays as it is here, and can be kept once more.
       if (!change) design.keepAnswers();
       queryClient.setQueriesData<GuidedFields>(
-        { queryKey: ["analysis-guided-fields", viewer, siteId, eventKey] },
+        { queryKey },
         (read) => read && { ...read, meaning },
       );
+      // What was stopped before it had anything starts again.
+      void queryClient.invalidateQueries({
+        queryKey,
+        predicate: ({ state }) => state.data === undefined,
+      });
     },
   });
   const changed = Object.keys(unsaved).length > 0;

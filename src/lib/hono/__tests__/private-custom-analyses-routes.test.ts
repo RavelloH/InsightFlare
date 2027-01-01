@@ -241,16 +241,21 @@ describe("private project analysis transport over migrated SQLite", () => {
     "bounds what is kept, and reads nothing that it does not know",
     { timeout: 15_000 },
     async () => {
-      const save = (eventKey: string, id: string, size = 1) =>
+      const save = (eventKey: string, id: string, size = 1, values = 1) =>
         call("/meaning?siteId=site-a", "POST", {
           eventKey,
           change: Object.fromEntries(
             Array.from({ length: size }, (_, index) => [
               `${id}${index}`,
-              { values: ["x".repeat(400)], types: [], seen: [] },
+              {
+                values: Array.from({ length: values }, () => "x".repeat(400)),
+                types: [],
+                seen: [],
+              },
             ]),
           ),
         });
+      expect((await save("custom:wide", "reached:/a", 64, 3)).status).toBe(429);
       expect((await save("custom:checkout", "reached:/a", 64)).status).toBe(
         200,
       );
