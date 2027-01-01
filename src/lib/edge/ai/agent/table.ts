@@ -22,12 +22,19 @@ export interface CliResult extends CliTable {
   title: string;
   /** Site, range and filter. */
   head: string;
+  /** The time it is about. Results of earlier versions do not have it. */
+  range?: { from: number; to: number };
   /** Whose data this is: access is checked again before it is reused. */
   siteIds: string[];
   /** There are more rows than were read. */
   more: boolean;
   notes: string[];
 }
+
+/** The results that code names. */
+export const usedResults = (code: string) => [
+  ...new Set(code.match(/\br\d+\b/g)),
+];
 
 /** Events are columns by their names, which can be those of other columns. */
 export function distinctColumns(columns: readonly CliColumn[]): CliColumn[] {

@@ -28,8 +28,9 @@ import {
   listOf,
   refuse,
 } from "./card-query";
+import { drawsResults, readResults } from "./card-results";
 import type { CliPage, CliResults } from "./cli";
-import { compareTables } from "./cli";
+import { canReuse, compareTables } from "./cli";
 import { filterHelp } from "./cli-help";
 import { round } from "./cli-read";
 import { assertShared, usesDetails } from "./details";
@@ -489,7 +490,7 @@ export function createCards(input: CardInput) {
   /** What the chart is drawn from, as results that run_js can read. */
   const describe = (
     { card, interval }: BuiltCard,
-    data: CanvasCardRead,
+    data: Pick<CanvasCardRead, "datasets" | "referenceDatasets">,
     range: CliRange,
     siteIds: string[],
   ): string[] => {
@@ -532,6 +533,7 @@ export function createCards(input: CardInput) {
                 ? `, compared with ${ranges.timeOf(2 * range.from - range.to)}..${ranges.timeOf(range.from)}`
                 : ""),
           ].join(" | "),
+          range: { from: range.from, to: range.to },
           siteIds,
           more: Boolean(dataset.metadata.truncated),
           notes: inMs.length
@@ -546,6 +548,7 @@ export function createCards(input: CardInput) {
     if (!CARD_ID.test(id))
       refuse('A card needs an "id" of letters and digits, e.g. "trend".');
     const spec = entry as Json;
+    if (drawsResults(spec)) return draw(spec, id);
     let built = await buildCard(spec, lookup);
     built.card = { ...built.card, id };
     const range =
@@ -632,6 +635,30 @@ export function createCards(input: CardInput) {
           }),
         );
     }
+    const siteIds = [
+      ...new Set(
+        built.card.queries.flatMap(({ source }) => siteIdsOf(source, sites)),
+      ),
+    ];
+    const others = sites.filter(({ id }) => !siteIds.includes(id));
+    if (
+      built.card.queries.some(({ source }) => source.type === "team") &&
+      others.length > 0
+    )
+      built.notes.push(
+        `Sites of other teams are not in it: ${others.map(({ name }) => name).join(", ")}.`,
+      );
+    return keep(built, data, range, siteIds);
+  }
+
+  /** Checks that it can be drawn, and saves it for the answer. */
+  function keep(
+    built: BuiltCard,
+    data: Pick<CanvasCardRead, "datasets" | "referenceDatasets">,
+    range: CliRange,
+    siteIds: string[],
+  ): string {
+    const { id } = built.card;
     // Some charts only show whether they can be drawn once the data is there.
     const { issues } = buildCanvasViewModel(
       built.card.visualization,
@@ -643,11 +670,6 @@ export function createCards(input: CardInput) {
       refuse(
         `It cannot be drawn. ${[...new Set(issues.map(issueText))].join(" ")}`,
       );
-    const siteIds = [
-      ...new Set(
-        built.card.queries.flatMap(({ source }) => siteIdsOf(source, sites)),
-      ),
-    ];
     const used = visualizationDatasets(
       (built.card.visualization as { bindings?: Record<string, ColumnRef[]> })
         .bindings,
@@ -668,14 +690,6 @@ export function createCards(input: CardInput) {
       datasets: data.datasets.filter((dataset) => used.has(dataset.id)),
       reference: data.referenceDatasets.filter(({ id }) => used.has(id)),
     };
-    const others = sites.filter(({ id }) => !siteIds.includes(id));
-    if (
-      built.card.queries.some(({ source }) => source.type === "team") &&
-      others.length > 0
-    )
-      built.notes.push(
-        `Sites of other teams are not in it: ${others.map(({ name }) => name).join(", ")}.`,
-      );
     if (JSON.stringify(saved).length > MAX_CARD_CHARS)
       refuse(
         "It has too much data to show. Use a shorter range or fewer groups.",
@@ -686,6 +700,43 @@ export function createCards(input: CardInput) {
       ...built.notes,
       ...describe(built, data, range, siteIds),
     ].join("\n");
+  }
+
+  /** A card of what was read or calculated before. */
+  async function draw(spec: Json, id: string): Promise<string> {
+    const found = readResults(
+      spec,
+      (name) => {
+        const result = results.get(name);
+        return result && canReuse(result, sites)
+          ? result
+          : refuse(
+              `There is no result "${name}". Results: ${results.ids().join(", ") || "none"}.`,
+            );
+      },
+      ranges,
+    );
+    const times = found.flatMap(({ result }) => result.range ?? []);
+    const range =
+      typeof spec.range === "string"
+        ? ranges.read(spec.range)
+        : times.length === found.length
+          ? ranges.make(
+              Math.min(...times.map(({ from }) => from)),
+              Math.max(...times.map(({ to }) => to)),
+            )
+          : refuse('Say the time that it is about with "range".');
+    const built = await buildCard(spec, lookup, found);
+    built.card = { ...built.card, id };
+    built.notes.push(
+      "It shows what was read just now and cannot be put on a dashboard.",
+    );
+    return keep(
+      built,
+      { datasets: built.datasets!, referenceDatasets: [] },
+      range,
+      [...new Set(found.flatMap(({ result }) => result.siteIds))],
+    );
   }
 
   return {

@@ -42,6 +42,7 @@ import {
 } from "@/lib/ai/conversation-client/text";
 import {
   type AnswerStep,
+  canSaveCard,
   type ConversationPage,
   type ConversationPlace,
   type ConversationTurn,
@@ -359,6 +360,7 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
     );
     return turn.cards.filter(({ id }) => ids.includes(id));
   }, [turn]);
+  const saved = useMemo(() => shown.filter(canSaveCard), [shown]);
   const count = (value: number) => numberFormat(locale, value);
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -396,7 +398,7 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
           <TooltipContent>{copied ? copy.copied : copy.copy}</TooltipContent>
         </Tooltip>
       ) : null}
-      {shown.length > 1 ? (
+      {saved.length > 1 ? (
         <>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -413,7 +415,7 @@ function AnswerFooter({ turn }: { turn: ConversationTurn }) {
           {saving === undefined ? null : (
             <Suspense>
               <SaveCardsDialog
-                cards={shown}
+                cards={saved}
                 name={turn.question}
                 open={saving}
                 onOpenChange={setSaving}

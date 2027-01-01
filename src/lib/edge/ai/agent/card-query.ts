@@ -213,7 +213,7 @@ function groupField(
   if (!by.includes(name))
     refuse(
       name === "channel"
-        ? `${from} have no channel. Use "from":"traffic.sessions" with "by":"source.channel", which takes no second group.`
+        ? `${from} have no channel. Use "from":"traffic.sessions" with "by":"source.channel". For a second group read it with cli, e.g. traffic --by day --and channel, and draw that result: "data":[{"result":"r3"}].`
         : /hour|week/i.test(name)
           ? `${from} cannot be grouped by "${name}". For hours and weekdays use {"from":"traffic.views","by":"hour_of_week"} with the chart heatmap.`
           : `${from} cannot be grouped by "${name}". By: ${[...INTERVALS, ...groupsOf(from, details)].join(", ")}.`,
@@ -570,7 +570,9 @@ async function reportQuery(
   const word = by[0] === undefined ? undefined : reportGroup(from, by[0]);
   assertShared(lookup.details, /^geo\.(?:region|city)$/.test(word ?? ""));
   if (by.length > 1)
-    refuse(`${from} takes one "by". For more use "from":"visits".`);
+    refuse(
+      `${from} takes one "by". For more use "from":"visits", or read it with cli, e.g. traffic --by day --and channel, and draw that result: "data":[{"result":"r3"}].`,
+    );
   const names = new Map([
     [from, "value"],
     [from.split(".").at(-1)!, "value"],
@@ -644,7 +646,7 @@ export async function buildQuery(
 ): Promise<BuiltQuery> {
   if (!isObject(entry) || typeof entry.from !== "string")
     return refuse(
-      `Each entry of "data" says what to read with "from": ${Object.keys(FACTS).join(", ")}, or a report such as performance.lcp. Rows cannot be written by hand; use a table in the text for those.`,
+      `Each entry of "data" says what to read with "from": ${Object.keys(FACTS).join(", ")}, or a report such as performance.lcp. To draw a result use {"result":"r3"}. Rows cannot be written by hand; use a table in the text for those.`,
     );
   onlyKeys(entry, DATA_KEYS, "data");
   const input = channelReport(entry) ?? { ...entry, from: entry.from };

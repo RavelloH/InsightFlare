@@ -21,6 +21,7 @@ import {
   TOOL_INPUTS,
   toolInput,
 } from "./store";
+import { type CliResult, printResult, usedResults } from "./table";
 
 /** After this many failures in a row the model is told to come to an end. */
 const MANY_FAILURES = 4;
@@ -110,17 +111,38 @@ async function runOnce(
     if (name === "run_js") {
       // Most requests never need the interpreter.
       const { runJs } = await import("./run-js");
-      return await runJs(
+      const get = (id: string) => {
+        const result = results.get(id);
+        return result && canReuse(result, sites) ? result : undefined;
+      };
+      const { table, text, failed } = await runJs(
         input,
-        {
-          get: (id) => {
-            const result = results.get(id);
-            return result && canReuse(result, sites) ? result : undefined;
-          },
-          ids: () => results.ids(),
-        },
+        { get, ids: () => results.ids() },
         now,
       );
+      if (!table) return { text, failed };
+      const used = usedResults(input).flatMap((id) => get(id) ?? []);
+      const times = used.flatMap(({ range }) => range ?? []);
+      const kept: CliResult = {
+        ...table,
+        title: "run_js",
+        head: [...new Set(used.map(({ head }) => head))].slice(0, 3).join("; "),
+        ...(times.length === used.length && {
+          range: {
+            from: Math.min(...times.map(({ from }) => from)),
+            to: Math.max(...times.map(({ to }) => to)),
+          },
+        }),
+        siteIds: [...new Set(used.flatMap(({ siteIds }) => siteIds))],
+        more: false,
+        notes: [],
+      };
+      return {
+        text: [text, printResult(results.add(kept), kept)]
+          .filter(Boolean)
+          .join("\n\n"),
+        failed,
+      };
     }
     const common = {
       env,

@@ -164,6 +164,19 @@ function columnNames(
         names.set(id, { label, stored: id });
     }
     const step = card.transforms.find(({ id }) => id === datasetId);
+    // Data that no query reads is known by its columns only.
+    if (!query && !step) {
+      const dimensions = getRuntimeMessages(locale).customDashboards
+        .dimensions as Readonly<Record<string, string>>;
+      for (const { id, dimensionIdentity } of datasets.find(
+        (dataset) => dataset.id === datasetId,
+      )?.columns ?? [])
+        names.set(id, {
+          label:
+            dimensions[dimensionIdentity ?? ""] ?? canvasValueLabel(id, locale),
+          stored: id,
+        });
+    }
     if (step) {
       const input = read(step.inputs[0]!);
       const take = (from: ColumnNames, id: string, as: string) => {
