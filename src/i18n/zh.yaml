@@ -1922,6 +1922,7 @@ insights:
     event: "事件 {name} 的次数"
     goal: "目标 {name} 的转化率"
     revenue: "{name} 收入"
+    ai: "AI 助手带来的访客数"
     bounceRate: "跳出率"
     duration: "平均停留时长"
     unknownCountry: "未知国家/地区的访客占比"

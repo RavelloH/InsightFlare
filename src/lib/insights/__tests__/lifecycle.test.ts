@@ -408,6 +408,22 @@ describe("analyzeInsightDays", () => {
     });
   });
 
+  it("tells a trend of AI visitors beside a change of all traffic", () => {
+    const days = site(150, (fromEnd) => ({
+      ai: fromEnd < 40 ? 5 : 0,
+      // All traffic jumps shortly before, and stays.
+      ...(fromEnd < 40 ? { visitors: 400 } : {}),
+    }));
+    const { insights } = follow(days);
+    expect(insights.some(({ family }) => family === "traffic")).toBe(true);
+    const trends = insights.filter(
+      ({ signals }) => signals[0]!.metric === "ai",
+    );
+    expect(trends).toHaveLength(1);
+    expect(trends[0]).toMatchObject({ family: "trend", direction: "up" });
+    expect(trends[0]!.signals).toHaveLength(1);
+  });
+
   it("forgets levels that no longer scale any day", () => {
     const level = (since: number): InsightLevel => ({
       metric: "visitors",

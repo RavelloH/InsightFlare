@@ -186,6 +186,7 @@ describe("insight days", () => {
       visitors: 2,
       visits: 3,
       sessions: 2,
+      ai: 0,
       bounces: 1,
       durationMs: 5000,
       counts: {
@@ -459,6 +460,29 @@ describe("insight days", () => {
 
     const [day] = await count("2026-12-10");
     expect(day!.revenue).toEqual({ EUR: [2, 2000], JPY: [1, 900] });
+  });
+
+  it("counts the visitors that AI assistants brought", async () => {
+    const at = "2026-12-10T10:00:00Z";
+    // By the tag alone, and the next page of that session.
+    visit(at, { utm_source: "chatgpt.com" });
+    visit("2026-12-10T10:01:00Z", { referrer_host: "example.com" });
+    visit(at, { visitor_id: "visitor-2", referrer_host: "claude.ai" });
+    // An ad on an AI assistant is paid, not brought by it.
+    visit(at, {
+      visitor_id: "visitor-3",
+      utm_source: "chatgpt.com",
+      utm_medium: "cpc",
+    });
+    visit(at, {
+      visitor_id: "visitor-4",
+      referrer_host: "perplexity.ai",
+      query_string: "?gclid=1",
+    });
+    visit(at, { visitor_id: "visitor-5" });
+
+    const [day] = await count("2026-12-10");
+    expect(day!.ai).toBe(2);
   });
 
   it("refuses ranges that are empty or too long", async () => {

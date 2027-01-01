@@ -1926,6 +1926,7 @@ insights:
     event: "イベント{name}の回数"
     goal: "目標{name}のコンバージョン率"
     revenue: "{name} の収益"
+    ai: "AI アシスタントからの訪問者数"
     bounceRate: "直帰率"
     duration: "平均滞在時間"
     unknownCountry: "国・地域が不明な訪問者の割合"

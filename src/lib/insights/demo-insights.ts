@@ -367,6 +367,14 @@ export const DEMO_INSIGHTS: Readonly<Record<string, readonly DemoInsight[]>> = {
       last: 1,
       signals: [["referrer", "lobste.rs", 0.12, 0, "month"]],
     },
+    {
+      family: "trend",
+      direction: "up",
+      status: "trend",
+      start: 5,
+      last: 5,
+      signals: [["ai", "ai_assistant", 4.6, 1.3, "month"]],
+    },
   ],
   // Turned off until someone turns it on.
   "demo-site-006": [

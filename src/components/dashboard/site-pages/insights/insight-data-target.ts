@@ -22,6 +22,7 @@ const FILTER_FIELDS: Partial<Record<InsightMetric, string>> = {
   campaign: "utm.campaign",
   referrer: "referrer.domain",
   engagement: "referrer.domain",
+  ai: "traffic.channel",
   lcp: "page.path",
   inp: "page.path",
   ttfb: "page.path",
