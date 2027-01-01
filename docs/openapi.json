@@ -72720,7 +72720,7 @@
       "get": {
         "operationId": "settings.tracking.get",
         "summary": "Get tracking settings",
-        "description": "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and stored legacy allowedDomains and excludedPaths projections (empty when governed by versioned blocking rules, v1 or v2). For legacy allowedDomains, domain restriction applies only when stored entries compile into executable collector allow rules; an empty list or a legacy list with zero compiled rules imposes no domain allowlist restriction.",
+        "description": "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and normalized legacy allowedDomains and excludedPaths projections (empty when governed by versioned blocking rules, v1 or v2). For legacy allowedDomains, GET returns the normalized legacy list without adding the site's primary domain; domain restriction applies only when entries compile into executable collector allow rules, whereas an empty list or a legacy list with zero compiled rules imposes no domain allowlist restriction.",
         "tags": [
           "Settings"
         ],
@@ -72917,7 +72917,7 @@
       "patch": {
         "operationId": "settings.tracking.update",
         "summary": "Update tracking settings",
-        "description": "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned blocking rules (v1 or v2) govern that field.",
+        "description": "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned blocking rules (v1 or v2) govern that field, and `allowedDomains` is rejected with a validation error (`validation_failed`) if it contains more than 200 distinct normalized entries or if a non-empty list compiles no executable collector allow rule.",
         "tags": [
           "Settings"
         ],
@@ -72972,7 +72972,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Legacy domain allowlist. When non-empty, domain restriction applies to entries that compile into executable collector allow rules (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected if versioned blocking rules (v1 or v2) govern domains or if a non-empty list compiles no executable collector allow rule."
+                    "description": "Legacy domain allowlist (up to 200 distinct normalized hostnames). When non-empty, domain restriction applies to entries that compile into executable collector allow rules (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected with a validation error if versioned blocking rules (v1 or v2) govern domains, if the normalized list exceeds 200 distinct entries, or if a non-empty list compiles no executable collector allow rule."
                   },
                   "excludedPaths": {
                     "type": "array",
@@ -84933,7 +84933,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Stored legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, GET returns the stored legacy list as-is; domain restriction takes effect only when entries compile into executable collector allow rules (include the site's primary domain if it should remain allowed), whereas an empty list or a legacy list whose entries compile to zero rules imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules."
+                "description": "Legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, GET returns the normalized legacy list without adding the site's primary domain; domain restriction takes effect only when entries compile into executable collector allow rules (include the site's primary domain if it should remain allowed), whereas an empty list or a legacy list whose entries compile to zero rules imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules."
               },
               "excludedPaths": {
                 "type": "array",

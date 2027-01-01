@@ -102,7 +102,8 @@ import {
 import { contentVersion } from "@/lib/resources/mutation/version";
 import {
   DEFAULT_SITE_SETTINGS,
-  parseDomainWhitelist,
+  MAX_LIST_ITEMS,
+  normalizeSiteDomain,
   type SiteScriptSettings,
   type SiteSettingsConfig,
   type TrackingStrength,
@@ -364,11 +365,26 @@ export function trackingSettings(
 }
 class TrackingSettingsValidationError extends Error {}
 
-function hasExecutableDomainAllowRule(
+function normalizeDistinctAllowedDomains(
   allowedDomains: readonly string[],
-): boolean {
+): string[] {
+  const deduped = new Set<string>();
+  const out: string[] = [];
+  for (const entry of allowedDomains) {
+    const normalized = normalizeSiteDomain(entry);
+    if (!normalized || deduped.has(normalized)) continue;
+    deduped.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function isValidRestAllowedDomains(allowedDomains: readonly string[]): boolean {
+  if (allowedDomains.length === 0) return true;
+  const normalized = normalizeDistinctAllowedDomains(allowedDomains);
+  if (normalized.length > MAX_LIST_ITEMS) return false;
   const compiled = parseBlockingRules({
-    domainWhitelist: parseDomainWhitelist(allowedDomains),
+    domainWhitelist: normalized,
   });
   return compiled.fields.domains.rules.some((rule) => rule.action === "allow");
 }
@@ -1037,8 +1053,7 @@ export function createResourceApplicationService(
             input as ApiV1ApplicationOperationMap["settings.tracking.update"]["input"];
           if (
             value.allowedDomains !== undefined &&
-            value.allowedDomains.length > 0 &&
-            !hasExecutableDomainAllowRule(value.allowedDomains)
+            !isValidRestAllowedDomains(value.allowedDomains)
           ) {
             return failed("invalid_input") as never;
           }

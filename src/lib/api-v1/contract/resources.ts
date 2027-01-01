@@ -143,7 +143,7 @@ export const TrackingSettingsSchema = z
     allowedDomains: z
       .array(z.string())
       .describe(
-        "Stored legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, GET returns the stored legacy list as-is; domain restriction takes effect only when entries compile into executable collector allow rules (include the site's primary domain if it should remain allowed), whereas an empty list or a legacy list whose entries compile to zero rules imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules.",
+        "Legacy domain allowlist projection. When versioned blocking rules (blockingRules v1 or v2) do not govern domains, GET returns the normalized legacy list without adding the site's primary domain; domain restriction takes effect only when entries compile into executable collector allow rules (include the site's primary domain if it should remain allowed), whereas an empty list or a legacy list whose entries compile to zero rules imposes no domain allowlist restriction. When versioned blocking rules (v1 or v2) govern domains, this legacy field is empty and effective domain filtering is governed by the versioned blocking rules.",
       ),
     excludedPaths: z
       .array(z.string())

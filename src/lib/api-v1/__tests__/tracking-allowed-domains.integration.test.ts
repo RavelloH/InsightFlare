@@ -643,7 +643,7 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
     ).toEqual({ accepted: false });
   });
 
-  it("returns stored legacy uncompilable domainWhitelist as-is on GET while actual collector matcher imposes no restriction, without mutating legacy data", async () => {
+  it("returns normalized legacy uncompilable domainWhitelist on GET while actual collector matcher imposes no restriction, without mutating legacy data", async () => {
     const { env, kv, kvPut, ingestDo } = makeEnv();
     const legacyUncompilableRaw = JSON.stringify({
       siteId: SITE_ID,
@@ -652,7 +652,7 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
     });
     kv.set(SITE_ID, legacyUncompilableRaw);
 
-    // GET returns the stored legacy list as-is without mutating existing data.
+    // GET returns the normalized legacy list without injecting primary domain or mutating existing data.
     expect((await getTracking(env)).data.allowedDomains).toEqual(["abc"]);
     expect(kvPut).not.toHaveBeenCalled();
     expect(kv.get(SITE_ID)).toBe(legacyUncompilableRaw);
@@ -734,5 +734,146 @@ describe("PATCH /api/v1/sites/{siteId}/settings/tracking allowedDomains -> colle
         "https://allowed.example",
       ),
     ).toEqual({ accepted: true });
+  });
+
+  it("returns normalized legacy KV domainWhitelist without injecting primary domain and matches actual collector behavior", async () => {
+    const { env, kv, kvPut, ingestDo } = makeEnv();
+    const legacyMixedRaw = JSON.stringify({
+      siteId: SITE_ID,
+      siteDomain: PRIMARY_DOMAIN,
+      domainWhitelist: ["https://Docs.Example.com", "bad*"],
+    });
+    kv.set(SITE_ID, legacyMixedRaw);
+
+    // GET returns the normalized legacy list without injecting primary domain or mutating KV.
+    expect((await getTracking(env)).data.allowedDomains).toEqual([
+      "docs.example.com",
+    ]);
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(kv.get(SITE_ID)).toBe(legacyMixedRaw);
+
+    // Actual collector parser + matcher allows docs.example.com and blocks primary + unrelated origins.
+    const stored = await readSiteTrackingConfigDirect(env, SITE_ID);
+    const parsed = parseBlockingRules(stored);
+    expect(parsed.fields.domains.source).toBe("legacy");
+    expect(parsed.fields.domains.lines).toEqual(["*", "-docs.example.com"]);
+    expect(
+      matchBlockingRules(parsed, {
+        originHostname: "docs.example.com",
+        hostname: "docs.example.com",
+      }).allowed,
+    ).toBe(true);
+    expect(
+      matchBlockingRules(parsed, {
+        originHostname: PRIMARY_DOMAIN,
+        hostname: PRIMARY_DOMAIN,
+      }).allowed,
+    ).toBe(false);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://docs.example.com"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, `https://${PRIMARY_DOMAIN}`),
+    ).toEqual({ accepted: false });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://other.example"),
+    ).toEqual({ accepted: false });
+  });
+
+  it("enforces the 200 distinct normalized domain boundary on REST PATCH and rejects 201 without truncating or mutating KV/cache", async () => {
+    const { env, kv, kvPut, cachePut, ingestDo } = makeEnv();
+    const domains200 = Array.from(
+      { length: 200 },
+      (_, index) => `d${index + 1}.example.test`,
+    );
+
+    // Exactly 200 distinct valid domains succeeds and all 200 are persisted and enforced.
+    const accepted200 = await patchTracking(env, {
+      allowedDomains: domains200,
+    });
+    expect(accepted200.data.allowedDomains).toEqual(domains200);
+    expect((await getTracking(env)).data.allowedDomains).toEqual(domains200);
+
+    const parsed200 = parseBlockingRules(
+      await readSiteTrackingConfigDirect(env, SITE_ID),
+    );
+    expect(
+      matchBlockingRules(parsed200, {
+        originHostname: "d1.example.test",
+        hostname: "d1.example.test",
+      }).allowed,
+    ).toBe(true);
+    expect(
+      matchBlockingRules(parsed200, {
+        originHostname: "d200.example.test",
+        hostname: "d200.example.test",
+      }).allowed,
+    ).toBe(true);
+    expect(
+      matchBlockingRules(parsed200, {
+        originHostname: "d201.example.test",
+        hostname: "d201.example.test",
+      }).allowed,
+    ).toBe(false);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://d1.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://d200.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://d201.example.test"),
+    ).toEqual({ accepted: false });
+
+    // >200 raw inputs that normalize/deduplicate to <=200 distinct entries are accepted.
+    const acceptedNormalized200 = await patchTracking(env, {
+      allowedDomains: [
+        "https://D1.Example.Test/path",
+        "bad*",
+        "   ",
+        ...domains200,
+      ],
+    });
+    expect(acceptedNormalized200.data.allowedDomains).toEqual(domains200);
+
+    const persistedBeforeRejected = kv.get(SITE_ID);
+    kvPut.mockClear();
+    cachePut.mockClear();
+
+    // 201 distinct normalized valid domains is rejected with 400 validation_failed (no silent truncation).
+    const domains201 = [...domains200, "d201.example.test"];
+    const rejected201 = await patchTrackingResponse(env, {
+      allowedDomains: domains201,
+    });
+    expect(rejected201.status).toBe(400);
+    expect(await rejected201.json()).toMatchObject({
+      error: { code: "validation_failed" },
+    });
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(cachePut).not.toHaveBeenCalled();
+    expect(kv.get(SITE_ID)).toBe(persistedBeforeRejected);
+
+    // 200 valid + 1 distinct normalized uncompilable entry (201 normalized total) is also rejected.
+    const rejected201Mixed = await patchTrackingResponse(env, {
+      allowedDomains: [...domains200, "abc"],
+    });
+    expect(rejected201Mixed.status).toBe(400);
+    expect(await rejected201Mixed.json()).toMatchObject({
+      error: { code: "validation_failed" },
+    });
+    expect(kvPut).not.toHaveBeenCalled();
+    expect(cachePut).not.toHaveBeenCalled();
+
+    // Existing persisted allowlist and collector behavior remain unchanged after rejected PATCHes.
+    expect((await getTracking(env)).data.allowedDomains).toEqual(domains200);
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://d1.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://d200.example.test"),
+    ).toEqual({ accepted: true });
+    expect(
+      await sendCollectFromOrigin(env, ingestDo, "https://d201.example.test"),
+    ).toEqual({ accepted: false });
   });
 });
