@@ -48,7 +48,7 @@ export interface CmpConfig {
 }
 
 export interface RuntimeConfig {
-  /** Served SDK asset build, used only in Vitals diagnostics. */
+  /** Served SDK asset build, for the Vitals diagnostics of the debug plugin. */
   sdkBuild?: string;
   cmp?: CmpConfig;
   clipboard?: TextConfig;
@@ -61,6 +61,9 @@ export interface RuntimeConfig {
   urlParameterPolicy?: UrlParameterPolicy;
   /** Worker-only selector. The assembler omits this from browser config. */
   allowPageUrlHook?: true;
+  /** Worker-only selector: ship the code that runs a page's beforeSend.
+   * Only false leaves it out. Then a page that sets one records nothing. */
+  beforeSend?: boolean;
   /** visit resume window after the page was hidden (ms) */
   window: number;
   /** Worker-only selector: ship the privacy signal gate. */

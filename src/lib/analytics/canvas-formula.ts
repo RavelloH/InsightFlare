@@ -372,7 +372,11 @@ function columnType(
     column.type === "instant" ? "instant" : column.unit,
   );
   if (!unit) return fail("incompatible_units", offset);
-  return numberType(unit);
+  // How many there are is a plain number: Explore counts carry no unit while
+  // reports say "count", and both go with each other and with literals.
+  return numberType(
+    unit.dimension === "count" ? { ...unit, dimension: "dimensionless" } : unit,
+  );
 }
 const isAbsent = (value: FormulaValue): value is UnknownValue =>
   value.kind === "null" || value.kind === "missing";

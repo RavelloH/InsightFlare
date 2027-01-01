@@ -2317,7 +2317,13 @@ describe("Dashboard admission coverage margin", () => {
           data: { name: "Invalid goal", config: invalid },
         }),
       ).rejects.toMatchObject({
-        issues: [{ path: ["data", "config"], reason: "invalid-canvas-config" }],
+        issues: [
+          {
+            path: expect.arrayContaining(["queries", "sourceParams", "goalId"]),
+            reason: "QUERY_INVALID",
+            suggestion: "goal.converted needs the id of a goal.",
+          },
+        ],
       });
       await expect(
         runDashboardResource(env, access, "save_resource", {

@@ -1,17 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 
-import type { AiUsageDay, AiUsagePoint } from "@/lib/ai/config";
+import type { AiUnit, AiUsageEntry, AiUsageReport } from "@/lib/ai/config";
 import type { Env } from "@/lib/edge/types";
 
 const DAY_MS = 86_400_000;
 /** A request that never reports back is charged its full estimate. */
 export const RESERVATION_TTL_MS = 10 * 60_000;
 
-/** Providers bill in different units, and each unit keeps its own account. */
-export type AiUnit = "neurons";
-
 export interface AiReservationInput {
   id: string;
+  /** Each unit keeps its own account. */
   unit: AiUnit;
   userId: string;
   feature: string;
@@ -32,6 +30,8 @@ export interface AiSettlement {
   /** Null when the provider did not report a cost: charge the estimate. */
   amount: number | null;
   inputTokens?: number;
+  /** Part of the input that the provider read from its cache. */
+  cachedTokens?: number;
   outputTokens?: number;
   /** The provider refused because its own allowance is used up. */
   providerExhausted?: boolean;
@@ -53,6 +53,9 @@ type UsageRow = {
   feature: string;
   model: string;
   amount: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
   requests: number;
 };
 
@@ -89,6 +92,13 @@ export class AiUsageLedger extends DurableObject<Env> {
       feature TEXT NOT NULL, model TEXT NOT NULL, amount REAL NOT NULL,
       input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
       requests INTEGER NOT NULL,
+      PRIMARY KEY (day, unit, user_id, feature, model)
+    ) WITHOUT ROWID`);
+    // Not a column of "usage": the version before this one writes that table by
+    // position, and has to keep working when a deployment is rolled back.
+    sql.exec(`CREATE TABLE IF NOT EXISTS cached_input (
+      day TEXT NOT NULL, unit TEXT NOT NULL, user_id TEXT NOT NULL,
+      feature TEXT NOT NULL, model TEXT NOT NULL, tokens INTEGER NOT NULL,
       PRIMARY KEY (day, unit, user_id, feature, model)
     ) WITHOUT ROWID`);
     sql.exec(`CREATE TABLE IF NOT EXISTS exhausted (
@@ -142,7 +152,7 @@ export class AiUsageLedger extends DurableObject<Env> {
         input.amount >= 0
           ? input.amount
           : row.estimate;
-      this.charge(row, amount, input.inputTokens, input.outputTokens);
+      this.charge(row, amount, input);
       if (input.providerExhausted)
         this.storage.sql.exec(
           "INSERT OR IGNORE INTO exhausted VALUES (?, ?)",
@@ -152,51 +162,33 @@ export class AiUsageLedger extends DurableObject<Env> {
     });
   }
 
-  async today(unit: AiUnit): Promise<AiUsageDay> {
+  /** Today and the days before it, all read at the same moment. */
+  async history(unit: AiUnit, days: number): Promise<AiUsageReport> {
     const now = Date.now();
-    const day = utcDay(now);
+    const lastDay = utcDay(now);
+    const first = utcDay(now - (days - 1) * DAY_MS);
     return this.storage.transactionSync(() => {
       this.expire(now);
-      const entries = this.storage.sql
-        .exec<UsageRow>(
-          "SELECT user_id, feature, model, amount, requests FROM usage WHERE day = ? AND unit = ? ORDER BY amount DESC",
-          day,
-          unit,
-        )
-        .toArray()
-        .map((row) => ({
-          userId: row.user_id,
-          feature: row.feature,
-          model: row.model,
-          neurons: row.amount,
-          requests: row.requests,
-        }));
       return {
-        day,
-        usedNeurons: this.sum("usage", day, unit),
-        reservedNeurons: this.sum("reservations", day, unit),
-        providerExhausted: this.isExhausted(day, unit),
-        entries,
+        days,
+        lastDay,
+        used: this.sum("usage", lastDay, unit),
+        reserved: this.sum("reservations", lastDay, unit),
+        providerExhausted: this.isExhausted(lastDay, unit),
+        points: this.storage.sql
+          .exec<{
+            day: string;
+            feature: string;
+            amount: number;
+            requests: number;
+          }>(
+            "SELECT day, feature, SUM(amount) AS amount, SUM(requests) AS requests FROM usage WHERE day >= ? AND unit = ? GROUP BY day, feature ORDER BY day, feature",
+            first,
+            unit,
+          )
+          .toArray(),
+        entries: this.entriesSince(first, unit),
       };
-    });
-  }
-
-  /** Settled totals of today and the days before it, oldest first. */
-  async history(
-    unit: AiUnit,
-    days: number,
-  ): Promise<{ today: string; points: AiUsagePoint[] }> {
-    const now = Date.now();
-    return this.storage.transactionSync(() => {
-      this.expire(now);
-      const points = this.storage.sql
-        .exec<{ day: string; neurons: number; requests: number }>(
-          "SELECT day, SUM(amount) AS neurons, SUM(requests) AS requests FROM usage WHERE day > ? AND unit = ? GROUP BY day ORDER BY day",
-          utcDay(now - days * DAY_MS),
-          unit,
-        )
-        .toArray();
-      return { today: utcDay(now), points };
     });
   }
 
@@ -213,9 +205,38 @@ export class AiUsageLedger extends DurableObject<Env> {
         )
         .toArray();
       this.storage.sql.exec("DELETE FROM usage WHERE day <= ?", oldest);
+      this.storage.sql.exec("DELETE FROM cached_input WHERE day <= ?", oldest);
       this.storage.sql.exec("DELETE FROM exhausted WHERE day <= ?", oldest);
       return Number(row?.days ?? 0);
     });
+  }
+
+  /** Who used what for which feature, largest first. */
+  private entriesSince(day: string, unit: AiUnit): AiUsageEntry[] {
+    return this.storage.sql
+      .exec<UsageRow>(
+        `SELECT user_id, feature, model, SUM(amount) AS amount,
+           SUM(input_tokens) AS input_tokens,
+           SUM(COALESCE(tokens, 0)) AS cached_tokens,
+           SUM(output_tokens) AS output_tokens, SUM(requests) AS requests
+         FROM usage LEFT JOIN cached_input
+           USING (day, unit, user_id, feature, model)
+         WHERE day >= ? AND unit = ?
+         GROUP BY user_id, feature, model ORDER BY SUM(amount) DESC`,
+        day,
+        unit,
+      )
+      .toArray()
+      .map((row) => ({
+        userId: row.user_id,
+        feature: row.feature,
+        model: row.model,
+        amount: row.amount,
+        inputTokens: row.input_tokens,
+        cachedTokens: row.cached_tokens,
+        outputTokens: row.output_tokens,
+        requests: row.requests,
+      }));
   }
 
   private isExhausted(day: string, unit: string): boolean {
@@ -262,12 +283,16 @@ export class AiUsageLedger extends DurableObject<Env> {
   private charge(
     row: ReservationRow,
     amount: number,
-    inputTokens?: number,
-    outputTokens?: number,
+    tokens: Pick<
+      AiSettlement,
+      "inputTokens" | "cachedTokens" | "outputTokens"
+    > = {},
   ): void {
     this.storage.sql.exec("DELETE FROM reservations WHERE id = ?", row.id);
     this.storage.sql.exec(
-      `INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `INSERT INTO usage (day, unit, user_id, feature, model, amount,
+         input_tokens, output_tokens, requests)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
        ON CONFLICT (day, unit, user_id, feature, model) DO UPDATE SET
          amount = amount + excluded.amount,
          input_tokens = input_tokens + excluded.input_tokens,
@@ -279,9 +304,21 @@ export class AiUsageLedger extends DurableObject<Env> {
       row.feature,
       row.model,
       amount,
-      tokenCount(inputTokens),
-      tokenCount(outputTokens),
+      tokenCount(tokens.inputTokens),
+      tokenCount(tokens.outputTokens),
     );
+    const cached = tokenCount(tokens.cachedTokens);
+    if (cached > 0)
+      this.storage.sql.exec(
+        `INSERT INTO cached_input VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET tokens = tokens + excluded.tokens`,
+        row.day,
+        row.unit,
+        row.user_id,
+        row.feature,
+        row.model,
+        cached,
+      );
   }
 
   private expire(now: number): void {

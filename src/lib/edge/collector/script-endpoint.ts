@@ -162,6 +162,7 @@ export async function handleTrackerScriptRequest(
       settings.domainWhitelist,
       settings.pathBlacklist,
       settings.pageUrlHookEnabled === true,
+      settings.beforeSendEnabled !== false,
       settings.blockingRules,
       settings.botProtectionEnabled,
       settings.hostingProxyBlockingEnabled,
@@ -200,6 +201,7 @@ export async function handleTrackerScriptRequest(
     euMode,
     sessionWindowMs,
     allowPageUrlHook,
+    beforeSend: settings.beforeSendEnabled,
   });
   try {
     script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {

@@ -37,10 +37,13 @@ type ParamOf<Kind extends CardPresetParam["kind"]> = Extract<
   { kind: Kind }
 >;
 type ResourceParam = ParamOf<"event" | "property" | "goal" | "funnel">;
+type PropertyFields = readonly { path: string; valueType: string }[];
 
 const LIST_DAYS = 30;
 /** The dashboard's range, widened so a short one still lists what exists. */
-function listWindow({ timeRange }: CanvasCardSelection): TimeWindow {
+export function presetResourceWindow({
+  timeRange,
+}: CanvasCardSelection): TimeWindow {
   const range = timeRange?.kind === "absolute" ? timeRange : undefined;
   // Whole hours, so the same list is not asked for again on every render.
   const to = range
@@ -65,8 +68,9 @@ function usePresetResources(
   siteId: string,
   event: string,
   selection: CanvasCardSelection,
+  propertyFields?: PropertyFields,
 ) {
-  const window = listWindow(selection);
+  const window = presetResourceWindow(selection);
   const range = [window.from, window.to, window.timeZone];
   const events = useQuery({
     queryKey: ["custom-dashboard", "preset-events", siteId, ...range],
@@ -103,11 +107,14 @@ function usePresetResources(
         window,
         parsed?.system ? event : parsed?.name,
         undefined,
-        { limit: 100, signal },
+        { limit: 100, signal, eventKey: parsed ? event : undefined },
       );
       return data.items;
     },
-    enabled: param.kind === "property" && Boolean(siteId && event),
+    enabled:
+      param.kind === "property" &&
+      propertyFields === undefined &&
+      Boolean(siteId && event),
     staleTime: 60_000,
   });
   const goals = useQuery(siteGoalsQueryOptions(siteId, param.kind === "goal"));
@@ -125,7 +132,7 @@ function usePresetResources(
     case "property":
       return {
         query: properties,
-        options: (properties.data ?? [])
+        options: (propertyFields ?? properties.data ?? [])
           .filter(({ valueType }) => valueType === param.valueType)
           .map(({ path }) => ({ id: path, label: path.replace(/^\//, "") })),
       };
@@ -142,6 +149,7 @@ function ResourceField({
   values,
   selection,
   messages,
+  propertyFields,
   onChange,
 }: {
   readonly param: ResourceParam;
@@ -149,6 +157,7 @@ function ResourceField({
   readonly values: CardPresetValues;
   readonly selection: CanvasCardSelection;
   readonly messages: AppMessages;
+  readonly propertyFields?: PropertyFields;
   readonly onChange: (value: string) => void;
 }) {
   const copy = messages.customDashboards.presets;
@@ -161,6 +170,7 @@ function ResourceField({
     siteId,
     String(event ?? ""),
     selection,
+    propertyFields,
   );
   const empty = {
     event: copy.emptyEvents,
@@ -268,7 +278,7 @@ function choiceLabel(
 
 /** Answers that name something of a source or event no longer chosen. */
 export function changePresetValue(
-  preset: CardPresetDefinition,
+  preset: Pick<CardPresetDefinition, "params">,
   values: CardPresetValues,
   id: string,
   value: CardPresetValue | undefined,
@@ -295,18 +305,23 @@ export function CardPresetForm({
   selection,
   locale,
   messages,
+  propertyFields,
   onChange,
 }: {
-  readonly preset: CardPresetDefinition;
+  readonly preset: Pick<CardPresetDefinition, "params">;
   readonly values: CardPresetValues;
   readonly catalog: SourceCatalog;
   readonly selection: CanvasCardSelection;
   readonly locale: Locale;
   readonly messages: AppMessages;
+  readonly propertyFields?: PropertyFields;
   readonly onChange: (values: CardPresetValues) => void;
 }) {
   const copy = messages.customDashboards.presets;
-  const labels: Readonly<Record<string, string | undefined>> = copy.params;
+  const labels: Readonly<Record<string, string | undefined>> = {
+    ...copy.params,
+    ...messages.customAnalyses.params,
+  };
   if (!preset.params.length)
     return <p className="text-sm text-muted-foreground">{copy.noSettings}</p>;
   return (
@@ -367,6 +382,7 @@ export function CardPresetForm({
                 values={values}
                 selection={selection}
                 messages={messages}
+                propertyFields={propertyFields}
                 onChange={set}
               />
             );

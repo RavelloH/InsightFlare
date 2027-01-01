@@ -9,6 +9,7 @@ const HOUR_MS = 3_600_000;
 export interface DemoCanvasEvent {
   readonly eventId: string;
   readonly eventName: string;
+  readonly system?: boolean;
   readonly occurredAt: number;
   readonly source: "browser" | "server";
   readonly properties: Readonly<

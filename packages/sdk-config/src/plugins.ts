@@ -51,6 +51,8 @@ export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
  */
 export const TRACKER_SHARED = [
   "privacySignals",
+  "hookRecord",
+  "beforeSend",
   "hide",
   "delegate",
   "listen",
@@ -75,6 +77,7 @@ export const TRACKER_SHARED = [
   "samePage",
   "leave",
   "forms",
+  "formTrack",
   "playback",
   "embeds",
   "layer",
@@ -97,6 +100,7 @@ export const TRACKER_DEPENDENCIES: Readonly<
   Record<TrackerFeature, readonly TrackerShared[]> &
     Partial<Record<TrackerShared, readonly TrackerShared[]>>
 > = {
+  beforeSend: ["hookRecord"],
   privacyText: ["privacyPersonal"],
   privacyQuery: ["privacyText"],
   privacyIdentifier: ["privacyPersonal"],
@@ -109,14 +113,8 @@ export const TRACKER_DEPENDENCIES: Readonly<
   targets: ["linkTarget", "privacyUrl"],
   linkActivation: ["listen", "elementsCore"],
   leave: ["hide"],
-  forms: [
-    "listen",
-    "record",
-    "elementsCore",
-    "elementsName",
-    "targets",
-    "leave",
-  ],
+  forms: ["elementsCore", "elementsName", "targets"],
+  formTrack: ["listen"],
   playback: ["record", "leave"],
   embeds: [
     "listen",
@@ -162,7 +160,7 @@ export const TRACKER_DEPENDENCIES: Readonly<
     "linkTarget",
     "privacyUrl",
   ],
-  fileSelection: ["forms"],
+  fileSelection: ["listen", "record", "forms"],
   fileDownloads: [
     "linkActivation",
     "record",
@@ -190,8 +188,8 @@ export const TRACKER_DEPENDENCIES: Readonly<
   uiInteraction: ["listen", "record", "elementsName", "elementsText"],
   elementClick: ["listen", "record", "elementsName", "elementsText"],
   elementImpression: ["listen", "record", "elementsCore", "elementsName"],
-  formInteraction: ["forms"],
-  formField: ["forms", "sensitiveFields"],
+  formInteraction: ["record", "leave", "forms", "formTrack"],
+  formField: ["record", "leave", "forms", "formTrack", "sensitiveFields"],
   clipboard: ["listen", "record", "elementsName", "elementsText"],
   htmlMedia: ["listen", "elementsName", "elementsText", "targets", "playback"],
   siteSearch: ["hide", "listen", "privacyQuery", "privacyPath", "record"],

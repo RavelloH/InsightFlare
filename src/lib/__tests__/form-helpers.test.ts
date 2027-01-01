@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   assertContentSize,
   bodyStr,
+  parseBoundedRequestBody,
   parseFormBool,
   parseRequestBody,
   safeLoginNext,
@@ -97,6 +98,244 @@ describe("Form Validation and Parser Helpers", () => {
         siteId: "789",
         enabled: "true", // FormData parses fields as strings
       });
+    });
+  });
+
+  describe("parseBoundedRequestBody", () => {
+    function makeStreamingRequest(
+      chunks: Uint8Array[],
+      headers: Record<string, string>,
+      onCancel?: () => void,
+    ): Request {
+      let index = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = chunks[index++];
+          if (!next) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(next);
+        },
+        cancel() {
+          onCancel?.();
+        },
+      });
+      return {
+        headers: new Headers(headers),
+        body: stream,
+      } as unknown as Request;
+    }
+
+    it("parses valid JSON, urlencoded, and multipart/form-data within the byte limit", async () => {
+      const jsonReq = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ username: "admin", password: "secret" }),
+      });
+      await expect(parseBoundedRequestBody(jsonReq, 1024)).resolves.toEqual({
+        ok: true,
+        body: { username: "admin", password: "secret" },
+      });
+
+      const urlencodedReq = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "username=admin&password=secret&next=%2Fapp",
+      });
+      await expect(
+        parseBoundedRequestBody(urlencodedReq, 1024),
+      ).resolves.toEqual({
+        ok: true,
+        body: { username: "admin", password: "secret", next: "/app" },
+      });
+
+      const formData = new FormData();
+      formData.append("username", "admin");
+      formData.append("password", "secret");
+      const multipartReq = new Request("http://localhost/api", {
+        method: "POST",
+        body: formData,
+      });
+      await expect(
+        parseBoundedRequestBody(multipartReq, 1024),
+      ).resolves.toEqual({
+        ok: true,
+        body: { username: "admin", password: "secret" },
+      });
+    });
+
+    it("accepts a payload at the exact maxSize boundary", async () => {
+      const prefix = '{"v":"';
+      const suffix = '"}';
+      const maxSize = 64;
+      const value = "a".repeat(maxSize - prefix.length - suffix.length);
+      const raw = `${prefix}${value}${suffix}`;
+      expect(new TextEncoder().encode(raw).byteLength).toBe(maxSize);
+
+      const req = makeStreamingRequest([new TextEncoder().encode(raw)], {
+        "content-type": "application/json",
+      });
+      await expect(parseBoundedRequestBody(req, maxSize)).resolves.toEqual({
+        ok: true,
+        body: { v: value },
+      });
+    });
+
+    it("rejects oversized streams with missing or understated Content-Length and cancels the stream", async () => {
+      let cancelled = false;
+      const missingClReq = makeStreamingRequest(
+        [new Uint8Array(40), new Uint8Array(25), new Uint8Array(100)],
+        { "content-type": "application/json" },
+        () => {
+          cancelled = true;
+        },
+      );
+      await expect(parseBoundedRequestBody(missingClReq, 64)).resolves.toEqual({
+        ok: false,
+        reason: "too_large",
+      });
+      expect(cancelled).toBe(true);
+
+      let understatedCancelled = false;
+      const understatedClReq = makeStreamingRequest(
+        [new Uint8Array(32), new Uint8Array(33), new Uint8Array(100)],
+        { "content-type": "application/json", "content-length": "10" },
+        () => {
+          understatedCancelled = true;
+        },
+      );
+      await expect(
+        parseBoundedRequestBody(understatedClReq, 64),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "too_large",
+      });
+      expect(understatedCancelled).toBe(true);
+    });
+
+    it("returns invalid_body for empty, malformed, non-object, invalid UTF-8, or unsupported payloads", async () => {
+      const emptyReq = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+      });
+      await expect(parseBoundedRequestBody(emptyReq, 1024)).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+
+      const truncatedJson = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"username":"admin"',
+      });
+      await expect(
+        parseBoundedRequestBody(truncatedJson, 1024),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+
+      const jsonArray = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '["admin"]',
+      });
+      await expect(parseBoundedRequestBody(jsonArray, 1024)).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+
+      const invalidUtf8Json = makeStreamingRequest(
+        [new Uint8Array([0xff, 0xfe])],
+        { "content-type": "application/json" },
+      );
+      await expect(
+        parseBoundedRequestBody(invalidUtf8Json, 1024),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+
+      const invalidUtf8Form = makeStreamingRequest(
+        [new Uint8Array([0xff, 0xfe])],
+        { "content-type": "application/x-www-form-urlencoded" },
+      );
+      await expect(
+        parseBoundedRequestBody(invalidUtf8Form, 1024),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+
+      const invalidMultipart = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "multipart/form-data" },
+        body: "--not-a-valid-multipart-body",
+      });
+      await expect(
+        parseBoundedRequestBody(invalidMultipart, 1024),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+
+      const unsupportedCt = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: "hello",
+      });
+      await expect(
+        parseBoundedRequestBody(unsupportedCt, 1024),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+
+      const erroredStreamReq = {
+        headers: new Headers({ "content-type": "application/json" }),
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            controller.error(new Error("stream read failed"));
+          },
+        }),
+      } as unknown as Request;
+      await expect(
+        parseBoundedRequestBody(erroredStreamReq, 1024),
+      ).resolves.toEqual({
+        ok: false,
+        reason: "invalid_body",
+      });
+    });
+
+    it("supports allowEmpty and fallbackJsonWithoutContentType when requested", async () => {
+      const emptyReq = new Request("http://localhost/api", { method: "POST" });
+      await expect(
+        parseBoundedRequestBody(emptyReq, 1024, {
+          allowEmpty: true,
+          fallbackJsonWithoutContentType: true,
+        }),
+      ).resolves.toEqual({ ok: true, body: {} });
+
+      const whitespaceJson = new Request("http://localhost/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "   ",
+      });
+      await expect(
+        parseBoundedRequestBody(whitespaceJson, 1024, { allowEmpty: true }),
+      ).resolves.toEqual({ ok: true, body: {} });
+
+      const noCtJson = new Request("http://localhost/api", {
+        method: "POST",
+        body: JSON.stringify({ next: "/en/app" }),
+      });
+      await expect(
+        parseBoundedRequestBody(noCtJson, 1024, {
+          allowEmpty: true,
+          fallbackJsonWithoutContentType: true,
+        }),
+      ).resolves.toEqual({ ok: true, body: { next: "/en/app" } });
     });
   });
 

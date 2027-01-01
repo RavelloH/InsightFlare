@@ -134,9 +134,20 @@ export function d1FilterSqlHistoryMiddleware(
       };
       readonly current?: FilterQuerySide;
       readonly reference?: FilterQuerySide;
+      readonly comparison?: {
+        readonly current: FilterQuerySide;
+        readonly reference: FilterQuerySide;
+      };
     };
     const comparison = Boolean(query.current && query.reference);
-    const sides = comparison ? [query.current!, query.reference!] : [query];
+    // The page list carries its comparison beside its own period.
+    const listComparison =
+      operation === "pages-dashboard" ? query.comparison : undefined;
+    const sides = comparison
+      ? [query.current!, query.reference!]
+      : listComparison
+        ? [query, listComparison.current, listComparison.reference]
+        : [query];
     if (!sides.some(advancedSide)) return next(input);
     const subject = query.context.subject;
     const siteIds =
@@ -202,6 +213,17 @@ export function d1FilterSqlHistoryMiddleware(
         reference: prepare(query.reference!),
       });
     }
-    return next(prepare(query));
+    return next({
+      ...prepare(query),
+      ...(listComparison
+        ? {
+            comparison: {
+              ...listComparison,
+              current: prepare(listComparison.current),
+              reference: prepare(listComparison.reference),
+            },
+          }
+        : {}),
+    });
   };
 }

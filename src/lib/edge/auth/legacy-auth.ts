@@ -11,10 +11,10 @@ import { verifyTurnstileToken } from "@/lib/edge/auth/turnstile-siteverify";
 import { getInvocationLogger } from "@/lib/edge/observability/bindings";
 import type { Env } from "@/lib/edge/types";
 import {
-  assertContentSize,
   BODY_SIZE_LIMITS,
   bodyStr,
-  parseRequestBody,
+  parseBoundedRequestBody,
+  payloadTooLargeResponse,
   safeLoginNext,
 } from "@/lib/form-helpers";
 import { bad, errorResponse, jsonResponseFor, na, una } from "@/lib/response";
@@ -50,10 +50,14 @@ export async function handleLegacyAuthLogin(
 ): Promise<Response> {
   if (request.method !== "POST") return na(request);
 
-  const sizeError = assertContentSize(request, BODY_SIZE_LIMITS.LOGIN);
-  if (sizeError) return sizeError;
-
-  const body = await parseRequestBody(request);
+  const parsed = await parseBoundedRequestBody(request, BODY_SIZE_LIMITS.LOGIN);
+  if (!parsed.ok) {
+    if (parsed.reason === "too_large") {
+      return payloadTooLargeResponse(BODY_SIZE_LIMITS.LOGIN);
+    }
+    return bad("Invalid request body", "invalid_body", request);
+  }
+  const body = parsed.body;
   const username = bodyStr(body, "username") || bodyStr(body, "email");
   const password = String(body.password ?? "");
   const turnstileToken = bodyStr(body, "turnstileToken");

@@ -132,6 +132,8 @@ function serializeSiteTrackingConfig(
 
   if (settings.pageUrlHookEnabled !== undefined)
     payload.pageUrlHookEnabled = settings.pageUrlHookEnabled;
+  if (settings.beforeSendEnabled !== undefined)
+    payload.beforeSendEnabled = settings.beforeSendEnabled;
   const parsedBlockingRules = parseBlockingRules(settings);
   if (parsedBlockingRules.fields.domains.source !== "versioned") {
     payload.domainWhitelist = settings.domainWhitelist;

@@ -2,7 +2,12 @@ import type { DataShape } from "./config";
 
 /** duration-ms: time on site (minutes and seconds); latency-ms: web vitals. */
 export type DataUnit =
-  "count" | "ratio" | "duration-ms" | "latency-ms" | "decimal";
+  | "count"
+  | "ratio"
+  | "duration-ms"
+  | "latency-ms"
+  | "decimal"
+  | "currency-minor";
 /** Which direction of change is good; drives delta colouring. */
 export type DataPolarity = "higher-better" | "lower-better" | "neutral";
 export type DataSourceKind = "site" | "team" | "sites";
@@ -24,6 +29,9 @@ export interface DataDefinition {
     | "performance"
     | "realtime"
     | "retention"
+    | "revenue"
+    | "attribution"
+    | "path"
     | "calculated";
   readonly unit: DataUnit;
   readonly polarity: DataPolarity;
@@ -78,6 +86,58 @@ const TEAM_SERIES: Partial<DataDefinition> = {
  */
 export const DATA_DEFINITIONS: Readonly<Record<string, DataDefinition>> =
   Object.fromEntries([
+    define("revenue.gross", "revenue", "currency-minor", "higher-better", [
+      "scalar",
+      "time-series",
+      "category-series",
+    ]),
+    define("revenue.net", "revenue", "currency-minor", "higher-better", [
+      "scalar",
+      "time-series",
+      "category-series",
+    ]),
+    define("revenue.refunds", "revenue", "currency-minor", "lower-better", [
+      "scalar",
+      "time-series",
+      "category-series",
+    ]),
+    define("revenue.orders", "revenue", "count", "higher-better", [
+      "scalar",
+      "time-series",
+      "category-series",
+    ]),
+    define("revenue.aov", "revenue", "currency-minor", "higher-better", [
+      "scalar",
+    ]),
+    define(
+      "attribution.conversions",
+      "attribution",
+      "decimal",
+      "higher-better",
+      ["scalar", "time-series", "category-series"],
+    ),
+    define(
+      "attribution.conversion-rate",
+      "attribution",
+      "ratio",
+      "higher-better",
+      ["scalar"],
+    ),
+    define(
+      "attribution.revenue",
+      "attribution",
+      "currency-minor",
+      "higher-better",
+      ["scalar", "category-series"],
+    ),
+    define("path.sessions", "path", "count", "neutral", [
+      "scalar",
+      "category-series",
+    ]),
+    define("path.total", "path", "count", "neutral", ["scalar"]),
+    define("path.started", "path", "count", "neutral", ["scalar"]),
+    define("path.average-steps", "path", "decimal", "neutral", ["scalar"]),
+    define("path.edges", "path", "count", "neutral", ["category-series"]),
     define(
       "traffic.visitors",
       "traffic",

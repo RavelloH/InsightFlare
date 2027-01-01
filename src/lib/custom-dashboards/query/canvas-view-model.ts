@@ -533,6 +533,9 @@ function sumCells(cells: readonly DatasetValue[]): DatasetValue {
   };
 }
 
+/** The column by which a split marks the row that adds up the smaller groups. */
+export const REMAINDER_COLUMN = "canvas-other";
+
 /**
  * A query grouped by more dimensions than the chart shows repeats its
  * categories, so sums are added up over the ones left out. Null when the
@@ -576,6 +579,7 @@ function groupByCategories(
     (column) =>
       names.includes(column.id) ||
       summed(column) ||
+      column.id === REMAINDER_COLUMN ||
       repeated.every((rows) => {
         const same = createDatasetKey([readDatasetValue(rows[0]!, column.id)]);
         return rows.every(
@@ -594,11 +598,22 @@ function groupByCategories(
           column.id,
           summed(column)
             ? sumCells(rows.map((row) => readDatasetValue(row, column.id)))
-            : readDatasetValue(rows[0]!, column.id),
+            : column.id === REMAINDER_COLUMN
+              ? remainderOf(rows)
+              : readDatasetValue(rows[0]!, column.id),
         ]),
       ),
     })),
   };
+}
+
+/** Rows added up hold the smaller groups as soon as one of them does. */
+function remainderOf(rows: readonly DatasetRow[]) {
+  const cells = rows.map((row) => readDatasetValue(row, REMAINDER_COLUMN));
+  return (
+    cells.find((cell) => cell.kind === "value" && cell.value === true) ??
+    cells[0]!
+  );
 }
 
 /** Shares are drawn over a ranked breakdown's own whole, when it has one. */
@@ -810,7 +825,8 @@ export function formatCanvasFieldCell(
   const { column } = field;
   if (
     column.type === "interval" &&
-    column.unit &&
+    (column.unit ||
+      canvasFieldOverride(field, visual)?.format === "duration") &&
     typeof cell.value === "object"
   ) {
     const numeric = {
@@ -979,6 +995,18 @@ export function formatCanvasFieldCell(
   );
 }
 
+/** Units that only say what kind of number a field holds. */
+const UNWRITTEN_UNITS: ReadonlySet<string> = new Set([
+  "count",
+  "decimal",
+  "ratio",
+]);
+
+/** A field's unit as text for a reader, if it has one worth writing. */
+export function canvasUnitText(unit: string | null): string | undefined {
+  return unit && !UNWRITTEN_UNITS.has(unit) ? unit : undefined;
+}
+
 export function canvasRawNumericLabel(
   cell: DatasetValue,
   field: CanvasBoundField,
@@ -989,7 +1017,6 @@ export function canvasRawNumericLabel(
     (typeof cell.value !== "number" && typeof cell.value !== "string")
   )
     return undefined;
-  return (
-    String(cell.value) + (field.column.unit ? " " + field.column.unit : "")
-  );
+  const unit = canvasUnitText(field.column.unit);
+  return String(cell.value) + (unit ? " " + unit : "");
 }

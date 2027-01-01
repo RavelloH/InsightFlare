@@ -46,6 +46,7 @@ interface EventsClientPageProps {
   siteDomain: string;
   pathname: string;
   deferredReads?: DeferredPrivateReads | null;
+  canCreateAnalysis?: boolean;
 }
 function emptySummary(): EventsSummaryData {
   return {
@@ -169,6 +170,7 @@ export function EventsClientPage({
   siteDomain,
   pathname,
   deferredReads,
+  canCreateAnalysis,
 }: EventsClientPageProps) {
   const queryReady = useDashboardQueryReady();
   const transport = useDashboardDeferredReadTransport(deferredReads);
@@ -451,6 +453,7 @@ export function EventsClientPage({
             siteDomain={siteDomain}
             pathname={pathname}
             eventName={detailEventName}
+            canCreateAnalysis={canCreateAnalysis}
           />
         </DetailModal>
       ) : null}

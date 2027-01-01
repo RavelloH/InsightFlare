@@ -58,7 +58,10 @@ import {
 } from "@/lib/dashboard/client/data";
 import { startTechnologyInitialReads } from "@/lib/dashboard/client/data/browser";
 import { deviceCrossBreakdownQueryOptions } from "@/lib/dashboard/client/data/devices";
-import { startEventsInitialReads } from "@/lib/dashboard/client/data/events";
+import {
+  fetchEventComparisonTab,
+  startEventsInitialReads,
+} from "@/lib/dashboard/client/data/events";
 import { startGeoInitialReads } from "@/lib/dashboard/client/data/geo";
 import { startOverviewInitialReads } from "@/lib/dashboard/client/data/overview";
 import { pagesListQueryOptions } from "@/lib/dashboard/client/data/pages";
@@ -89,10 +92,12 @@ import {
   privateReadIdentity,
 } from "@/lib/dashboard/client/request";
 import { withComparison } from "@/lib/dashboard/client/utils";
+import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import { dashboardFilterDocumentFromPresentation } from "@/lib/dashboard/filter-state";
 import { parseFilterDocumentFromSearchParams } from "@/lib/dashboard/query-state";
 import { isErrorEnvelope } from "@/lib/demo/realtime/envelope";
 import { handleDemoRequest } from "@/lib/demo/runtime";
+import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract/helpers";
 import {
   analyticsFilterRegistry,
   attachFilterScopePreference,
@@ -2076,6 +2081,42 @@ describe("Dashboard Client Data Processing Utilities", () => {
           ],
         ]),
       );
+    });
+
+    it("names system events in the list of events, never a custom one", async () => {
+      const item = (label: string, kind: string) => ({
+        label,
+        value: label,
+        kind,
+        views: 2,
+        sessions: 1,
+        visitors: 1,
+      });
+      globalThis.fetch = vi.fn(async () =>
+        freshJsonResponse({
+          ok: true,
+          data: {
+            items: [item("#copy", "observation"), item("#copy", "custom")],
+            pagination: {
+              limit: 100,
+              returned: 2,
+              hasMore: false,
+              nextCursor: null,
+            },
+          },
+        }),
+      ) as any;
+      const { items } = await fetchEventComparisonTab(
+        "site",
+        mockWindow,
+        "name",
+        EMPTY_FILTER_DOCUMENT,
+      );
+      expect(items.map(({ label }) => label)).toEqual([
+        eventDisplayLabel("#copy", "observation"),
+        "#copy",
+      ]);
+      expect(items[0]!.label).not.toBe("#copy");
     });
 
     it("forwards query cancellation signals for share trend data sources", async () => {

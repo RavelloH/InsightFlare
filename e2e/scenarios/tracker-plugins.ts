@@ -16,11 +16,12 @@ import {
 import { DEFAULT_HTML_MEDIA } from "@insightflare/sdk-config/media";
 import { DEFAULT_ELEMENT_CLICK } from "@insightflare/sdk-config/page-plugins";
 import { DEFAULT_SITE_SEARCH } from "@insightflare/sdk-config/site-search";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
 import { apiRequest } from "../support/api";
 import { verifySystemEventDetail } from "../support/browser";
+import { expectCardText } from "../support/dashboard-card";
 import type { E2eContext } from "../support/flow-context";
 import {
   createSites,
@@ -350,6 +351,110 @@ const EXPECTED: Record<string, Record<string, unknown>[]> = {
   bookmark: [{ topic: "News", placement: "article" }],
 };
 
+/** Report, title, card, its event, and the row when the card is a list. */
+const OFFICIAL_CASES: readonly (readonly [
+  string,
+  string,
+  string,
+  string,
+  string?,
+])[] = [
+  ["links", "Links", "outboundClicks", "#outbound_click"],
+  ["site-search", "Site search", "searches", "#site_search"],
+  ["elements", "Elements", "elementClicks", "#element_click"],
+  ["forms", "Forms and files", "formSummary", "#form_start", "Form starts"],
+  ["media", "Media playback", "playbackCompletions", "#media_end"],
+  ["content-interactions", "Content interactions", "copies", "#copy"],
+  ["page-diagnostics", "Page diagnostics", "notFoundObservations", "#404"],
+  ["webmcp", "WebMCP calls", "webmcpCalls", "#webmcp_call"],
+  ["commerce", "Shop activity", "purchaseObservations", "purchase"],
+];
+
+async function expectOfficialCount(
+  page: Page,
+  eventsUrl: string,
+  [id, title, cardId, event, row]: (typeof OFFICIAL_CASES)[number],
+) {
+  await page.goto(eventsUrl + "/official/" + id, {
+    waitUntil: "domcontentloaded",
+  });
+  await expect(
+    page.getByRole("heading", { name: title, exact: true, level: 1 }),
+  ).toBeVisible();
+  await expectCardText(
+    page,
+    `${id}-${cardId}`,
+    String(EXPECTED[event]!.length),
+    row,
+  );
+  await expect(page.locator("body")).not.toContainText(CANARY);
+}
+
+async function expectEditableOfficialCopy(page: Page) {
+  const authoredName = "Links fixture copy";
+  const fixedCards = page.locator("[data-card-id]");
+  const fixedIds = await fixedCards.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute("data-card-id")),
+  );
+  const writes: Request[] = [];
+  const isCreate = (request: Request) =>
+    request.method() === "POST" &&
+    new URL(request.url()).pathname === "/api/private/custom-analyses";
+  const record = (request: Request) => {
+    if (isCreate(request)) writes.push(request);
+  };
+  page.on("request", record);
+  try {
+    await page
+      .getByRole("link", { name: "Create an editable copy", exact: true })
+      .click();
+    await page
+      .getByRole("textbox", { name: "Name", exact: true })
+      .fill(authoredName);
+    await page.getByRole("button", { name: "Open draft", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: authoredName, exact: true, level: 1 }),
+    ).toBeVisible();
+    const draft = page.locator("[data-card-id]");
+    await expect(draft).toHaveCount(fixedIds.length);
+    const draftIds = await draft.evaluateAll((elements) =>
+      elements.map((element) => element.getAttribute("data-card-id")),
+    );
+    expect(draftIds.some((id) => fixedIds.includes(id))).toBe(false);
+    expect(writes).toHaveLength(0);
+
+    const response = page.waitForResponse((response) =>
+      isCreate(response.request()),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await response).status()).toBe(201);
+    await expect(page).toHaveURL(
+      /\/events\/analysis\/(?!new(?:[/?#]|$))[^/?#]+/,
+    );
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("heading", { name: authoredName, exact: true, level: 1 }),
+    ).toBeVisible();
+    await expect(page.locator("[data-card-id]")).toHaveCount(fixedIds.length);
+    const outbound = page.locator("[data-card-id]").filter({
+      has: page.getByRole("heading", {
+        name: "Outbound clicks",
+        exact: true,
+        level: 3,
+      }),
+    });
+    await outbound.scrollIntoViewIfNeeded();
+    await expect(
+      outbound
+        .getByText(String(EXPECTED["#outbound_click"]!.length), { exact: true })
+        .first(),
+    ).toBeVisible({ timeout: 25_000 });
+    expect(writes).toHaveLength(1);
+  } finally {
+    page.off("request", record);
+  }
+}
+
 const byName = (events: WireEvent[]) => {
   const rows: Record<string, unknown[]> = {};
   for (const { name, properties } of events)
@@ -369,12 +474,11 @@ export function registerTrackerPlugins(x: E2eContext) {
   }) => {
     test.setTimeout(240_000);
     const { origin, hostname } = new URL(baseURL!);
-    await withRealTime(x, admin, async () => {
+    await withRealTime(x, admin, async (syncClock) => {
       const owner = "tracker-plugins";
-      const [on, off] = await createSites(x, admin, owner, [
-        "plugins-on",
-        "plugins-off",
-      ]);
+      const {
+        siteIds: [on, off],
+      } = await createSites(x, admin, owner, ["plugins-on", "plugins-off"]);
       await savePlugins(admin, on, hostname, {
         ...capturePlugins,
         cmp: { provider: "explicit", category: "analytics", timeoutMs: 1000 },
@@ -403,6 +507,9 @@ export function registerTrackerPlugins(x: E2eContext) {
         await expect
           .poll(() => Object.keys(byName(plain.events)))
           .toEqual(["control"]);
+        await expect
+          .poll(() => reportedEvents(x, admin, off))
+          .toEqual({ control: 1 });
         plain.expectHealthy();
       } finally {
         await plain.context.close();
@@ -458,6 +565,18 @@ export function registerTrackerPlugins(x: E2eContext) {
           JSON.stringify(events.map((row) => [row.name, row.properties])),
         ).not.toContain(CANARY);
 
+        // Let the granted requests reach D1 before revoking consent or
+        // closing the browser context, either of which can cancel delivery.
+        await expect
+          .poll(() => reportedEvents(x, admin, on))
+          .toEqual(
+            Object.fromEntries(
+              Object.entries(EXPECTED).map(([name, rows]) => [
+                name,
+                rows.length,
+              ]),
+            ),
+          );
         const count = events.length;
         await consent("denied");
         await useEverything(tab);
@@ -467,14 +586,9 @@ export function registerTrackerPlugins(x: E2eContext) {
         await fixture.context.close();
       }
 
-      await expect
-        .poll(() => reportedEvents(x, admin, on))
-        .toEqual(
-          Object.fromEntries(
-            Object.entries(EXPECTED).map(([name, rows]) => [name, rows.length]),
-          ),
-        );
-      expect(await reportedEvents(x, admin, off)).toEqual({ control: 1 });
+      // Requests after a full reload resolve the relative window at the
+      // Worker clock. Include the browser-stamped events collected above.
+      await syncClock();
       const eventsUrl = `${origin}/en/app/${owner}/plugins-on/events`;
       for (const name of ["#file_download", "#media_end", "#form_field"])
         await verifySystemEventDetail(
@@ -483,6 +597,44 @@ export function registerTrackerPlugins(x: E2eContext) {
           name,
           EXPECTED[name].length,
         );
+
+      await test.step("Official reports render SDK observations with exact project counts", async () => {
+        for (const report of OFFICIAL_CASES)
+          await expectOfficialCount(admin, eventsUrl, report);
+
+        const offUrl = `${origin}/en/app/${owner}/plugins-off/events`;
+        await admin.goto(offUrl + "/official/links", {
+          waitUntil: "domcontentloaded",
+        });
+        await expect(
+          admin.getByRole("heading", { name: "Links", exact: true, level: 1 }),
+        ).toBeVisible();
+        await expect(
+          admin.getByText("Collection is disabled and no history was found.", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(admin.locator("body")).not.toContainText(
+          "docs.example.test",
+        );
+
+        await savePlugins(admin, on, hostname, {
+          outbound: false,
+          internalLinks: false,
+          fileDownloads: false,
+          contactLinks: false,
+          shareTracking: false,
+          anchorNavigation: false,
+        });
+        await expectOfficialCount(admin, eventsUrl, OFFICIAL_CASES[0]!);
+        await expect(
+          admin.getByText(
+            "Some collection is disabled. Previously recorded data is still available.",
+            { exact: true },
+          ),
+        ).toBeVisible();
+        await expectEditableOfficialCopy(admin);
+      });
     });
   });
 
@@ -494,7 +646,9 @@ export function registerTrackerPlugins(x: E2eContext) {
     test.setTimeout(120_000);
     const { origin, hostname } = new URL(baseURL!);
     await withRealTime(x, admin, async () => {
-      const [on, off] = await createSites(x, admin, "url-targets", [
+      const {
+        siteIds: [on, off],
+      } = await createSites(x, admin, "url-targets", [
         "url-targets-on",
         "url-targets-off",
       ]);

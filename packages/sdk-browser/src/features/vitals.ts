@@ -10,6 +10,9 @@ import { hideHooks } from "./hide";
 
 declare const cfg: RuntimeConfig;
 declare const IF_CMP: boolean;
+/** The debug plugin is on: reports say which script made them, and why an
+ * interaction was refused. Nothing else reads that. */
+declare const IF_DEBUG: boolean;
 
 type Entry = PerformanceEntry & {
   activationStart?: number;
@@ -85,12 +88,14 @@ function apply(entry: Entry) {
     // Event Timing duration uses 8 ms quantization. Retain one timing-only
     // example per report. Never record an event name, target, input, or the
     // browser's interaction identifier.
-    inpAnomaly ??= {
-      startTimeMs: start,
-      durationMs: duration, // NaN and Infinity serialize as null.
-      documentAgeMs: now,
-    };
-    fresh = true;
+    if (IF_DEBUG) {
+      inpAnomaly ??= {
+        startTimeMs: start,
+        durationMs: duration, // NaN and Infinity serialize as null.
+        documentAgeMs: now,
+      };
+      fresh = true;
+    }
   } else {
     const id = entry.interactionId ?? 0;
     if (
@@ -146,7 +151,7 @@ function begin(started?: Visit | null) {
   fresh = true; // A sampled Visit can have five unavailable metrics.
   metrics = { ttfb: null, fcp: null, lcp: null, cls: null, inp: null };
   interactions = [];
-  inpAnomaly = undefined;
+  if (IF_DEBUG) inpAnomaly = undefined;
   clsSupported = false;
   activation = clsStart = clsWindow = maxId = 0;
   clsLast = -Infinity;
@@ -236,12 +241,11 @@ function report(end?: boolean, timestamp?: number) {
       metrics,
       quality: {
         version: 2,
-        sdkBuild: cfg.sdkBuild,
         documentAgeMs: Math.max(0, performance.now() - activation),
-        inpAnomaly,
+        ...(IF_DEBUG ? { sdkBuild: cfg.sdkBuild, inpAnomaly } : {}),
       },
     });
-    inpAnomaly = undefined;
+    if (IF_DEBUG) inpAnomaly = undefined;
   }
   if (end) stop();
 }

@@ -21,6 +21,19 @@ import {
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { canvasStatisticOutput } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
+import {
+  type CanvasBoundField,
+  canvasFieldValue,
+  canvasInterval,
+  canvasNumber,
+  canvasPreviousShareWhole,
+  canvasShareWhole,
+  canvasUnitText,
+  type CanvasViewModel,
+  completeReferenceRoles,
+  formatCanvasFieldCell,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -66,18 +79,6 @@ import {
   svgTipFromText,
 } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldValue,
-  canvasInterval,
-  canvasNumber,
-  canvasPreviousShareWhole,
-  canvasShareWhole,
-  type CanvasViewModel,
-  completeReferenceRoles,
-  formatCanvasFieldCell,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 
@@ -474,10 +475,10 @@ function matrixPlot(
     notation: "compact",
     maximumFractionDigits: 2,
   });
-  const axisLabel = (field: CanvasBoundField) =>
-    field.column.unit
-      ? `${field.column.label} (${field.column.unit})`
-      : field.column.label;
+  const axisLabel = (field: CanvasBoundField) => {
+    const unit = canvasUnitText(field.column.unit);
+    return unit ? `${field.column.label} (${unit})` : field.column.label;
+  };
 
   // Category labels for the down axis decide the left gutter (V1: auto width).
   const sampleOf = (field: CanvasBoundField, key: string) =>

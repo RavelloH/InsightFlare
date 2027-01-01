@@ -98,13 +98,42 @@ function sessionPathStepsSql(
       : []),
   ].join("\n  UNION ALL\n  ");
   const countsStarted = Boolean(start && (end || options.through.length));
-  return {
+  const order = direction === "backward" ? "DESC" : "ASC";
+  const report = {
     start,
-    end,
     target: sessionPathTarget({ direction, start, end, missed }),
     readsEvents,
     /** Whether `path_started` has to answer how many sessions have the start. */
     countsStarted,
+  };
+  // Whole sessions have no bounds to look for, so one pass finds the steps
+  // that differ from the one before, and another numbers them.
+  if (start === null && end === null && !missed)
+    return {
+      ...report,
+      /** Every session with an observation, shown or not. */
+      observed: "path_observations",
+      ctes: `path_observations AS (
+  ${observations}
+),
+path_ordered AS (
+  SELECT session_id, node, row_number() OVER ordered AS position,
+    lag(node) OVER ordered AS previous
+  FROM path_observations
+  WHERE shown = 1${exclude.length ? " AND node NOT IN (SELECT value FROM json_each(?))" : ""}
+  WINDOW ordered AS (PARTITION BY session_id ORDER BY at, kind, sequence, id)
+),
+path_steps AS (
+  SELECT session_id, node, row_number() OVER (
+    PARTITION BY session_id ORDER BY position ${order}
+  ) AS step
+  FROM path_ordered WHERE previous IS NOT node
+)`,
+      bindings: exclude.length ? [{ value: JSON.stringify(exclude) }] : [],
+    };
+  return {
+    ...report,
+    observed: "path_numbered",
     ctes: `path_observations AS (
   ${observations}
 ),
@@ -147,7 +176,7 @@ path_distinct AS (
 ),
 path_steps AS (
   SELECT session_id, node, row_number() OVER (
-    PARTITION BY session_id ORDER BY position ${direction === "backward" ? "DESC" : "ASC"}
+    PARTITION BY session_id ORDER BY position ${order}
   ) AS step
   FROM path_distinct WHERE previous IS NOT node
 )`,
@@ -256,11 +285,40 @@ export async function querySessionPathsFromD1(
   const dataset = baseGoalDataset(siteId, window, filters);
   const { steps: length } = options;
   const backward = options.direction === "backward";
-  const { start, target, ctes, bindings, readsEvents, countsStarted } =
-    sessionPathStepsSql(dataset, options);
+  const {
+    start,
+    target,
+    ctes,
+    bindings,
+    readsEvents,
+    countsStarted,
+    observed,
+  } = sessionPathStepsSql(dataset, options);
   const through = pathPositionsSql(options.through, target);
   const indexes = Array.from({ length }, (_, index) => index + 1);
   const columns = indexes.map((step) => `step${step}`).join(", ");
+  // The node of a path at a step. The step before nothing is the target, which
+  // is no node.
+  const nodeAt = (step: number) =>
+    target === null
+      ? `g.step${step}`
+      : `CASE WHEN g.step${step + 1} IS NOT NULL THEN g.step${step} END`;
+  const last = target === null ? length : length - 1;
+  const sourceOfStep = indexes
+    .slice(0, last)
+    .map((step) => `WHEN ${step} THEN ${nodeAt(step)}`)
+    .join(" ");
+  const targetOfStep = indexes
+    .slice(0, length - 1)
+    .map((step) => {
+      const next = step < last ? nodeAt(step + 1) : "NULL";
+      return `WHEN ${step} THEN ${
+        target !== null && step === length - 1
+          ? `CASE WHEN g.more THEN '${MORE_STEPS}' ELSE ${next} END`
+          : next
+      }`;
+    })
+    .join(" ");
   const noColumns = indexes.map(() => "NULL").join(", ");
 
   // D1 accepts at most five terms in a compound SELECT, so the sums share a row.
@@ -287,38 +345,31 @@ path_groups AS MATERIALIZED (
   FROM path_sessions GROUP BY ${columns}, length > ${length}
 ),
 path_nodes AS (
-  SELECT g.id, g.sessions, g.more, n.value AS step,
-    CASE n.value ${indexes
-      .map((step) => {
-        if (target === null) return `WHEN ${step} THEN g.step${step}`;
-        // The step before nothing is the target.
-        return step < length
-          ? `WHEN ${step} THEN CASE WHEN g.step${step + 1} IS NOT NULL THEN g.step${step} END`
-          : "";
-      })
-      .join(" ")} END AS node
+  SELECT g.sessions, n.value AS step,
+    CASE n.value ${sourceOfStep} END AS node,
+    CASE n.value ${targetOfStep} END AS target
   FROM path_groups g CROSS JOIN json_each('${JSON.stringify(indexes)}') n
 ),
-path_weighed AS (
-  SELECT *, sum(sessions) OVER (PARTITION BY step, node) AS weight
-  FROM path_nodes WHERE node IS NOT NULL
+path_pairs AS MATERIALIZED (
+  SELECT step, node, target, sum(sessions) AS sessions
+  FROM path_nodes WHERE node IS NOT NULL GROUP BY step, node, target
 ),
-path_ranked AS (
-  SELECT *, dense_rank() OVER (PARTITION BY step ORDER BY weight DESC, node) AS place
-  FROM path_weighed
-),
-path_named AS (
-  SELECT id, step, sessions, more,
-    CASE WHEN place <= ${SESSION_PATH_NODE_LIMIT} THEN node ELSE '${OTHER_NODE}' END AS node
-  FROM path_ranked
+path_named AS MATERIALIZED (
+  SELECT step, node FROM (
+    SELECT step, node, row_number() OVER (
+      PARTITION BY step ORDER BY sum(sessions) DESC, node
+    ) AS place
+    FROM path_pairs GROUP BY step, node
+  ) WHERE place <= ${SESSION_PATH_NODE_LIMIT}
 ),
 path_flows AS (
-  SELECT step, node, sessions, ${
-    target === null
-      ? ""
-      : `CASE WHEN more AND step = ${length - 1} THEN '${MORE_STEPS}' ELSE `
-  }lead(node) OVER (PARTITION BY id ORDER BY step)${target === null ? "" : " END"} AS target
-  FROM path_named
+  SELECT step, sessions, CASE
+      WHEN (step, node) IN (SELECT step, node FROM path_named) THEN node
+      ELSE '${OTHER_NODE}' END AS node,
+    CASE WHEN target IS NULL OR target = '${MORE_STEPS}'
+        OR (step + 1, target) IN (SELECT step, node FROM path_named) THEN target
+      ELSE '${OTHER_NODE}' END AS target
+  FROM path_pairs WHERE step < ${length}
 )
 SELECT 'total' AS section, count(*) AS sessions, 0 AS steps, 0 AS more, 0 AS paths,
   ${indexes.map((step) => `NULL AS step${step}`).join(", ")}
@@ -326,7 +377,7 @@ FROM (
   SELECT DISTINCT o.session_id FROM ${dataset.visitRelation} o WHERE ${HAS_SESSION}
 ${
   // A session can have events in the period, but no page.
-  readsEvents ? "  UNION SELECT session_id FROM path_numbered\n" : ""
+  readsEvents ? `  UNION SELECT session_id FROM ${observed}\n` : ""
 })
 ${
   countsStarted
@@ -347,7 +398,7 @@ SELECT 'groups', sum(sessions) FILTER (WHERE id > ${options.limit}),
 FROM path_groups
 UNION ALL
 SELECT 'flow', sum(sessions), step, 0, 0, node, target${", NULL".repeat(length - 2)}
-FROM path_flows WHERE step < ${length} GROUP BY step, node, target`,
+FROM path_flows GROUP BY step, node, target`,
     [
       ...[...dataset.bindings, ...bindings].map(({ value }) => value),
       ...(target === null ? [] : [target]),

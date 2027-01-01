@@ -16,10 +16,11 @@ import {
   resolveTimezoneDisplayLabel,
 } from "@/components/dashboard/site-pages/overview/overview-labels";
 import { sanitizeHostname } from "@/components/dashboard/site-pages/overview/overview-url";
-import type {
-  DatasetColumn,
-  DatasetRow,
-  DatasetValue,
+import {
+  type DatasetColumn,
+  type DatasetRow,
+  type DatasetValue,
+  readDatasetValue,
 } from "@/lib/analytics/dataset";
 import {
   TRAFFIC_CHANNEL_IDS,
@@ -29,7 +30,14 @@ import type {
   CanvasValueDisplay,
   VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  type CanvasBoundField,
+  canvasFieldOverride,
+  canvasShownValue,
+  REMAINDER_COLUMN,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { decodeUrlDisplayValue } from "@/lib/dashboard/url-display";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   resolveContinentLabel,
   resolveCountryFlagCode,
@@ -41,11 +49,6 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { cn } from "@/lib/utils";
 
-import {
-  type CanvasBoundField,
-  canvasFieldOverride,
-  canvasShownValue,
-} from "./canvas-view-model";
 import { HoverHint } from "./hover-hint";
 
 export interface CategoryPresentation {
@@ -128,7 +131,7 @@ const EXPLORE_DISPLAYS: Readonly<
     os: "os",
     deviceType: "device",
   },
-  event: { key: "mono" },
+  event: { key: "event" },
 };
 
 /**
@@ -171,17 +174,56 @@ export function canvasValueDisplay(
   );
 }
 
+/** Whether a field groups an event's records by one of their properties. */
+function groupsByProperty({ role, dimensionIdentity }: DatasetColumn) {
+  return role === "dimension" && /^\["property",/.test(dimensionIdentity ?? "");
+}
+
+/**
+ * What a property reads as for the records that left it out. The row of the
+ * smaller groups names none either, but its records did not leave it out.
+ */
+export function canvasOmittedText(
+  field: CanvasBoundField,
+  cell: DatasetValue,
+  locale: Locale,
+  row?: DatasetRow,
+): string | undefined {
+  if (
+    (cell.kind === "value" && cell.value !== "") ||
+    !groupsByProperty(field.column)
+  )
+    return undefined;
+  if (
+    cell.kind === "missing" &&
+    field.dataset.columns.some(({ id }) => id === REMAINDER_COLUMN)
+  ) {
+    const marker = row && readDatasetValue(row, REMAINDER_COLUMN);
+    if (marker?.kind !== "value" || marker.value !== false) return undefined;
+  }
+  const { card } = getRuntimeMessages(locale).customDashboards;
+  return cell.kind === "missing"
+    ? card.notSet
+    : cell.kind === "null"
+      ? card.notSetNull
+      : card.notSetEmpty;
+}
+
 /**
  * A text value of a field as a chart writes it on axes, legends and tips:
  * read the way the field's value display says. Undefined for any other
- * value, which each chart formats its own way.
+ * value, which each chart formats its own way. A property that a record left
+ * out is named, not drawn as a sign.
  */
 export function canvasCellText(
   field: CanvasBoundField,
   cell: DatasetValue,
   locale: Locale,
   visual: VisualizationV2,
+  row?: DatasetRow,
 ): string | undefined {
+  const omitted = canvasOmittedText(field, cell, locale, row);
+  if (omitted) return omitted;
   if (cell.kind !== "value" || typeof cell.value !== "string") return undefined;
   const display = canvasValueDisplay(field, visual);
   return display === "plain"
@@ -206,7 +248,8 @@ export function canvasValueContent(
   if (
     display === "plain" ||
     shown.kind !== "value" ||
-    typeof shown.value !== "string"
+    typeof shown.value !== "string" ||
+    canvasOmittedText(field, shown, locale, row)
   )
     return undefined;
   return (
@@ -228,7 +271,13 @@ export function canvasValueText(
   locale: Locale,
   visual: VisualizationV2,
 ): string | undefined {
-  return canvasCellText(field, canvasShownValue(field, row), locale, visual);
+  return canvasCellText(
+    field,
+    canvasShownValue(field, row),
+    locale,
+    visual,
+    row,
+  );
 }
 
 /**
@@ -253,6 +302,12 @@ export function presentCategory(
       };
     case "mono":
       return { label: value || unknown, icon: null, mono: true };
+    case "event":
+      return {
+        label: parseEventKey(value)?.name ?? (value || unknown),
+        icon: null,
+        mono: true,
+      };
     case "domain": {
       const host = DIRECT_VALUES.has(value) ? "" : sanitizeHostname(value);
       return {

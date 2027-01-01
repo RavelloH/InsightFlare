@@ -103,6 +103,7 @@ export const helpTopics: Topic[] = [
       "saved_filter",
       "annotation",
       "dashboard",
+      "custom_analysis",
       "insight",
       "notification_rule",
       "site",
@@ -209,6 +210,9 @@ const resourceNotes: Record<string, string[]> = {
     "Read the current definition and version before changing it.",
   ],
   insight: ["An insight is an automatically detected change on one site."],
+  custom_analysis: [
+    "An editable project Canvas. Each query addresses that project. All edits require analysis:write and the existing project permission.",
+  ],
   notification_rule: [
     "Notification rule reads require whole-team management access.",
   ],
@@ -287,8 +291,9 @@ const trackingNotes: Record<string, string[]> = {
     "allowedDomains replaces the list; keep the primary domain first. Prefer canonical blocking fields for domain/path rules.",
   ],
   privacy: [
-    "Read current privacy settings before changing collection behavior. Only respectDoNotTrack and euMode are writable through the current MCP privacy patch.",
-    "respectDoNotTrack covers both Do Not Track and Global Privacy Control and is off by default. While it is on, visitors sending either signal are not recorded.",
+    "Read current privacy settings before changing collection behavior. Writable privacy patch fields are respectDoNotTrack, euMode, and trackingStrength (conflicting euMode and trackingStrength values are rejected).",
+    "euMode=true sets trackingStrength to weak (daily_server_hash). euMode=false transitions weak to smart (eu_daily_hash_non_eu_local_storage) and leaves smart or strong (persistent_local_storage) unchanged.",
+    "respectDoNotTrack covers both Do Not Track and Global Privacy Control and is off by default. visitorTokenMode and dataRetentionDays are deprecated legacy v1 fields; D1 traffic tables are retained indefinitely (trafficRetentionPolicy='indefinite').",
   ],
   blocking: [
     "Query parameter rules need trackQuery on. Updates that would combine them with trackQuery off fail with validation_failed.",
@@ -493,6 +498,7 @@ export function domainHelp(
     } else if (item === "definitions") {
       notes = [
         "Use actual fixed definitionId values, not ordinary query metric names. Check source-specific shapes. canvasDataRead lists the shapes that can be read as card data, canvasDataReadDimensions the categories. A category needs the same permission as its filter field: discover(type=dashboard_definition) lists those of this connection. Team visitor counts sum site-level distinct counts.",
+        "Revenue, Attribution and Paths are site-only Canvas V2 definitions. Put report settings in domain, using the domain kind from each definition. Revenue and purchase attribution require one native currency or one conversion target. Attribution counts can be fractional and visitor rates have a separate denominator. Path identities preserve order and indicate omitted steps or grouped paths.",
       ];
       facts = {
         definitions: Object.values(DATA_DEFINITIONS).map((definition) =>

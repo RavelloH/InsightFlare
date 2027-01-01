@@ -48,6 +48,29 @@ describe("API v1 request budgets", () => {
     });
   });
 
+  it("still returns too_large when cancelling an oversized stream rejects", async () => {
+    let emitted = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!emitted) {
+          emitted = true;
+          controller.enqueue(new Uint8Array(10));
+          return;
+        }
+        controller.close();
+      },
+      cancel() {
+        return Promise.reject(new Error("cancel rejected"));
+      },
+    });
+    await expect(
+      readBoundedBody({ headers: new Headers(), body: stream }, 8),
+    ).resolves.toEqual({
+      ok: false,
+      reason: "too_large",
+    });
+  });
+
   it("reuses an exact single chunk and copies sliced or multi-chunk buffers", async () => {
     const read = (chunks: Uint8Array[]) =>
       readBoundedBody(

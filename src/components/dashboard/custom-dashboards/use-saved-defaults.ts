@@ -49,6 +49,7 @@ export function useCanvasSavedDefaults(
   appliedDefaults: { current: string | null },
   opening: DashboardOpeningReads | null | undefined,
   opened: ShownPeriod,
+  host: "dashboard" | "project" | "keep" = "dashboard",
 ) {
   const { range, customRange, interval } = useShownPeriod();
   const { setRange, adoptWindow, setUiFilters, setScopePreference } =
@@ -58,7 +59,10 @@ export function useCanvasSavedDefaults(
     range !== opened.range || customRange !== opened.customRange;
   // The saved range brings its own interval.
   const picked =
-    rangePicked || (range === defaultRange && interval !== opened.interval);
+    rangePicked ||
+    (range === defaultRange && interval !== opened.interval) ||
+    (host === "project" &&
+      ["range", "interval", "timeZone"].some((key) => searchParams.has(key)));
   const [rangeApplied, setRangeApplied] = useState(
     () => appliedDefaults.current === dashboardId,
   );
@@ -71,12 +75,14 @@ export function useCanvasSavedDefaults(
       appliedDefaults.current = dashboardId;
       const window = opening?.window;
       if (
+        host !== "keep" &&
         window &&
         (!picked || (window.preset === range && window.interval === interval))
       )
         adoptWindow(window);
-      else if (!picked && range !== defaultRange) setRange(defaultRange);
-      if (!hasExplicitFilter(searchParams)) {
+      else if (host !== "keep" && !picked && range !== defaultRange)
+        setRange(defaultRange);
+      if (host !== "keep" && !hasExplicitFilter(searchParams)) {
         const { filterDsl, scopePreference } = defaults;
         try {
           const filters = filterDsl.trim()
@@ -103,6 +109,7 @@ export function useCanvasSavedDefaults(
     dashboardId,
     defaultRange,
     defaults,
+    host,
     interval,
     opening,
     picked,

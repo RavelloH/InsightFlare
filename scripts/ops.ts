@@ -47,7 +47,19 @@ function parseAction(value: string | undefined): OpsAction {
   throw new Error(`Unsupported ops action: ${value}`);
 }
 
+const OPS_DRY_RUN_UNSUPPORTED_ERROR =
+  "Operations commands do not support dry-run; no operations command was executed.";
+
+function hasDryRunFlag(argv: string[]): boolean {
+  return argv.some(
+    (arg) => arg === "--dry-run" || arg.startsWith("--dry-run="),
+  );
+}
+
 export function parseOpsOptions(argv: string[]): OpsOptions {
+  if (hasDryRunFlag(argv)) {
+    throw new Error(OPS_DRY_RUN_UNSUPPORTED_ERROR);
+  }
   return {
     ...parseCommonOptions(argv),
     action: parseAction(readOption(argv, "action")),
@@ -97,10 +109,13 @@ export function wranglerArgs(
   return args;
 }
 
-async function runOpsAction(
+export async function runOpsAction(
   runtime: OpsRuntime,
   options: OpsOptions,
 ): Promise<void> {
+  if (options.dryRun) {
+    throw new Error(OPS_DRY_RUN_UNSUPPORTED_ERROR);
+  }
   if (options.target !== "cf") {
     throw new Error("ops commands only support target=cf.");
   }

@@ -7,6 +7,7 @@ import {
   compileExactJsonPointerPredicate,
   jsonPointerSegments,
 } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer";
+import { compileJsonPointerValue } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer-value";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
@@ -278,6 +279,113 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       expect(
         matchedEventPks(db, 'event.payload("/items/0/sku") endsWith "X"'),
       ).toEqual([201]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("reads plain member paths exactly in documents SQLite's own lookup would miss", () => {
+    const documents = [
+      '{"plan":"pro","user":{"id":1}}',
+      // The lookup sees only the first of two members with one name.
+      '{"plan":"free","plan":"pro"}',
+      '{"user":{"id":2},"user":{"id":1}}',
+      '{"user":{"id":2,"id":1}}',
+      // The same name, spelled with an escape.
+      '{"pl\\u0061n":"pro"}',
+      '{"plan":"free","\\u0070lan":"pro"}',
+      // The same name elsewhere, or as a value, is no second match.
+      '{"id":9,"user":{"id":1},"item":{"id":2,"plan":"pro"}}',
+      '{"type":"plan","plan" : "pro","note":"a \\"plan\\" b\\n"}',
+      '{"user":[{"id":1}],"plan":["pro"]}',
+      '{"user":"{\\"id\\":1}","plan":null}',
+    ];
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(
+        "CREATE TABLE events(event_pk INTEGER PRIMARY KEY, properties_json TEXT NOT NULL)",
+      );
+      const insert = db.prepare("INSERT INTO events VALUES (?, ?)");
+      documents.forEach((json, index) => insert.run(index + 1, json));
+
+      const match = (expression: string) => matchedEventPks(db, expression);
+      expect(match('event.payload("/plan") eq "pro"')).toEqual([1, 2, 5, 6, 8]);
+      expect(match('event.payload("/plan") neq "pro"')).toEqual([2, 6]);
+      expect(match('event.payload("/plan") in ["pro", "x"]')).toEqual([
+        1, 2, 5, 6, 8,
+      ]);
+      expect(match('event.payload("/plan") endsWith "ree"')).toEqual([2, 6]);
+      expect(match('event.payload("/plan") endsWith ""')).toEqual([
+        1, 2, 5, 6, 8,
+      ]);
+      expect(match('event.payload("/plan") isNull')).toEqual([10]);
+      expect(match('event.payload("/plan") notExists')).toEqual([3, 4, 7]);
+      expect(match('event.payload("/user/id") eq 1')).toEqual([1, 3, 4, 7]);
+      expect(match('event.payload("/user/id") gt 1')).toEqual([3, 4]);
+      expect(match('event.payload("/user/id") notExists')).toEqual([
+        2, 5, 6, 8, 9, 10,
+      ]);
+
+      const read = (path: string) => {
+        const value = compileJsonPointerValue("e", path);
+        return db
+          .prepare(
+            `SELECT ${value.sql} AS value FROM events e ORDER BY event_pk`,
+          )
+          .all(...value.bindings)
+          .map((row) => row.value);
+      };
+      const text = (value: string) => JSON.stringify({ t: 1, v: value });
+      expect(read("/plan")).toEqual([
+        text("pro"),
+        text("free"),
+        null,
+        null,
+        text("pro"),
+        text("free"),
+        null,
+        text("pro"),
+        '{"t":5,"v":null}',
+        '{"t":0,"v":null}',
+      ]);
+      expect(read("/user/id").map((value) => value !== null)).toEqual([
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("treats a row without an event as missing, also when negated", () => {
+    const db = databaseWithExpandedPayloads();
+    try {
+      const matches = (expression: string) => {
+        const { root } = parseFilterDsl(expression, analyticsFilterRegistry);
+        if (root?.kind !== "condition") throw new TypeError("One condition.");
+        const { sql, bindings } = compileExactJsonPointerPredicate(root, "e");
+        return db
+          .prepare(
+            `SELECT ${sql} AS found, NOT ${sql} AS negated FROM (SELECT NULL AS event_pk) e`,
+          )
+          .get(...bindings, ...bindings);
+      };
+      expect(matches('event.payload("/search") eq "x"')).toEqual({
+        found: 0,
+        negated: 1,
+      });
+      expect(matches('event.payload("/search") notExists')).toEqual({
+        found: 1,
+        negated: 0,
+      });
     } finally {
       db.close();
     }

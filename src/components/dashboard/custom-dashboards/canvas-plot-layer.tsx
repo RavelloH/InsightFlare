@@ -14,6 +14,18 @@ import {
   type ZonedInterval,
 } from "@/lib/analytics/time-zone";
 import { isCanvasCartesianMark } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  boundCanvasField,
+  type CanvasBoundField,
+  canvasFieldExtent,
+  canvasFieldOverride,
+  canvasFieldValue,
+  canvasNumber,
+  formatCanvasFieldCell,
+  formatDerivedHourInstant,
+  hasCanvasCompletePartition,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { shortDate, shortDateTime } from "@/lib/dashboard/format";
 
 import {
@@ -41,18 +53,6 @@ import {
   type CanvasScaleKind,
 } from "./canvas-plot-scales";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  boundCanvasField,
-  type CanvasBoundField,
-  canvasFieldExtent,
-  canvasFieldOverride,
-  canvasFieldValue,
-  canvasNumber,
-  formatCanvasFieldCell,
-  formatDerivedHourInstant,
-  hasCanvasCompletePartition,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 import { canvasCellText, canvasValueText } from "./category-labels";
 
 type Mark =

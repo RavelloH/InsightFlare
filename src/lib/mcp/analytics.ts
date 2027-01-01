@@ -114,6 +114,10 @@ import {
   visible,
 } from "./contract";
 import {
+  readMcpCustomAnalysisOperation,
+  runMcpCustomAnalysis,
+} from "./custom-analysis-resource";
+import {
   type DashboardAccess,
   runDashboardResource,
 } from "./dashboard-resource";
@@ -1538,6 +1542,28 @@ export function toolsFor(
       )
     )
       throw Error("denied");
+    const customAnalysis = readMcpCustomAnalysisOperation(name, args);
+    if (customAnalysis) {
+      const target = customAnalysis.input.subject;
+      const actor = canvasAnalyticsActor(principal);
+      if (!actor || target?.type !== "site" || !canReadDefinitions)
+        throw Error("denied");
+      if (customAnalysis.name === "discover")
+        validateDiscoveryContext("resource", customAnalysis.input);
+      const { resolvePrincipalAnalysisProject } =
+        await import("@/lib/custom-dashboards/server/custom-analysis-principal");
+      const project = await resolvePrincipalAnalysisProject(
+        env,
+        actor,
+        target.id,
+        principal.kind === "oauth"
+          ? new Set(allowedTypes.map((type) => registry[type].operation))
+          : undefined,
+      );
+      if (!project) throw Error("unavailable");
+      signal.throwIfAborted();
+      return runMcpCustomAnalysis(env, project, customAnalysis, signal);
+    }
     if (principal.kind === "apiKey") {
       if (name === "get_resource") {
         const input = extra.get_resource.schema.parse(args);

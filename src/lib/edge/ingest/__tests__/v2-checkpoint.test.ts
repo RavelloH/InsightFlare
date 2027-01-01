@@ -45,15 +45,15 @@ describe("LogDO checkpoint and core recovery", () => {
       expect(appended.tailBytes).toBeGreaterThan(0);
       expect(shouldCheckpoint(appended, false)).toBe(false);
       expect(shouldCheckpoint(appended, true)).toBe(true);
-      expect(
-        shouldCheckpoint({ ...appended, tailBytes: 256 * 1024 }, false),
-      ).toBe(true);
-      expect(
-        shouldCheckpoint(
-          { ...appended, tailBytes: 256 * 1024, checkpointBytes: 300 * 1024 },
-          false,
-        ),
-      ).toBe(false);
+      const due = (tailBytes: number, checkpointBytes: number) =>
+        shouldCheckpoint({ ...appended, tailBytes, checkpointBytes }, false);
+      // Small sites: a fixed 32 KiB floor, whatever the checkpoint holds.
+      expect(due(32 * 1024 - 1, 0)).toBe(false);
+      expect(due(32 * 1024, 0)).toBe(true);
+      expect(due(32 * 1024, 128 * 1024)).toBe(true);
+      // Larger sites: a quarter of the checkpoint they would rewrite.
+      expect(due(256 * 1024 - 1, 1024 * 1024)).toBe(false);
+      expect(due(256 * 1024, 1024 * 1024)).toBe(true);
       const checkpoint = writeCheckpoint(storage, state);
       const sealed = readWalMeta(storage)!;
       expect(sealed.tailBytes).toBe(0);

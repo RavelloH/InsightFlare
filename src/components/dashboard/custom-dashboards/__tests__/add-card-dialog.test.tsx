@@ -123,7 +123,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-async function open() {
+async function open(cards = [{ card: CARD, size: "fat" as const }]) {
   const onOpenChange = vi.fn();
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -138,7 +138,7 @@ async function open() {
         <LayerManagerProvider>
           <TooltipProvider>
             <AddCardDialog
-              item={{ card: CARD, size: "fat", name: "Mine" }}
+              item={{ cards, name: "Mine" }}
               open
               onOpenChange={onOpenChange}
               userId="user"
@@ -224,6 +224,49 @@ describe("adding a card to another dashboard", () => {
     };
     action.onClick();
     expect(navigateWithTransition).toHaveBeenCalledWith({}, "/me/mine");
+  });
+
+  it("saves several cards at once, or none", async () => {
+    const two = [CARD, { ...CARD, title: "Second" }].map((card) => ({
+      card,
+      size: "fat" as const,
+    }));
+    vi.mocked(getCanvasDashboard).mockResolvedValue({
+      dashboard: { id: "mine", revision: 7, config: config(1) },
+    } as never);
+    vi.mocked(updateCanvasDashboard).mockResolvedValue({
+      dashboard: { id: "mine", name: "Mine", teamId: null },
+    } as never);
+    const onOpenChange = await open(two);
+    const save = () =>
+      Array.from(document.querySelectorAll("button")).find(
+        ({ textContent }) => textContent === copy.confirmMany,
+      )!;
+    await choose("mine");
+    await act(async () => save().click());
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const [, input] = vi.mocked(updateCanvasDashboard).mock.calls[0]!;
+    const { cards } = dashboardConfigV2Schema.parse(input.config);
+    expect(cards.slice(1).map(({ title }) => title)).toEqual([
+      CARD.title,
+      "Second",
+    ]);
+    expect(new Set(cards.map(({ id }) => id)).size).toBe(3);
+
+    vi.mocked(getCanvasDashboard).mockResolvedValue({
+      dashboard: {
+        id: "mine",
+        revision: 8,
+        config: {
+          ...config(0),
+          cards: Array(DASHBOARD_LIMITS.cards - 1).fill(CARD),
+        },
+      },
+    } as never);
+    await choose("mine");
+    await act(async () => save().click());
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(copy.full));
+    expect(updateCanvasDashboard).toHaveBeenCalledTimes(1);
   });
 
   it("makes a new dashboard with nothing but the card", async () => {

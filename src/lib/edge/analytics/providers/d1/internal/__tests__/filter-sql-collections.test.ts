@@ -65,6 +65,97 @@ function qualified(
 }
 
 describe("P2 collection SQL qualification", () => {
+  it("joins the occurrences of a visit or event by index in event scope", () => {
+    // Joined by an OR of two identities, every occurrence was compared with
+    // every other one of the site: billions of rows for a month.
+    const document = parseFilterDsl(
+      'count(PAGE { $.path eq "/home" }) gte 1 AND count(EVENT) gte 1',
+      analyticsFilterRegistry,
+    );
+    const output = compileCollectionSqlQualification(document, "event");
+    if (output.kind !== "observation") throw new Error("expected rows");
+    const { ctes, bindings } = composeBoundCtes(output.ctes);
+    const database = new DatabaseSync(":memory:");
+    try {
+      // From tables, so that the planner doesn't know how few rows there are.
+      database.exec(`
+        CREATE TABLE visit_rows AS WITH ${SOURCE} SELECT * FROM scope_raw_visits;
+        CREATE TABLE event_rows AS WITH ${SOURCE} SELECT * FROM scope_raw_events;`);
+      const plan = database
+        .prepare(
+          `EXPLAIN QUERY PLAN WITH
+          scope_raw_visits AS MATERIALIZED (SELECT * FROM visit_rows),
+          scope_raw_events AS MATERIALIZED (SELECT * FROM event_rows),
+          ${ctes}
+          SELECT visit_id FROM ${output.matchedVisitRelation}
+          UNION ALL SELECT event_id FROM ${output.matchedEventRelation}`,
+        )
+        .all(...bindings.map((value) => value.value))
+        .map((row) => String(row.detail));
+      const reads = (key: string) =>
+        plan.filter(
+          (line) =>
+            line.startsWith("SEARCH") &&
+            line.includes(`(site_pk=? AND ${key}=?)`),
+        ).length;
+      // Two collections for each of the two row kinds.
+      expect(reads("session_id")).toBe(4);
+      expect(reads("visit_id")).toBe(4);
+      expect(plan.filter((line) => line.endsWith("(site_pk=?)"))).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("falls back from the session to the visit, then to the event itself", () => {
+    const source = `
+scope_raw_visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, duration_ms, started_at) AS (
+  VALUES
+    (1, 'a', 'v1', 's1', 'u1', '/', 1, 10),
+    (1, 'a', 'v2', 's1', 'u1', '/', 1, 20),
+    (1, 'a', 'v3', '', 'u1', '/', 1, 30),
+    (1, 'a', 'v4', ' ', 'u1', '/', 1, 40),
+    (1, 'a', 'v5', NULL, 'u1', '/', 1, 50)
+),
+scope_raw_events_values(site_pk, site_id, event_pk, event_id, visit_id, session_id, visitor_id, pathname, event_name, occurred_at) AS (
+  VALUES
+    (1, 'a', 1, 'in-session', 'v1', 's1', 'u1', '/', 'x', 11),
+    (1, 'a', 2, 'also-in-session', 'v2', 's1', 'u1', '/', 'x', 21),
+    (1, 'a', 3, 'in-visit', 'v3', '', 'u1', '/', 'x', 31),
+    (1, 'a', 4, 'also-in-visit', 'v3', '', 'u1', '/', 'x', 32),
+    (1, 'a', 5, 'blank-session', 'v4', ' ', 'u1', '/', 'x', 41),
+    (1, 'a', 6, 'alone', NULL, NULL, 'u1', NULL, 'x', 51),
+    (1, 'a', 7, 'also-alone', NULL, '', 'u1', NULL, 'x', 52)
+),
+scope_raw_events AS (SELECT *, 0 AS event_system FROM scope_raw_events_values)`;
+    const ids = (expression: string) =>
+      qualified(expression, "event", undefined, source).map((row) => row.id);
+    expect(ids("count(EVENT) eq 2")).toEqual([
+      "also-in-session",
+      "also-in-visit",
+      "in-session",
+      "in-visit",
+      "v1",
+      "v2",
+      "v3",
+    ]);
+    expect(ids("count(EVENT) eq 1")).toEqual([
+      "alone",
+      "also-alone",
+      "blank-session",
+      "v4",
+    ]);
+    expect(ids("count(PAGE) eq 0")).toEqual(["alone", "also-alone"]);
+    expect(ids("count(PAGE) eq 1")).toEqual([
+      "also-in-visit",
+      "blank-session",
+      "in-visit",
+      "v3",
+      "v4",
+      "v5",
+    ]);
+  });
+
   it("counts matching events per site-scoped Session and includes zero", () => {
     expect(
       qualified('count(EVENT { $.name eq "purchase" }) eq 1', "session"),

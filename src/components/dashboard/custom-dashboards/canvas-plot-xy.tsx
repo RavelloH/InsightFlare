@@ -13,6 +13,14 @@ import {
   type DatasetRow,
   datasetValue,
 } from "@/lib/analytics/dataset";
+import {
+  type CanvasBoundField,
+  canvasFieldValue,
+  canvasUnitText,
+  durationValueHasUnit,
+  formatCanvasFieldCell,
+  sameCanvasDataset,
+} from "@/lib/custom-dashboards/query/canvas-view-model";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
@@ -41,13 +49,6 @@ import {
 import { PlotEmpty } from "./canvas-plot-recharts-kit";
 import { svgNiceTicks } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
-import {
-  type CanvasBoundField,
-  canvasFieldValue,
-  durationValueHasUnit,
-  formatCanvasFieldCell,
-  sameCanvasDataset,
-} from "./canvas-view-model";
 
 export type { CanvasXyGroup, CanvasXyPoint, CanvasXyScene };
 
@@ -60,11 +61,9 @@ const COLOR_STEPS = 5;
 /** An axis is named for its field, with a unit its ticks do not imply. */
 function axisName(props: CanvasPlotProps, field: CanvasBoundField) {
   const { column } = field;
-  return column.unit &&
-    column.unit !== "count" &&
-    column.unit !== "ratio" &&
-    !durationValueHasUnit(field, props.model.visual)
-    ? `${column.label} (${column.unit})`
+  const unit = canvasUnitText(column.unit);
+  return unit && !durationValueHasUnit(field, props.model.visual)
+    ? `${column.label} (${unit})`
     : column.label;
 }
 

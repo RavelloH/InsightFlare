@@ -68,6 +68,10 @@ export type DatasetFieldType =
 
 export type DatasetTimeInterval = "minute" | "hour" | "day" | "week" | "month";
 
+/** The id of a dimension whose values are units, such as currencies, so that
+ * measures are never added up across it. */
+export const UNIT_DIMENSION = "unit";
+
 export interface DatasetColumn {
   readonly id: string;
   readonly label: string;
