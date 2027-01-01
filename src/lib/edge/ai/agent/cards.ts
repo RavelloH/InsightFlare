@@ -716,6 +716,12 @@ export function createCards(input: CardInput) {
       },
       ranges,
     );
+    const siteIds = [...new Set(found.flatMap(({ result }) => result.siteIds))];
+    if (
+      spec.site !== undefined &&
+      siteIdsOf(sourceOf(spec.site), sites).some((x) => !siteIds.includes(x))
+    )
+      refuse("The result is of another site. Read it for this one with cli.");
     const times = found.flatMap(({ result }) => result.range ?? []);
     const range =
       typeof spec.range === "string"
@@ -735,7 +741,7 @@ export function createCards(input: CardInput) {
       built,
       { datasets: built.datasets!, referenceDatasets: [] },
       range,
-      [...new Set(found.flatMap(({ result }) => result.siteIds))],
+      siteIds,
     );
   }
 

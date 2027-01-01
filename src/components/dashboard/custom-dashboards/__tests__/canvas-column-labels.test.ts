@@ -536,3 +536,27 @@ describe("names kept through a card's steps", () => {
     },
   );
 });
+
+it("names the columns of data that no query reads", () => {
+  const read = (locale: "en" | "zh") =>
+    relabelCanvasDatasets(
+      { ...card, queries: [], transforms: [] },
+      [
+        {
+          ...dataset("q1", "sessions", "own"),
+          columns: [
+            {
+              ...column("channel"),
+              role: "dimension",
+              dimensionIdentity: "source.channel",
+            },
+            column("sessions"),
+            column("own"),
+          ],
+        },
+      ],
+      locale,
+    )[0]!.columns.map(({ label }) => label);
+  expect(read("en")).toEqual(["Channel", "Sessions", "own"]);
+  expect(read("zh")).toEqual(["来源渠道", "会话数", "own"]);
+});

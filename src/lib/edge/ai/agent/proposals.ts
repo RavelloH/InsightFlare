@@ -263,7 +263,7 @@ export function createProposals(input: ProposalInput) {
           );
         if (!canSaveCard(card))
           refuse(
-            `The card "${cardId}" draws a result, which a dashboard cannot read again. Make one with data that it reads itself, or leave it out.`,
+            `The card "${cardId}" draws a result, which a dashboard cannot read again. Make one with data that it reads itself. When no such data has it, tell the user that a dashboard cannot show this, and stop.`,
           );
         return { card: card.card, size: card.size };
       });

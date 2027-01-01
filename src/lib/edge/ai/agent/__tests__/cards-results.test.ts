@@ -277,6 +277,9 @@ describe("cards of results", () => {
     expect(await refusal({ data: "r2" })).toContain("no rows");
     expect(await refusal({ data: "r3" })).toContain("1001 rows");
     expect(await refusal({ data: "r4" })).toContain('"range"');
+    expect(await refusal({ data: "r1", site: "Blog" })).toContain(
+      "of another site",
+    );
     expect(await refusal({ data: "r1", compare: true })).toContain(
       'no "compare"',
     );
@@ -299,6 +302,7 @@ describe("cards of results", () => {
         await draw({
           chart: "donut",
           data: "r4",
+          site: "Shop",
           range: "last_7_days",
           bind: { weight: "n" },
         })

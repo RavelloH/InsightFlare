@@ -239,7 +239,7 @@ export function readResults(
   read: (id: string) => CliResult,
   ranges: Ranges,
 ): ResultData[] {
-  const other = ["site", "filter", "compare"].find(
+  const other = ["filter", "compare"].find(
     (key) => card[key] !== undefined && card[key] !== false,
   );
   if (other)

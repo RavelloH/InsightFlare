@@ -164,8 +164,8 @@ function columnNames(
         names.set(id, { label, stored: id });
     }
     const step = card.transforms.find(({ id }) => id === datasetId);
-    // Data that no query reads is known by its columns only.
-    if (!query && !step) {
+    // A card that reads nothing knows its data by the columns only.
+    if (card.queries.length === 0 && !step) {
       const dimensions = getRuntimeMessages(locale).customDashboards
         .dimensions as Readonly<Record<string, string>>;
       for (const { id, dimensionIdentity } of datasets.find(
