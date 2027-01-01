@@ -62,6 +62,8 @@ export type RunQuery = <T>(
   params: object | undefined,
   time: { from: number; to: number },
   filter: string | undefined,
+  /** Called instead of `cut`, for a read that may not be the one to show. */
+  onMore?: () => void,
 ) => Promise<T>;
 
 export interface ReadInput {
@@ -195,8 +197,13 @@ export async function readCommand(
   const TRAFFIC_BY = trafficBy(input.details);
   const { by, and } = options;
   const [subject] = args;
-  const query = <T>(type: string, view?: string, params?: object, at = time) =>
-    input.query<T>(type, view, params, at, input.filter);
+  const query = <T>(
+    type: string,
+    view?: string,
+    params?: object,
+    at = time,
+    onMore?: () => void,
+  ) => input.query<T>(type, view, params, at, input.filter, onMore);
   const allow = (values: readonly string[]) => {
     if (by !== undefined && !values.includes(by))
       throw new CliUsageError(
@@ -294,24 +301,30 @@ export async function readCommand(
     onMore = cut,
   ) => {
     const day = fields.indexOf("day");
-    const out = await query<ExploreRows>("explore", undefined, {
-      source,
-      dimensions: fields.map((field, i) => ({
-        id: `k${i}`,
-        field: { kind: source, field: SESSION_FIELDS[field] },
-      })),
-      measures: Object.entries(metrics).map(([id, metric]) => ({
-        id,
-        operation: "metric",
-        metric,
-      })),
-      ...(day >= 0 ? { interval: "day" } : {}),
-      sort:
-        day >= 0
-          ? { id: `k${day}`, direction: "asc" }
-          : { id: "sessions", direction: "desc" },
-      page: { limit: size },
-    });
+    const out = await query<ExploreRows>(
+      "explore",
+      undefined,
+      {
+        source,
+        dimensions: fields.map((field, i) => ({
+          id: `k${i}`,
+          field: { kind: source, field: SESSION_FIELDS[field] },
+        })),
+        measures: Object.entries(metrics).map(([id, metric]) => ({
+          id,
+          operation: "metric",
+          metric,
+        })),
+        ...(day >= 0 ? { interval: "day" } : {}),
+        sort:
+          day >= 0
+            ? { id: `k${day}`, direction: "asc" }
+            : { id: "sessions", direction: "desc" },
+        page: { limit: size },
+      },
+      time,
+      onMore,
+    );
     if (out.pagination?.hasMore || out.page?.nextCursor) onMore();
     return out.rows.map((row) => ({
       keys: fields.map((field, i): CliValue => {

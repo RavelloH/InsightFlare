@@ -469,7 +469,10 @@ function eventQuery(from: string, input: Json): Json | undefined {
     visitors: "visitors",
   }[/^event\.(\w+)$/.exec(from)?.[1] ?? ""];
   const [by] = listOf(input.by);
-  if (from === "event.types" && by !== undefined)
+  if (
+    from === "event.types" &&
+    /^event(?:[._]?name)?$/.test(String(input.by && listOf(input.by).join()))
+  )
     return { ...input, from: "events", by: ["event"], measures: ["events"] };
   return metric &&
     (input.event !== undefined ||
@@ -478,7 +481,7 @@ function eventQuery(from: string, input: Json): Json | undefined {
     : undefined;
 }
 
-/** The groups of reports that rows have as well. */
+/** The groups of reports that rows have as well, with the same meaning. */
 const ROW_GROUPS: Readonly<Record<string, string>> = {
   "page.path": "pathname",
   "page.title": "title",
@@ -487,11 +490,8 @@ const ROW_GROUPS: Readonly<Record<string, string>> = {
   "page.exit": "exitPage",
   "source.domain": "referrerHost",
   "client.browser": "browser",
-  "client.osVersion": "os",
   "client.deviceType": "deviceType",
   "geo.country": "country",
-  "geo.region": "region",
-  "geo.city": "city",
 };
 /** A report takes one group, and not every one. */
 function trafficQuery(from: string, input: Json): Json | undefined {
@@ -512,11 +512,19 @@ function trafficQuery(from: string, input: Json): Json | undefined {
         FIELD_ALIASES[word] ??
         word),
   );
-  // Where a visit came from is where its session did.
+  // Where a visit came from and the page it began with are of its session. The
+  // views of a session are others than those that a filter or a report counts.
+  const ofSession = by.some((word) =>
+    ["referrerHost", "entryPage", "exitPage"].includes(word),
+  );
+  if (ofSession && metric !== "sessions")
+    return refuse(
+      `${from} cannot be read by ${groups.join(" and ")}. Use "from":"sessions" with "by":${JSON.stringify(by)} and "measures":["sessions"].`,
+    );
   const rows = (["visits", "sessions"] as const).find(
     (name) =>
       FACTS[name].metrics.includes(metric) &&
-      !(name === "visits" && by.includes("referrerHost")) &&
+      !(ofSession && name === "visits") &&
       by.every((word) => TIME_WORDS.has(word) || FACTS[name].by.includes(word)),
   );
   return rows && { ...input, from: rows, by, measures: [metric] };

@@ -90,6 +90,23 @@ const visits = (by: unknown, measures: unknown, more = {}) => ({
 });
 
 describe("cards", () => {
+  it("keeps to what a report means when it reads rows instead", async () => {
+    const line = (data: object) => ({ chart: "line", data });
+    for (const by of ["source", "page.entry", "page.exit"])
+      expect(
+        await refused(line({ from: "traffic.views", by: ["day", by] })),
+      ).toContain('"from":"sessions"');
+    for (const by of ["client.osVersion", "geo.city"])
+      expect(
+        await refused(line({ from: "traffic.views", by: ["day", by] })),
+      ).toContain('takes one "by"');
+    await refused(line({ from: "event.types", by: "day" }));
+    const { roles } = await card(
+      line({ from: "traffic.sessions", by: ["day", "page.entry"] }),
+    );
+    expect(roles.series).toBe("q1.entryPage");
+  });
+
   it("reads rows, saves the card and prints its numbers", async () => {
     const { text, saved, roles } = await card({
       chart: "line",

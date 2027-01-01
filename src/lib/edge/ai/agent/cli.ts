@@ -395,6 +395,7 @@ export function createCli(input: CliInput) {
       params: object | undefined,
       time: { from: number; to: number },
       filter: string | undefined,
+      onMore: () => void = cut,
     ) =>
       limited(async () => {
         signal.throwIfAborted();
@@ -418,7 +419,7 @@ export function createCli(input: CliInput) {
         const { pagination } = (data ?? {}) as {
           pagination?: { hasMore?: boolean };
         };
-        if (pagination?.hasMore) cut();
+        if (pagination?.hasMore) onMore();
         if (data === null) throw new Error("data_unavailable");
         return data;
       });

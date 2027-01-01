@@ -45,7 +45,7 @@ const world = createWorld();
           `/p/${p}`,
           `Title "${p}"`,
           `ref${p % 90}.example`,
-          ["US", "DE", "FR"][n % 3]!,
+          ["US", "DE", "FR", "JP"][n % 4]!,
         );
       }
   world.db.exec("COMMIT");
@@ -174,6 +174,9 @@ describe("the largest groups by day of a large site", () => {
       new Set(["ref0.example", "ref1.example", "ref2.example"]),
     );
     expect(rows).toHaveLength(90);
+    // All of those with a name are read now, so there are no more of them.
+    const countries = await cli.exec("traffic --by day --and country");
+    expect(countries.text).not.toContain("Raise --limit");
     // Few groups are read at once, and whole.
     const devices = await cli.rows("traffic --by day --and device");
     expect(new Set(devices.map((row) => row.day)).size).toBe(30);
