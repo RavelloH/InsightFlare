@@ -64,15 +64,11 @@ WHEN EXISTS (
   JOIN notification_rules AS rule ON rule.id = NEW.rule_id
   WHERE channel.id = NEW.channel_id AND channel.team_id IS NOT rule.team_id
 )
-BEGIN
-  SELECT RAISE(ABORT, 'notification channel belongs to another team');
-END;
+BEGIN SELECT RAISE(ABORT, 'notification channel belongs to another team'); END;
 
 CREATE TRIGGER notification_rules_channel_refs_team_change
 BEFORE UPDATE OF team_id ON notification_rules
 WHEN NEW.team_id IS NOT OLD.team_id AND EXISTS (
   SELECT 1 FROM notification_rule_channel_refs WHERE rule_id = OLD.id
 )
-BEGIN
-  SELECT RAISE(ABORT, 'notification rule still refers to channels of its team');
-END;
+BEGIN SELECT RAISE(ABORT, 'notification rule still refers to channels of its team'); END;
