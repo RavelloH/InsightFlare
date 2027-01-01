@@ -122,10 +122,9 @@ export function insightTitle(
     return lead.window === "hours" ? titles.silent : titles.stopped;
   // The direction of an insight tells good from bad, not more from less.
   const isMore = lead.value > lead.expected;
-  // Several metrics share a card, so the title names the page alone.
   if (item.family === "performance")
     return formatI18nTemplate(titles.slower, {
-      subject: insightName(lead, context),
+      subject: insightSubject(lead, context),
     });
   if (item.family === "referrer")
     return formatI18nTemplate(titles.referrer, {

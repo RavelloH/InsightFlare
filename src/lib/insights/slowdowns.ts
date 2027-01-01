@@ -153,18 +153,19 @@ export function followSlowdowns(input: {
   for (const record of records) {
     if (record.status !== "open" || today - record.lastDay < QUIET_DAYS)
       continue;
+    let isMeasured = true;
     const isBack = record.signals.every(({ metric, name, expected }) => {
       if (!isPerfMetric(metric)) return true;
-      // Too few visits tell nothing about whether it is still slow.
       const value = perfNow(days, name, metric);
-      return (
-        value !== null && (isPerfGood(metric, value) || value <= expected * 1.1)
-      );
+      // Too few visits tell nothing about whether it is still slow.
+      if (value === null) return (isMeasured = false);
+      return isPerfGood(metric, value) || value <= expected * 1.1;
     });
     if (isBack) record.status = "recovered";
     else if (today - record.startDay >= LEVEL_DAYS) record.status = "level";
     else continue;
-    log(record, record.status);
+    // What can no longer be measured is closed without a word.
+    if (isBack || isMeasured) log(record, record.status);
   }
   return newPages;
 }

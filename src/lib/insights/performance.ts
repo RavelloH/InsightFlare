@@ -56,14 +56,18 @@ const bucketOf = (metric: PerfMetric, value: number): string =>
 const valueOf = (metric: PerfMetric, bucket: number): number =>
   (Math.exp(bucket * BUCKET) - 1) / scale(metric);
 
-function addHistogram(into: PerfCell, from: PerfCell, factor = 1) {
-  for (const metric of PERF_METRICS) {
-    const source = from[metric];
-    if (!source) continue;
-    const target = (into[metric] ??= {});
-    for (const [bucket, count] of Object.entries(source))
-      target[bucket] = (target[bucket] ?? 0) + count * factor;
-  }
+function addCounts(
+  into: PerfHistogram,
+  from: PerfHistogram | undefined,
+  factor = 1,
+) {
+  for (const bucket in from)
+    into[bucket] = (into[bucket] ?? 0) + from[bucket]! * factor;
+}
+
+function addHistogram(into: PerfCell, from: PerfCell) {
+  for (const metric of PERF_METRICS)
+    if (from[metric]) addCounts((into[metric] ??= {}), from[metric]);
 }
 
 const total = (histogram: PerfHistogram | undefined): number =>
@@ -159,25 +163,54 @@ function sumCells(
   return sum;
 }
 
+/** Added up once: the past is looked at day by day over the same weeks. */
+const totals = new WeakMap<PerfScope, PerfCell>();
+
+function totalOf(scope: PerfScope): PerfCell {
+  let sum = totals.get(scope);
+  if (!sum) {
+    totals.set(scope, (sum = {}));
+    for (const cell of Object.values(scope.cells)) addHistogram(sum, cell);
+  }
+  return sum;
+}
+
+/** The samples of a metric over some days, whoever they are from. */
+function histogramOf(
+  days: readonly PerfDay[],
+  name: string,
+  metric: PerfMetric,
+): PerfHistogram {
+  const sum: PerfHistogram = {};
+  for (const { perf } of days) {
+    const scope = perf?.[name];
+    if (scope) addCounts(sum, totalOf(scope)[metric]);
+  }
+  return sum;
+}
+
 function merged(
   cells: ReadonlyMap<string, PerfCell>,
   metric: PerfMetric,
   isIn: (key: string) => boolean = () => true,
 ): PerfHistogram {
-  const sum: PerfCell = {};
-  for (const [key, cell] of cells) if (isIn(key)) addHistogram(sum, cell);
-  return sum[metric] ?? {};
+  const sum: PerfHistogram = {};
+  for (const [key, cell] of cells) if (isIn(key)) addCounts(sum, cell[metric]);
+  return sum;
 }
 
-/** Country and browser of a cell: what differs between visitors. */
-const mixOf = (key: string): string =>
-  JSON.stringify((JSON.parse(key) as string[]).slice(0, 2));
+/** What differs between visitors. Apart, so that the groups do not get small. */
+const MIXES: readonly ((key: string) => string)[] = [
+  (key) => JSON.stringify((JSON.parse(key) as string[]).slice(0, 2)),
+  (key) => (JSON.parse(key) as string[])[2]!,
+];
 
-/** The earlier samples, weighted to the countries and browsers of now. */
+/** The earlier samples, weighted to how much each group has now. */
 function reweighted(
   now: ReadonlyMap<string, PerfCell>,
   before: ReadonlyMap<string, PerfCell>,
   metric: PerfMetric,
+  mixOf: (key: string) => string,
 ): PerfHistogram {
   const counts = (cells: ReadonlyMap<string, PerfCell>) => {
     const byMix = new Map<string, number>();
@@ -187,13 +220,13 @@ function reweighted(
   };
   const current = counts(now);
   const earlier = counts(before);
-  const sum: PerfCell = {};
+  const sum: PerfHistogram = {};
   for (const [key, cell] of before) {
     const mix = mixOf(key);
     const known = earlier.get(mix);
-    if (known) addHistogram(sum, cell, (current.get(mix) ?? 0) / known);
+    if (known) addCounts(sum, cell[metric], (current.get(mix) ?? 0) / known);
   }
-  return sum[metric] ?? {};
+  return sum;
 }
 
 export interface PerfSegment {
@@ -250,7 +283,7 @@ export function perfOfDay(
   name: string,
   metric: PerfMetric,
 ): number | null {
-  const histogram = merged(sumCells([day], name), metric);
+  const histogram = histogramOf([day], name, metric);
   return total(histogram) >= LEAST_DAY_SAMPLES ? p75(metric, histogram) : null;
 }
 
@@ -260,7 +293,7 @@ export function perfNow(
   name: string,
   metric: PerfMetric,
 ): number | null {
-  const histogram = merged(sumCells(days.slice(-NOW_DAYS), name), metric);
+  const histogram = histogramOf(days.slice(-NOW_DAYS), name, metric);
   return total(histogram) >= LEAST_NOW ? p75(metric, histogram) : null;
 }
 
@@ -283,25 +316,31 @@ export function findSlowdowns(days: readonly PerfDay[]): PerfSlowdown[] {
       0,
     );
     if (visitors < LEAST_VISITORS) continue;
-    const now = sumCells(recent, name);
-    const before = sumCells(earlier, name);
     for (const metric of PERF_METRICS) {
-      const current = merged(now, metric);
-      const usual = merged(before, metric);
-      if (total(current) < LEAST_NOW || total(usual) < LEAST_BEFORE) continue;
+      const { good, least } = LIMITS[metric];
+      const current = histogramOf(recent, name, metric);
+      if (total(current) < LEAST_NOW) continue;
       const value = p75(metric, current);
+      // Most are still good, and then the weeks before need not be read.
+      if (value <= good) continue;
+      const usual = histogramOf(earlier, name, metric);
+      if (total(usual) < LEAST_BEFORE) continue;
       const expected = p75(metric, usual);
       const change = value - expected;
-      const { good, least } = LIMITS[metric];
-      if (value <= good || change < least || value < LEAST_RATIO * expected)
-        continue;
+      if (change < least || value < LEAST_RATIO * expected) continue;
       const slowDays = recent.filter(
         (day) => (perfOfDay(day, name, metric) ?? 0) > expected,
       ).length;
       if (slowDays < LEAST_SLOW_DAYS) continue;
       // Slower only because other people came is not the site getting slower.
-      const sameMix = reweighted(now, before, metric);
-      if (p75(metric, sameMix) - expected >= change / 2) continue;
+      const now = sumCells(recent, name);
+      const before = sumCells(earlier, name);
+      const isOtherPeople = MIXES.some(
+        (mixOf) =>
+          p75(metric, reweighted(now, before, metric, mixOf)) - expected >=
+          change / 2,
+      );
+      if (isOtherPeople) continue;
       const segment = segmentOf(now, before, metric, change);
       found.push({
         name,

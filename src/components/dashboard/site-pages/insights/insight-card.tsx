@@ -116,7 +116,7 @@ export function InsightCard({
   const lead = item.signals[0]!;
   const source = lead.window === "hours" ? insightMainSource(item) : undefined;
   const [cause] = insightCauseTexts(causeOfSignal(item.cause, lead), text);
-  const segment = insightSegmentText(item.signals, text);
+  const segment = insightSegmentText(item.signals.slice(0, 1), text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];

@@ -97,6 +97,14 @@ describe("findSlowdowns", () => {
     expect(findSlowdowns(days)).toEqual([]);
   });
 
+  it("does not take more phones for a slower site", () => {
+    const days = daysOf(35, (day) => [
+      { lcp: 1800, count: day >= 28 ? 10 : 20 },
+      { lcp: 5000, count: day >= 28 ? 20 : 5, device: "mobile" },
+    ]);
+    expect(findSlowdowns(days)).toEqual([]);
+  });
+
   it("names the device that the slowdown is in", () => {
     const days = daysOf(35, (day) => [
       { lcp: 1800, count: 10 },
@@ -126,6 +134,16 @@ describe("followSlowdowns", () => {
     expect(insights).toHaveLength(1);
     expect(insights[0]!.status).toBe("level");
     expect(changes.map(([, kind]) => kind)).toEqual(["new", "level"]);
+  });
+
+  it("does not call usual what can no longer be measured", () => {
+    const { insights, changes } = follow(
+      daysOf(75, (day) => [
+        { lcp: day >= 35 ? 5000 : 1800, count: day >= 45 ? 1 : 20 },
+      ]),
+    );
+    expect(insights[0]!.status).toBe("level");
+    expect(changes.map(([, kind]) => kind)).toEqual(["new"]);
   });
 
   it("gives a slow page a card of its own", () => {
