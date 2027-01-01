@@ -29,6 +29,7 @@ import {
   metricProblemText,
   plannedTitle,
 } from "@/lib/custom-dashboards/presets/metric-text";
+import { isShaped } from "@/lib/custom-dashboards/presets/metrics";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -91,15 +92,18 @@ function CardMenu({
           next();
         }}
       >
-        <DropdownMenuItem
-          onSelect={() => {
-            afterMenu.current = () =>
-              onEdit(key, design.ownOf(key) ?? { metric, typed: [] });
-          }}
-        >
-          <RiEditLine />
-          {copy.change}
-        </DropdownMenuItem>
+        {/* The form writes out single numbers, not a whole shape. */}
+        {!isShaped(metric) && (
+          <DropdownMenuItem
+            onSelect={() => {
+              afterMenu.current = () =>
+                onEdit(key, design.ownOf(key) ?? { metric, typed: [] });
+            }}
+          >
+            <RiEditLine />
+            {copy.change}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => design.toggleFirst(key)}>
           <RiStarLine />
           {design.core.includes(key) ? copy.notFirst : copy.first}
@@ -151,13 +155,17 @@ function CardMenu({
   );
 }
 
+/** As many of them as do not bury what is below. */
+const LEFT_OUT = 5;
+
 /** Figures that are not on the page, each with the reason for it. */
 function LeftOut({ design, messages, onEdit }: Shared) {
+  const [all, setAll] = useState(false);
   const copy = messages.customAnalyses.metric;
   const plan = design.plan!;
   const reasons = new Map(plan.omitted.map(({ key, reason }) => [key, reason]));
   const rows = plan.candidates.flatMap((candidate) => {
-    const { key, metric, reason, problem, subject } = candidate;
+    const { key, metric, reason, problem, subject, unlike } = candidate;
     const own = design.ownOf(key);
     if (reason) {
       // Said only to those who take it for something that stands.
@@ -173,6 +181,16 @@ function LeftOut({ design, messages, onEdit }: Shared) {
           }
         : [];
     }
+    if (unlike)
+      return {
+        key,
+        title: undefined,
+        own,
+        text: formatI18nTemplate(copy.plan.unlike, {
+          field: fieldName(unlike[0]),
+          other: fieldName(unlike[1]),
+        }),
+      };
     if (!metric) return [];
     const title = plannedTitle(metric, copy);
     if (problem)
@@ -191,11 +209,15 @@ function LeftOut({ design, messages, onEdit }: Shared) {
     };
   });
   if (!rows.length) return null;
+  // What somebody wrote out and does not see is never kept from them.
+  const shown = all
+    ? rows
+    : rows.filter((row, index) => index < LEFT_OUT || row.own);
   return (
     <section className="space-y-2" aria-label={copy.plan.off}>
       <h3 className="text-sm font-medium">{copy.plan.off}</h3>
       <ul className="divide-y border">
-        {rows.map((row) => (
+        {shown.map((row) => (
           <li key={row.key} className="flex items-center gap-2 p-3">
             <div className="min-w-0 flex-1 space-y-1">
               {row.title && (
@@ -244,6 +266,18 @@ function LeftOut({ design, messages, onEdit }: Shared) {
           </li>
         ))}
       </ul>
+      {shown.length < rows.length && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setAll(true)}
+        >
+          {formatI18nTemplate(copy.plan.rest, {
+            count: rows.length - shown.length,
+          })}
+        </Button>
+      )}
     </section>
   );
 }

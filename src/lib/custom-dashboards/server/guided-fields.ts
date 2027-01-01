@@ -1,4 +1,8 @@
 import {
+  maskedExamples,
+  personalPaths,
+} from "@/lib/custom-dashboards/presets/examples";
+import {
   answerable,
   coverage,
   eventFields,
@@ -6,19 +10,22 @@ import {
   type GuidedFields,
   pairCandidates,
   sensitiveField,
+  withheldField,
 } from "@/lib/custom-dashboards/presets/guided";
 import type { QueryContext, QueryTime } from "@/lib/edge/analytics/contract";
 import type { Env } from "@/lib/edge/types";
 
 import { eventCatalog } from "./custom-analysis-principal";
 
-/** One row of a result holds no more columns than these pairs need. */
-const PAIRS_AT_ONCE = 32;
+/** One read compares no more pairs than one row of its result has columns for.
+ * It goes over every record, so that there is never a second one. */
+const MAX_PAIRS = 32;
 
 /**
  * What the generator asks about one event: its fields with their most frequent
- * values, and what its records carry besides them. Two reads whatever the
- * number of fields. The values of a sensitive field never leave the server.
+ * values, what its records carry besides them, and a few of its latest records.
+ * At most two passes over the records whatever the number of fields. What is
+ * personal never leaves the server.
  */
 export async function readGuidedAnalysisFields(
   env: Env,
@@ -35,7 +42,7 @@ export async function readGuidedAnalysisFields(
   const { context, runtime } = catalog;
   const read = async (
     mode:
-      | { catalogMode: "field-samples" }
+      | { catalogMode: "field-samples" | "payloads" }
       | {
           catalogMode: "field-twins";
           fieldPairs: readonly (readonly [string, string])[];
@@ -49,16 +56,23 @@ export async function readGuidedAnalysisFields(
     signal.throwIfAborted();
     return result.ok ? result.data : null;
   };
-  const samples = (await read({ catalogMode: "field-samples" }))?.samples;
+  const [found, latest] = await Promise.all([
+    read({ catalogMode: "field-samples" }),
+    // Without records to show, everything else works as well.
+    read({ catalogMode: "payloads" }).catch(() => null),
+  ]);
+  signal.throwIfAborted();
+  const samples = found?.samples;
   if (!samples) return { ok: false, code: "data_unavailable" };
+  // What the most frequent values do not show, a single record may.
+  const payloads = latest?.payloads?.map(({ payload }) => payload) ?? [];
+  const personal = personalPaths(payloads);
   const fields = eventFields(samples.fields).map((field) => {
-    const { distinct, ...counted } = field;
-    const hidden = { ...counted, values: [], moreValues: false };
+    if (answerable(field))
+      return withheldField(eventKey, field, personal.has(field.path));
     // Neither the elements of a list nor two types make one set of values.
-    if (!answerable(field)) return hidden;
-    return sensitiveField(eventKey, field.path)
-      ? { ...hidden, distinct }
-      : field;
+    const { distinct: _, ...counted } = field;
+    return { ...counted, values: [], moreValues: false };
   });
   // Those of the fields shown at first, then those of every further step.
   const steps = Array.from(
@@ -73,25 +87,13 @@ export async function readGuidedAnalysisFields(
         [first.path, second.path] as const,
       ]),
   );
-  const fieldPairs = [...pairs.values()];
+  const fieldPairs = [...pairs.values()].slice(0, MAX_PAIRS);
   // A failed check only means that no field is known to repeat another.
-  const same = (
-    await Promise.all(
-      Array.from(
-        { length: Math.ceil(fieldPairs.length / PAIRS_AT_ONCE) },
-        async (_, index) => {
-          const asked = fieldPairs.slice(
-            index * PAIRS_AT_ONCE,
-            (index + 1) * PAIRS_AT_ONCE,
-          );
-          const { twins } =
-            (await read({ catalogMode: "field-twins", fieldPairs: asked })) ??
-            {};
-          return asked.map((_, at) => twins?.[at] === true);
-        },
-      ),
-    )
-  ).flat();
+  const same =
+    (fieldPairs.length
+      ? await read({ catalogMode: "field-twins", fieldPairs })
+      : null
+    )?.twins ?? [];
   return {
     ok: true,
     data: {
@@ -103,8 +105,11 @@ export async function readGuidedAnalysisFields(
           !samples.sources.length ||
           samples.sources.some(({ pages }) => pages > 0),
         records: samples.sources.reduce((sum, row) => sum + row.events, 0),
-        twins: fieldPairs.filter((_, index) => same[index]),
+        twins: fieldPairs.filter((_, index) => same[index] === true),
       },
+      examples: maskedExamples(payloads, (path) =>
+        sensitiveField(eventKey, path),
+      ),
       open: samples.moreFields,
     },
   };

@@ -16,6 +16,7 @@ import {
 } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { SearchablePicker } from "@/components/dashboard/common/searchable-picker";
 import { useHydrated } from "@/hooks/use-hydrated";
 import {
   analysisHref,
@@ -57,7 +58,8 @@ import {
   useProjectCanvasCatalog,
 } from "./custom-analysis-pages";
 import { DashboardBody } from "./dashboard-page";
-import { guidedFieldsQuery } from "./metric-dialog";
+import { EventExample } from "./event-example";
+import { guidedFieldsQuery, guidedWindow } from "./metric-dialog";
 import { PlanPreview } from "./plan-preview";
 import { PlanQuestions } from "./plan-questions";
 import { useAnalysisPlan } from "./use-analysis-plan";
@@ -158,6 +160,8 @@ export function NewCustomAnalysisPage(props: CustomAnalysisPageProps) {
   );
 }
 
+/** The events that are listed before one is searched for. */
+const LISTED = 40;
 const CHOICE =
   "flex cursor-pointer items-start gap-3 border p-3 transition-colors hover:bg-accent/40 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5";
 
@@ -228,6 +232,11 @@ function AnalysisDraftForm({
   const catalog = useProjectCanvasCatalog(site);
   const selection = useCanvasCardSelection();
   const window = presetResourceWindow(selection);
+  const { timeRange } = selection;
+  const days =
+    timeRange?.kind === "absolute"
+      ? (Date.parse(timeRange.to) - Date.parse(timeRange.from)) / 86_400_000
+      : undefined;
   const range = [window.from, window.to, window.timeZone];
   const events = useQuery({
     queryKey: [
@@ -239,7 +248,7 @@ function AnalysisDraftForm({
     ],
     queryFn: ({ signal }) =>
       fetchEventTypesTab(site.id, window, undefined, {
-        limit: 40,
+        limit: LISTED,
         signal,
         search: eventSearch.trim(),
       }),
@@ -256,6 +265,7 @@ function AnalysisDraftForm({
     siteId: site.id,
     eventKey: eventKeyChosen,
     read: guidedFields.data,
+    days,
     messages,
   });
   const fields = useQuery({
@@ -331,10 +341,22 @@ function AnalysisDraftForm({
       .toLowerCase()
       .includes(presetSearch.trim().toLowerCase()),
   );
+  /** One of two events of the same name may be the system's own. */
+  const eventGroups = (["custom", "system"] as const).map((kind) => ({
+    key: kind,
+    label: copy.metric.events[kind],
+    items: [...eventChoices]
+      .filter(
+        ([key]) =>
+          (parseEventKey(key)?.system === true) === (kind === "system"),
+      )
+      .map(([value, label]) => ({ value, label })),
+  }));
   const update = (key: string) => {
-    if (eventKeys.includes(key))
-      setEventKeys(eventKeys.filter((item) => item !== key));
+    if (!key) setEventKeys([]);
     else if (limit === 1) setEventKeys([key]);
+    else if (eventKeys.includes(key))
+      setEventKeys(eventKeys.filter((item) => item !== key));
     else if (eventKeys.length < limit) setEventKeys([...eventKeys, key]);
     setValues({});
     // The name follows the event until it is written by hand.
@@ -478,15 +500,57 @@ function AnalysisDraftForm({
             initial={false}
             transitionKey={mode === "preset" ? presetId : mode}
           >
-            {selectEvents && (
+            {selectEvents && limit === 1 && (
+              <div className="space-y-2 pb-6">
+                <p className="text-sm font-medium">{copy.metric.event}</p>
+                <SearchablePicker
+                  label={copy.metric.event}
+                  value={eventKeys[0] ?? ""}
+                  display={
+                    eventChoices.get(eventKeys[0] ?? "") ??
+                    copy.metric.chooseEvent
+                  }
+                  align="start"
+                  className="w-full max-w-md"
+                  disabled={!hydrated}
+                  searchPlaceholder={copy.metric.searchEvents}
+                  emptyLabel={
+                    events.isFetching
+                      ? messages.common.loading
+                      : common.presets.emptyEvents
+                  }
+                  emptyOption={
+                    eventKeys.length ? copy.metric.events.none : undefined
+                  }
+                  groups={eventGroups.filter(({ items }) => items.length)}
+                  onSearch={setEventSearch}
+                  onChange={update}
+                />
+                {(events.data?.items.length ?? 0) >= LISTED && (
+                  <p className="text-xs text-muted-foreground">
+                    {formatI18nTemplate(copy.metric.events.more, {
+                      limit: LISTED,
+                    })}
+                  </p>
+                )}
+                {mode === "generate" && guidedFields.data && (
+                  <EventExample
+                    key={eventKeyChosen}
+                    read={guidedFields.data}
+                    window={guidedWindow(window)}
+                    locale={locale}
+                    messages={messages}
+                  />
+                )}
+              </div>
+            )}
+            {selectEvents && limit > 1 && (
               <fieldset className="space-y-2 pb-6">
                 <legend className="text-sm font-medium">
                   {copy.selectEvents}
-                  {limit > 1 && (
-                    <span className="ml-2 font-normal text-muted-foreground tabular-nums">
-                      {eventKeys.length} / {limit}
-                    </span>
-                  )}
+                  <span className="ml-2 font-normal text-muted-foreground tabular-nums">
+                    {eventKeys.length} / {limit}
+                  </span>
                 </legend>
                 <Input
                   type="search"
@@ -513,7 +577,6 @@ function AnalysisDraftForm({
                             checked={eventKeys.includes(key)}
                             onCheckedChange={() => update(key)}
                             disabled={
-                              limit > 1 &&
                               !eventKeys.includes(key) &&
                               eventKeys.length >= limit
                             }

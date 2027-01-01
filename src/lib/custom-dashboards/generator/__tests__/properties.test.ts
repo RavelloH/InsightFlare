@@ -3,10 +3,12 @@ import { expect, it } from "vitest";
 
 import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
 import { getCanvasPreset } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { DIRECTIONS } from "@/lib/custom-dashboards/generator/candidates";
 import type { AnalysisPlan } from "@/lib/custom-dashboards/generator/plan";
 import type { EventRead } from "@/lib/custom-dashboards/generator/profile";
 import {
   CARD_BUDGET,
+  READ_BUDGET,
   sameFigure,
 } from "@/lib/custom-dashboards/generator/select";
 import {
@@ -24,9 +26,9 @@ import type {
   GuidedField,
 } from "@/lib/custom-dashboards/presets/guided";
 
-import { planOf } from "./support";
+import { emptyCellsOf, planOf } from "./support";
 
-const CASES = 500;
+const CASES = 1000;
 
 /** The same numbers on every run. */
 function randomOf(seed: number) {
@@ -75,6 +77,11 @@ const NAMES = [
   "🚀",
   "score",
   "email",
+  "stage",
+  "milestone",
+  "target",
+  "cumulative",
+  "createdAt",
 ] as const;
 
 function fieldOf(random: Random, name: string, records: number): GuidedField {
@@ -146,6 +153,10 @@ function eventOf(random: Random): EventRead {
   };
 }
 
+/** Everything that an event has something for. */
+const EVERYTHING = { directions: DIRECTIONS };
+const SINGLE = ["count", "visitors", "sessions", "distinct"];
+
 const answer = (random: Random, { options, multiple }: Question) =>
   random.next() < 0.12
     ? [SKIP]
@@ -188,19 +199,51 @@ function check(read: EventRead, answers: Answers, plan: AnalysisPlan) {
     expect(new Set(cells).size).toBe(cells.length);
   }
 
-  // Numbers stay small, but for one that fills what an odd count leaves.
+  // Numbers stay small, but for those that fill what the rest leaves.
   expect(
     plan.cards.filter(
       ({ display, size }) =>
         display.recipe.chart === "metric" && size !== "cube",
     ).length,
-  ).toBeLessThanOrEqual(1);
+  ).toBeLessThanOrEqual(3);
+  expect(
+    plan.cards.reduce(
+      (reads, { display }) => reads + display.recipe.queries.length,
+      0,
+    ),
+  ).toBeLessThanOrEqual(READ_BUDGET);
   for (const { metric, display, size, candidate } of plan.cards) {
     expect(getCanvasPreset(display.recipe.chart)?.allowedSizes).toContain(size);
     const { operation, path, each } = metric;
     const role = path && said(`role:${path}`);
     // Every figure of a number rests on what was said about that number.
-    if (operation === "sum") {
+    const carrier = said("carrier");
+    if (operation === "ratio") {
+      const [actual, goal] = metric.parts!.map((part) => part.path!);
+      expect(said(`role:${goal}`)).toBe("goal");
+      expect(said(`goalOf:${goal}`)).toBe(actual);
+      expect(said(`unit:${goal}`)).toBe(said(`unit:${actual}`));
+    } else if (role === "grows") {
+      // What was counted up so far is never added up record by record.
+      expect(["median", "avg", "sum", "histogram"]).toContain(operation);
+      expect(each).toEqual({ by: carrier, keep: "max" });
+    } else if (operation === "reach") {
+      expect(role).toBe("stage");
+      expect(each?.by).toBe(carrier);
+    } else if (operation === "distinct")
+      expect(path === carrier || candidate.key === `distinct:${path}`).toBe(
+        true,
+      );
+    else if (operation === "pair") {
+      expect(role).toBe("measures");
+      expect(said(`role:${metric.other}`)).toBe("measures");
+      expect(said(`related:${path}:${metric.other}`)).toBe("show");
+      expect(said(`unit:${path}`)).toBeDefined();
+      expect(said(`unit:${metric.other}`)).toBeDefined();
+    } else if (operation === "quartiles") expect(role).toBe("measures");
+    else if (operation === "histogram")
+      expect(["measures", "adds"]).toContain(role);
+    else if (operation === "sum") {
       if (candidate.direction === "states") {
         expect(role).toBe("stands");
         expect(said(`addable:${path}`)).toBe("yes");
@@ -211,7 +254,7 @@ function check(read: EventRead, answers: Answers, plan: AnalysisPlan) {
     else if (operation === "latest") expect(role).toBe("stands");
     else
       expect(["count", "visitors", "sessions", "share"]).toContain(operation);
-    if (path) {
+    if (path && !["reach", "distinct", "pair"].includes(operation)) {
       const unit = said(`unit:${path}`)!;
       expect(unit).toBeDefined();
       // Two units never meet in one figure.
@@ -256,14 +299,24 @@ function check(read: EventRead, answers: Answers, plan: AnalysisPlan) {
 
 it(`holds for ${CASES} events of any names, types and answers`, () => {
   let guided = 0;
+  let plans = 0;
+  let gaps = 0;
+  const isFull = ({ cards, config }: AnalysisPlan) =>
+    // Two cards cannot fill a row of six.
+    cards.length < 3 || emptyCellsOf(config!.layout).every((empty) => !empty);
   for (let seed = 1; seed <= CASES; seed++) {
     const random = randomOf(seed);
     const read = eventOf(random);
-    const quick = planOf(read);
+    const quick = planOf(read, {}, EVERYTHING);
     try {
       check(read, {}, quick);
       for (const { metric } of quick.cards)
-        expect(["count", "visitors", "sessions"]).toContain(metric.operation);
+        expect(SINGLE).toContain(metric.operation);
+      // What is looked at by itself is a part of that.
+      const own = planOf(read);
+      check(read, {}, own);
+      for (const direction of own.suggested)
+        expect(DIRECTIONS).toContain(direction);
       let answers: Answers = {};
       let plan = quick;
       for (let turn = 0; plan.questions.length; turn++) {
@@ -272,15 +325,18 @@ it(`holds for ${CASES} events of any names, types and answers`, () => {
           plan.questions.map((entry) => [entry.id, answer(random, entry)]),
         );
         answers = { ...answers, ...given };
-        plan = planOf(read, answers);
+        plan = planOf(read, answers, EVERYTHING);
         check(read, answers, plan);
       }
       if (plan.cards.some(({ metric }) => metric.path)) guided++;
+      plans++;
+      if (!isFull(plan)) gaps++;
 
       // The order of the fields says nothing.
       const turned = planOf(
         { ...read, fields: [...read.fields].reverse() },
         answers,
+        EVERYTHING,
       );
       expect(turned.config).toEqual(plan.config);
 
@@ -290,7 +346,11 @@ it(`holds for ${CASES} events of any names, types and answers`, () => {
       );
       if (again.length) {
         const changed = random.of(again);
-        const other = planOf(read, { ...answers, [changed.id]: [SKIP] });
+        const other = planOf(
+          read,
+          { ...answers, [changed.id]: [SKIP] },
+          EVERYTHING,
+        );
         const metrics = (from: AnalysisPlan) =>
           from.candidates
             .filter(
@@ -325,6 +385,7 @@ it(`holds for ${CASES} events of any names, types and answers`, () => {
           ],
         },
         answers,
+        EVERYTHING,
       );
       expect(more.config).toEqual(plan.config);
     } catch (error) {
@@ -335,4 +396,6 @@ it(`holds for ${CASES} events of any names, types and answers`, () => {
   }
   // The answers lead to figures of numbers often enough to mean something.
   expect(guided).toBeGreaterThan(CASES / 5);
+  // Only a few cards of one kind leave a cell empty, at any width.
+  expect(gaps / plans).toBeLessThan(0.01);
 }, 240_000);

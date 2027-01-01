@@ -1,4 +1,5 @@
 import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
+import { SYSTEM_EVENTS } from "@insightflare/sdk-core/registry";
 
 import {
   buildTrafficChannelSqlExpression,
@@ -149,6 +150,8 @@ WHERE site_pk = ${SITE_PK_FROM_SITE_ID_SQL}
   AND (started_at > ?2 OR rowid > ?3)
 ORDER BY started_at, rowid LIMIT ${VISITS_PER_PAGE}`;
 
+const SYSTEM_NAMES_SQL = SYSTEM_EVENTS.map(({ name }) => `'${name}'`).join();
+
 /**
  * Events sent by a server have no visit and always count. The plus sign keeps
  * SQLite from reading all events of the site in the order of their names.
@@ -171,6 +174,8 @@ SELECT json_group_object(name, amount) AS event FROM (
     GROUP BY +event_name_id
   ) AS counted
   CROSS JOIN event_names AS names ON names.id = counted.event_name_id
+  -- An old event of one's own may bear the name of a system event.
+  WHERE counted.event_name_id < 0 OR names.name NOT IN (${SYSTEM_NAMES_SQL})
   GROUP BY names.name ORDER BY amount DESC, names.name LIMIT ${MAX_INSIGHT_NAMES}
 )`;
 

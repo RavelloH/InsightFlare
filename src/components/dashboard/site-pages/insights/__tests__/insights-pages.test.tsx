@@ -185,7 +185,7 @@ describe("the insights page", () => {
     expect(container.textContent).toContain("Visitors from reddit.com");
     await shows(copy.changes.bigger);
     const views = container.querySelectorAll<HTMLElement>(
-      `[role="button"][aria-label="${copy.detail.view}"]`,
+      `table [role="button"][aria-label="${copy.detail.view}"]`,
     );
     await act(async () => views[1]!.click());
     expect(navigateWithTransition).toHaveBeenCalledWith(
@@ -194,6 +194,15 @@ describe("the insights page", () => {
     );
     const [{ from, to }] = setCustomRange.mock.calls[0]!;
     expect(to - from).toBe(86_400_000);
+
+    const causes = container.querySelectorAll<HTMLElement>(
+      `dl [role="button"][aria-label="${copy.detail.view}"]`,
+    );
+    await act(async () => causes[1]!.click());
+    expect(navigateWithTransition).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "/en/app/t/s?filter[page.path]=/blog/company-update",
+    );
   });
 
   it("says when the details cannot be loaded", async () => {

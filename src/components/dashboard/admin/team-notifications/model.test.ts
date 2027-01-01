@@ -648,13 +648,13 @@ describe("the form of an insight rule", () => {
     condition: insight,
   });
 
-  it("is a health rule that may be about all sites", () => {
+  it("may be about all sites, also when saved as a health rule", () => {
     const form = inferFormFromRule(saved);
     expect(form).toMatchObject({ type: "insight", siteId: "", insight });
     expect(buildRulePayload(english, form, sites)).toMatchObject({
       name: "Insights for All projects",
       siteId: null,
-      type: "health",
+      type: "insight",
       schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
       condition: insight,
     });

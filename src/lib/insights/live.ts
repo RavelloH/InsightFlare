@@ -1,3 +1,4 @@
+import { insightDayAt, insightDayStartMs } from "./calendar";
 import type { InsightWindows } from "./day-summary";
 import { type InsightSignal, perDay, weekdayOf } from "./detect";
 import {
@@ -38,6 +39,12 @@ const LEAST_MISSED = 5;
 const TELL_AGAIN_MS = 24 * HOUR_MS;
 /** What comes back this many days after its end is still the same matter. */
 const SAME_DAYS = 3;
+
+/** When the last full half hour of a site's day ended. */
+export function halfHourEnd(at: number, timeZone: string): number {
+  const today = insightDayStartMs(insightDayAt(at, timeZone), timeZone);
+  return today + Math.floor((at - today) / HALF_HOUR_MS) * HALF_HOUR_MS;
+}
 
 /** Counts the windows of one day; visits have to come in order. */
 export class WindowCounter {

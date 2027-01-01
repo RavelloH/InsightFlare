@@ -22,7 +22,7 @@ import type * as RuleStoreModule from "@/lib/notifications/edge/rule-store";
 import type { NotificationRule } from "@/lib/notifications/edge/rule-store";
 import type { NotificationMessage } from "@/lib/notifications/message";
 const listDueNotificationRules = vi.hoisted(() => vi.fn());
-const listEnabledHealthRules = vi.hoisted(() => vi.fn());
+const listEnabledInsightRules = vi.hoisted(() => vi.fn());
 const resolveNotificationRecipients = vi.hoisted(() => vi.fn());
 const advanceNotificationRuleSchedule = vi.hoisted(() => vi.fn());
 const applyNotificationRuleManualRunResult = vi.hoisted(() => vi.fn());
@@ -37,8 +37,9 @@ afterEach(() => {
 });
 vi.mock("@/lib/notifications/edge/rule-store", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  backfillInsightRuleType: vi.fn(),
   listDueNotificationRules,
-  listEnabledHealthRules,
+  listEnabledInsightRules,
   resolveNotificationRecipients,
   advanceNotificationRuleSchedule,
   applyNotificationRuleManualRunResult,
@@ -901,7 +902,7 @@ describe("notification task", () => {
           createdAt: nowSec - 3600,
         }),
       );
-      listEnabledHealthRules.mockImplementation(async () => rules40);
+      listEnabledInsightRules.mockImplementation(async () => rules40);
       resolveNotificationRecipients.mockResolvedValue([
         {
           id: "user-1",
@@ -931,7 +932,7 @@ describe("notification task", () => {
       for (; invocations < 20; invocations += 1) {
         const budget = createSubrequestBudget(50, 14);
         const trackedEnv = withSubrequestBudget(baseEnv as never, budget);
-        listEnabledHealthRules.mockImplementationOnce(async () => {
+        listEnabledInsightRules.mockImplementationOnce(async () => {
           budget.consume(1);
           return rules40;
         });
@@ -990,7 +991,7 @@ describe("notification task", () => {
       for (let step = 0; step < 5; step += 1) {
         const budget = createSubrequestBudget(50, 14);
         const trackedEnv = withSubrequestBudget(baseEnv as never, budget);
-        listEnabledHealthRules.mockImplementationOnce(async () => {
+        listEnabledInsightRules.mockImplementationOnce(async () => {
           budget.consume(1);
           return zeroItemRules;
         });
@@ -1078,7 +1079,7 @@ describe("notification task", () => {
       for (; rounds < 10; rounds += 1) {
         const budget = createSubrequestBudget(50, 14); // 36 active
         const trackedEnv = withSubrequestBudget(baseEnv as never, budget);
-        listEnabledHealthRules.mockImplementationOnce(async () => {
+        listEnabledInsightRules.mockImplementationOnce(async () => {
           budget.consume(1);
           return [healthRule];
         });
@@ -1643,8 +1644,8 @@ describe("notification task", () => {
         "@/lib/notifications/edge/rule-store",
       );
 
-      listEnabledHealthRules.mockImplementation((envArg) =>
-        actualRuleStore.listEnabledHealthRules(envArg),
+      listEnabledInsightRules.mockImplementation((envArg) =>
+        actualRuleStore.listEnabledInsightRules(envArg),
       );
       resolveNotificationRecipients.mockImplementation((envArg, ruleArg) =>
         actualRuleStore.resolveNotificationRecipients(envArg, ruleArg),

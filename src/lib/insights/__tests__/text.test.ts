@@ -227,12 +227,47 @@ describe("the data behind a signal", () => {
     );
   });
 
-  it("covers the last hours, also from before midnight", () => {
-    const at = 100 * DAY + 3_600_000;
+  it("covers the half hours that a spike was counted in", () => {
+    const at = 100 * DAY + 3_600_000 + 420_000;
     const values = { window: "hours", hours: 3, at };
     expect(target("visitors", "", values).range).toEqual({
-      from: at - 3.5 * 3_600_000,
+      from: 100 * DAY - 2 * 3_600_000,
+      to: 100 * DAY + 3_600_000,
+    });
+  });
+
+  it("covers a silence up to when it was seen", () => {
+    const at = 100 * DAY + 420_000;
+    const values = { window: "hours", hours: 3, at };
+    expect(target("stopped", "", values).range).toEqual({
+      from: at - 3 * 3_600_000,
       to: at,
     });
+  });
+
+  it("asks for a cause together with its change", () => {
+    const page = { metric: "page", name: "/docs" };
+    const both = target("source", "a.com", { also: page });
+    const path = decodeURIComponent(both.path);
+    expect(path).toContain("a.com");
+    expect(path).toContain("/docs");
+    expect(path).toContain("scope=session");
+
+    const alone = decodeURIComponent(
+      target("visitors", "", { also: page }).path,
+    );
+    expect(alone).toContain("page.path");
+    expect(alone).not.toContain("scope=");
+
+    const events = target("event", "signup", { also: page }).path;
+    expect(events.startsWith("/events?")).toBe(true);
+    expect(decodeURIComponent(events)).toContain("/docs");
+  });
+
+  it("asks for all hosts of a source site", () => {
+    const hosts = ["example.com", "www.example.com"];
+    const { path } = target("referrer", "example.com", { hosts });
+    expect(decodeURIComponent(path)).toContain("www.example.com");
+    expect(path).toContain("referrer.domain");
   });
 });

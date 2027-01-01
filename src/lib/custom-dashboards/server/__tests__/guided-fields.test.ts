@@ -133,6 +133,24 @@ describe("reading an event for the generator", () => {
     },
   );
 
+  it("holds back a field that one record shows to be personal", async () => {
+    // Twenty harmless values are more frequent than the last one.
+    recordEvents(db, "note", [
+      ...Array.from({ length: 60 }, (_, index) => ({
+        note: "n" + (index % 20),
+        plan: "pro",
+      })),
+      { note: "someone@example.com", plan: "pro" },
+    ]);
+    const { fields, examples } = await readFields("note");
+    expect(JSON.stringify({ fields, examples })).not.toContain("someone@");
+    expect(fields.find(({ path }) => path === "/note")).toMatchObject({
+      values: [],
+      personal: true,
+    });
+    expect(fields.find(({ path }) => path === "/plan")?.values).toHaveLength(1);
+  });
+
   it("answers what one read per field answers, whatever the names", async () => {
     const rows = Array.from({ length: 60 }, (_, index) => ({
       amount: index % 7 ? index / 7 : index,
@@ -190,7 +208,7 @@ describe("reading an event for the generator", () => {
     ]);
   });
 
-  it("needs three statements for any number of fields", async () => {
+  it("needs four statements for any number of fields", async () => {
     const wide = Array.from({ length: 6 }, (_, row) =>
       Object.fromEntries(
         Array.from({ length: 210 }, (_, field) => [
@@ -203,7 +221,7 @@ describe("reading an event for the generator", () => {
     const { fields, open } = await readFields("wide");
     expect(fields).toHaveLength(200);
     expect(open).toBe(true);
-    expect(statements).toHaveLength(3);
+    expect(statements).toHaveLength(4);
   });
 
   it("tells which fields really repeat and what records carry", async () => {
@@ -300,6 +318,62 @@ describe("reading an event for the generator", () => {
         twins: [],
       },
       open: false,
+      examples: [],
+    });
+  });
+
+  it("shows a few of the latest records, without what is personal", async () => {
+    recordEvents(
+      db,
+      "signups",
+      Array.from({ length: 40 }, (_, index) => ({
+        plan: index % 2 ? "pro" : "free",
+        email: `someone${index}@example.com`,
+        // One note among many is about a person.
+        note: index === 39 ? "call 13800138000" : "none",
+        ...(index === 38 ? { extra: { step: 2 } } : {}),
+      })),
+    );
+    const { fields, examples } = await readFields("signups");
+    expect(examples).toEqual([
+      {
+        value: { plan: "pro", email: "•••", note: "•••" },
+        masked: true,
+        cut: false,
+      },
+      {
+        value: { plan: "free", email: "•••", note: "none", extra: { step: 2 } },
+        masked: true,
+        cut: false,
+      },
+    ]);
+    expect(fields.find(({ path }) => path === "/note")).toMatchObject({
+      values: [],
+      personal: true,
+    });
+    expect(JSON.stringify([fields, examples])).not.toMatch(
+      /someone|13800138000/,
+    );
+    const latest = statements.find((sql) => sql.includes("AS payload"))!;
+    expect(latest).toMatch(/ORDER BY ce\.occurred_at DESC\s+LIMIT 12$/);
+    const [plan] = db
+      .prepare("EXPLAIN QUERY PLAN " + latest)
+      .all(...Array.from({ length: latest.split("?").length - 1 }, () => 1));
+    expect(JSON.stringify(plan)).toMatch(/SEARCH ce USING .*INDEX/);
+  });
+
+  it("does without records that cannot be read or are too long", async () => {
+    recordEvents(db, "long", [
+      { plan: "a", text: "x".repeat(70_000) },
+      { plan: "b" },
+    ]);
+    await expect(readFields("long")).resolves.toMatchObject({
+      examples: [{ value: { plan: "b" } }],
+    });
+    refuse = (sql) => sql.includes("AS payload");
+    await expect(readFields("long")).resolves.toMatchObject({
+      context: { records: 2 },
+      examples: [],
     });
   });
 

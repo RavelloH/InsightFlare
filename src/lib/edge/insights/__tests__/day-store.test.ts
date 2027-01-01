@@ -420,7 +420,7 @@ describe("insight days", () => {
     ).toEqual([]);
   });
 
-  it("adds up events that share a name with a built-in one", async () => {
+  it("leaves out an ordinary event with the name of a built-in one", async () => {
     // Sites could record an ordinary "@purchase" before it was built in.
     event("@purchase", "2026-12-10T10:00:00Z");
     event("@purchase", "2026-12-10T10:00:00Z");
@@ -434,7 +434,7 @@ describe("insight days", () => {
       JSON.stringify({ orderId: "o", amountMinor: 1, currency: "EUR" }),
     );
     const [day] = await count("2026-12-10");
-    expect(day!.counts.event).toEqual({ "@purchase": 3 });
+    expect(day!.counts.event).toEqual({ "@purchase": 1 });
   });
 
   it("adds up the orders of a day by currency", async () => {

@@ -213,6 +213,8 @@ describe("private project analysis transport over migrated SQLite", () => {
           records: 1,
           twins: [],
         },
+        // The record of its own site only.
+        examples: [{ value: { plan: "basic" }, masked: false, cut: false }],
         open: false,
       },
     });

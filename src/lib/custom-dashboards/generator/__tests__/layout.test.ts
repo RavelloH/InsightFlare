@@ -30,7 +30,7 @@ const empties = (cards: readonly LayoutCard[]) => {
 };
 
 describe("where the cards go", () => {
-  it("makes one number wider at most, and only an odd one", () => {
+  it("makes an odd number wider, and two more only to fill a row", () => {
     for (let count = 1; count <= 12; count++) {
       const cards = Array.from({ length: count }, (_, index) =>
         card(`k${index}`, 0, NUMBER),
@@ -39,10 +39,22 @@ describe("where the cards go", () => {
       expect(placed.map(({ key }) => key).sort()).toEqual(
         cards.map(({ key }) => key).sort(),
       );
-      expect(
-        placed.filter(({ size }) => size === "fat").length,
-      ).toBeLessThanOrEqual(count % 2);
+      const wide = placed.filter(({ size }) => size === "fat").length;
+      expect(wide).toBeLessThanOrEqual((count % 2) + 2);
+      if (count % 6 === 0 || count % 6 === 5)
+        expect(wide).toBeLessThanOrEqual(count % 2);
+      // Seven or eight numbers alone leave more open than that closes.
+      if (count > 2 && count !== 7 && count !== 8)
+        expect(empties(cards)[0]).toBe(0);
     }
+  });
+
+  it("does not go on looking for what cannot be filled", () => {
+    const cards = Array.from({ length: 38 }, (_, index) =>
+      card(`k${index}`, 0, NUMBER),
+    );
+    // Thirty-eight of them, and two cells more where two are wider.
+    expect(empties(cards)[0]).toBe(2);
   });
 
   it("leaves no cell empty at any width", () => {
@@ -60,6 +72,34 @@ describe("where the cards go", () => {
       ],
     ])
       expect(empties(cards)).toEqual([0, 0, 0]);
+  });
+
+  it("fills a page of three cards, and uses a spare size only for a gap", () => {
+    expect(
+      empties([
+        card("a", 0, NUMBER),
+        card("b", 0, NUMBER),
+        card("c", 1, TREND),
+      ]),
+    ).toEqual([0, 0, 0]);
+    const few = {
+      ...card("d", 2, ["fat"]),
+      spare: ["tall", "bigCube"] as const,
+    };
+    const sizeOf = (cards: readonly LayoutCard[]) =>
+      arrangeCards(cards).cards.find(({ key }) => key === "d")!.size;
+    expect(sizeOf([card("a", 1, ["fat"]), card("b", 1, ["fat"]), few])).toBe(
+      "fat",
+    );
+    const open = [
+      card("a", 0, ["cube"]),
+      card("b", 0, ["cube"]),
+      card("c", 1, ["fat"]),
+      card("e", 2, ["bigCube"]),
+      few,
+    ];
+    expect(sizeOf(open)).toBe("bigCube");
+    expect(empties(open)).toEqual([0, 0, 0]);
   });
 
   it("keeps the size that somebody chose", () => {

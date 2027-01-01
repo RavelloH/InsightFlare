@@ -251,7 +251,7 @@ export function generateDemoNotificationRules(
       siteId: null,
       name: "Insights of all sites",
       description: "Unusual changes, once a day.",
-      type: "health",
+      type: "insight",
       enabled: true,
       schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
       condition: {

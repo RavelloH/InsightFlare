@@ -52,7 +52,7 @@ import { insightBars, insightHourBars } from "@/lib/insights/bars";
 import { insightDayStartMs } from "@/lib/insights/calendar";
 import { causeOfSignal } from "@/lib/insights/cause";
 import type { InsightMetric } from "@/lib/insights/detect";
-import { type InsightEvidence, isLiveOnly } from "@/lib/insights/lifecycle";
+import { isLiveOnly } from "@/lib/insights/lifecycle";
 import {
   insightActual,
   insightCauseTexts,
@@ -65,6 +65,7 @@ import {
   insightNumbers,
   insightOrdersText,
   insightSegmentText,
+  insightShapeText,
   insightSubject,
   type InsightTextContext,
   insightTitle,
@@ -75,6 +76,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { InsightDecision, InsightReason } from "./insight-actions";
+import type { InsightViewSignal } from "./insight-data-target";
 
 const METRIC_ICONS: Record<InsightMetric, RemixiconComponentType> = {
   visitors: RiUserLine,
@@ -106,7 +108,7 @@ interface InsightCardProps {
   /** Where several sites are listed together. */
   readonly siteName?: string;
   readonly text: InsightTextContext;
-  readonly onView: (signal: InsightEvidence, timeZone: string) => void;
+  readonly onView: (signal: InsightViewSignal, timeZone: string) => void;
 }
 
 /** One change with its size and course; opening it shows how it was found. */
@@ -129,6 +131,7 @@ export function InsightCard({
     insightSegmentText(item.signals.slice(0, 1), text) ??
     insightOrdersText(lead, text);
   const goalText = insightGoalText(lead, text);
+  const shape = insightShapeText(item, text);
   const days = item.lastDay - item.startDay + 1;
   const isPressing = item.important && !item.handling;
   const Icon = METRIC_ICONS[lead.metric];
@@ -271,6 +274,7 @@ export function InsightCard({
               {insightName(source, text)}
             </Fact>
           ) : null}
+          {shape ? <Fact label={shape.label}>{shape.name}</Fact> : null}
           {cause ? <Fact label={cause.label}>{cause.name}</Fact> : null}
           {segment ? <Fact label={segment.label}>{segment.name}</Fact> : null}
           {/* Sums of 7 days do not tell how long it lasted. */}
@@ -478,13 +482,23 @@ function InsightDetails({
       {causes.length > 0 ? (
         <DetailSection title={messages.insights.cause.title}>
           <dl className="space-y-1.5">
-            {causes.map(({ label, name, numbers }) => (
-              <div key={label} className="flex flex-wrap gap-x-2">
+            {causes.map(({ label, name, numbers, view }) => (
+              <div key={label} className="flex flex-wrap items-center gap-x-2">
                 <dt>{label}</dt>
                 <dd className="min-w-0 font-medium break-all text-foreground">
                   {name}
                 </dd>
                 <dd className="tabular-nums">{numbers}</dd>
+                <dd className="ml-auto">
+                  <TableActionButton
+                    label={copy.view}
+                    onClick={() =>
+                      onView({ ...item.signals[0]!, also: view }, timeZone)
+                    }
+                  >
+                    <RiArrowRightUpLine className="size-4" />
+                  </TableActionButton>
+                </dd>
               </div>
             ))}
           </dl>
@@ -538,7 +552,11 @@ function InsightDetails({
                       // Filters match the host, not the site of a source.
                       onView(
                         item.family === "poorSource" && item.referrer
-                          ? { ...signal, name: item.referrer.host }
+                          ? {
+                              ...signal,
+                              name: item.referrer.host,
+                              hosts: item.referrer.hosts,
+                            }
                           : signal,
                         timeZone,
                       )

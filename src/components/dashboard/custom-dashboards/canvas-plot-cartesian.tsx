@@ -37,6 +37,7 @@ import {
   role,
   tickLabel,
   tickText,
+  withStatisticName,
 } from "./canvas-plot-fields";
 import { CanvasLayerPlot } from "./canvas-plot-layer";
 import { CanvasPairsPlot } from "./canvas-plot-pairs";
@@ -394,6 +395,7 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
   )
     return null;
   const visible = summaries.slice(0, dataCap(props, 16));
+  const lowest = withStatisticName(props, lo, [q1, m, q3, hi]);
   // The header's previous period, matched by row key: a gold dashed box and
   // median over the current one.
   const previous = {
@@ -443,7 +445,7 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
         ...([lo, q1, m, q3, hi] as const).map((f) => label(props, f, row)),
       ].join(" · ");
     const was = priorOf(row);
-    const base = tipOf(props, nameOf(row), row, [lo, q1, m, q3, hi]);
+    const base = tipOf(props, nameOf(row), row, [lowest, q1, m, q3, hi]);
     const tip = previous.median
       ? {
           ...base,

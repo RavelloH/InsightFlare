@@ -57,6 +57,23 @@ export const isOnce = (path: string) =>
     ["order", "transaction", "txn", "trade", "invoice", "payment", "receipt"],
     /订单|訂單|交易|单号|單號|注文/,
   );
+/** A number that others are held against. */
+export const isGoal = (path: string) =>
+  named(
+    path,
+    ["goal", "target", "quota", "budget", "planned", "expected"],
+    /目标|目標|预算|預算|計画/,
+  );
+/** One of a few steps that come one after the other. */
+export const isStep = (path: string) =>
+  named(
+    path,
+    ["stage", "step", "milestone", "phase", "checkpoint", "level"],
+    /阶段|階段|步骤|步驟|里程碑|段階|ステップ/,
+  );
+/** What was counted up to this record. */
+export const isRunning = (path: string) =>
+  named(path, ["cumulative", "accumulated", "running", "sofar"], /累计|累計/);
 /** Numbers that only name something. */
 export const isCode = (path: string) =>
   named(path, [

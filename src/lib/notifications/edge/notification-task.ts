@@ -66,8 +66,9 @@ import {
 import {
   advanceNotificationRuleSchedule,
   applyNotificationRuleManualRunResult,
+  backfillInsightRuleType,
   listDueNotificationRules,
-  listEnabledHealthRules,
+  listEnabledInsightRules,
   type NotificationRecipient,
   type NotificationRule,
   resolveNotificationRecipients,
@@ -776,7 +777,7 @@ export async function runNotificationTick(
   await logger.info("notification_tick_start", "Notification tick started", {
     now,
   });
-  if (stoppedReason) {
+  const pauseBeforeScan = async (reason: ScheduledTaskStopReason) => {
     const nextCheckpoint = serializeNotificationTickCheckpoint({
       activeRuleId,
       afterUserId,
@@ -791,14 +792,22 @@ export async function runNotificationTick(
     await logger.info(
       "notification_tick_finish",
       "Notification tick paused before scanning rules",
-      { ...summary, stopped: stoppedReason },
+      { ...summary, stopped: reason },
     );
     return {
-      status: "success",
+      status: "success" as const,
       summary: { ...summary },
-      stopped: stoppedReason,
+      stopped: reason,
       ...(nextCheckpoint ? { checkpoint: nextCheckpoint } : {}),
     };
+  };
+  if (stoppedReason) {
+    return pauseBeforeScan(stoppedReason);
+  }
+  await backfillInsightRuleType(env);
+  stoppedReason = context.shouldStop?.() ?? null;
+  if (stoppedReason) {
+    return pauseBeforeScan(stoppedReason);
   }
   const rules = await listDueNotificationRules(env, now);
   summary.rulesScanned = rules.length;
@@ -1075,7 +1084,7 @@ export async function sendLiveInsightsWithProgress(
     return progressResult(0, false);
   }
   const now = Math.floor(appNow() / 1000);
-  const rules = (await listEnabledHealthRules(env))
+  const rules = (await listEnabledInsightRules(env))
     .slice()
     .sort((left, right) =>
       left.id < right.id ? -1 : left.id > right.id ? 1 : 0,

@@ -26,10 +26,11 @@ import {
   type Direction,
   DIRECTIONS,
   fieldChoices,
+  likelyDirections,
   type Wishes,
 } from "./candidates";
 import { arrangeCards } from "./layout";
-import { type EventRead, profileEvent } from "./profile";
+import { type EventRead, profileEvent, widthOf } from "./profile";
 import { CARD_BUDGET, chooseFigures, type Omission } from "./select";
 import { type Answers, answerTo, type Question } from "./semantics";
 import { type Display, displaysOf } from "./visuals";
@@ -96,6 +97,8 @@ export interface AnalysisPlan {
   readonly omitted: readonly Omission[];
   /** What the event has something for. */
   readonly directions: readonly Direction[];
+  /** Those that are looked at until somebody picks others. */
+  readonly suggested: readonly Direction[];
   readonly fields: {
     readonly numbers: readonly Choice[];
     readonly splits: readonly Choice[];
@@ -131,7 +134,17 @@ function cardIds(keys: readonly string[]) {
   return ids;
 }
 
-const SECTIONS = { figure: 0, trend: 1, breakdown: 2 } as const;
+const SECTIONS = {
+  figure: 0,
+  stage: 1,
+  trend: 2,
+  breakdown: 3,
+  detail: 4,
+} as const;
+/** The width of a title that one column holds, and what two of them do. */
+const TITLE = [18, 44] as const;
+const roomFor = (title: string) =>
+  Math.min(1, Math.max(0, (widthOf(title) - TITLE[0]) / (TITLE[1] - TITLE[0])));
 
 export function planAnalysis({
   siteId,
@@ -139,12 +152,15 @@ export function planAnalysis({
   answers,
   wishes = {},
   text,
+  days,
 }: {
   readonly siteId: string;
   readonly read: EventRead;
   readonly answers: Answers;
   readonly wishes?: PlanWishes;
   readonly text: PlanText;
+  /** The length of the time that the event was read for. */
+  readonly days?: number;
 }): AnalysisPlan {
   const { core = [], kept = [], removed = [], own = [], drawn = {} } = wishes;
   const forced = [...kept, ...own.map(({ id }) => `own:${id}`)];
@@ -159,11 +175,11 @@ export function planAnalysis({
   });
   // An answer rules figures out, and the choice stays what it was.
   const possible = collectCandidates(profile, {}, { fields: wishes.fields });
+  const suggested = likelyDirections(profile, answers);
+  const directions = wishes.directions ?? suggested;
   const source = { type: "site" as const, siteId };
   const compiled = [
-    ...all.filter(
-      ({ direction }) => wishes.directions?.includes(direction) ?? true,
-    ),
+    ...all.filter(({ direction }) => directions.includes(direction)),
     ...own.map(({ id, metric }): Candidate => ({
       key: `own:${id}`,
       direction: "numbers",
@@ -227,6 +243,7 @@ export function planAnalysis({
         candidate.split ??
         (candidate.key.startsWith("own:") ? splitOf(metric) : undefined),
       name: text.figure(metric),
+      days,
     });
     const order = [
       ...displays.filter(({ id }) => id === wish?.display),
@@ -242,19 +259,22 @@ export function planAnalysis({
     return [{ candidate, metric, made, displays, display, size }];
   });
   const arranged = arrangeCards(
-    ready.map(({ candidate, display, size }) => ({
-      key: candidate.key,
-      // What was called central is read before the rest of its kind.
-      section:
-        SECTIONS[candidate.part] * 2 + (core.includes(candidate.key) ? 0 : 1),
-      group: candidate.subject,
-      sizes: size
-        ? [size]
-        : display.size === "cube" || display.size === "fat"
-          ? display.sizes
-          : // What needs two rows loses what it shows in one.
-            display.sizes.filter((entry) => entry !== "fat"),
-    })),
+    ready.map(({ candidate, made, display, size }) => {
+      // What needs two rows loses what it shows in one.
+      const low = display.size === "cube" || display.size === "fat";
+      const fit = (sizes: readonly CardSize[]) =>
+        low ? sizes : sizes.filter((entry) => entry !== "fat");
+      return {
+        key: candidate.key,
+        // What was called central is read before the rest of its kind.
+        section:
+          SECTIONS[candidate.part] * 2 + (core.includes(candidate.key) ? 0 : 1),
+        group: candidate.subject,
+        roomy: roomFor(made.card.title),
+        sizes: size ? [size] : fit(display.fills),
+        spare: size ? [] : fit(display.sizes),
+      };
+    }),
   );
   const ids = cardIds(arranged.cards.map(({ key }) => key));
   const cards = arranged.cards.map(({ key, size }): PlannedCard => {
@@ -336,6 +356,7 @@ export function planAnalysis({
     directions: DIRECTIONS.filter((direction) =>
       possible.some((entry) => entry.direction === direction && !entry.reason),
     ),
+    suggested,
     fields: fieldChoices(profile, wishes),
   };
 }

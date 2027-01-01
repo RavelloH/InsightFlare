@@ -13,7 +13,7 @@ import type {
   MetricProblem,
   MetricUnit,
 } from "./metrics";
-import { countsEach, MAX_ROWS, takesEach } from "./metrics";
+import { countsEach, isShaped, MAX_ROWS, takesEach } from "./metrics";
 
 type Copy = AppMessages["customAnalyses"]["metric"];
 
@@ -69,7 +69,15 @@ const groupText = (group: MetricGroup, copy: Copy) =>
       : copy.groups[group.kind];
 
 /** Where one value of each object is taken first: what it is about. */
-function eachText({ operation, path, each, groups }: Metric, copy: Copy) {
+function eachText(
+  {
+    operation,
+    path,
+    each,
+    groups,
+  }: Pick<Metric, "operation" | "path" | "each" | "groups">,
+  copy: Copy,
+) {
   const { titles } = copy;
   if (!each) return null;
   const object = each.by.startsWith("/")
@@ -140,9 +148,16 @@ function unitText(unit: MetricUnit) {
   }
 }
 
+const objectName = (by: string, copy: Copy) =>
+  by.startsWith("/")
+    ? fieldName(by)
+    : copy.objects[by as "visitor" | "session"];
+
 /** The whole figure in one line: what, by what, and over which records. */
 export function metricTitle(metric: Metric, copy: Copy) {
-  const { operation, share, groups } = metric;
+  const { operation, share } = metric;
+  // Steps and who takes them are in the name of the figure itself.
+  const groups = operation === "reach" ? [] : metric.groups;
   // Of two events, the conditions are about the first one's records only.
   const apart = metric.parts?.some(({ event }) => event);
   const conditions = apart ? [] : metric.conditions;
@@ -157,7 +172,10 @@ export function metricTitle(metric: Metric, copy: Copy) {
       )
     : metric.parts;
   const { titles } = copy;
-  const once = takesEach(operation) ? eachText(metric, copy) : null;
+  const once =
+    takesEach(operation) || operation === "histogram"
+      ? eachText(metric, copy)
+      : null;
   const base =
     operation === "share"
       ? formatI18nTemplate(
@@ -177,9 +195,14 @@ export function metricTitle(metric: Metric, copy: Copy) {
             : once.objects
           : formatI18nTemplate(titles[operation], {
               field: once?.field ?? fieldName(metric.path ?? ""),
+              other: fieldName(metric.other ?? ""),
+              object: objectName(metric.each?.by ?? "session", copy),
             });
+  // A shape is drawn from what was recorded, which its axis says.
   const unit =
-    operation === "ratio" || countsEach(metric) ? "" : unitText(metric.unit);
+    operation === "ratio" || countsEach(metric) || isShaped(metric)
+      ? ""
+      : unitText(metric.unit);
   const plain = unit ? `${base} (${unit})` : base;
   const named = once?.once
     ? formatI18nTemplate(titles.once, { title: plain, ...once.once })
@@ -241,10 +264,27 @@ export const figureName = (metric: Metric, copy: Copy) =>
 export function plannedTitle(metric: Metric, copy: Copy) {
   const { operation, each } = metric;
   const conditions = metric.conditions.filter(
-    (entry) => !keepsUnit(metric, entry),
+    (entry) =>
+      !keepsUnit(metric, entry) &&
+      // A split by the field says that it is there.
+      !(
+        entry.operator === "present" &&
+        [
+          ...metric.groups.map((group) =>
+            group.kind === "field" ? group.path : undefined,
+          ),
+          // So does a ratio of the same records.
+          ...(metric.parts ?? []).map((part) => part.path),
+        ].includes(entry.path)
+      ),
   );
   const once =
-    operation !== "count" && each && each.keep !== "count" ? each : undefined;
+    operation !== "count" &&
+    operation !== "reach" &&
+    each &&
+    each.keep !== "count"
+      ? each
+      : undefined;
   const short = metricTitle(
     { ...metric, conditions: [], ...(once ? { each: undefined } : {}) },
     copy,
@@ -253,9 +293,7 @@ export function plannedTitle(metric: Metric, copy: Copy) {
   const title = once
     ? formatI18nTemplate(copy.titles.once, {
         title: named,
-        object: once.by.startsWith("/")
-          ? fieldName(once.by)
-          : copy.objects[once.by as "visitor" | "session"],
+        object: objectName(once.by, copy),
         keep: copy.keeps[once.keep as keyof typeof copy.keeps],
       })
     : named;
@@ -267,6 +305,59 @@ export function plannedTitle(metric: Metric, copy: Copy) {
     : title;
 }
 
+/** The unit that was recorded, for what is drawn without working it out. */
+function recordedUnit({ unit, conditions }: Metric) {
+  switch (unit.kind) {
+    case "duration":
+      return unit.recorded;
+    case "bytes":
+      return "B";
+    case "percent":
+      return unit.recorded === "percent" ? "%" : "";
+    case "custom":
+      return Number(unit.divideBy) === 1 ? unit.name.trim() : "";
+    case "currency": {
+      const only = conditions.find(
+        ({ path, operator, values }) =>
+          path === unit.path && operator === "is" && values.length === 1,
+      );
+      return unit.minor ? "" : (only?.values[0] ?? unit.code ?? "");
+    }
+    default:
+      return "";
+  }
+}
+
+/** What stands at the axes of a figure that is no single number. */
+function axisText(metric: Metric, copy: Copy): MetricLabels["axis"] {
+  const { operation, path = "", other, each, groups } = metric;
+  const named = (of: string, unit: string) =>
+    unit ? `${fieldName(of)} (${unit})` : fieldName(of);
+  const field = named(path, recordedUnit(metric));
+  const [group] = groups;
+  const objects =
+    each &&
+    formatI18nTemplate(copy.titles.distinct, {
+      field: objectName(each.by, copy),
+    });
+  return {
+    value: operation === "reach" ? copy.titles.share : field,
+    ...(other
+      ? {
+          other: named(
+            other,
+            recordedUnit({
+              ...metric,
+              unit: metric.otherUnit ?? { kind: "none" },
+            }),
+          ),
+        }
+      : {}),
+    count: objects ?? copy.titles.count,
+    ...(group ? { group: groupText(group, copy) } : {}),
+  };
+}
+
 export const metricLabels = (metric: Metric, copy: Copy): MetricLabels => ({
   title: metricTitle(metric, copy),
   raw: (title) => formatI18nTemplate(copy.titles.raw, { title }),
@@ -276,6 +367,7 @@ export const metricLabels = (metric: Metric, copy: Copy): MetricLabels => ({
     metric.share?.base === "answered"
       ? copy.titles.answered
       : copy.titles.allRecords,
+  ...(isShaped(metric) ? { axis: axisText(metric, copy) } : {}),
 });
 
 /** Why a figure cannot be made, and what can be done about it. */

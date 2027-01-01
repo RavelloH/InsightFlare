@@ -310,6 +310,25 @@ export function axisUnit(
     ? field.column.label
     : unit(field);
 }
+/** The name of a statistic, and whether the column has no better one. */
+function statisticName(
+  { locale }: Pick<CanvasPlotProps, "locale">,
+  { column }: CanvasBoundField,
+) {
+  const output = canvasStatisticOutput(column);
+  if (!output) return undefined;
+  const name =
+    getRuntimeMessages(locale).customDashboards.canvas.statistics[output];
+  return {
+    name,
+    generic: [
+      column.id,
+      CANVAS_STATISTIC_DEFAULT_LABELS[output],
+      name,
+    ].includes(column.label),
+  };
+}
+
 /**
  * An axis title for a field. A statistic column is named after its statistic
  * ("Bin", "Lower bound"), which says nothing about what was measured, so it
@@ -321,16 +340,24 @@ export function axisName(
 ): string | undefined {
   if (!field) return undefined;
   const { column } = field;
-  const output = canvasStatisticOutput(column);
-  if (!output) return column.label;
-  const generic = [
-    column.id,
-    CANVAS_STATISTIC_DEFAULT_LABELS[output],
-    getRuntimeMessages(props.locale).customDashboards.canvas.statistics[output],
-  ];
-  return generic.includes(column.label)
+  return statisticName(props, field)?.generic
     ? canvasUnitText(column.unit)
     : column.label;
+}
+
+/** The field that names the axis for all of them, under its own name again
+ * where it stands beside the others. */
+export function withStatisticName(
+  props: Pick<CanvasPlotProps, "locale">,
+  field: CanvasBoundField,
+  others: readonly CanvasBoundField[],
+): CanvasBoundField {
+  const own = statisticName(props, field);
+  return own &&
+    !own.generic &&
+    others.every((other) => statisticName(props, other)?.generic)
+    ? { ...field, column: { ...field.column, label: own.name } }
+    : field;
 }
 
 export function dataCap(props: CanvasPlotProps, base: number) {

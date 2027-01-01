@@ -12,7 +12,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem, InsightSettings } from "@/lib/insights/api";
-import type { InsightCause } from "@/lib/insights/cause";
+import type { InsightCause, InsightCauseView } from "@/lib/insights/cause";
 import {
   type InsightMetric,
   type InsightSignal,
@@ -20,6 +20,7 @@ import {
 } from "@/lib/insights/detect";
 import { isPerfMetric } from "@/lib/insights/performance";
 import { isMostlyOrders } from "@/lib/insights/revenue";
+import { insightShape, type ShapedInsight } from "@/lib/insights/shape";
 
 const DAY_MS = 86_400_000;
 
@@ -38,6 +39,7 @@ export interface InsightTextMessages {
     | "automated"
     | "cause"
     | "discoveries"
+    | "shape"
   > & {
     readonly detail: Pick<AppMessages["insights"]["detail"], "firstSeen">;
   };
@@ -293,6 +295,7 @@ export function insightMainSource({
 }
 
 export interface InsightCauseText {
+  readonly view: InsightCauseView;
   readonly label: string;
   readonly name: string;
   /** The numbers behind it. */
@@ -313,6 +316,21 @@ export function insightSegmentText(
       segment.by === "device" && Object.hasOwn(devices, segment.name)
         ? devices[segment.name as keyof typeof devices]
         : segment.name,
+  };
+}
+
+/** How the change came and went, if the days around it tell. */
+export function insightShapeText(
+  insight: ShapedInsight,
+  { messages }: TextContext,
+): { readonly label: string; readonly name: string } | undefined {
+  const shape = insightShape(insight);
+  if (!shape) return undefined;
+  const { value, expected } = insight.signals[0]!;
+  const copy = messages.insights.shape;
+  return {
+    label: copy.label,
+    name: copy[`${shape}${value > expected ? "Up" : "Down"}`],
   };
 }
 
@@ -352,6 +370,7 @@ export function insightCauseTexts(
   const copy = messages.insights.cause;
   const count = (value: number) => numberFormat(locale, Math.round(value));
   const items = cause.items.map(({ metric, name, value, expected }) => ({
+    view: { metric, name },
     label: copy[metric],
     name: insightName({ metric, name }, context),
     numbers: formatI18nTemplate(copy.visitors, {
@@ -364,6 +383,7 @@ export function insightCauseTexts(
     ? [
         ...items,
         {
+          view: { metric: "page" as const, name: page.name },
           label: copy.mostly,
           name: insightName({ metric: "page", name: page.name }, context),
           numbers: formatI18nTemplate(copy.events, {

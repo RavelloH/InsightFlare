@@ -3,7 +3,10 @@ import {
   eventTargetIsSystem,
   eventTargetName,
 } from "@/lib/edge/analytics/contract/event-identity";
-import type { EventFieldSamples } from "@/lib/edge/analytics/contract/operation-results";
+import type {
+  EventFieldSamples,
+  EventPayload,
+} from "@/lib/edge/analytics/contract/operation-results";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
@@ -211,6 +214,32 @@ GROUP BY ce.source`,
       distinct,
     }));
   return { fields, moreFields: rows.length > MAX_FIELDS, sources };
+}
+
+/** Records read to find a few that differ in their fields. */
+const MAX_RECORDS = 12;
+/** A longer payload is left out, not cut: half of it is no JSON. */
+const MAX_RECORD_BYTES = 65_536;
+
+/** The latest records of one event as they were sent, newest first. Their
+ * index is in the order of time, so no more than these are read. */
+export function queryEventPayloadsFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  event: EventTargetInput,
+): Promise<EventPayload[]> {
+  const { where, bindings } = records(siteId, window, event);
+  return queryD1All<EventPayload>(
+    env,
+    `SELECT CASE WHEN length(CAST(ce.properties_json AS BLOB)) <= ${MAX_RECORD_BYTES}
+  THEN ce.properties_json END AS payload
+FROM events ce
+WHERE ${where}
+ORDER BY ce.occurred_at DESC
+LIMIT ${MAX_RECORDS}`,
+    bindings,
+  );
 }
 
 /**

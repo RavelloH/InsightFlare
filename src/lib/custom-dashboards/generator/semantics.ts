@@ -3,11 +3,14 @@
 import {
   isAmountOf,
   isDuration,
+  isGoal,
   isHeld,
   isMoney,
   isObject,
   isOnce,
   isPrice,
+  isRunning,
+  isStep,
   isTest,
 } from "@/lib/custom-dashboards/presets/field-hints";
 import {
@@ -24,9 +27,18 @@ import {
 
 import type { EventProfile, FieldProfile } from "./profile";
 
-export const NUMBER_ROLES = ["adds", "measures", "stands", "names"] as const;
+export const NUMBER_ROLES = [
+  "adds",
+  "measures",
+  "grows",
+  "stands",
+  "stage",
+  "goal",
+  "names",
+] as const;
 /** What a number is: an amount that each record adds, a reading that stands
- * for itself, how something stands at that time, or only a code. */
+ * for itself, what was counted up so far, how something stands at that time,
+ * one of several steps, what another number should come to, or only a code. */
 export type NumberRole = (typeof NUMBER_ROLES)[number];
 
 export type QuestionKind =
@@ -35,6 +47,9 @@ export type QuestionKind =
   | "minor"
   | "repeat"
   | "object"
+  | "carrier"
+  | "goalOf"
+  | "related"
   | "addable"
   | "reached"
   | "base"
@@ -51,6 +66,8 @@ export interface Question {
   readonly kind: QuestionKind;
   /** The field it is about; none where it is about the records. */
   readonly path?: string;
+  /** The field beside it, where it is about two. */
+  readonly other?: string;
   readonly options: readonly QuestionOption[];
   readonly multiple?: true;
   /** What the name suggests. It is shown, and never taken as an answer. */
@@ -94,21 +111,35 @@ export function answerTo(question: Question, answers: Answers): Answer {
 }
 
 const options = (...values: string[]) => values.map((value) => ({ value }));
-const examplesOf = ({ field }: FieldProfile) => choicesOf(field).slice(0, 3);
+const examplesOf = ({ field, steps }: FieldProfile) =>
+  // All of a few steps tell more than the most frequent ones.
+  steps?.slice(0, 6).map(String) ?? choicesOf(field).slice(0, 3);
 
+/** Only what fits the values is offered: many of them are no steps. */
+const rolesOf = ({ path, steps }: FieldProfile) =>
+  NUMBER_ROLES.filter(
+    (role) =>
+      (role !== "stage" || steps !== undefined) &&
+      (role !== "goal" || isGoal(path)),
+  );
+function roleHint({ path, steps }: FieldProfile): NumberRole | undefined {
+  if (isGoal(path)) return "goal";
+  if (isRunning(path)) return "grows";
+  if (steps && isStep(path)) return "stage";
+  if (isHeld(path)) return "stands";
+  // The same few numbers over and over are hardly what was measured, and a
+  // name that speaks of time does not say what they are instead.
+  if (steps) return undefined;
+  if (readsLevel(path)) return "stands";
+  if (isDuration(path) || isPrice(path)) return "measures";
+  return isMoney(path) || isAmountOf(path) ? "adds" : undefined;
+}
 export const roleQuestion = (entry: FieldProfile): Question => ({
   id: `role:${entry.path}`,
   kind: "role",
   path: entry.path,
-  options: options(...NUMBER_ROLES),
-  hint:
-    readsLevel(entry.path) || isHeld(entry.path)
-      ? "stands"
-      : isDuration(entry.path) || isPrice(entry.path)
-        ? "measures"
-        : isMoney(entry.path) || isAmountOf(entry.path)
-          ? "adds"
-          : undefined,
+  options: options(...rolesOf(entry)),
+  hint: roleHint(entry),
   requires: [],
   seen: { examples: examplesOf(entry), distinct: entry.kinds },
 });
@@ -244,6 +275,65 @@ export const objectQuestion = ({
         seen: {},
       }
     : undefined;
+
+/** Who goes through the steps, or for whom a number is counted up. */
+export function carrierQuestion({
+  objects,
+  read,
+}: EventProfile): Question | undefined {
+  const carriers = [
+    ...(["session", "visitor"] as const).filter(
+      (id) => read.context[`${id}s`] === "all",
+    ),
+    ...objects.slice(0, MAX_OBJECTS).map(({ path }) => path),
+  ];
+  return carriers.length
+    ? {
+        id: "carrier",
+        kind: "carrier",
+        options: options(...carriers, NO_OBJECT),
+        requires: [],
+        seen: {},
+      }
+    : undefined;
+}
+
+/** Which number is held against a goal. */
+export function goalQuestion(
+  entry: FieldProfile,
+  { numbers }: EventProfile,
+): Question | undefined {
+  const others = numbers.filter(
+    ({ path }) => path !== entry.path && !isGoal(path),
+  );
+  return others.length
+    ? {
+        id: `goalOf:${entry.path}`,
+        kind: "goalOf",
+        path: entry.path,
+        options: options(
+          ...others.slice(0, MAX_OBJECTS).map(({ path }) => path),
+          NO_OBJECT,
+        ),
+        requires: [`role:${entry.path}`],
+        seen: { examples: examplesOf(entry) },
+      }
+    : undefined;
+}
+
+/** Whether two numbers are worth looking at together, which no name tells. */
+export const relatedQuestion = (
+  first: FieldProfile,
+  second: FieldProfile,
+): Question => ({
+  id: `related:${first.path}:${second.path}`,
+  kind: "related",
+  path: first.path,
+  other: second.path,
+  options: options("show", "hide"),
+  requires: [`role:${first.path}`, `role:${second.path}`],
+  seen: {},
+});
 
 export const addableQuestion = (entry: FieldProfile): Question => ({
   id: `addable:${entry.path}`,

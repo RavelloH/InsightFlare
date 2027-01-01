@@ -1,8 +1,11 @@
 /** What to look at in an event, and what has to be known for it. */
-import { useId } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
+import { Clickable } from "@insightflare/ui/clickable";
 import { Label } from "@insightflare/ui/label";
 import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
+import { RiEditLine } from "@remixicon/react";
 
 import {
   answerTo,
@@ -18,8 +21,12 @@ import type { AnalysisDesign } from "./use-analysis-plan";
 
 type Copy = AppMessages["customAnalyses"]["metric"];
 
-const valuesOf = ({ path, seen }: Question) => ({
+/** As many questions as can be taken in at once. */
+const AT_ONCE = 3;
+
+const valuesOf = ({ path, other, seen }: Question) => ({
   field: fieldName(path ?? ""),
+  other: fieldName(other ?? ""),
   count: seen.records ?? "",
   total: seen.total ?? "",
   distinct: seen.distinct ?? "",
@@ -31,8 +38,9 @@ const valuesOf = ({ path, seen }: Question) => ({
 function optionText(question: Question, value: string, copy: Copy) {
   const { answers } = copy;
   if (question.kind === "reached") return value;
-  if (question.kind === "object")
-    return value === NO_OBJECT ? answers.none : fieldName(value);
+  if (value === NO_OBJECT) return answers.none;
+  // What else is offered there are the fields of the event.
+  if (value.startsWith("/")) return fieldName(value);
   if (value.startsWith("by:"))
     return formatI18nTemplate(answers.unitBy, {
       field: fieldName(value.slice(3)),
@@ -45,16 +53,72 @@ function optionText(question: Question, value: string, copy: Copy) {
   );
 }
 
+interface Asked {
+  readonly question: Question;
+  readonly design: AnalysisDesign;
+  readonly copy: Copy;
+}
+
+/** An answered question in one line. */
+function Answered({
+  question,
+  design,
+  copy,
+  onEdit,
+}: Asked & { readonly onEdit: () => void }) {
+  const answer = answerTo(question, design.answers);
+  const text = formatI18nTemplate(copy.ask[question.kind], valuesOf(question));
+  const said =
+    answer.state === "known"
+      ? answer.values
+          .map((value) => optionText(question, value, copy))
+          .join(", ")
+      : copy.skip;
+  return (
+    <li className="flex items-center gap-3 px-3 py-2">
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="text-xs wrap-break-word text-muted-foreground">{text}</p>
+        <p className="text-sm wrap-break-word">{said}</p>
+      </div>
+      <Clickable
+        className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+        aria-label={`${copy.plan.edit}: ${text}`}
+        onClick={onEdit}
+      >
+        <RiEditLine className="size-4" />
+      </Clickable>
+    </li>
+  );
+}
+
 function Ask({
   question,
   design,
   copy,
-}: {
-  readonly question: Question;
-  readonly design: AnalysisDesign;
-  readonly copy: Copy;
+  focused,
+  onFocused,
+  onTouch,
+}: Asked & {
+  /** It takes the place of what was pressed to change it, once. */
+  readonly focused: boolean;
+  readonly onFocused: () => void;
+  readonly onTouch: () => void;
 }) {
   const hint = useId();
+  const field = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    const inputs = Array.from(
+      field.current!.querySelectorAll<HTMLElement>(
+        "[role=radio], [role=checkbox]",
+      ),
+    );
+    (
+      inputs.find((input) => input.getAttribute("aria-checked") === "true") ??
+      inputs[0]
+    )?.focus();
+    onFocused();
+  }, [focused, onFocused]);
   const answer = answerTo(question, design.answers);
   const chosen =
     answer.state === "known"
@@ -62,10 +126,14 @@ function Ask({
       : answer.state === "skipped"
         ? [SKIP]
         : [];
-  const say = (values: readonly string[]) => design.answer(question.id, values);
+  const say = (values: readonly string[]) => {
+    onTouch();
+    design.answer(question.id, values);
+  };
   const text = formatI18nTemplate(copy.ask[question.kind], valuesOf(question));
   return (
     <fieldset
+      ref={field}
       data-open={answer.state === "open" || undefined}
       aria-describedby={question.hint ? hint : undefined}
       className="min-w-0 border p-3 data-open:bg-primary/10"
@@ -177,6 +245,77 @@ const Heading = ({ title, hint }: { title: string; hint: string }) => (
   </div>
 );
 
+/**
+ * The questions that matter most, and what was answered in short. The one that
+ * was answered last stays as it is, so that it can be changed, by keys as well,
+ * before the next one is looked at.
+ */
+function Questions({
+  design,
+  copy,
+}: {
+  readonly design: AnalysisDesign;
+  readonly copy: Copy;
+}) {
+  const [touched, setTouched] = useState<string>();
+  const [edited, setEdited] = useState<string>();
+  const focusGiven = useCallback(() => setEdited(undefined), []);
+  const [all, setAll] = useState(false);
+  const { asked, questions } = design.plan!;
+  const open = questions.filter(({ id }) => id !== touched);
+  const shown = new Set(
+    (all ? open : open.slice(0, AT_ONCE)).map(({ id }) => id),
+  );
+  const answered = asked.filter(
+    (question) => question.id !== touched && !open.includes(question),
+  );
+  const more = open.length - shown.size;
+  return (
+    <section className="space-y-3" aria-label={copy.questions}>
+      <Heading title={copy.questions} hint={copy.questionsHint} />
+      {answered.length > 0 && (
+        <ul className="divide-y border" aria-label={copy.plan.confirmed}>
+          {answered.map((question) => (
+            <Answered
+              key={question.id}
+              question={question}
+              design={design}
+              copy={copy}
+              onEdit={() => {
+                setTouched(question.id);
+                setEdited(question.id);
+              }}
+            />
+          ))}
+        </ul>
+      )}
+      {asked
+        .filter(({ id }) => id === touched || shown.has(id))
+        .map((question) => (
+          <Ask
+            key={question.id}
+            question={question}
+            design={design}
+            copy={copy}
+            focused={question.id === edited}
+            onFocused={focusGiven}
+            onTouch={() => setTouched(question.id)}
+          />
+        ))}
+      {more > 0 && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setAll(true)}
+        >
+          {formatI18nTemplate(copy.plan.more, { count: more })}
+        </Button>
+      )}
+    </section>
+  );
+}
+
 export function PlanQuestions({
   design,
   messages,
@@ -238,17 +377,7 @@ export function PlanQuestions({
         )}
       </section>
       {plan.asked.length > 0 && (
-        <section className="space-y-3" aria-label={copy.questions}>
-          <Heading title={copy.questions} hint={copy.questionsHint} />
-          {plan.asked.map((question) => (
-            <Ask
-              key={question.id}
-              question={question}
-              design={design}
-              copy={copy}
-            />
-          ))}
-        </section>
+        <Questions key={design.eventKey} design={design} copy={copy} />
       )}
     </div>
   );
