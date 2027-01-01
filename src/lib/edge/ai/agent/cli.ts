@@ -33,6 +33,7 @@ import {
 } from "./details";
 import { createLookup, withSystemEvents } from "./lookup";
 import { readNotes } from "./notes";
+import type { CallOutcome } from "./outcome";
 import { isPropertyName } from "./properties";
 import { type CliRange, CliUsageError, Ranges } from "./ranges";
 import { conditionOf, readSteps } from "./steps";
@@ -925,12 +926,17 @@ export function createCli(input: CliInput) {
     async exec(
       commands: string,
       { from = 0, count = MAX_COMMANDS } = {},
-    ): Promise<{ text: string; failed: number; next?: number }> {
+    ): Promise<{
+      text: string;
+      failed: number;
+      next?: number;
+      errors?: CallOutcome["lines"];
+    }> {
       const lines = commandLines(commands);
       if (lines.length === 0)
         return { text: "Error: no command. Try help.", failed: 1 };
       const to = Math.min(from + count, MAX_COMMANDS);
-      let failed = 0;
+      const errors: CallOutcome["lines"] = [];
       const outputs = await Promise.all(
         lines.slice(from, to).map(async (line) => {
           try {
@@ -945,7 +951,12 @@ export function createCli(input: CliInput) {
                 : printResult(results.add(result), result);
           } catch (error) {
             if (signal.aborted) throw error;
-            failed++;
+            errors.push({
+              line,
+              retryable:
+                !(error instanceof CliUsageError) &&
+                mcpErrorCode(error) === "temporarily_unavailable",
+            });
             const text = `$ ${line}\nError: ${explain(error, line)}`;
             return () => text;
           }
@@ -954,12 +965,17 @@ export function createCli(input: CliInput) {
       // Numbered in the order of the commands, not of the answers.
       const text = outputs.map((output) => output());
       if (to < Math.min(lines.length, MAX_COMMANDS))
-        return { text: text.join("\n\n"), failed, next: to };
+        return {
+          text: text.join("\n\n"),
+          failed: errors.length,
+          errors,
+          next: to,
+        };
       if (lines.length > MAX_COMMANDS)
         text.push(
           `Only the first ${MAX_COMMANDS} of ${lines.length} commands ran.`,
         );
-      return { text: text.join("\n\n"), failed };
+      return { text: text.join("\n\n"), failed: errors.length, errors };
     },
   };
 }

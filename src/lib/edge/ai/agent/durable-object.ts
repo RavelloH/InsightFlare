@@ -31,6 +31,7 @@ import { readAgentSites } from "./access";
 import { cardQueries } from "./card-query";
 import { commandLines, queriesOf } from "./cli";
 import { hasAgentBindings, readAgentConnection } from "./connection";
+import { joinOutcomes } from "./outcome";
 import {
   agentTools,
   pageUsesDetails,
@@ -602,6 +603,7 @@ export class ConversationAgent extends DurableObject<Env> {
       );
       if (signal.aborted) return;
       const text = before ? `${before.text}\n\n${result.text}` : result.text;
+      const outcome = joinOutcomes(before?.outcome, result.outcome);
       // Some cards are worth showing without the others.
       const failed =
         call.function.name === "cards"
@@ -620,13 +622,14 @@ export class ConversationAgent extends DurableObject<Env> {
           text,
           failed,
           shared,
+          outcome,
         });
         return;
       }
       this.store.addMessage(
         turnId,
         { role: "tool", tool_call_id: call.id, content: text },
-        { failed, shared },
+        { failed, shared, outcome },
       );
       this.sendTurn(turnId);
       return;

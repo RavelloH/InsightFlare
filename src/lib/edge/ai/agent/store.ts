@@ -19,6 +19,7 @@ import type {
 } from "@/lib/edge/ai/chat-api";
 
 import type { CliResults } from "./cli";
+import { type CallOutcome, outcomeOfText } from "./outcome";
 import type { CliResult } from "./table";
 import { callKey, isAgentTool, toolInput } from "./tool-registry";
 
@@ -76,6 +77,7 @@ export interface CallProgress {
   text: string;
   failed: boolean;
   shared: boolean;
+  outcome?: CallOutcome;
 }
 type MessageRow = {
   seq: number;
@@ -87,6 +89,8 @@ type MessageRow = {
   shared: number;
   /** Not for the model anymore. */
   hidden: number;
+  /** Of a call. Null on messages from before it was kept. */
+  outcome: string | null;
 };
 
 /** How much of a turn the model still gets. */
@@ -179,6 +183,7 @@ export class ConversationStore {
     // Added later. Null sites are those of a turn from before they were kept.
     this.addColumn("turns", "sites TEXT");
     this.addColumn("messages", "hidden INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("messages", "outcome TEXT");
   }
 
   private addColumn(table: string, column: string): void {
@@ -433,14 +438,19 @@ export class ConversationStore {
   addMessage(
     turnId: number,
     message: ChatMessage,
-    { failed = false, shared = false } = {},
+    {
+      failed = false,
+      shared = false,
+      outcome = null as CallOutcome | null,
+    } = {},
   ): void {
     this.all(
-      "INSERT INTO messages (turn_id, body, failed, shared) VALUES (?, ?, ?, ?)",
+      "INSERT INTO messages (turn_id, body, failed, shared, outcome) VALUES (?, ?, ?, ?, ?)",
       turnId,
       JSON.stringify(message),
       Number(failed),
       Number(shared),
+      outcome && JSON.stringify(outcome),
     );
   }
 
@@ -484,10 +494,10 @@ export class ConversationStore {
       inRow = 0;
       calls.clear();
     };
-    // What asks for one more try may have it.
-    const add = (to: Map<string, number>, key: string, text: string) =>
-      to.set(key, (to.get(key) ?? 0) + (/once more/i.test(text) ? 1 : 2));
-    for (const { body, failed } of this.messagesOf(turnId)) {
+    // What can work when it is tried once more may have that.
+    const add = (to: Map<string, number>, key: string, retryable: boolean) =>
+      to.set(key, (to.get(key) ?? 0) + (retryable ? 1 : 2));
+    for (const { body, failed, outcome: kept } of this.messagesOf(turnId)) {
       const message = JSON.parse(body) as ChatMessage;
       if (message.role === "assistant")
         for (const call of message.tool_calls ?? [])
@@ -499,16 +509,19 @@ export class ConversationStore {
         worked();
         continue;
       }
-      for (const [, line, text] of content.matchAll(/^\$ (.*)\n(Error: .*)/gm))
-        if (!line!.startsWith("show ")) add(lines, line!, text!);
+      const outcome = kept
+        ? (JSON.parse(kept) as CallOutcome)
+        : outcomeOfText(content);
+      for (const { line, retryable } of outcome.lines)
+        if (!line.startsWith("show ")) add(lines, line, retryable);
       // Some commands of a call can work when others do not.
-      if (/^\[r\d+\]/m.test(content)) {
+      if (outcome.partial) {
         worked();
         continue;
       }
       inRow++;
       const key = inputs.get(message.tool_call_id);
-      if (key) add(calls, key, content);
+      if (key) add(calls, key, outcome.retryable);
     }
     const twice = (of: Map<string, number>) =>
       new Set([...of].flatMap(([key, n]) => (n > 1 ? [key] : [])));

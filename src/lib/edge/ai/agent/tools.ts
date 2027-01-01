@@ -13,6 +13,7 @@ import type { Env } from "@/lib/edge/types";
 import type { AgentSite } from "./access";
 import { canReuse, type CliResults, createCli } from "./cli";
 import { readablePageFilter } from "./details";
+import type { CallOutcome } from "./outcome";
 import type { Failures } from "./store";
 import { type CliResult, printResult, usedResults } from "./table";
 import {
@@ -63,18 +64,18 @@ export async function runTool(
   call: ChatToolCall,
   context: ToolContext,
   part?: ToolPart,
-): Promise<{ text: string; failed: boolean; next?: number }> {
+): Promise<ToolResult> {
   const { calls, inRow } = context.failures;
   if (inRow >= MAX_FAILURES)
-    return {
-      text: `Error: this was not run, as the last ${inRow} calls failed. ${STOP}`,
-      failed: true,
-    };
+    return refused(
+      "not_run",
+      `this was not run, as the last ${inRow} calls failed. ${STOP}`,
+    );
   const result = calls.has(callKey(call))
-    ? {
-        text: "Error: this was not run, as exactly the same failed before. Change it, or answer with what you have.",
-        failed: true,
-      }
+    ? refused(
+        "not_run",
+        "this was not run, as exactly the same failed before. Change it, or answer with what you have.",
+      )
     : await runOnce(call, context, part);
   return result.failed &&
     !("next" in result && result.next !== undefined) &&
@@ -87,17 +88,30 @@ export async function runTool(
     : result;
 }
 
-interface ToolOutcome {
+interface ToolOutput {
   text: string;
   failed: boolean;
   next?: number;
+  errors?: CallOutcome["lines"];
 }
+
+type ToolResult = Omit<ToolOutput, "errors"> & { outcome: CallOutcome };
+
+const refused = (
+  code: NonNullable<CallOutcome["code"]>,
+  message: string,
+  retryable = false,
+): ToolResult => ({
+  text: `Error: ${message}`,
+  failed: true,
+  outcome: { code, retryable, partial: false, lines: [] },
+});
 
 type ToolHandler = (
   input: string,
   context: ToolContext,
   part?: ToolPart,
-) => Promise<ToolOutcome>;
+) => Promise<ToolOutput>;
 
 const commonOf = ({
   env,
@@ -128,11 +142,11 @@ const commonOf = ({
 /** One for each tool of the registry. */
 const HANDLERS: Record<AgentToolName, ToolHandler> = {
   async cli(input, context, part) {
-    const { text, failed, next } = await createCli({
+    const { text, failed, next, errors } = await createCli({
       ...commonOf(context),
       failed: context.failures.lines,
     }).exec(input, part);
-    return { text, failed: failed > 0, next };
+    return { text, failed: failed > 0, next, errors };
   },
 
   async run_js(input, { sites, now, results, page }) {
@@ -226,32 +240,48 @@ async function runOnce(
   call: ChatToolCall,
   context: ToolContext,
   part?: ToolPart,
-): Promise<ToolOutcome> {
+): Promise<ToolResult> {
   const { name } = call.function;
   if (!isAgentTool(name))
-    return {
-      text: `Error: there is no tool ${name}. Use ${AGENT_TOOL_NAMES.join(", ")}.`,
-      failed: true,
-    };
+    return refused(
+      "unknown_tool",
+      `there is no tool ${name}. Use ${AGENT_TOOL_NAMES.join(", ")}.`,
+    );
   const { input, valid } = toolInput(call);
   if (!valid) {
     const argument = argumentOf(name);
-    return {
-      text: `Error: the arguments are not JSON with ${argument ? `"${argument}" and ` : ""}"why". Shorter arguments may help.`,
-      failed: true,
-    };
+    return refused(
+      "invalid_arguments",
+      `the arguments are not JSON with ${argument ? `"${argument}" and ` : ""}"why". Shorter arguments may help.`,
+    );
   }
+  const known = context.results.ids().length;
   try {
-    return await HANDLERS[name](input, context, part);
+    const { errors = [], ...result } = await HANDLERS[name](
+      input,
+      context,
+      part,
+    );
+    return {
+      ...result,
+      outcome: {
+        ...(result.failed && { code: "rejected" as const }),
+        retryable:
+          errors.length > 0 && errors.every(({ retryable }) => retryable),
+        partial: context.results.ids().length > known,
+        lines: errors,
+      },
+    };
   } catch (error) {
     if (context.signal.aborted) throw error;
     currentInvocationLogger()?.warn("ai.agent.tool_failed", {
       tool: name,
       ...errorLogData(error),
     });
-    return {
-      text: "Error: this could not be read now. Try once more, or answer with what you have and say what is missing.",
-      failed: true,
-    };
+    return refused(
+      "unavailable",
+      "this could not be read now. Try once more, or answer with what you have and say what is missing.",
+      true,
+    );
   }
 }
