@@ -276,6 +276,273 @@ describe("visit lifecycle", () => {
     ]);
     expect(records[2].visitId).toBe(records[1].visitId);
   });
+
+  it("rotates a background-opened visit past the session window and reports active-only leave duration", async () => {
+    const t = load(["pageview", "lifecycle"], {
+      hidden: true,
+      config: { window: 30 * 60 * 1000 },
+    });
+    const initial = await t.records();
+    expect(
+      initial.map((record) => [record.kind, record.state, record.revision]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+    ]);
+    expect(initial[1].visitId).toBe(initial[0].visitId);
+
+    vi.advanceTimersByTime(31 * 60 * 1000);
+    t.show();
+    t.api().track("cta_click");
+    vi.advanceTimersByTime(5000);
+    t.pagehide();
+
+    const records = await t.records();
+    expect(
+      records.map((record) => [
+        record.kind,
+        record.state ?? record.reason ?? record.name,
+        record.revision,
+      ]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["pageview", undefined, undefined],
+      ["event", "cta_click", undefined],
+      ["leave", "pagehide", 1],
+    ]);
+    expect(records[2].previousVisitId).toBe(records[0].visitId);
+    expect(records[3].identity).toEqual({
+      kind: "visit",
+      visitId: records[2].visitId,
+    });
+    expect(records[4].visitId).toBe(records[2].visitId);
+    expect(records[4].durationMs).toBe(5000);
+    await allValid(t);
+  });
+
+  it("tracks pre-visit hide timing during UA Client Hints delay and rotates past the session window", async () => {
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const t = load(["pageview", "hints", "lifecycle"], {
+      config: { window: 30 * 60 * 1000 },
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "macOS",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+
+    vi.advanceTimersByTime(50);
+    t.hide();
+    expect(await t.records()).toEqual([]);
+
+    vi.advanceTimersByTime(50);
+    resolveHints({ mobile: false, platform: "macOS", platformVersion: "15.0" });
+    await t.settle();
+
+    const afterHints = await t.records();
+    expect(
+      afterHints.map((record) => [record.kind, record.state, record.revision]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+    ]);
+    expect(afterHints[1].visitId).toBe(afterHints[0].visitId);
+
+    // Advance so elapsed time from the 50ms hide exceeds cfg.window (30m + 1ms),
+    // while elapsed time from the 100ms hints flush would still be <= cfg.window.
+    vi.advanceTimersByTime(30 * 60 * 1000 - 25);
+    t.show();
+    t.api().track("post_return");
+    vi.advanceTimersByTime(5000);
+    t.pagehide();
+
+    const records = await t.records();
+    expect(
+      records.map((record) => [
+        record.kind,
+        record.state ?? record.reason ?? record.name,
+        record.revision,
+      ]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["pageview", undefined, undefined],
+      ["event", "post_return", undefined],
+      ["leave", "pagehide", 1],
+    ]);
+    expect(records[2].previousVisitId).toBe(records[0].visitId);
+    expect(records[3].identity).toEqual({
+      kind: "visit",
+      visitId: records[2].visitId,
+    });
+    expect(records[4].visitId).toBe(records[2].visitId);
+    expect(records[4].durationMs).toBe(5000);
+    await allValid(t);
+  });
+
+  it("emits visible without rotating when a background-opened tab focuses within the session window", async () => {
+    const t = load(["pageview", "lifecycle"], {
+      hidden: true,
+      config: { window: 30 * 60 * 1000 },
+    });
+
+    vi.advanceTimersByTime(2 * 60 * 1000);
+    t.show();
+
+    const records = await t.records();
+    expect(
+      records.map((record) => [record.kind, record.state, record.revision]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["visibility", "visible", 2],
+    ]);
+    expect(records[1].visitId).toBe(records[0].visitId);
+    expect(records[2].visitId).toBe(records[0].visitId);
+    await allValid(t);
+  });
+
+  it("tracks hidden state for api.page() and SPA routes started while hidden and rotates past the session window", async () => {
+    const manual = load(["lifecycle"], {
+      hidden: true,
+      config: { window: 1000 },
+    });
+    manual.api().page();
+    vi.advanceTimersByTime(1500);
+    manual.show();
+    const manualRecords = await manual.records();
+    expect(
+      manualRecords.map((record) => [
+        record.kind,
+        record.state,
+        record.revision,
+      ]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["pageview", undefined, undefined],
+    ]);
+    expect(manualRecords[2].previousVisitId).toBe(manualRecords[0].visitId);
+    await allValid(manual);
+
+    const spa = load(["pageview", "spa", "lifecycle"], {
+      hidden: true,
+      config: { window: 1000 },
+    });
+    spa.win.history.pushState({}, "", "/hidden-route");
+    vi.advanceTimersByTime(300);
+    await spa.settle();
+    vi.advanceTimersByTime(1500);
+    spa.show();
+
+    const spaRecords = await spa.records();
+    expect(
+      spaRecords.map((record) => [record.kind, record.state, record.revision]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["pageview", undefined, undefined],
+    ]);
+    expect(spaRecords[3].visitId).toBe(spaRecords[2].visitId);
+    expect(spaRecords[4].previousVisitId).toBe(spaRecords[2].visitId);
+    await allValid(spa);
+  });
+
+  it("respects beforeSend drops, disabled lifecycle, and clears pre-visit hide on show or epoch change", async () => {
+    const dropped = load(["pageview", "lifecycle"], {
+      hidden: true,
+      options: {
+        beforeSend: (record: { kind: string }) =>
+          record.kind === "pageview" ? null : record,
+      },
+    });
+    expect(await dropped.records()).toEqual([]);
+
+    const disabled = load(["pageview", "lifecycle"], {
+      hidden: true,
+      options: { disable: ["lifecycle"] },
+    });
+    expect((await disabled.records()).map((record) => record.kind)).toEqual([
+      "pageview",
+    ]);
+
+    let resolveHints!: (value: Record<string, unknown>) => void;
+    const shownBeforeStart = load(["pageview", "hints", "lifecycle"], {
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "macOS",
+            getHighEntropyValues: () =>
+              new Promise((resolve) => {
+                resolveHints = resolve;
+              }),
+          },
+        });
+      },
+    });
+    vi.advanceTimersByTime(50);
+    shownBeforeStart.hide();
+    vi.advanceTimersByTime(20);
+    shownBeforeStart.show();
+    vi.advanceTimersByTime(30);
+    resolveHints({ mobile: false, platform: "macOS", platformVersion: "15.0" });
+    await shownBeforeStart.settle();
+    expect(
+      (await shownBeforeStart.records()).map((record) => record.kind),
+    ).toEqual(["pageview"]);
+    await allValid(shownBeforeStart);
+
+    // Privacy revocation before visit start clears any pre-visit hide timestamp.
+    const revoked = load(["pageview", "hints", "lifecycle"], {
+      config: { window: 1000 },
+      before: (win) => {
+        Object.defineProperty(win.navigator, "userAgentData", {
+          configurable: true,
+          value: {
+            mobile: false,
+            platform: "macOS",
+            getHighEntropyValues: () => new Promise(() => {}),
+          },
+        });
+      },
+    });
+    vi.advanceTimersByTime(50);
+    revoked.hide();
+    vi.advanceTimersByTime(600);
+    revoked.api().setMode("disabled");
+    revoked.api().setMode("active");
+    vi.advanceTimersByTime(200);
+    await revoked.settle();
+    // Elapsed since the post-revocation visit start (t=650) is 800ms <= 1000ms,
+    // whereas elapsed since the stale pre-revocation hide (t=50) would be 1400ms > 1000ms.
+    vi.advanceTimersByTime(600);
+    revoked.show();
+    expect(
+      (await revoked.records()).map((record) => [
+        record.kind,
+        record.state,
+        record.revision,
+      ]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["visibility", "visible", 2],
+    ]);
+    await allValid(revoked);
+  });
 });
 
 describe("web vitals", () => {
