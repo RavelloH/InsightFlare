@@ -24,9 +24,9 @@ import {
 } from "@/lib/edge/insights/insight-store";
 import type { Env } from "@/lib/edge/types";
 import { dueInsightDay } from "@/lib/insights/calendar";
+import { causeOfSignal } from "@/lib/insights/cause";
 import type { InsightSignal } from "@/lib/insights/detect";
 import type { InsightRecord, InsightSeries } from "@/lib/insights/lifecycle";
-import { insightMainSource } from "@/lib/insights/text";
 import {
   insightConditionFamilies,
   insightConditionKinds,
@@ -104,9 +104,11 @@ async function itemsOf(
 ): Promise<InsightNotificationItem[]> {
   const items = new Map<string, InsightNotificationItem>();
   for (const row of rows) {
-    const { signals, automated, series, live } = JSON.parse(row.data) as Pick<
+    const { signals, automated, series, live, cause } = JSON.parse(
+      row.data,
+    ) as Pick<
       InsightRecord,
-      "signals" | "automated" | "series" | "live"
+      "signals" | "automated" | "series" | "live" | "cause"
     >;
     const known = items.get(row.insightId);
     const lead = row.lead
@@ -116,12 +118,17 @@ async function itemsOf(
     // sent late tells what was seen last, with numbers from the same time.
     const isLive = lead.window === "hours";
     const signal = isLive ? (live?.signal ?? lead) : lead;
-    const source = isLive ? live?.source : insightMainSource({ signals })?.name;
+    const source = isLive ? live?.source : undefined;
     // The days are those of the first signal, which can be another one.
     const isCounted =
       !isLive &&
       signal.metric === signals[0]!.metric &&
       signal.name === signals[0]!.name;
+    // A cause belongs to the numbers of the strongest day, not to other ones.
+    const explained =
+      isCounted && signal.value === signals[0]!.value
+        ? causeOfSignal(cause, signal)
+        : undefined;
     items.set(row.insightId, {
       changeId: row.id,
       insightId: row.insightId,
@@ -144,6 +151,7 @@ async function itemsOf(
         ? { hourly: { ...live.hourly, timeZone: row.timeZone } }
         : {}),
       ...(source === undefined ? {} : { source }),
+      ...(explained ? { cause: explained } : {}),
     });
   }
   const found = [...items.values()];

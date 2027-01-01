@@ -13,18 +13,30 @@ import { insightDayStartMs } from "@/lib/insights/calendar";
 import type { InsightMetric } from "@/lib/insights/detect";
 import type { InsightEvidence } from "@/lib/insights/lifecycle";
 import { HALF_HOUR_MS, HOUR_MS } from "@/lib/insights/live";
+import { isPerfMetric } from "@/lib/insights/performance";
 
 const FILTER_FIELDS: Partial<Record<InsightMetric, string>> = {
   source: "referrer.domain",
   page: "page.path",
   country: "geo.country",
   campaign: "utm.campaign",
+  referrer: "referrer.domain",
+  engagement: "referrer.domain",
+  lcp: "page.path",
+  inp: "page.path",
+  ttfb: "page.path",
+  cls: "page.path",
 };
 /** The others are told by the overview. */
 const SECTIONS: Partial<Record<InsightMetric, string>> = {
   event: "/events",
   goal: "/goals",
+  revenue: "/revenue",
   unknownCountry: "/geo",
+  lcp: "/performance",
+  inp: "/performance",
+  ttfb: "/performance",
+  cls: "/performance",
 };
 const WINDOW_DAYS = { day: 1, week: 7, month: 28, hours: 1 };
 
@@ -35,14 +47,18 @@ export function insightDataTarget(
 ): { path: string; range: { from: number; to: number } } {
   const field = FILTER_FIELDS[metric];
   let params = new URLSearchParams();
-  if (metric === "goal") params.set(DETAIL_QUERY_PARAM, name);
+  // Only the first page of a session has its referrer.
+  if (metric === "engagement") params.set("scope", "session");
+  if (metric === "revenue") params.set("currency", name);
+  else if (metric === "goal") params.set(DETAIL_QUERY_PARAM, name);
   else if (metric === "event")
     // Events that the tracker sends itself have an address of their own.
     params.set(
       DETAIL_QUERY_PARAM,
       systemEventRegistry.get(name) ? eventKey(name, true) : name,
     );
-  else if (field)
+  // Without a name, the speed of the whole site is meant.
+  else if (field && (name || !isPerfMetric(metric)))
     params = withDashboardFilterSearchParams(params, {
       ...EMPTY_DASHBOARD_FILTER_DOCUMENT,
       root: {

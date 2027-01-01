@@ -1,4 +1,6 @@
-import type { ColumnRef } from "@/lib/analytics/dataset";
+import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
+import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
+import type { ColumnRef, TypedDataset } from "@/lib/analytics/dataset";
 import {
   type DashboardCardV2,
   dashboardCardV2Schema,
@@ -8,10 +10,12 @@ import {
   type CanvasOptionKey,
   type CanvasPreset,
   canvasRoleAccepts,
+  compileCanvasVisualization,
   getCanvasPreset,
   P3_PRESET_IDS,
   type PresetId,
   presetSupportsOption,
+  visualizationV2Schema,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   autoBindVisual,
@@ -23,7 +27,10 @@ import {
   align,
   type RecipeStep,
 } from "@/lib/custom-dashboards/presets/recipes";
-import { inferCanvasCardSchema } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import {
+  canvasSchemaResolvers,
+  inferCanvasCardSchema,
+} from "@/lib/custom-dashboards/query/canvas-card-schema";
 
 import {
   buildQuery,
@@ -38,6 +45,7 @@ import {
   refuse,
   textsOf,
 } from "./card-query";
+import type { ResultData } from "./card-results";
 import { filterHelp } from "./cli-help";
 
 const COMPARISONS: Readonly<Record<string, string>> = {
@@ -263,7 +271,8 @@ const beforeHint = (name: string) =>
 
 /** The role that is meant by a name that the chart does not have. */
 const ROLE_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  value: ["weight", "frequency", "y", "size"],
+  value: ["values", "weight", "frequency", "y", "size"],
+  values: ["value"],
   weight: ["value"],
   category: ["label", "bin", "group", "location"],
   label: ["category", "group"],
@@ -278,12 +287,16 @@ export interface BuiltCard {
   size: CardSize;
   /** What the reports by time are read by. */
   interval: CardInterval;
+  /** What it is drawn from, when that was not read for it. */
+  datasets?: readonly TypedDataset[];
 }
 
 /** What the model wrote, as a card that a dashboard could save. */
 export async function buildCard(
   input: Json,
   lookup: CardLookup,
+  /** What to draw instead of reading `data`. */
+  results: readonly ResultData[] = [],
 ): Promise<BuiltCard> {
   onlyKeys(input, CARD_KEYS, "A card");
   const preset = getCanvasPreset(String(input.chart));
@@ -313,9 +326,12 @@ export async function buildCard(
       );
 
   const queries: BuiltQuery[] = [];
-  for (const [index, entry] of listOf(input.data).entries())
-    queries.push(await buildQuery(entry, index, input, lookup));
-  if (queries.length === 0) refuse('A card needs "data".');
+  if (results.length === 0)
+    for (const [index, entry] of listOf(input.data).entries())
+      queries.push(await buildQuery(entry, index, input, lookup));
+  const parts = (): readonly Pick<BuiltQuery, "id" | "names" | "extra">[] =>
+    results.length > 0 ? results : queries;
+  if (parts().length === 0) refuse('A card needs "data".');
 
   const empty: PresetVisual = {
     mode: "preset",
@@ -326,14 +342,18 @@ export async function buildCard(
     overrides: [],
   };
   const steps: RecipeStep[] = [];
-  const parse = (visualization: unknown): DashboardCardV2 => {
-    const parsed = dashboardCardV2Schema.safeParse({
-      id: "card",
-      title: String(input.title).slice(0, 120),
-      queries: queries.map(({ query }) => query),
-      transforms: steps,
-      visualization,
-    });
+  const parseAs = <T>(
+    schema: {
+      safeParse(value: unknown):
+        | { success: true; data: T }
+        | {
+            success: false;
+            error: { issues: { path: PropertyKey[]; message: string }[] };
+          };
+    },
+    value: unknown,
+  ): T => {
+    const parsed = schema.safeParse(value);
     return parsed.success
       ? parsed.data
       : refuse(
@@ -343,9 +363,54 @@ export async function buildCard(
             .join("\n"),
         );
   };
+  const title = String(input.title).slice(0, 120);
+  const parse = (visualization: unknown): DashboardCardV2 =>
+    results.length > 0
+      ? // Its steps are done already, and nothing is left to read.
+        {
+          id: "card",
+          title,
+          description: "",
+          queries: [],
+          transforms: [],
+          visualization: parseAs(visualizationV2Schema, visualization),
+        }
+      : parseAs(dashboardCardV2Schema, {
+          id: "card",
+          title,
+          queries: queries.map(({ query }) => query),
+          transforms: steps,
+          visualization,
+        });
+  /** The results with the steps so far. */
+  const calculate = (): readonly TypedDataset[] => {
+    const done = executeCanvasTransforms(
+      results.map(({ dataset }) => dataset),
+      steps.map((step) => parseAs(canvasTransformSchema, step)),
+    );
+    if (!done.ok) return refuse(done.issue.message);
+    if (done.issues.length > 0)
+      refuse([...new Set(done.issues.map((x) => x.message))].join(" "));
+    return [...done.datasets.values()];
+  };
+  const readSchemas = (): ReturnType<typeof inferCanvasCardSchema> =>
+    results.length > 0
+      ? new Map(
+          calculate().map(({ id, columns, metadata: { grain } }) => [
+            id,
+            {
+              id,
+              columns,
+              ...(grain && { grain }),
+              status: "known",
+              kind: "table",
+            },
+          ]),
+        )
+      : inferCanvasCardSchema(parse(empty));
   /** With the steps so far. */
   const readDatasets = (): Datasets => {
-    const schemas = inferCanvasCardSchema(parse(empty));
+    const schemas = readSchemas();
     const columnsOf = (dataset: string): Columns => {
       const schema = schemas.get(dataset);
       if (!schema)
@@ -378,7 +443,9 @@ export async function buildCard(
         );
         if (!measures?.length)
           return refuse(
-            `top cannot rank by ${weight} here. Put top first, on a count such as views.`,
+            results.length > 0
+              ? `${weight} does not add up over the time. Choose the largest groups with run_js.`
+              : `top cannot rank by ${weight} here. Put top first, on a count such as views.`,
           );
         const { interval: _, ...rest } = definition;
         // The groups of one time have no ranking in the other.
@@ -416,13 +483,13 @@ export async function buildCard(
         const ids = columnsOf(dataset).map((column) => column.id);
         // "old" and "old.views" are the figures that a join took from old.
         const [from = "", field] = name.split(".", 2);
-        const part = queries.find(({ id }) => id === from);
+        const part = parts().find(({ id }) => id === from);
         const own =
           part &&
           (field ?? columnsOf(from).find(({ role }) => role === "measure")?.id);
         const found = [
           name,
-          ...queries.map(({ names }) => names.get(name)),
+          ...parts().map(({ names }) => names.get(name)),
           ...(own
             ? [
                 `${from}_${part.names.get(own) ?? own}`,
@@ -431,7 +498,7 @@ export async function buildCard(
             : []),
           idOf(name),
           // The first data of a join keeps its names: "q1_views" is "views".
-          ...queries.flatMap(({ id, names }) => {
+          ...parts().flatMap(({ id, names }) => {
             const rest = name.startsWith(`${id}_`)
               ? name.slice(id.length + 1)
               : undefined;
@@ -449,7 +516,7 @@ export async function buildCard(
       },
     };
   };
-  let last = queries[0]!.id;
+  let last = parts()[0]!.id;
   for (const [index, entry] of listOf(input.steps).entries()) {
     const id = `s${index + 1}`;
     steps.push(buildStep(entry, id, last, readDatasets()));
@@ -458,7 +525,7 @@ export async function buildCard(
 
   const { columnsOf, fieldOf } = readDatasets();
   const ids = [
-    ...queries.map(({ id }) => id),
+    ...parts().map(({ id }) => id),
     ...steps.map(({ id }) => String(id)),
   ];
   const nearest = [last, ...ids.filter((id) => id !== last)];
@@ -535,7 +602,7 @@ export async function buildCard(
   const fields: BindableField[] = ids.flatMap((datasetId) =>
     columnsOf(datasetId).map((column) => ({ datasetId, column })),
   );
-  const extra = queries.flatMap(({ id, extra = [] }) =>
+  const extra = parts().flatMap(({ id, extra = [] }) =>
     extra.map((field) => `${id}.${field}`),
   );
   const bound = autoBindVisual(
@@ -582,6 +649,16 @@ export async function buildCard(
       "string"
   )
     options.orientation = "horizontal";
+  if (
+    ["stacked", "percent"].includes(String(options.stack)) &&
+    !bindings.series?.length &&
+    (bindings.value?.length ?? 0) > 1
+  ) {
+    options.stack = "grouped";
+    notes.push(
+      "Several figures do not add up to one bar, so they stand beside each other. To stack parts, use one figure with a second group.",
+    );
+  }
   const styles = new Map<string, { ref: ColumnRef; style: object }>();
   const styleAs = (name: string, style: unknown) => {
     const ref = refOf(name);
@@ -629,7 +706,21 @@ export async function buildCard(
     options,
     overrides: [...styles.values()],
   });
-  const issues = checkCanvasCard(card, size).map(({ detail }) => detail ?? "");
+  const check = () => {
+    if (results.length === 0)
+      return checkCanvasCard(card, size).map(({ detail }) => detail ?? "");
+    const { field, kind } = canvasSchemaResolvers(readSchemas());
+    const compiled = compileCanvasVisualization(
+      card.visualization,
+      size,
+      field,
+      kind,
+    );
+    return compiled.ok
+      ? []
+      : compiled.issues.map((x) => `${x.path.join(".")}: ${x.suggestion}`);
+  };
+  const issues = check();
   if (issues.length > 0)
     refuse(
       [
@@ -644,6 +735,13 @@ export async function buildCard(
     card,
     size,
     notes,
-    interval: queries.find((query) => query.interval)?.interval ?? "day",
+    interval:
+      queries.find((query) => query.interval)?.interval ??
+      results
+        .flatMap(({ dataset }) => dataset.columns)
+        .map(({ timeInterval }) => timeInterval)
+        .find((x): x is CardInterval => x !== undefined && x !== "minute") ??
+      "day",
+    ...(results.length > 0 && { datasets: calculate() }),
   };
 }

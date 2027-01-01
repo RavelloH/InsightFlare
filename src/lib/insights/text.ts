@@ -1,3 +1,5 @@
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
+
 import {
   durationFormat,
   intlLocale,
@@ -10,11 +12,14 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem, InsightSettings } from "@/lib/insights/api";
+import type { InsightCause } from "@/lib/insights/cause";
 import {
   type InsightMetric,
   type InsightSignal,
   perDay,
 } from "@/lib/insights/detect";
+import { isPerfMetric } from "@/lib/insights/performance";
+import { isMostlyOrders } from "@/lib/insights/revenue";
 
 const DAY_MS = 86_400_000;
 
@@ -31,7 +36,8 @@ export interface InsightTextMessages {
     | "changes"
     | "important"
     | "automated"
-    | "mainSource"
+    | "cause"
+    | "discoveries"
   > & {
     readonly detail: Pick<AppMessages["insights"]["detail"], "firstSeen">;
   };
@@ -85,6 +91,10 @@ export function insightName(
   if (metric === "goal") return goals[name] ?? messages.insights.deletedGoal;
   if (metric === "source") return name || messages.overview.direct;
   if (metric === "page") return decodeUrlDisplayValue(name);
+  if (isPerfMetric(metric))
+    return name
+      ? decodeUrlDisplayValue(name)
+      : messages.insights.subjects.wholeSite;
   return name;
 }
 
@@ -115,6 +125,16 @@ export function insightTitle(
     return lead.window === "hours" ? titles.silent : titles.stopped;
   // The direction of an insight tells good from bad, not more from less.
   const isMore = lead.value > lead.expected;
+  if (item.family === "performance")
+    return formatI18nTemplate(titles.slower, {
+      subject: insightSubject(lead, context),
+    });
+  if (item.family === "poorSource")
+    return formatI18nTemplate(titles.poorSource, { name: lead.name });
+  if (item.family === "referrer")
+    return formatI18nTemplate(titles.referrer, {
+      subject: insightSubject(lead, context),
+    });
   const template =
     item.family === "trend"
       ? isMore
@@ -131,15 +151,37 @@ export function insightTitle(
 }
 
 export const isInsightShare = (metric: InsightMetric) =>
-  metric === "goal" || metric === "bounceRate" || metric === "unknownCountry";
+  metric === "goal" ||
+  metric === "bounceRate" ||
+  metric === "unknownCountry" ||
+  metric === "engagement";
 
+/** Amounts are kept in minor units; `name` is their currency. */
 export function insightValue(
-  metric: InsightMetric,
+  { metric, name }: NamedSignal,
   value: number,
   locale: Locale,
 ): string {
+  if (metric === "revenue")
+    return new Intl.NumberFormat(intlLocale(locale), {
+      style: "currency",
+      currency: name,
+    }).format(value / 10 ** (currencyExponent(name) ?? 0));
   if (isInsightShare(metric)) return percentFormat(locale, value / 100);
   if (metric === "duration") return durationFormat(locale, value * 1000);
+  if (metric === "cls")
+    return new Intl.NumberFormat(intlLocale(locale), {
+      maximumFractionDigits: 3,
+    }).format(value);
+  if (isPerfMetric(metric)) {
+    const isLong = value >= 1000;
+    return new Intl.NumberFormat(intlLocale(locale), {
+      style: "unit",
+      unit: isLong ? "second" : "millisecond",
+      unitDisplay: "short",
+      maximumFractionDigits: isLong ? 1 : 0,
+    }).format(isLong ? value / 1000 : value);
+  }
   return numberFormat(locale, Math.round(value));
 }
 
@@ -147,10 +189,21 @@ export function insightNumbers(
   signal: InsightSignal,
   { locale, messages }: TextContext,
 ): string {
-  return formatI18nTemplate(messages.insights.numbers[signal.window], {
+  // Nothing was usual for a source that is new.
+  if (signal.metric === "referrer")
+    return formatI18nTemplate(messages.insights.discoveries.visitors, {
+      value: insightValue(signal, signal.value, locale),
+    });
+  const { numbers } = messages.insights;
+  const template = isPerfMetric(signal.metric)
+    ? numbers.p75
+    : signal.metric === "engagement"
+      ? numbers.others
+      : numbers[signal.window];
+  return formatI18nTemplate(template, {
     hours: signal.hours ?? 1,
-    value: insightValue(signal.metric, signal.value, locale),
-    expected: insightValue(signal.metric, signal.expected, locale),
+    value: insightValue(signal, signal.value, locale),
+    expected: insightValue(signal, signal.expected, locale),
   });
 }
 
@@ -169,7 +222,8 @@ export function insightChange(
   { locale, messages }: TextContext,
 ): string {
   // A percentage of next to nothing says nothing.
-  const least = isInsightShare(metric) ? Number.MIN_VALUE : 0.5;
+  const least =
+    isInsightShare(metric) || isPerfMetric(metric) ? Number.MIN_VALUE : 0.5;
   if (expected < least) return messages.insights.detail.firstSeen;
   return new Intl.NumberFormat(intlLocale(locale), {
     style: "percent",
@@ -178,7 +232,10 @@ export function insightChange(
   }).format(value / expected - 1);
 }
 
-/** The source behind at least half of a change of all visitors. */
+/**
+ * The source behind at least half of a change of all visitors. Only for the
+ * last hours: days have causes.
+ */
 export function insightMainSource({
   signals,
 }: Pick<InsightItem, "signals">): InsightSignal | undefined {
@@ -190,6 +247,85 @@ export function insightMainSource({
       signal.value > signal.expected === lead.value > lead.expected &&
       perDay(signal) >= perDay(lead) / 2,
   );
+}
+
+export interface InsightCauseText {
+  readonly label: string;
+  readonly name: string;
+  /** The numbers behind it. */
+  readonly numbers: string;
+}
+
+/** The device or browser that a slowdown is mostly in. */
+export function insightSegmentText(
+  signals: readonly InsightSignal[],
+  { messages }: TextContext,
+): { readonly label: string; readonly name: string } | undefined {
+  const segment = signals.find((signal) => signal.segment)?.segment;
+  if (!segment) return undefined;
+  const { mostly, devices } = messages.insights.cause;
+  return {
+    label: mostly,
+    name:
+      segment.by === "device" && Object.hasOwn(devices, segment.name)
+        ? devices[segment.name as keyof typeof devices]
+        : segment.name,
+  };
+}
+
+/** Whether a change of revenue is one of the orders or of their value. */
+export function insightOrdersText(
+  signal: InsightSignal,
+  { locale, messages }: TextContext,
+): { readonly label: string; readonly name: string } | undefined {
+  const { orders, value, expected } = signal;
+  if (!orders) return undefined;
+  const { mainly, orderCount, orderValue } = messages.insights.cause;
+  const isCount = isMostlyOrders(signal);
+  const text = (amount: number, count: number) =>
+    isCount
+      ? numberFormat(locale, Math.round(count))
+      : insightValue(signal, amount / count, locale);
+  return {
+    label: mainly,
+    name: formatI18nTemplate(isCount ? orderCount : orderValue, {
+      value: text(value, orders.value),
+      expected: text(expected, orders.expected),
+    }),
+  };
+}
+
+/** What a change came from, or where events happened, the clearest first. */
+export function insightCauseTexts(
+  cause: InsightCause | undefined,
+  context: TextContext,
+): InsightCauseText[] {
+  if (!cause) return [];
+  const { locale, messages } = context;
+  const copy = messages.insights.cause;
+  const count = (value: number) => numberFormat(locale, Math.round(value));
+  const items = cause.items.map(({ metric, name, value, expected }) => ({
+    label: copy[metric],
+    name: insightName({ metric, name }, context),
+    numbers: formatI18nTemplate(copy.visitors, {
+      value: count(value),
+      expected: count(expected),
+    }),
+  }));
+  const { page } = cause;
+  return page
+    ? [
+        ...items,
+        {
+          label: copy.mostly,
+          name: insightName({ metric: "page", name: page.name }, context),
+          numbers: formatI18nTemplate(copy.events, {
+            value: count(page.value),
+            total: count(page.total),
+          }),
+        },
+      ]
+    : items;
 }
 
 /** Found within a day, and not while the past was looked at. */

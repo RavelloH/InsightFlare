@@ -21,6 +21,11 @@ import type {
 import type { CliResults } from "./cli";
 import type { CliResult } from "./table";
 
+/**
+ * Tokens of one answer before the user is asked whether to go on. Most take
+ * less than a tenth of it, and a long conversation still has some rounds.
+ */
+const TOKENS_PER_ANSWER = 500_000;
 const RETENTION_MS = CONVERSATION_RETENTION_DAYS * 86_400_000;
 const MAX_LISTED = 500;
 /** Turns whose questions and answers stay in the history after it was cut. */
@@ -215,6 +220,10 @@ export class ConversationStore {
         turn_id INTEGER NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
         created TEXT, PRIMARY KEY (turn_id, id)
       )`,
+      // Since the user last let it go on.
+      `CREATE TABLE IF NOT EXISTS spent (
+        turn_id INTEGER PRIMARY KEY, tokens INTEGER NOT NULL
+      )`,
     ])
       this.storage.sql.exec(statement);
   }
@@ -312,6 +321,7 @@ export class ConversationStore {
     this.all("DELETE FROM results WHERE turn_id = ?", id);
     this.all("DELETE FROM cards WHERE turn_id = ?", id);
     this.all("DELETE FROM proposals WHERE turn_id = ?", id);
+    this.all("DELETE FROM spent WHERE turn_id = ?", id);
     this.all("DELETE FROM turns WHERE id = ?", id);
   }
 
@@ -421,6 +431,7 @@ export class ConversationStore {
       question: row.question,
       page: JSON.parse(row.page) as ConversationPage,
       status: row.status,
+      usedTokens: row.status === "paused" && row.rounds < row.max_rounds,
       failure: row.failure,
       cut: Boolean(row.cut),
       steps,
@@ -614,6 +625,18 @@ export class ConversationStore {
         usage?.outputTokens ?? 0,
         turnId,
       );
+      // Not every provider says what it used. What comes from a cache costs
+      // about a tenth, which a long conversation is mostly made of.
+      this.all(
+        `INSERT INTO spent VALUES (?1, ?2)
+          ON CONFLICT (turn_id) DO UPDATE SET tokens = tokens + ?2`,
+        turnId,
+        usage
+          ? Math.round(
+              usage.inputTokens - usage.cachedTokens * 0.9 + usage.outputTokens,
+            )
+          : estimatedInput,
+      );
     });
   }
 
@@ -634,7 +657,21 @@ export class ConversationStore {
     );
   }
 
-  /** Goes on where the answer ended, with new rounds. */
+  /** Whether the user has to say that the answer may go on. */
+  isUsedUp({ id, rounds, max_rounds }: TurnRow): boolean {
+    return rounds >= max_rounds || this.spent(id) >= TOKENS_PER_ANSWER;
+  }
+
+  private spent(turnId: number): number {
+    return (
+      this.all<{ tokens: number }>(
+        "SELECT tokens FROM spent WHERE turn_id = ?",
+        turnId,
+      )[0]?.tokens ?? 0
+    );
+  }
+
+  /** Goes on where the answer ended, with new rounds and tokens. */
   resume(turnId: number): void {
     // Half an answer is written again as a whole.
     const last = this.messagesOf(turnId).at(-1);
@@ -647,6 +684,7 @@ export class ConversationStore {
       ROUNDS_PER_ANSWER,
       turnId,
     );
+    this.all("DELETE FROM spent WHERE turn_id = ?", turnId);
   }
 
   /**

@@ -409,8 +409,20 @@ describe("a conversation in the panel", () => {
 
     const finished: ConversationTurn = {
       ...done,
-      text: `${writing.text}\n[[card:gone]]`,
-      cards: ["a", "b", "unused"].map(answerCard),
+      text: `${writing.text}\n[[card:result]]\n[[card:gone]]`,
+      cards: [
+        ...["a", "b", "unused"].map(answerCard),
+        // A dashboard could not read this one again.
+        {
+          ...answerCard("result"),
+          card: {
+            ...metric.card,
+            title: "Worked out",
+            queries: [],
+            transforms: [],
+          },
+        },
+      ],
     };
     // Without a connection it is read again while the charts still load.
     stored = {
@@ -435,7 +447,9 @@ describe("a conversation in the panel", () => {
         { timeout: 20_000 },
       );
     await appears(() => host.querySelectorAll(add).length === 2);
-    expect(host.querySelectorAll("[data-answer-card]")).toHaveLength(2);
+    expect(host.querySelectorAll("[data-answer-card]")).toHaveLength(3);
+    await appears(() => host.textContent!.includes("Worked out"));
+    expect(host.querySelectorAll(add)).toHaveLength(2);
     expect(host.textContent).toContain("Views this week");
     expect(host.textContent).not.toContain("[[card");
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
@@ -770,8 +784,15 @@ describe("what an answer proposes", () => {
 
   it("begins the editor of a funnel with it", async () => {
     saving.createFunnel.mockResolvedValue({ data: { funnel: { id: "f1" } } });
+    for (const [hours, text] of [
+      [36, "within 36 hours"],
+      [168, "within 7 days"],
+    ] as const) {
+      await show({ ...funnel, conversionWindowMs: hours * 3_600_000 });
+      expect(host.textContent).toContain(text);
+    }
     await show(funnel);
-    expect(host.textContent).toContain("within 24 hours");
+    expect(host.textContent).toContain("within 1 day");
     await click(button(text.edit));
     const name = () =>
       Array.from(document.querySelectorAll("input")).find(

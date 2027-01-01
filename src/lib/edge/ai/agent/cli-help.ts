@@ -97,7 +97,7 @@ const commandsOf = (details: boolean) => ({
     "sites — views, sessions, visitors, bounce rate and average time of a session, for each site.",
   traffic: `traffic [--by X] [--and Y] — views, sessions, visitors. Without --by: totals with bounce rate and average time of a session.
   X: ${trafficBy(details).join(", ")}.
-  --and splits each X again, e.g. --by page --and source. With a channel or page it reads the ${MAX_FILTERED_VALUES} largest groups.
+  --and splits each X again, e.g. --by page --and source. With a channel, a page or a time it reads the ${MAX_FILTERED_VALUES} largest groups, or --limit if that is less: --by day --and page --limit 5.
   source is the referring domain, channel groups them (organic_search, social, email, direct, referral). campaign, utm_*, entry_page and exit_page count sessions by how they started or ended.
   Without --compare, a breakdown also has the share of sessions and the total. By country, device, browser and os it has bounce rate and average time too.
   Example: traffic --by source --compare prev`,

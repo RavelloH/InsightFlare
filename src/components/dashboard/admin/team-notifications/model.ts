@@ -256,7 +256,8 @@ export const EMPTY_FORM: RuleFormState = {
   hours: "12",
   insight: {
     check: "insight",
-    categories: INSIGHT_CATEGORIES,
+    // Discoveries are for reading, unless a rule asks for them.
+    categories: INSIGHT_CATEGORIES.filter((each) => each !== "discovery"),
     direction: "both",
     importantOnly: false,
     moments: ["live", "new"],

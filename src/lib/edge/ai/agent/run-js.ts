@@ -6,7 +6,7 @@ import {
   type QuickJSWASMModule,
 } from "quickjs-emscripten-core";
 
-import type { CliTable } from "./table";
+import { type CliTable, type CliValue, isPercent, usedResults } from "./table";
 
 import wasmModule from "#quickjs.wasm";
 
@@ -72,6 +72,71 @@ export function rowsOf({ columns, rows }: CliTable) {
   );
 }
 
+const MAX_KEPT_ROWS = 1_000;
+const MAX_KEPT_COLUMNS = 12;
+/** A list of plain objects as a table, or nothing when it is something else. */
+function tableOf(
+  value: unknown,
+  sources: readonly CliTable[],
+): CliTable | undefined {
+  // What does not come from a result is not data.
+  if (
+    sources.length === 0 ||
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_KEPT_ROWS
+  )
+    return undefined;
+  const rows = value as unknown[];
+  const isCell = (x: unknown) =>
+    x === null ||
+    x === undefined ||
+    ["string", "number", "boolean"].includes(typeof x);
+  if (
+    !rows.every(
+      (row): row is Record<string, CliValue | boolean> =>
+        typeof row === "object" &&
+        row !== null &&
+        !Array.isArray(row) &&
+        Object.values(row).every(isCell),
+    )
+  )
+    return undefined;
+  const names = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  if (names.length === 0 || names.length > MAX_KEPT_COLUMNS) return undefined;
+  const known = sources.flatMap(({ columns }) => columns);
+  const cellOf = (x: CliValue | boolean | undefined): CliValue =>
+    typeof x === "boolean"
+      ? String(x)
+      : typeof x === "number" && !Number.isFinite(x)
+        ? null
+        : (x ?? null);
+  return {
+    columns: names.map((name) => {
+      const same = known.filter((column) => column.name === name);
+      const cells = rows.map((row) => cellOf(row[name]));
+      const isText = cells.some((x) => typeof x === "string" && !isPercent(x));
+      const unit = cells.some(isPercent)
+        ? undefined
+        : same.find((column) => column.unit)?.unit;
+      return {
+        name,
+        ...(unit && { unit }),
+        key: isText || same.some(({ key }) => key),
+        // A count of its own adds up, unless it is of visitors or an average.
+        add:
+          !isText &&
+          !cells.some(isPercent) &&
+          same.every(({ add }) => add) &&
+          !/visitor|user|rate|ratio|avg|average|mean|median|per_|p\d\d|_s$/i.test(
+            name,
+          ),
+      };
+    }),
+    rows: rows.map((row) => names.map((name) => cellOf(row[name]))),
+  };
+}
+
 /**
  * Runs code of the model over results that were already read. The interpreter
  * has no network, no bindings and nothing of the host, only this data.
@@ -80,7 +145,12 @@ export async function runJs(
   code: string,
   results: { get(id: string): CliTable | undefined; ids(): string[] },
   now: number,
-): Promise<{ text: string; failed: boolean }> {
+): Promise<{
+  text: string;
+  failed: boolean;
+  /** What it ended with, when that is a table. Then `text` is without it. */
+  table?: CliTable;
+}> {
   const quick = await quickJs();
   const runtime = quick.newRuntime();
   runtime.setMaxStackSize(MAX_STACK);
@@ -119,8 +189,10 @@ export async function runJs(
       if (jobs.error) return failure(jobs.error);
       return settled ?? { error: "the code waits for what never comes." };
     };
-    const data = [...new Set(code.match(/\br\d+\b/g))].flatMap((id) => {
+    const sources: CliTable[] = [];
+    const data = usedResults(code).flatMap((id) => {
       const table = results.get(id);
+      if (table) sources.push(table);
       return table
         ? // Parsed, not pasted: a column can be called "__proto__".
           `globalThis.${id} = JSON.parse(${JSON.stringify(JSON.stringify({ rows: rowsOf(table) }))});`
@@ -154,6 +226,8 @@ export async function runJs(
     }
     const { value } = result;
     const logs = read(`__out.join("\\n")`).value;
+    const table = tableOf(value, sources);
+    if (table) return { failed: false, text: limited(String(logs)), table };
     const text =
       [
         logs,

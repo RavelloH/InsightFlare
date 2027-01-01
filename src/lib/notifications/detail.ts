@@ -439,7 +439,7 @@ function insightDetail(reader: Reader, data: Data): Shown {
           pictureOf(reader, found.chart, direction, {
             label: found.label,
             caption: perInterval(messages, found.chart, found.label),
-            dashed: `${messages.chart.usual} ${found.formatValue(found.chart.level)}`,
+            dashed: `${messages.chart[item.signal.metric === "engagement" ? "others" : "usual"]} ${found.formatValue(found.chart.level)}`,
             formatValue: found.formatValue,
           });
         return {

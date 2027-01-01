@@ -451,30 +451,34 @@ const PER_PLAN = "Total amount, one per plan (highest)";
 const NOW_BY_PLAN = "Latest coupon by plan";
 const PER_CHECKOUT = "analysis_signup · Records ÷ Records";
 
-/** Answers what the page cannot know: that every amount is in one unit. */
-async function confirmCheckoutFigures(page: Page, planned: Locator) {
-  const total = page.getByRole("checkbox", {
-    name: "Total amount",
-    exact: true,
-  });
-  await expect(total).toBeDisabled();
-  await expect(page.getByText("1 left to confirm")).toBeVisible();
-  await expect(planned.getByText("Total amount", { exact: true })).toBeHidden();
-  // What needs no answer is chosen already. Yes and no written as text have a
-  // share like a boolean's.
-  await expect(
-    planned.getByText("Share of all records with paid = 1", { exact: true }),
-  ).toBeVisible();
+const TOTAL = "Total amount, only paid = 1";
 
+/** Answers what the page cannot know, and sees the figures follow. */
+async function confirmCheckoutFigures(page: Page, planned: Locator) {
+  // Counts hold whatever the fields mean, and are read before any answer.
+  const title = (name: string) =>
+    planned.getByRole("heading", { name, exact: true });
+  await expect(title("Records")).toBeVisible();
+  await expect(planned.getByText("3", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/left to confirm/)).toBeVisible();
+  await expect(planned.getByText(/^Total amount/)).toHaveCount(0);
+
+  const say = (question: RegExp, answer: string) =>
+    page
+      .getByRole("radiogroup", { name: question })
+      .getByRole("radio", { name: answer, exact: true })
+      .click();
+  await say(/^What does amount hold\?/, "An amount that each record adds");
+  await say(/^In which unit is amount recorded\?/, "All in one unit");
   await page
-    .getByRole("radiogroup", {
-      name: "Are all numbers in amount in one unit?",
-      exact: true,
-    })
-    .getByRole("radio", { name: "Yes, one unit", exact: true })
+    .getByRole("group", { name: "Which values of paid count as reached?" })
+    .getByRole("checkbox", { name: /^1\b/ })
     .click();
-  await expect(total).toBeChecked();
+  // What is skipped is left out, and holds nothing up.
+  await say(/^Which field names the thing/, "Not sure, leave it out");
   await expect(page.getByText(/left to confirm/)).toBeHidden();
+  await expect(title(TOTAL)).toBeVisible();
+  await expect(planned.getByText("40", { exact: true }).first()).toBeVisible();
   // The questions and figures fit a phone as well.
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
@@ -486,9 +490,6 @@ async function confirmCheckoutFigures(page: Page, planned: Locator) {
     )
     .toBeLessThanOrEqual(1);
   await page.setViewportSize(size);
-  await expect(
-    planned.getByText("Total amount", { exact: true }),
-  ).toBeVisible();
 }
 
 /** Writes out one figure, its parts from top to bottom. */
@@ -504,6 +505,15 @@ async function addMetric(
   await page.getByRole("button", { name: "Add a metric", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add a metric" });
   await expect(dialog).toBeVisible();
+  // A list that fades out takes the focus back at its end, which closes one
+  // that was opened meanwhile. By then it has no role any more, so that only
+  // its element tells whether it is gone.
+  const listGone = () =>
+    expect(
+      page
+        .locator("[data-radix-popper-content-wrapper]")
+        .filter({ has: page.locator('[role="dialog"], [role="listbox"]') }),
+    ).toHaveCount(0);
   await parts({
     dialog,
     choose: async (name, option, index = 0) => {
@@ -512,16 +522,15 @@ async function addMetric(
         .nth(index)
         .click();
       await page.getByRole("option", { name: option, exact: true }).click();
+      await listGone();
     },
     pick: async (name, option, index = 0) => {
       await dialog
         .getByRole("button", { name: new RegExp(`^${name}: `, "u") })
         .nth(index)
         .click();
-      const item = page.getByRole("button", { name: option, exact: true });
-      await item.click();
-      // The list takes a moment to leave, and the next one may name the same.
-      await expect(item).toHaveCount(0);
+      await page.getByRole("button", { name: option, exact: true }).click();
+      await listGone();
     },
   });
   // The card above it has a status of its own while it is read.
@@ -764,7 +773,7 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             events: [checkout],
             count: 3,
             figures: {
-              "Total amount": "90",
+              [TOTAL]: "40",
               "Share of all records with paid = 1": "66.7%",
               "Records by coupon": "Not set",
               // All three have a median of 30.
@@ -847,12 +856,17 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
                 MEDIAN,
               );
               await expect(
-                planned.getByText(MEDIAN, { exact: true }),
+                planned.getByRole("heading", { name: MEDIAN, exact: true }),
               ).toBeVisible();
             }
             const activityTitle = generated ? "Records" : "Event activity";
             await expect(
-              planned.getByText(activityTitle, { exact: true }),
+              generated
+                ? planned.getByRole("heading", {
+                    name: activityTitle,
+                    exact: true,
+                  })
+                : planned.getByText(activityTitle, { exact: true }),
             ).toBeVisible();
             const openDraft = page.getByRole("button", {
               name: "Open draft",
@@ -975,6 +989,17 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               new RegExp("/events/analysis/" + data.id),
             );
             await page.reload({ waitUntil: "domcontentloaded" });
+            // What was confirmed stays with the card that rests on it.
+            if (generated)
+              await expect(
+                page
+                  .locator("[data-card-id]")
+                  .filter({ has: page.getByRole("heading", { name: TOTAL }) })
+                  .getByRole("button", {
+                    name: /amount is an amount that each record adds/,
+                  })
+                  .first(),
+              ).toBeVisible();
             await expect(title).toBeVisible();
             await expect(cards).toHaveCount(data.config.cards.length);
             for (const [cardId, text] of [

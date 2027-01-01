@@ -51,6 +51,7 @@ At most 3 groups and 5 measures. by hour, day, week or month gives the field "ti
     ? ' With "event", the properties of that event can be groups and numbers: "by":["prop.product"], "measures":["avg(prop.price)"]; props of cli lists them.'
     : ""
 } Fields ending in Ms are in ms: 60000 is a minute. Rates are 0 to 1. Rows cannot be written by hand.
+data — a result you have: {"result":"r3"}, of cli or of run_js, with its columns as fields. For what the others cannot read, such as sessions by day and channel, or what you worked out. It has no site, filter or compare of its own and cannot be put on a dashboard, so use the others where they can do it.
 data — ready figures, with the field "value": {"from":"traffic.sessions","by":"source.channel"}
 ${traffic.join(", ")} — by day; ${grouped.join(", ")} also by ${reportGroups(details).join(", ")} (gives "category") or, except visitors, by hour_of_week (gives x: 0 is Monday, y: the hour)
 ${named("performance.").join(", ")} — "statistic": p75, p50, p95, avg; by day
@@ -71,4 +72,6 @@ options: stack none|grouped|stacked|percent, orientation horizontal|vertical, di
 Ranges: ${RANGE_HELP}.
 Examples:
 {"id":"sources","title":"Sources by day","chart":"time-bar","data":[{"from":"visits","by":["day","referrerHost"],"measures":["views"]}],"steps":[{"top":5}],"options":{"stack":"stacked"}}
+{"id":"pages","title":"Top 5 pages by day","chart":"line","data":[{"from":"visits","by":["day","pathname"],"measures":["views"]}],"steps":[{"top":5}]}
+{"id":"channels","title":"Sessions by channel and day","chart":"time-bar","data":[{"result":"r3"}],"bind":{"time":"day","value":"sessions","series":"channel"},"options":{"stack":"stacked"}}
 {"id":"visitors","title":"Visitors","chart":"metric","data":[{"id":"all","from":"traffic.visitors"},{"id":"days","from":"traffic.visitors","by":"day"}],"bind":{"value":"all.value","trend":"days.value"},"compare":true}`;
