@@ -239,6 +239,8 @@ describe("with its answers", () => {
         reason: "asOf",
       }),
     );
+    // What can be looked at does not change with what is said.
+    expect(plan.directions).toEqual(planOf(read, {}, wishes).directions);
     const apart = planOf(read, { ...stands, [`addable:${path}`]: ["no"] });
     expect(keys(apart)).not.toContain(`standing:${path}`);
     const single = planOf(read, { ...stands, object: [NO_OBJECT] }, wishes);
@@ -350,6 +352,26 @@ describe("changing one's mind", () => {
     expect(plan.cards[0]!.key).toBe("share:/status");
   });
 
+  it("keeps a card while others come and go, and what was asked for", () => {
+    const plan = planOf(read, answers);
+    expect(plan.config!.cards.map(({ id }) => id)).toEqual(
+      plan.cards.map(({ id }) => id),
+    );
+    expect(plan.config!.layout.items.map(({ cardId }) => cardId)).toEqual(
+      plan.cards.map(({ id }) => id),
+    );
+    const ids = (from: AnalysisPlan) =>
+      new Map(from.cards.map(({ key, id }) => [key, id]));
+    const before = ids(plan);
+    const left = plan.omitted.find(({ reason }) => reason !== "same")!;
+    const more = planOf(read, answers, { kept: [left.key] });
+    expect(keys(more)).toEqual([...keys(plan), left.key].sort());
+    for (const [key, id] of before) expect(ids(more).get(key)).toBe(id);
+    const fewer = ids(planOf(read, answers, { removed: ["count"] }));
+    for (const [key, id] of fewer)
+      if (before.has(key)) expect(id).toBe(before.get(key));
+  });
+
   it("looks at what was picked", () => {
     const wide = readOf(BUSINESS.wide);
     const plan = planOf(wide, {}, { fields: ["/m40"] });
@@ -357,7 +379,12 @@ describe("changing one's mind", () => {
     expect(open(planOf(wide))).not.toContain("role:/m40");
     // The number of questions does not follow the number of fields.
     expect(planOf(wide).questions.length).toBeLessThanOrEqual(3);
-    expect(planOf(wide).further).toContain("/m40");
+    const offered = planOf(wide).fields.numbers;
+    expect(offered).toContainEqual({ path: "/m40", chosen: false });
+    expect(offered.filter(({ chosen }) => chosen)).toHaveLength(2);
+    expect(plan.fields.numbers.filter(({ chosen }) => chosen)).toEqual([
+      { path: "/m40", chosen: true },
+    ]);
     const only = planOf(wide, {}, { directions: ["activity"] });
     expect(only.questions).toEqual([]);
     expect(only.directions).toContain("numbers");

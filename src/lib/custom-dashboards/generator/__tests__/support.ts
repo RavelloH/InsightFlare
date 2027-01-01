@@ -1,7 +1,6 @@
 import {
   type AnalysisPlan,
   planAnalysis,
-  type PlanText,
   type PlanWishes,
 } from "@/lib/custom-dashboards/generator/plan";
 import type { EventRead } from "@/lib/custom-dashboards/generator/profile";
@@ -9,26 +8,15 @@ import type {
   Answers,
   Question,
 } from "@/lib/custom-dashboards/generator/semantics";
+import { planText } from "@/lib/custom-dashboards/generator/text";
 import {
   type BusinessRow,
   fieldsOf,
 } from "@/lib/custom-dashboards/presets/__tests__/business-events";
 import type { GuidedContext } from "@/lib/custom-dashboards/presets/guided";
-import {
-  figureName,
-  metricLabels,
-  plannedTitle,
-} from "@/lib/custom-dashboards/presets/metric-text";
 import { getMessages } from "@/lib/i18n/messages";
 
-const copy = getMessages("en").customAnalyses.metric;
-export const text: PlanText = {
-  labels: (metric) => ({
-    ...metricLabels(metric, copy),
-    title: plannedTitle(metric, copy),
-  }),
-  figure: (metric) => figureName(metric, copy),
-};
+const text = planText(getMessages("en").customAnalyses.metric);
 
 export const readOf = (
   rows: readonly BusinessRow[],

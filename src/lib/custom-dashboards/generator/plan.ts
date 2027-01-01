@@ -3,6 +3,7 @@
  * input always gives the same analysis, nothing is read on the way, and what
  * is previewed is what is saved.
  */
+import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
@@ -20,15 +21,16 @@ import {
 
 import {
   type Candidate,
+  type Choice,
   collectCandidates,
   type Direction,
   DIRECTIONS,
-  furtherNumbers,
+  fieldChoices,
   type Wishes,
 } from "./candidates";
 import { arrangeCards } from "./layout";
 import { type EventRead, profileEvent } from "./profile";
-import { chooseFigures, type Omission } from "./select";
+import { CARD_BUDGET, chooseFigures, type Omission } from "./select";
 import { type Answers, answerTo, type Question } from "./semantics";
 import { type Display, displaysOf } from "./visuals";
 
@@ -44,6 +46,8 @@ export interface OwnFigure {
 export interface PlanWishes extends Wishes {
   /** Figures that come first and are never left out. */
   readonly core?: readonly string[];
+  /** Figures that are never left out, and come no earlier for it. */
+  readonly kept?: readonly string[];
   readonly removed?: readonly string[];
   readonly own?: readonly OwnFigure[];
   /** How single figures are drawn, by their key. */
@@ -61,6 +65,8 @@ export interface PlanText {
 
 export interface PlannedCard {
   readonly key: string;
+  /** Its card in the configuration, the same for the same key. */
+  readonly id: string;
   readonly candidate: Candidate;
   readonly metric: Metric;
   readonly title: string;
@@ -76,6 +82,8 @@ export interface AnalysisPlan {
   readonly cards: readonly PlannedCard[];
   /** The same cards as they are saved, or null while there are none. */
   readonly config: DashboardConfigV2 | null;
+  /** Everything that matters now, answered or not, in one order. */
+  readonly asked: readonly Question[];
   /** What can be asked now, what most depends on it first. */
   readonly questions: readonly Question[];
   /** Questions that were answered and still matter. */
@@ -86,8 +94,10 @@ export interface AnalysisPlan {
   readonly omitted: readonly Omission[];
   /** What the event has something for. */
   readonly directions: readonly Direction[];
-  /** Numbers that were not looked at, and could be picked. */
-  readonly further: readonly string[];
+  readonly fields: {
+    readonly numbers: readonly Choice[];
+    readonly splits: readonly Choice[];
+  };
 }
 
 /** The field whose units split a figure that somebody wrote out, because
@@ -102,6 +112,22 @@ const splitOf = ({ unit, groups, conditions }: Metric) =>
   )
     ? unit.path
     : undefined;
+
+/** An id that holds while other cards come and go, so that a card keeps
+ * what was read for it. */
+function cardIds(keys: readonly string[]) {
+  const ids = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const key of [...keys].sort()) {
+    let hash = 0x811c9dc5;
+    for (const char of key)
+      hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193) >>> 0;
+    while (taken.has(hash.toString(36))) hash = (hash + 1) >>> 0;
+    taken.add(hash.toString(36));
+    ids.set(key, `metric-${hash.toString(36)}`);
+  }
+  return ids;
+}
 
 const SECTIONS = { figure: 0, trend: 1, breakdown: 2 } as const;
 
@@ -118,11 +144,19 @@ export function planAnalysis({
   readonly wishes?: PlanWishes;
   readonly text: PlanText;
 }): AnalysisPlan {
-  const { core = [], removed = [], own = [], drawn = {}, budget } = wishes;
+  const { core = [], kept = [], removed = [], own = [], drawn = {} } = wishes;
+  const forced = [...kept, ...own.map(({ id }) => `own:${id}`)];
+  // What somebody asked for comes on top and pushes nothing out.
+  const budget = Math.min(
+    DASHBOARD_LIMITS.cards,
+    wishes.budget ?? CARD_BUDGET + forced.length,
+  );
   const profile = profileEvent(read, wishes.fields);
   const all = collectCandidates(profile, answers, {
     fields: wishes.fields,
   });
+  // An answer rules figures out, and the choice stays what it was.
+  const possible = collectCandidates(profile, {}, { fields: wishes.fields });
   const source = { type: "site" as const, siteId };
   const compiled = [
     ...all.filter(
@@ -175,8 +209,7 @@ export function planAnalysis({
       : [],
   );
   const { chosen, omitted } = chooseFigures(figures, {
-    // What somebody wrote out is there because they want it.
-    core: [...core, ...own.map(({ id }) => `own:${id}`)],
+    core: [...core, ...forced],
     budget,
   });
   const buildable = (card: CompiledMetric, display: Display, size: CardSize) =>
@@ -221,12 +254,14 @@ export function planAnalysis({
           : display.sizes.filter((entry) => entry !== "fat"),
     })),
   );
+  const ids = cardIds(arranged.map(({ key }) => key));
   const cards = arranged.map(({ key, size }): PlannedCard => {
     const { candidate, metric, made, display, displays } = ready.find(
       (entry) => entry.candidate.key === key,
     )!;
     return {
       key,
+      id: ids.get(key)!,
       candidate,
       metric,
       title: made.card.title,
@@ -246,6 +281,23 @@ export function planAnalysis({
     })),
     undefined,
   );
+  const config: DashboardConfigV2 | null =
+    cards.length && built.ok
+      ? {
+          ...built.config,
+          cards: built.config.cards.map((card, index) => ({
+            ...card,
+            id: cards[index]!.id,
+          })),
+          layout: {
+            ...built.config.layout,
+            items: built.config.layout.items.map((item, index) => ({
+              ...item,
+              cardId: cards[index]!.id,
+            })),
+          },
+        }
+      : null;
   const candidates = compiled.map(({ candidate }) => candidate);
   const asked = new Map<string, Question>();
   for (const candidate of [...candidates].sort((a, b) => b.worth - a.worth))
@@ -256,14 +308,15 @@ export function planAnalysis({
     answerTo(question, answers).state === "open";
   return {
     cards,
-    config: cards.length && built.ok ? built.config : null,
+    config,
+    asked: [...asked.values()],
     questions: [...asked.values()].filter(isOpen),
     answered: [...asked.values()].filter((question) => !isOpen(question)),
     candidates,
     omitted,
     directions: DIRECTIONS.filter((direction) =>
-      all.some((entry) => entry.direction === direction && !entry.reason),
+      possible.some((entry) => entry.direction === direction && !entry.reason),
     ),
-    further: furtherNumbers(profile, wishes),
+    fields: fieldChoices(profile, wishes),
   };
 }

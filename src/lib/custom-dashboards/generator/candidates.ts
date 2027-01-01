@@ -633,13 +633,28 @@ export function collectCandidates(
   return list;
 }
 
-/** The numbers that could be looked at as well. */
-export const furtherNumbers = (
+export interface Choice {
+  readonly path: string;
+  readonly chosen: boolean;
+}
+/** The fields that can be looked at, and those that are. */
+export function fieldChoices(
   profile: EventProfile,
   { fields = [] }: Wishes = {},
-) => {
-  const shown = picked(profile.numbers, fields, NUMBERS);
-  return profile.numbers
-    .filter((entry) => !shown.includes(entry) && !isCode(entry.path))
-    .map(({ path }) => path);
-};
+): { readonly numbers: readonly Choice[]; readonly splits: readonly Choice[] } {
+  const choices = (list: readonly FieldProfile[], limit: number) => {
+    const shown = picked(list, fields, limit);
+    return list
+      .map((entry) => ({ path: entry.path, chosen: shown.includes(entry) }))
+      .sort((a, b) => byCodePoint(a.path, b.path));
+  };
+  return {
+    numbers: choices(
+      profile.numbers.filter(
+        ({ path }) => fields.includes(path) || !isCode(path),
+      ),
+      NUMBERS,
+    ),
+    splits: choices(profile.dimensions, DIMENSIONS),
+  };
+}
