@@ -114,6 +114,7 @@ export class TaskRunner extends DurableObject<Env> {
     )
       return false;
     const { resumableCheckpoint, ...restState } = state;
+    const checkpoint = state.pending?.checkpoint ?? resumableCheckpoint;
     await this.storage.put<RunnerState>(STATE_KEY, {
       ...restState,
       pending: {
@@ -122,7 +123,7 @@ export class TaskRunner extends DurableObject<Env> {
         runAt: Date.now(),
         retries: 0,
         continuations: 0,
-        ...(resumableCheckpoint ? { checkpoint: resumableCheckpoint } : {}),
+        ...(checkpoint ? { checkpoint } : {}),
       },
     });
     await this.storage.setAlarm(Date.now());

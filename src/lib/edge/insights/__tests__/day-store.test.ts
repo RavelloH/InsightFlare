@@ -972,4 +972,141 @@ describe("insight days", () => {
     expect(sql21.summary.counts.event).toEqual({ signup: 1 });
     expect(sql21.localHosts).toHaveLength(20);
   });
+
+  it("retains rowsRead from an unfinished yielded day and enters SQL fallback directly when 24 active calls cannot fit an initial visit page plus 20 goal queries", async () => {
+    const day1 = dayOf("2026-12-10");
+    const day2 = dayOf("2026-12-11");
+    visit("2026-12-10T10:00:00Z", { visitor_id: "v1" });
+    visit("2026-12-11T10:00:00Z", { visitor_id: "v2" });
+
+    const baseDb = env.DB;
+    const makeFakePagesEnv = (
+      targetDay: number,
+      totalFullPages: number,
+      onVisitPage?: () => void,
+    ) => {
+      const targetStart = Date.parse(
+        targetDay === day1 ? "2026-12-10T00:00:00Z" : "2026-12-11T00:00:00Z",
+      );
+      let pagesServed = 0;
+      const wrappedDb = {
+        prepare(sql: string) {
+          const stmt = baseDb.prepare(sql);
+          const wrap = (
+            target: D1PreparedStatement,
+            bound: unknown[],
+          ): D1PreparedStatement =>
+            ({
+              bind: (...values: unknown[]) =>
+                wrap(target.bind(...values), values),
+              all: async () => {
+                if (
+                  sql.includes("FROM visits") &&
+                  sql.includes("ORDER BY started_at, rowid") &&
+                  typeof bound[3] === "number" &&
+                  bound[3] > targetStart &&
+                  pagesServed < totalFullPages
+                ) {
+                  pagesServed += 1;
+                  onVisitPage?.();
+                  const pageRows = Array.from({ length: 5000 }, (_, i) => ({
+                    at: targetStart + pagesServed * 60_000 + i,
+                    id: pagesServed * 10_000 + i,
+                    visitor: `v-${i % 10}`,
+                    session: `s-${i % 10}`,
+                    durationMs: 100,
+                    host: "example.com",
+                    page: "/",
+                    referrer: "",
+                    country: "DE",
+                    campaign: "",
+                    browser: "Chrome",
+                    os: "Linux",
+                    timeZone: TIME_ZONE,
+                    device: "",
+                    lcp: null,
+                    inp: null,
+                    ttfb: null,
+                    cls: null,
+                  }));
+                  return {
+                    results: pageRows,
+                    success: true,
+                    meta: { rows_read: 5000 },
+                  };
+                }
+                return target.all();
+              },
+              first: (...args: unknown[]) =>
+                (target.first as (...a: unknown[]) => Promise<unknown>)(
+                  ...args,
+                ),
+              run: () => target.run(),
+              raw: (...args: unknown[]) =>
+                (target.raw as (...a: unknown[]) => Promise<unknown>)(...args),
+            }) as unknown as D1PreparedStatement;
+          return wrap(stmt, []);
+        },
+        batch: <R>(stmts: D1PreparedStatement[]) => baseDb.batch<R>(stmts),
+      } as unknown as D1Database;
+      return {
+        DB: wrappedDb,
+        MAIN_SECRET: "test-secret",
+      } as unknown as Env;
+    };
+
+    // 1. Yielded unfinished day must retain its rowsRead in buildInsightDays's return value.
+    // Limit 24 / reserve 14 => 10 active calls: day1 uses 3 calls (defs + visits + events),
+    // day2 reads 4 full 5,000-row pages and yields with 3 calls left for finish+upsert.
+    const yieldBudget = createSubrequestBudget(24, 14);
+    const yieldEnv = withSubrequestBudget(
+      makeFakePagesEnv(day2, 10),
+      yieldBudget,
+    );
+    let yieldProgress = { builtDays: 0, stopped: false, observedPerDay: 0 };
+    const totalRows = await buildInsightDays(
+      yieldEnv,
+      { siteId: SITE, timeZone: TIME_ZONE, firstDay: day1, lastDay: day2 },
+      {
+        subrequestBudget: yieldBudget,
+        shouldStop: () => (yieldBudget.exhausted() ? "subrequest_limit" : null),
+        onProgress: (info) => {
+          yieldProgress = info;
+        },
+      },
+    );
+    expect(yieldProgress.builtDays).toBe(1);
+    expect(yieldProgress.stopped).toBe(true);
+    expect(totalRows).toBeGreaterThanOrEqual(20_000);
+
+    // 2. With 24 active calls remaining and 20 non-batchable goal queries,
+    // even if the first visit page is full, buildInsightDays enters SQL fallback
+    // directly and completes in <= 24 active calls (0 calls eaten from reserve).
+    for (let g = 0; g < 20; g += 1) {
+      const clauses = Array.from(
+        { length: 25 },
+        (_, k) => `event.payload("/k_${g}_${k}") eq "v_${g}_${k}"`,
+      ).join(" OR ");
+      goal(`non-batchable-${g}`, `event.name eq "ev_${g}" AND (${clauses})`);
+    }
+    let visitPagesRead = 0;
+    const tightBudget = createSubrequestBudget(38, 14); // exactly 24 active
+    const tightEnv = withSubrequestBudget(
+      makeFakePagesEnv(day1, 5, () => {
+        visitPagesRead += 1;
+      }),
+      tightBudget,
+    );
+    await buildInsightDays(
+      tightEnv,
+      { siteId: SITE, timeZone: TIME_ZONE, firstDay: day1, lastDay: day1 },
+      {
+        subrequestBudget: tightBudget,
+        estimatedPerDay: 22,
+        shouldStop: () => (tightBudget.exhausted() ? "subrequest_limit" : null),
+      },
+    );
+    expect(visitPagesRead).toBe(0);
+    expect(tightBudget.used()).toBeLessThanOrEqual(24);
+  });
 });

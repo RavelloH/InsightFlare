@@ -14,6 +14,7 @@ import {
   isNull,
   limit,
   lt,
+  onConflictDoNothing,
   or,
   param,
   sort,
@@ -50,6 +51,7 @@ function requireNotificationMessageRow(row: MessageRow): RefinedMessageRow {
   return { ...row, id: row.id };
 }
 export interface CreateNotificationMessageInput {
+  id?: string;
   teamId: string;
   siteId?: string | null;
   userId: string;
@@ -253,7 +255,8 @@ export async function createNotificationMessage(
   input: CreateNotificationMessageInput,
 ): Promise<NotificationMessage> {
   const now = Math.trunc(input.now ?? Date.now() / 1000);
-  const id = crypto.randomUUID();
+  const explicitId = input.id?.trim();
+  const id = explicitId || crypto.randomUUID();
   const type = normalizeNotificationMessageType(input.type);
   const severity = normalizeNotificationSeverity(input.severity);
   const requiresAttention =
@@ -268,34 +271,35 @@ export async function createNotificationMessage(
     retention: input.retention,
   });
 
+  const insertMutation = insert(schema.notification_messages, {
+    id,
+    team_id: input.teamId,
+    site_id: input.siteId ?? null,
+    user_id: input.userId,
+    rule_id: input.ruleId ?? null,
+    run_id: input.runId ?? null,
+    batch_id: input.batchId ?? null,
+    type,
+    severity,
+    requires_attention: requiresAttention ? 1 : 0,
+    title: clampString(input.title.trim(), 240),
+    summary: clampString((input.summary ?? "").trim(), 500),
+    body_text: clampString((input.bodyText ?? "").trim(), 4000),
+    body_html: clampString((input.bodyHtml ?? "").trim(), 12000),
+    data_json: safeJsonStringify(input.data ?? {}),
+    channels_json: safeJsonStringify(input.channels ?? { inApp: true }),
+    delivery_status: deliveryStatus,
+    delivery_results_json: safeJsonStringify(input.deliveryResults ?? {}),
+    triggered_at: input.triggeredAt ?? now,
+    created_at: now,
+    updated_at: now,
+    sent_at: deliveryStatus === "sent" ? now : null,
+    failed_at: deliveryStatus === "failed" ? now : null,
+    expires_at: expiresAt,
+  });
   await createD1DatabaseClient(env.DB).run(
     compileD1Mutation(
-      insert(schema.notification_messages, {
-        id,
-        team_id: input.teamId,
-        site_id: input.siteId ?? null,
-        user_id: input.userId,
-        rule_id: input.ruleId ?? null,
-        run_id: input.runId ?? null,
-        batch_id: input.batchId ?? null,
-        type,
-        severity,
-        requires_attention: requiresAttention ? 1 : 0,
-        title: clampString(input.title.trim(), 240),
-        summary: clampString((input.summary ?? "").trim(), 500),
-        body_text: clampString((input.bodyText ?? "").trim(), 4000),
-        body_html: clampString((input.bodyHtml ?? "").trim(), 12000),
-        data_json: safeJsonStringify(input.data ?? {}),
-        channels_json: safeJsonStringify(input.channels ?? { inApp: true }),
-        delivery_status: deliveryStatus,
-        delivery_results_json: safeJsonStringify(input.deliveryResults ?? {}),
-        triggered_at: input.triggeredAt ?? now,
-        created_at: now,
-        updated_at: now,
-        sent_at: deliveryStatus === "sent" ? now : null,
-        failed_at: deliveryStatus === "failed" ? now : null,
-        expires_at: expiresAt,
-      }),
+      explicitId ? onConflictDoNothing(insertMutation, ["id"]) : insertMutation,
       { tag: "notifications.messages.insert" },
     ),
   );

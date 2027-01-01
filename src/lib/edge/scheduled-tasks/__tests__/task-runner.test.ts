@@ -654,4 +654,65 @@ describe("TaskRunner", () => {
       claim_expires_at: null,
     });
   });
+
+  it("carries forward pending retry checkpoint when manual start replaces a pending retry (matching resumableCheckpoint control)", async () => {
+    d1.seed("site_insights", SECONDS);
+    const checkpoint = { phase: "daily", site: "A" };
+
+    // Control: top-level resumableCheckpoint is preserved on manual start.
+    const controlInstance = runners.instance("site_insights");
+    controlInstance.storage.values.set("state", {
+      resumableCheckpoint: checkpoint,
+    });
+    const controlStarted = await controlInstance.runner.start({
+      taskKey: "site_insights",
+      trigger: "manual",
+      requestedBy: "admin-1",
+    });
+    expect(controlStarted).toBe(true);
+    expect(
+      (
+        controlInstance.storage.values.get("state") as {
+          pending?: { checkpoint?: Record<string, unknown> };
+        }
+      ).pending?.checkpoint,
+    ).toEqual(checkpoint);
+    await runners.settle();
+    expect(runScheduledTask.mock.calls.at(-1)![7]).toEqual(checkpoint);
+
+    // Regression: pending retry with a valid checkpoint must also carry forward
+    // its checkpoint when replaced by manual start().
+    runScheduledTask.mockClear();
+    const retryState = {
+      pending: {
+        taskKey: "site_insights",
+        trigger: "retry",
+        followUp: true,
+        runAt: Date.now() + RETRY_DELAY_MS,
+        retries: 1,
+        continuations: 0,
+        checkpoint,
+      },
+    };
+    controlInstance.storage.values.set("state", retryState);
+    controlInstance.storage.alarmAt = Date.now() + RETRY_DELAY_MS;
+
+    const replaced = await controlInstance.runner.start({
+      taskKey: "site_insights",
+      trigger: "manual",
+      requestedBy: "admin-2",
+    });
+    expect(replaced).toBe(true);
+    expect(
+      (
+        controlInstance.storage.values.get("state") as {
+          pending?: { checkpoint?: Record<string, unknown> };
+        }
+      ).pending?.checkpoint,
+    ).toEqual(checkpoint);
+
+    await runners.settle();
+    expect(runScheduledTask).toHaveBeenCalledTimes(1);
+    expect(runScheduledTask.mock.calls[0]![7]).toEqual(checkpoint);
+  });
 });

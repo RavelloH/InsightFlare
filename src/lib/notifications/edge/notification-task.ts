@@ -25,7 +25,10 @@ import { isSubrequestLimitError } from "@/lib/edge/scheduled-tasks/subrequest-bu
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationChart } from "@/lib/notifications/chart";
-import { insightMessageDraft } from "@/lib/notifications/insight-message";
+import {
+  insightMessageDraft,
+  type InsightNotificationItem,
+} from "@/lib/notifications/insight-message";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import { buildLocalizedNotificationMessageFields } from "@/lib/notifications/localized-message";
 import type {
@@ -48,7 +51,10 @@ import {
   readLiveReceipts,
   readToldInsights,
 } from "./insight-rule";
-import { createNotificationMessage } from "./message-store";
+import {
+  createNotificationMessage,
+  getNotificationMessage,
+} from "./message-store";
 import {
   createNotificationInvocationCache,
   type NotificationInvocationCache,
@@ -180,6 +186,12 @@ async function recipientDrafts(
     return draft ? [{ user, draft }] : [];
   });
 }
+export interface PendingNotificationDelivery {
+  readonly userId: string;
+  readonly messageId: string;
+  readonly message?: NotificationMessage;
+}
+
 interface TriggeredRun {
   env: Env;
   context: ScheduledTaskContext;
@@ -193,6 +205,10 @@ interface TriggeredRun {
   retention: ScheduledTaskRetentionConfig;
   /** Resume recipient delivery strictly after this user ID. */
   afterUserId?: string;
+  /** Stable batch identifier reused across continuations of the same trigger. */
+  batchId?: string;
+  /** In-flight recipient whose message was created or attempted before stopping. */
+  pendingDelivery?: PendingNotificationDelivery;
   /** True when earlier rules already made progress in this invocation. */
   canStopBeforeFirstRecipient?: boolean;
 }
@@ -203,7 +219,72 @@ const ESTIMATED_RECIPIENT_SUBREQUESTS = 4;
 interface DeliverMessagesResult {
   readonly messages: NotificationMessage[];
   readonly stopped: boolean;
+  readonly stopReason?: ScheduledTaskStopReason;
   readonly lastUserId?: string;
+  readonly batchId?: string;
+  readonly pendingDelivery?: PendingNotificationDelivery;
+}
+
+/**
+ * Deterministic RFC 4122 UUID derived from `(ruleId, batchId, userId)` so
+ * retries after insertion-before-transport failures reuse the same row ID.
+ */
+async function stableNotificationMessageId(
+  ruleId: string,
+  batchId: string,
+  userId: string,
+): Promise<string> {
+  const bytes = new TextEncoder().encode(
+    `notification-message:v1:${ruleId}:${batchId}:${userId}`,
+  );
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  digest[6] = (digest[6]! & 0x0f) | 0x50;
+  digest[8] = (digest[8]! & 0x3f) | 0x80;
+  const hex = Array.from(digest.slice(0, 16), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function parsePendingNotificationDelivery(
+  raw: unknown,
+): PendingNotificationDelivery | undefined {
+  if (!isPlainRecord(raw)) return undefined;
+  const userId =
+    typeof raw.userId === "string" && raw.userId.length > 0
+      ? raw.userId
+      : undefined;
+  const messageId =
+    typeof raw.messageId === "string" && raw.messageId.length > 0
+      ? raw.messageId
+      : undefined;
+  if (!userId || !messageId) return undefined;
+  const message =
+    isPlainRecord(raw.message) &&
+    typeof raw.message.id === "string" &&
+    typeof raw.message.userId === "string"
+      ? (raw.message as unknown as NotificationMessage)
+      : undefined;
+  return {
+    userId,
+    messageId,
+    ...(message ? { message } : {}),
+  };
+}
+
+export function serializePendingNotificationDelivery(
+  pending: PendingNotificationDelivery | undefined,
+): Record<string, unknown> | undefined {
+  if (!pending) return undefined;
+  return {
+    userId: pending.userId,
+    messageId: pending.messageId,
+    ...(pending.message ? { message: pending.message } : {}),
+  };
 }
 /** The numbers of a message without the many of its chart. */
 function loggedData({ chart: _chart, ...data }: Record<string, unknown> = {}) {
@@ -269,6 +350,10 @@ async function createAndDeliverMessages(
   const { env, context, rule, evaluation, triggeredAt, summary } = input;
   const { cache, retention } = input;
   let lastUserId = input.afterUserId;
+  let pendingDelivery = input.pendingDelivery;
+  if (pendingDelivery && lastUserId && pendingDelivery.userId <= lastUserId) {
+    pendingDelivery = undefined;
+  }
   const allRecipients = (await recipientDrafts(env, rule, evaluation))
     .slice()
     .sort((left, right) =>
@@ -294,7 +379,7 @@ async function createAndDeliverMessages(
     };
   }
 
-  const batchId = crypto.randomUUID();
+  const batchId = input.batchId ?? crypto.randomUUID();
   const messages: NotificationMessage[] = [];
   await context.logger.info(
     "notification_rule_triggered",
@@ -314,6 +399,8 @@ async function createAndDeliverMessages(
       messages,
       stopped: true,
       ...(lastUserId ? { lastUserId } : {}),
+      batchId,
+      ...(pendingDelivery ? { pendingDelivery } : {}),
     };
   }
 
@@ -321,6 +408,7 @@ async function createAndDeliverMessages(
   // Everybody who reads the same language gets the same sentences.
   const overviews = new Map<Locale, { overview?: string[] }>();
   let stopped = false;
+  let stopReason: ScheduledTaskStopReason | undefined;
   let deliveredCount = 0;
   for (const { user, draft: shared } of recipients) {
     if (context.shouldStop?.()) {
@@ -335,73 +423,125 @@ async function createAndDeliverMessages(
       stopped = true;
       break;
     }
+    if (pendingDelivery && pendingDelivery.userId < user.id) {
+      // Pending recipient is no longer authorized or eligible.
+      pendingDelivery = undefined;
+    }
+    const activePending =
+      pendingDelivery && pendingDelivery.userId === user.id
+        ? pendingDelivery
+        : undefined;
+    const deterministicMessageId = await stableNotificationMessageId(
+      rule.id,
+      batchId,
+      user.id,
+    );
+    let currentMessageId = activePending?.messageId ?? deterministicMessageId;
+    let createdMessage: NotificationMessage | undefined;
     try {
-      const locale = resolveNotificationLocale(user.preferredLocale);
-      const overview =
-        overviews.get(locale) ?? (await overviewFor(input, locale));
-      overviews.set(locale, overview);
-      const draft = { ...shared, data: { ...shared.data, ...overview } };
-      const localized = buildLocalizedNotificationMessageFields({
-        draft,
-        locale,
-        timeZone: user.timeZone,
-      });
-      const preferences = normalizeNotificationPreferences(
-        user.preferencesJson,
-      );
-      const requiresAttention = shouldCreateUnreadAttention({
-        preferences,
-        type: draft.type,
-        fallback: draft.requiresAttention,
-      });
-      const message = await createNotificationMessage(env, {
-        teamId: rule.teamId,
-        siteId: rule.siteId,
-        userId: user.id,
-        ruleId: rule.id,
-        runId: context.runId,
-        batchId,
-        type: draft.type,
-        severity: draft.severity,
-        requiresAttention,
-        title: localized.title,
-        summary: localized.summary,
-        bodyText: localized.bodyText,
-        bodyHtml: "",
-        data: {
-          ruleId: rule.id,
-          batchId,
-          ...draft.data,
-          ...course,
-          locale: localized.locale,
-        },
-        triggeredAt,
-        retention,
-      });
-      summary.messagesCreated += 1;
-      summary.inAppCreated += 1;
-      await context.logger.info(
-        "notification_messages_created",
-        "Notification message created",
-        {
-          ruleId: rule.id,
-          messageId: message.id,
+      let alreadyDelivered = false;
+      if (activePending) {
+        const fromDb = env?.DB
+          ? await getNotificationMessage(env, activePending.messageId, {
+              includeExpired: true,
+            })
+          : null;
+        if (fromDb) {
+          createdMessage = fromDb;
+          alreadyDelivered =
+            fromDb.deliveryStatus === "sent" ||
+            fromDb.deliveryStatus === "failed";
+        } else if (activePending.message) {
+          createdMessage = activePending.message;
+        }
+      }
+      if (!createdMessage) {
+        const locale = resolveNotificationLocale(user.preferredLocale);
+        const overview =
+          overviews.get(locale) ?? (await overviewFor(input, locale));
+        overviews.set(locale, overview);
+        const draft = { ...shared, data: { ...shared.data, ...overview } };
+        const localized = buildLocalizedNotificationMessageFields({
+          draft,
+          locale,
+          timeZone: user.timeZone,
+        });
+        const preferences = normalizeNotificationPreferences(
+          user.preferencesJson,
+        );
+        const requiresAttention = shouldCreateUnreadAttention({
+          preferences,
+          type: draft.type,
+          fallback: draft.requiresAttention,
+        });
+        createdMessage = await createNotificationMessage(env, {
+          id: currentMessageId,
+          teamId: rule.teamId,
+          siteId: rule.siteId,
           userId: user.id,
+          ruleId: rule.id,
+          runId: context.runId,
           batchId,
-        },
-      );
-      const delivered = await deliverNotificationMessage(env, message, user, {
-        logger: context.logger,
-        fetchImpl: context.externalFetch,
-        cache,
-      });
-      collectDeliveryStats(summary, delivered);
-      if (delivered) messages.push(delivered);
+          type: draft.type,
+          severity: draft.severity,
+          requiresAttention,
+          title: localized.title,
+          summary: localized.summary,
+          bodyText: localized.bodyText,
+          bodyHtml: "",
+          data: {
+            ruleId: rule.id,
+            batchId,
+            ...draft.data,
+            ...course,
+            locale: localized.locale,
+          },
+          triggeredAt,
+          retention,
+        });
+        currentMessageId = createdMessage.id;
+        summary.messagesCreated += 1;
+        summary.inAppCreated += 1;
+        await context.logger.info(
+          "notification_messages_created",
+          "Notification message created",
+          {
+            ruleId: rule.id,
+            messageId: createdMessage.id,
+            userId: user.id,
+            batchId,
+          },
+        );
+      }
+      if (alreadyDelivered) {
+        collectDeliveryStats(summary, createdMessage);
+        messages.push(createdMessage);
+      } else {
+        const delivered = await deliverNotificationMessage(
+          env,
+          createdMessage,
+          user,
+          {
+            logger: context.logger,
+            fetchImpl: context.externalFetch,
+            cache,
+          },
+        );
+        collectDeliveryStats(summary, delivered);
+        if (delivered) messages.push(delivered);
+      }
       lastUserId = user.id;
+      if (pendingDelivery?.userId === user.id) pendingDelivery = undefined;
       deliveredCount += 1;
     } catch (error) {
       if (isSubrequestLimitError(error)) {
+        pendingDelivery = {
+          userId: user.id,
+          messageId: currentMessageId,
+          ...(createdMessage ? { message: createdMessage } : {}),
+        };
         stopped = true;
+        stopReason = "subrequest_limit";
         break;
       }
       throw error;
@@ -410,12 +550,128 @@ async function createAndDeliverMessages(
   return {
     messages,
     stopped,
+    ...(stopReason ? { stopReason } : {}),
     ...(lastUserId ? { lastUserId } : {}),
+    ...(stopped ? { batchId } : {}),
+    ...(stopped && pendingDelivery ? { pendingDelivery } : {}),
   };
 }
 interface NotificationTickCheckpoint {
   readonly activeRuleId?: string;
   readonly afterUserId?: string;
+  readonly batchId?: string;
+  readonly evaluatedAt?: number;
+  readonly triggeredAt?: number;
+  readonly evaluation?: TriggeredEvaluation;
+  readonly pendingDelivery?: PendingNotificationDelivery;
+  readonly deliveredAny?: boolean;
+}
+
+function parseTriggeredEvaluation(
+  raw: unknown,
+): TriggeredEvaluation | undefined {
+  if (!isPlainRecord(raw) || raw.status !== "triggered") return undefined;
+  if (
+    !isPlainRecord(raw.message) ||
+    typeof raw.message.type !== "string" ||
+    typeof raw.message.severity !== "string" ||
+    typeof raw.message.requiresAttention !== "boolean" ||
+    typeof raw.message.title !== "string" ||
+    typeof raw.message.summary !== "string" ||
+    typeof raw.message.bodyText !== "string"
+  ) {
+    return undefined;
+  }
+  const message = raw.message as unknown as NotificationMessageDraft;
+  const cooldownUntil =
+    raw.cooldownUntil === null
+      ? null
+      : typeof raw.cooldownUntil === "number" &&
+          Number.isFinite(raw.cooldownUntil)
+        ? raw.cooldownUntil
+        : undefined;
+  const state = isPlainRecord(raw.state) ? raw.state : undefined;
+  const data = isPlainRecord(raw.data) ? raw.data : undefined;
+
+  let insights: TriggeredEvaluation["insights"];
+  if (isPlainRecord(raw.insights) && Array.isArray(raw.insights.items)) {
+    const items = raw.insights.items as readonly InsightNotificationItem[];
+    if (
+      typeof raw.insights.liveUpTo === "number" &&
+      Number.isFinite(raw.insights.liveUpTo) &&
+      typeof raw.insights.since === "number" &&
+      Number.isFinite(raw.insights.since)
+    ) {
+      insights = {
+        items,
+        liveUpTo: raw.insights.liveUpTo,
+        since: raw.insights.since,
+      };
+    } else if (
+      typeof raw.insights.upTo === "number" &&
+      Number.isFinite(raw.insights.upTo)
+    ) {
+      const toldLive = new Map<string, number>();
+      if (raw.insights.toldLive instanceof Map) {
+        for (const [key, value] of raw.insights.toldLive.entries()) {
+          if (typeof key === "string" && typeof value === "number") {
+            toldLive.set(key, value);
+          }
+        }
+      } else if (isPlainRecord(raw.insights.toldLive)) {
+        for (const [key, value] of Object.entries(raw.insights.toldLive)) {
+          if (typeof value === "number" && Number.isFinite(value)) {
+            toldLive.set(key, value);
+          }
+        }
+      }
+      insights = {
+        items,
+        upTo: raw.insights.upTo,
+        toldLive,
+      };
+    }
+  }
+
+  return {
+    status: "triggered",
+    message,
+    ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+    ...(state ? { state } : {}),
+    ...(data ? { data } : {}),
+    ...(insights ? { insights } : {}),
+  };
+}
+
+function serializeTriggeredEvaluation(
+  evaluation: TriggeredEvaluation,
+): Record<string, unknown> {
+  let insights: Record<string, unknown> | undefined;
+  if (evaluation.insights) {
+    if ("liveUpTo" in evaluation.insights) {
+      insights = {
+        items: evaluation.insights.items,
+        liveUpTo: evaluation.insights.liveUpTo,
+        since: evaluation.insights.since,
+      };
+    } else {
+      insights = {
+        items: evaluation.insights.items,
+        upTo: evaluation.insights.upTo,
+        toldLive: Object.fromEntries(evaluation.insights.toldLive.entries()),
+      };
+    }
+  }
+  return {
+    status: "triggered",
+    message: evaluation.message,
+    ...(evaluation.cooldownUntil !== undefined
+      ? { cooldownUntil: evaluation.cooldownUntil }
+      : {}),
+    ...(evaluation.state ? { state: evaluation.state } : {}),
+    ...(evaluation.data ? { data: evaluation.data } : {}),
+    ...(insights ? { insights } : {}),
+  };
 }
 
 function parseNotificationTickCheckpoint(
@@ -426,15 +682,35 @@ function parseNotificationTickCheckpoint(
     typeof raw.activeRuleId === "string" && raw.activeRuleId.length > 0
       ? raw.activeRuleId
       : undefined;
+  if (!activeRuleId) return {};
   const afterUserId =
-    activeRuleId &&
-    typeof raw.afterUserId === "string" &&
-    raw.afterUserId.length > 0
+    typeof raw.afterUserId === "string" && raw.afterUserId.length > 0
       ? raw.afterUserId
       : undefined;
+  const batchId =
+    typeof raw.batchId === "string" && raw.batchId.length > 0
+      ? raw.batchId
+      : undefined;
+  const evaluatedAt =
+    typeof raw.evaluatedAt === "number" && Number.isFinite(raw.evaluatedAt)
+      ? Math.trunc(raw.evaluatedAt)
+      : undefined;
+  const triggeredAt =
+    typeof raw.triggeredAt === "number" && Number.isFinite(raw.triggeredAt)
+      ? Math.trunc(raw.triggeredAt)
+      : undefined;
+  const evaluation = parseTriggeredEvaluation(raw.evaluation);
+  const pendingDelivery = parsePendingNotificationDelivery(raw.pendingDelivery);
+  const deliveredAny = raw.deliveredAny === true ? true : undefined;
   return {
-    ...(activeRuleId ? { activeRuleId } : {}),
+    activeRuleId,
     ...(afterUserId ? { afterUserId } : {}),
+    ...(batchId ? { batchId } : {}),
+    ...(evaluatedAt !== undefined ? { evaluatedAt } : {}),
+    ...(triggeredAt !== undefined ? { triggeredAt } : {}),
+    ...(evaluation ? { evaluation } : {}),
+    ...(pendingDelivery ? { pendingDelivery } : {}),
+    ...(deliveredAny ? { deliveredAny } : {}),
   };
 }
 
@@ -442,9 +718,24 @@ function serializeNotificationTickCheckpoint(
   checkpoint: NotificationTickCheckpoint,
 ): Record<string, unknown> | undefined {
   if (!checkpoint.activeRuleId) return undefined;
+  const serializedPending = serializePendingNotificationDelivery(
+    checkpoint.pendingDelivery,
+  );
   return {
     activeRuleId: checkpoint.activeRuleId,
     ...(checkpoint.afterUserId ? { afterUserId: checkpoint.afterUserId } : {}),
+    ...(checkpoint.batchId ? { batchId: checkpoint.batchId } : {}),
+    ...(checkpoint.evaluatedAt !== undefined
+      ? { evaluatedAt: checkpoint.evaluatedAt }
+      : {}),
+    ...(checkpoint.triggeredAt !== undefined
+      ? { triggeredAt: checkpoint.triggeredAt }
+      : {}),
+    ...(checkpoint.evaluation
+      ? { evaluation: serializeTriggeredEvaluation(checkpoint.evaluation) }
+      : {}),
+    ...(serializedPending ? { pendingDelivery: serializedPending } : {}),
+    ...(checkpoint.deliveredAny ? { deliveredAny: true } : {}),
   };
 }
 
@@ -459,6 +750,22 @@ export async function runNotificationTick(
   const initialCheckpoint = parseNotificationTickCheckpoint(context.checkpoint);
   let activeRuleId = initialCheckpoint.activeRuleId;
   let afterUserId = initialCheckpoint.afterUserId;
+  let activeBatchId = initialCheckpoint.batchId;
+  let activeEvaluatedAt = initialCheckpoint.evaluatedAt;
+  let activeTriggeredAt = initialCheckpoint.triggeredAt;
+  let activeEvaluation = initialCheckpoint.evaluation;
+  let activePendingDelivery = initialCheckpoint.pendingDelivery;
+  let activeDeliveredAny = initialCheckpoint.deliveredAny ?? false;
+  const clearActiveRule = () => {
+    activeRuleId = undefined;
+    afterUserId = undefined;
+    activeBatchId = undefined;
+    activeEvaluatedAt = undefined;
+    activeTriggeredAt = undefined;
+    activeEvaluation = undefined;
+    activePendingDelivery = undefined;
+    activeDeliveredAny = false;
+  };
   let stoppedReason: ScheduledTaskStopReason | null =
     context.shouldStop?.() ?? null;
 
@@ -469,6 +776,12 @@ export async function runNotificationTick(
     const nextCheckpoint = serializeNotificationTickCheckpoint({
       activeRuleId,
       afterUserId,
+      batchId: activeBatchId,
+      evaluatedAt: activeEvaluatedAt,
+      triggeredAt: activeTriggeredAt,
+      evaluation: activeEvaluation,
+      pendingDelivery: activePendingDelivery,
+      deliveredAny: activeDeliveredAny,
     });
     summary.durationMs = Date.now() - startedAt;
     await logger.info(
@@ -505,8 +818,7 @@ export async function runNotificationTick(
         ...rules.slice(activeIndex + 1),
       ];
     } else {
-      activeRuleId = undefined;
-      afterUserId = undefined;
+      clearActiveRule();
     }
   }
 
@@ -515,72 +827,98 @@ export async function runNotificationTick(
     if (stoppedReason) break;
 
     const checkedAt = Math.floor(appNow() / 1000);
-    const resumingUserId = rule.id === activeRuleId ? afterUserId : undefined;
+    const isResumingActive = rule.id === activeRuleId;
+    const resumingUserId = isResumingActive ? afterUserId : undefined;
+    const resumingEvaluation = isResumingActive ? activeEvaluation : undefined;
+    const resumingBatchId = isResumingActive ? activeBatchId : undefined;
+    const resumingPendingDelivery = isResumingActive
+      ? activePendingDelivery
+      : undefined;
+    const resumingDeliveredAny = isResumingActive ? activeDeliveredAny : false;
     try {
-      await logger.info(
-        "notification_rule_checked",
-        "Evaluating notification rule",
-        {
-          ruleId: rule.id,
-          teamId: rule.teamId,
-          siteId: rule.siteId,
-          type: rule.type,
-        },
-      );
-      // Every rule of a run looks at the same moment, so equal windows are
-      // read only once.
-      const evaluation = await evaluateNotificationRule(
-        env,
-        rule,
-        now,
-        cache,
-        undefined,
-        true,
-      );
-      summary.rulesChecked += 1;
+      let triggeredEvaluation: TriggeredEvaluation;
+      let effectiveEvaluatedAt = now;
+      let effectiveTriggeredAt = checkedAt;
 
-      if (evaluation.status === "skipped") {
-        summary.rulesSkipped += 1;
+      if (resumingEvaluation) {
+        triggeredEvaluation = resumingEvaluation;
+        effectiveEvaluatedAt = activeEvaluatedAt ?? now;
+        effectiveTriggeredAt = activeTriggeredAt ?? checkedAt;
         await logger.info(
-          "notification_rule_skipped",
-          "Notification rule was skipped",
+          "notification_rule_resumed",
+          "Resuming unfinished notification delivery for rule",
           {
             ruleId: rule.id,
+            teamId: rule.teamId,
+            siteId: rule.siteId,
             type: rule.type,
-            reason: evaluation.reason,
-            ...(evaluation.data ?? {}),
+            ...(resumingUserId ? { afterUserId: resumingUserId } : {}),
+            ...(resumingPendingDelivery
+              ? { pendingUserId: resumingPendingDelivery.userId }
+              : {}),
           },
         );
-        if (rule.id === activeRuleId) {
-          activeRuleId = undefined;
-          afterUserId = undefined;
-        }
-        await advanceNotificationRuleSchedule(env, { rule, checkedAt });
-        continue;
-      }
-
-      if (evaluation.status === "checked") {
+      } else {
         await logger.info(
-          "notification_rule_not_triggered",
-          "Notification rule was checked and did not trigger",
+          "notification_rule_checked",
+          "Evaluating notification rule",
           {
             ruleId: rule.id,
+            teamId: rule.teamId,
+            siteId: rule.siteId,
             type: rule.type,
-            summary: evaluation.summary,
-            ...(evaluation.data ?? {}),
           },
         );
-        if (rule.id === activeRuleId) {
-          activeRuleId = undefined;
-          afterUserId = undefined;
-        }
-        await advanceNotificationRuleSchedule(env, {
+        // Every rule of a run looks at the same moment, so equal windows are
+        // read only once.
+        const evaluation = await evaluateNotificationRule(
+          env,
           rule,
-          checkedAt,
-          state: evaluation.state,
-          retryAt: evaluation.retryAt,
-        });
-        continue;
+          now,
+          cache,
+          undefined,
+          true,
+        );
+        summary.rulesChecked += 1;
+
+        if (evaluation.status === "skipped") {
+          summary.rulesSkipped += 1;
+          await logger.info(
+            "notification_rule_skipped",
+            "Notification rule was skipped",
+            {
+              ruleId: rule.id,
+              type: rule.type,
+              reason: evaluation.reason,
+              ...(evaluation.data ?? {}),
+            },
+          );
+          if (isResumingActive) clearActiveRule();
+          await advanceNotificationRuleSchedule(env, { rule, checkedAt });
+          continue;
+        }
+
+        if (evaluation.status === "checked") {
+          await logger.info(
+            "notification_rule_not_triggered",
+            "Notification rule was checked and did not trigger",
+            {
+              ruleId: rule.id,
+              type: rule.type,
+              summary: evaluation.summary,
+              ...(evaluation.data ?? {}),
+            },
+          );
+          if (isResumingActive) clearActiveRule();
+          await advanceNotificationRuleSchedule(env, {
+            rule,
+            checkedAt,
+            state: evaluation.state,
+            retryAt: evaluation.retryAt,
+          });
+          continue;
+        }
+        triggeredEvaluation = evaluation;
       }
 
       summary.rulesTriggered += 1;
@@ -588,31 +926,46 @@ export async function runNotificationTick(
         env,
         context,
         rule,
-        evaluation,
-        evaluatedAt: now,
-        triggeredAt: checkedAt,
+        evaluation: triggeredEvaluation,
+        evaluatedAt: effectiveEvaluatedAt,
+        triggeredAt: effectiveTriggeredAt,
         summary,
         cache,
         retention,
         ...(resumingUserId ? { afterUserId: resumingUserId } : {}),
+        ...(resumingBatchId ? { batchId: resumingBatchId } : {}),
+        ...(resumingPendingDelivery
+          ? { pendingDelivery: resumingPendingDelivery }
+          : {}),
       });
       if (delivery.stopped) {
         activeRuleId = rule.id;
         afterUserId = delivery.lastUserId;
-        stoppedReason = context.shouldStop?.() ?? "time_limit";
+        activeBatchId = delivery.batchId ?? resumingBatchId;
+        activeEvaluatedAt = effectiveEvaluatedAt;
+        activeTriggeredAt = effectiveTriggeredAt;
+        activeEvaluation = triggeredEvaluation;
+        activePendingDelivery = delivery.pendingDelivery;
+        activeDeliveredAny =
+          resumingDeliveredAny || delivery.messages.length > 0;
+        stoppedReason =
+          context.shouldStop?.() ?? delivery.stopReason ?? "time_limit";
         break;
       }
-      if (rule.id === activeRuleId) {
-        activeRuleId = undefined;
-        afterUserId = undefined;
-      }
-      if (delivery.messages.length === 0 && !resumingUserId) {
+      if (isResumingActive) clearActiveRule();
+      if (
+        delivery.messages.length === 0 &&
+        !resumingDeliveredAny &&
+        !resumingUserId
+      ) {
         // Nobody was told, so the rule must not remember having reported it.
         // Insights are only for who was there to hear about them.
         await advanceNotificationRuleSchedule(env, {
           rule,
           checkedAt,
-          ...(evaluation.insights ? { state: evaluation.state } : {}),
+          ...(triggeredEvaluation.insights
+            ? { state: triggeredEvaluation.state }
+            : {}),
         });
         continue;
       }
@@ -620,16 +973,13 @@ export async function runNotificationTick(
       await advanceNotificationRuleSchedule(env, {
         rule,
         checkedAt,
-        triggeredAt: checkedAt,
-        cooldownUntil: evaluation.cooldownUntil ?? null,
-        state: evaluation.state ?? rule.state,
+        triggeredAt: effectiveTriggeredAt,
+        cooldownUntil: triggeredEvaluation.cooldownUntil ?? null,
+        state: triggeredEvaluation.state ?? rule.state,
       });
     } catch (error) {
       summary.rulesSkipped += 1;
-      if (rule.id === activeRuleId) {
-        activeRuleId = undefined;
-        afterUserId = undefined;
-      }
+      if (isResumingActive) clearActiveRule();
       await logger.error(
         "notification_rule_failed",
         "Notification rule failed; continuing with remaining rules",
@@ -643,7 +993,16 @@ export async function runNotificationTick(
   }
 
   const nextCheckpoint = stoppedReason
-    ? serializeNotificationTickCheckpoint({ activeRuleId, afterUserId })
+    ? serializeNotificationTickCheckpoint({
+        activeRuleId,
+        afterUserId,
+        batchId: activeBatchId,
+        evaluatedAt: activeEvaluatedAt,
+        triggeredAt: activeTriggeredAt,
+        evaluation: activeEvaluation,
+        pendingDelivery: activePendingDelivery,
+        deliveredAny: activeDeliveredAny,
+      })
     : undefined;
   summary.durationMs = Date.now() - startedAt;
   await logger.info("notification_tick_finish", "Notification tick finished", {
@@ -661,6 +1020,8 @@ export interface SendLiveInsightsOptions {
   readonly afterRuleId?: string;
   readonly activeRuleId?: string;
   readonly afterUserId?: string;
+  readonly batchId?: string;
+  readonly pendingDelivery?: PendingNotificationDelivery;
 }
 
 export interface SendLiveInsightsResult {
@@ -669,6 +1030,8 @@ export interface SendLiveInsightsResult {
   readonly lastRuleId?: string;
   readonly activeRuleId?: string;
   readonly lastUserId?: string;
+  readonly batchId?: string;
+  readonly pendingDelivery?: PendingNotificationDelivery;
 }
 
 /**
@@ -684,6 +1047,8 @@ export async function sendLiveInsightsWithProgress(
   let lastRuleId = options?.afterRuleId;
   let activeRuleId = options?.activeRuleId;
   let lastUserId = options?.afterUserId;
+  let activeBatchId = options?.batchId;
+  let activePendingDelivery = options?.pendingDelivery;
   const progressResult = (
     failed: number,
     done: boolean,
@@ -692,7 +1057,14 @@ export async function sendLiveInsightsWithProgress(
     done,
     ...(lastRuleId ? { lastRuleId } : {}),
     ...(!done && activeRuleId
-      ? { activeRuleId, ...(lastUserId ? { lastUserId } : {}) }
+      ? {
+          activeRuleId,
+          ...(lastUserId ? { lastUserId } : {}),
+          ...(activeBatchId ? { batchId: activeBatchId } : {}),
+          ...(activePendingDelivery
+            ? { pendingDelivery: activePendingDelivery }
+            : {}),
+        }
       : {}),
   });
   if (context.shouldStop?.()) {
@@ -711,6 +1083,8 @@ export async function sendLiveInsightsWithProgress(
   if (rules.length === 0) {
     activeRuleId = undefined;
     lastUserId = undefined;
+    activeBatchId = undefined;
+    activePendingDelivery = undefined;
     return progressResult(0, true);
   }
   if (context.shouldStop?.()) {
@@ -721,6 +1095,8 @@ export async function sendLiveInsightsWithProgress(
     lastRuleId = rules.at(-1)!.id;
     activeRuleId = undefined;
     lastUserId = undefined;
+    activeBatchId = undefined;
+    activePendingDelivery = undefined;
     return progressResult(0, true);
   }
   const summary = emptySummary(Date.now());
@@ -737,7 +1113,12 @@ export async function sendLiveInsightsWithProgress(
       stoppedEarly = true;
       break;
     }
-    const resumingUserId = rule.id === activeRuleId ? lastUserId : undefined;
+    const isResumingRule = rule.id === activeRuleId;
+    const resumingUserId = isResumingRule ? lastUserId : undefined;
+    const resumingBatchId = isResumingRule ? activeBatchId : undefined;
+    const resumingPendingDelivery = isResumingRule
+      ? activePendingDelivery
+      : undefined;
     const failedBefore = summary.emailFailed;
     try {
       const entry = await readLiveInsightsForRule(env, rule, window);
@@ -745,6 +1126,8 @@ export async function sendLiveInsightsWithProgress(
         lastRuleId = rule.id;
         activeRuleId = undefined;
         lastUserId = undefined;
+        activeBatchId = undefined;
+        activePendingDelivery = undefined;
         processedRules += 1;
         continue;
       }
@@ -754,6 +1137,8 @@ export async function sendLiveInsightsWithProgress(
         lastRuleId = rule.id;
         activeRuleId = undefined;
         lastUserId = undefined;
+        activeBatchId = undefined;
+        activePendingDelivery = undefined;
         processedRules += 1;
         continue;
       }
@@ -777,18 +1162,26 @@ export async function sendLiveInsightsWithProgress(
         cache: createNotificationInvocationCache(),
         retention: context.retention ?? DEFAULT_RETENTION_CONFIG,
         ...(resumingUserId ? { afterUserId: resumingUserId } : {}),
+        ...(resumingBatchId ? { batchId: resumingBatchId } : {}),
+        ...(resumingPendingDelivery
+          ? { pendingDelivery: resumingPendingDelivery }
+          : {}),
         canStopBeforeFirstRecipient: processedRules > 0,
       });
       if (summary.emailFailed > failedBefore) failed += 1;
       if (delivery.stopped) {
         activeRuleId = rule.id;
         lastUserId = delivery.lastUserId;
+        activeBatchId = delivery.batchId ?? resumingBatchId;
+        activePendingDelivery = delivery.pendingDelivery;
         stoppedEarly = true;
         break;
       }
       lastRuleId = rule.id;
       activeRuleId = undefined;
       lastUserId = undefined;
+      activeBatchId = undefined;
+      activePendingDelivery = undefined;
       processedRules += 1;
     } catch (error) {
       if (isSubrequestLimitError(error)) {
@@ -799,6 +1192,8 @@ export async function sendLiveInsightsWithProgress(
       lastRuleId = rule.id;
       activeRuleId = undefined;
       lastUserId = undefined;
+      activeBatchId = undefined;
+      activePendingDelivery = undefined;
       processedRules += 1;
       await logger.error(
         "live_insight_rule_failed",

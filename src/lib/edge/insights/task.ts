@@ -23,7 +23,12 @@ import {
 } from "@/lib/insights/lifecycle";
 import { PERF_DAYS_READ } from "@/lib/insights/performance";
 import { MIN_REFERRER_DAYS } from "@/lib/insights/referrers";
-import { sendLiveInsightsWithProgress } from "@/lib/notifications/edge/notification-task";
+import {
+  parsePendingNotificationDelivery,
+  type PendingNotificationDelivery,
+  sendLiveInsightsWithProgress,
+  serializePendingNotificationDelivery,
+} from "@/lib/notifications/edge/notification-task";
 
 import { explainInsights } from "./causes";
 import {
@@ -103,6 +108,8 @@ interface InsightTaskCheckpoint {
   readonly liveNotifyAfterRuleId?: string;
   readonly liveNotifyActiveRuleId?: string;
   readonly liveNotifyAfterUserId?: string;
+  readonly liveNotifyBatchId?: string;
+  readonly liveNotifyPendingDelivery?: PendingNotificationDelivery;
   readonly lastLiveAtMs?: number;
   readonly dailyAttempts?: Record<string, number>;
   readonly dailySite?: DailySiteProgress;
@@ -170,6 +177,15 @@ function parseCheckpoint(
     raw.liveNotifyAfterUserId.length > 0
       ? raw.liveNotifyAfterUserId
       : undefined;
+  const liveNotifyBatchId =
+    liveNotifyActiveRuleId &&
+    typeof raw.liveNotifyBatchId === "string" &&
+    raw.liveNotifyBatchId.length > 0
+      ? raw.liveNotifyBatchId
+      : undefined;
+  const liveNotifyPendingDelivery = liveNotifyActiveRuleId
+    ? parsePendingNotificationDelivery(raw.liveNotifyPendingDelivery)
+    : undefined;
   let dailyAttempts: Record<string, number> | undefined;
   if (
     raw.dailyAttempts &&
@@ -199,6 +215,8 @@ function parseCheckpoint(
     ...(liveNotifyAfterRuleId ? { liveNotifyAfterRuleId } : {}),
     ...(liveNotifyActiveRuleId ? { liveNotifyActiveRuleId } : {}),
     ...(liveNotifyAfterUserId ? { liveNotifyAfterUserId } : {}),
+    ...(liveNotifyBatchId ? { liveNotifyBatchId } : {}),
+    ...(liveNotifyPendingDelivery ? { liveNotifyPendingDelivery } : {}),
     ...(lastLiveAtMs !== undefined ? { lastLiveAtMs } : {}),
     ...(dailyAttempts ? { dailyAttempts } : {}),
     ...(dailySite ? { dailySite } : {}),
@@ -221,6 +239,17 @@ function serializeCheckpoint(
       : {}),
     ...(checkpoint.liveNotifyActiveRuleId && checkpoint.liveNotifyAfterUserId
       ? { liveNotifyAfterUserId: checkpoint.liveNotifyAfterUserId }
+      : {}),
+    ...(checkpoint.liveNotifyActiveRuleId && checkpoint.liveNotifyBatchId
+      ? { liveNotifyBatchId: checkpoint.liveNotifyBatchId }
+      : {}),
+    ...(checkpoint.liveNotifyActiveRuleId &&
+    checkpoint.liveNotifyPendingDelivery
+      ? {
+          liveNotifyPendingDelivery: serializePendingNotificationDelivery(
+            checkpoint.liveNotifyPendingDelivery,
+          ),
+        }
       : {}),
     ...(checkpoint.lastLiveAtMs !== undefined
       ? { lastLiveAtMs: checkpoint.lastLiveAtMs }
@@ -621,6 +650,8 @@ export async function runInsightTask(
   let liveNotifyAfterRuleId = initialCheckpoint.liveNotifyAfterRuleId;
   let liveNotifyActiveRuleId = initialCheckpoint.liveNotifyActiveRuleId;
   let liveNotifyAfterUserId = initialCheckpoint.liveNotifyAfterUserId;
+  let liveNotifyBatchId = initialCheckpoint.liveNotifyBatchId;
+  let liveNotifyPendingDelivery = initialCheckpoint.liveNotifyPendingDelivery;
   let lastLiveAtMs = initialCheckpoint.lastLiveAtMs;
   let dailySite = initialCheckpoint.dailySite;
   const attempts = new Map<string, number>(
@@ -714,17 +745,23 @@ export async function runInsightTask(
         afterRuleId: liveNotifyAfterRuleId,
         activeRuleId: liveNotifyActiveRuleId,
         afterUserId: liveNotifyAfterUserId,
+        batchId: liveNotifyBatchId,
+        pendingDelivery: liveNotifyPendingDelivery,
       });
       liveFailed += notifyResult.failed;
       liveNotifyAfterRuleId = notifyResult.lastRuleId;
       liveNotifyActiveRuleId = notifyResult.activeRuleId;
       liveNotifyAfterUserId = notifyResult.lastUserId;
+      liveNotifyBatchId = notifyResult.batchId;
+      liveNotifyPendingDelivery = notifyResult.pendingDelivery;
       if (notifyResult.done) {
         lastLiveAtMs = Date.now();
         phase = "daily";
         liveNotifyAfterRuleId = undefined;
         liveNotifyActiveRuleId = undefined;
         liveNotifyAfterUserId = undefined;
+        liveNotifyBatchId = undefined;
+        liveNotifyPendingDelivery = undefined;
       } else if (!stopReason()) {
         budgetStopped = true;
       }
@@ -911,6 +948,16 @@ export async function runInsightTask(
         liveNotifyActiveRuleId &&
         liveNotifyAfterUserId
           ? { liveNotifyAfterUserId }
+          : {}),
+        ...(phase === "live_notify" &&
+        liveNotifyActiveRuleId &&
+        liveNotifyBatchId
+          ? { liveNotifyBatchId }
+          : {}),
+        ...(phase === "live_notify" &&
+        liveNotifyActiveRuleId &&
+        liveNotifyPendingDelivery
+          ? { liveNotifyPendingDelivery }
           : {}),
         ...(lastLiveAtMs !== undefined ? { lastLiveAtMs } : {}),
         ...(attempts.size > 0

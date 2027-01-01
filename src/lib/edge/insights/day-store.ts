@@ -790,13 +790,17 @@ export async function countDayBySqlBatch(
   };
 }
 
+type CountDayResult =
+  | { readonly completed: true; readonly day: CountedDay }
+  | { readonly completed: false; readonly rowsRead: number };
+
 async function countDay(
   env: Env,
   siteId: string,
   timeZone: string,
   day: number,
   budgetOptions?: CountDayBudgetOptions,
-): Promise<CountedDay | null> {
+): Promise<CountDayResult> {
   const database = createDatabaseRuntime(env.DB);
   const startMs = insightDayStartMs(day, timeZone);
   const endMs = insightDayStartMs(day + 1, timeZone);
@@ -824,19 +828,23 @@ async function countDay(
   let after = { at: startMs - WINDOW_LOOKBACK_MS, id: 0 };
   let pagesRead = 0;
   for (;;) {
-    if (pagesRead > 0 && budgetOptions) {
+    if (budgetOptions) {
       if (budgetOptions.canYieldForNextRun) {
         if (
-          budgetOptions.shouldStop?.() ||
-          (budget && budget.remaining() <= minRemaining)
+          pagesRead > 0 &&
+          (budgetOptions.shouldStop?.() ||
+            (budget && budget.remaining() <= minRemaining))
         ) {
-          return null;
+          return { completed: false, rowsRead };
         }
       } else if (
-        budgetOptions.shouldStop?.() ||
-        (budget && budget.remaining() <= minRemaining)
+        (budget && budget.remaining() <= minRemaining) ||
+        (pagesRead > 0 && budgetOptions.shouldStop?.())
       ) {
-        return countDayBySqlBatch(env, siteId, timeZone, day, rowsRead);
+        return {
+          completed: true,
+          day: await countDayBySqlBatch(env, siteId, timeZone, day, rowsRead),
+        };
       }
     }
     const { results, meta } = await database.all<VisitRow>({
@@ -914,30 +922,33 @@ async function countDay(
   });
   rowsRead += Number(events.meta?.rows_read ?? 0);
   return {
-    summary: {
-      visitors: visitors.size,
-      visits,
-      sessions: sessions.size,
-      bounces: [...sessions.values()].filter((count) => count === 1).length,
-      durationMs,
-      counts: {
-        source: sources.top(
-          MAX_INSIGHT_NAMES,
-          (name) => name !== "" && hosts.has(name),
-        ),
-        page: pages.top(MAX_INSIGHT_NAMES),
-        country: countries.top(MAX_INSIGHT_NAMES),
-        campaign: campaigns.top(MAX_INSIGHT_NAMES),
-        event: JSON.parse(events.results[0]!.event) as InsightCounts,
+    completed: true,
+    day: {
+      summary: {
+        visitors: visitors.size,
+        visits,
+        sessions: sessions.size,
+        bounces: [...sessions.values()].filter((count) => count === 1).length,
+        durationMs,
+        counts: {
+          source: sources.top(
+            MAX_INSIGHT_NAMES,
+            (name) => name !== "" && hosts.has(name),
+          ),
+          page: pages.top(MAX_INSIGHT_NAMES),
+          country: countries.top(MAX_INSIGHT_NAMES),
+          campaign: campaigns.top(MAX_INSIGHT_NAMES),
+          event: JSON.parse(events.results[0]!.event) as InsightCounts,
+        },
+        clients: clients.top(MAX_CLIENTS),
+        windows: windows.windows(),
+        ...countLandings(sessions, durations, referrers, hosts),
+        splits: splitVisits([...splitRows.values()], hosts),
+        perf: perf.result(),
       },
-      clients: clients.top(MAX_CLIENTS),
-      windows: windows.windows(),
-      ...countLandings(sessions, durations, referrers, hosts),
-      splits: splitVisits([...splitRows.values()], hosts),
-      perf: perf.result(),
+      localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
+      rowsRead,
     },
-    localHosts: [...localHosts].sort().slice(0, MAX_LOCAL_HOSTS),
-    rowsRead,
   };
 }
 
@@ -1137,6 +1148,7 @@ export async function buildInsightDays(
       2,
     );
     let stopped = false;
+    let yieldedRowsRead = 0;
 
     const estimatedGoalCalls =
       items.length > 0 ? Math.max(1, maxObservedDayCost - 2) : 0;
@@ -1156,16 +1168,18 @@ export async function buildInsightDays(
       const usedBefore = budget?.used() ?? 0;
       // Reserve: 1 SQL batch fallback + 1 events + goal calls + 1 final upsert.
       const minRemainingForFinish = 1 + 1 + estimatedGoalCalls + 1;
-      const counted = await countDay(env, siteId, timeZone, day, {
+      const countedResult = await countDay(env, siteId, timeZone, day, {
         shouldStop: options.shouldStop,
         subrequestBudget: budget,
         canYieldForNextRun: completed.length > 0,
         minRemainingForFinish,
       });
-      if (!counted) {
+      if (!countedResult.completed) {
+        yieldedRowsRead += countedResult.rowsRead;
         stopped = true;
         break;
       }
+      const counted = countedResult.day;
       const goals = await countGoalsForDay(
         env,
         siteId,
@@ -1188,18 +1202,24 @@ export async function buildInsightDays(
       stopped,
       observedPerDay: maxObservedDayCost,
     });
-    const rowsRead = completed.reduce(
+    const completedRowsRead = completed.reduce(
       (total, entry) => total + entry.counted.rowsRead,
       0,
     );
-    return completed.some((entry) => Object.keys(entry.goals).length > 0)
-      ? (1 + GOAL_ROWS_PER_ROW) * rowsRead
-      : rowsRead;
+    const completedTotal = completed.some(
+      (entry) => Object.keys(entry.goals).length > 0,
+    )
+      ? (1 + GOAL_ROWS_PER_ROW) * completedRowsRead
+      : completedRowsRead;
+    return completedTotal + yieldedRowsRead;
   }
 
   const counted = (
     await Promise.all(days.map((day) => countDay(env, siteId, timeZone, day)))
-  ).filter((entry): entry is CountedDay => entry !== null);
+  ).map((entry) => {
+    if (!entry.completed) throw new Error("unexpected_incomplete_insight_day");
+    return entry.day;
+  });
   const goals = await countGoals(
     env,
     siteId,

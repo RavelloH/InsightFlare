@@ -10,6 +10,7 @@ import {
   createSubrequestBudget,
   withSubrequestBudget,
 } from "@/lib/edge/scheduled-tasks/subrequest-budget";
+import type * as MessageStoreModule from "@/lib/notifications/edge/message-store";
 import {
   createManualTestNotification,
   createNotificationRulePreview,
@@ -1202,9 +1203,11 @@ describe("notification task", () => {
     });
     expect(firstOutcome.status).toBe("success");
     expect(firstOutcome.stopped).toBe("time_limit");
-    expect(firstOutcome.checkpoint).toEqual({
+    expect(firstOutcome.checkpoint).toMatchObject({
       activeRuleId: ordinaryRule.id,
       afterUserId: "a",
+      deliveredAny: true,
+      evaluation: triggeredEvaluation,
     });
     expect(pausedDelivered).toEqual(["a"]);
     // Rule must NOT be advanced until remaining recipients [b, c] are delivered.
@@ -1231,5 +1234,313 @@ describe("notification task", () => {
         state: { lastBucket: 42 },
       }),
     );
+  });
+
+  it("persists the triggered evaluation across resumption even if the condition dissipates after 30s while still re-checking recipient authorization", async () => {
+    const startSec = 1_700_000_000;
+    setE2eClock(startSec * 1000);
+    const ordinaryRule = rule({
+      id: "rule-dissipating-condition",
+      type: "threshold",
+    });
+    const triggeredEvaluation = {
+      status: "triggered" as const,
+      cooldownUntil: startSec + 3600,
+      state: { lastBucket: 99 },
+      message: {
+        type: "threshold" as const,
+        severity: "warning" as const,
+        requiresAttention: true,
+        title: "Spike detected",
+        summary: "Visitors spiked",
+        bodyText: "Visitors crossed threshold",
+        data: { value: 500 },
+      },
+    };
+    const allThree = [
+      { id: "a", email: "a@example.test", preferencesJson: "{}" },
+      { id: "b", email: "b@example.test", preferencesJson: "{}" },
+      { id: "c", email: "c@example.test", preferencesJson: "{}" },
+    ];
+    listDueNotificationRules.mockResolvedValue([ordinaryRule]);
+    evaluateNotificationRule.mockResolvedValueOnce(triggeredEvaluation);
+    resolveNotificationRecipients.mockResolvedValue(allThree);
+    loadNotificationChart.mockResolvedValue(null);
+
+    const created: string[] = [];
+    const delivered: string[] = [];
+    let stopNow = false;
+    createNotificationMessage.mockImplementation(async (_env, input) => {
+      created.push(input.userId);
+      return message({
+        id: input.id ?? `msg-${input.userId}`,
+        ruleId: input.ruleId,
+        userId: input.userId,
+      });
+    });
+    deliverNotificationMessage.mockImplementation(async (_env, msg) => {
+      delivered.push(msg.userId);
+      if (msg.userId === "a") stopNow = true;
+      return msg;
+    });
+
+    const first = await runNotificationTick({
+      ...context(),
+      shouldStop: () => (stopNow ? "time_limit" : null),
+    });
+    expect(first.stopped).toBe("time_limit");
+    expect(created).toEqual(["a"]);
+    expect(delivered).toEqual(["a"]);
+    expect(advanceNotificationRuleSchedule).not.toHaveBeenCalled();
+
+    // Advance clock 30s and simulate condition dissipating (checked / not triggered).
+    setE2eClock((startSec + 30) * 1000);
+    evaluateNotificationRule.mockResolvedValue({
+      status: "checked",
+      triggered: false,
+      summary: "Condition dissipated",
+    });
+    stopNow = false;
+
+    const roundTrippedCheckpoint = JSON.parse(
+      JSON.stringify(first.checkpoint),
+    ) as Record<string, unknown>;
+    const second = await runNotificationTick({
+      ...context(),
+      checkpoint: roundTrippedCheckpoint,
+      shouldStop: () => null,
+    });
+    expect(second.status).toBe("success");
+    expect(second.stopped).toBeUndefined();
+    expect(second.checkpoint).toBeUndefined();
+    // Original evaluation was persisted: evaluateNotificationRule was NOT re-run,
+    // and [b, c] still received messages for the original trigger.
+    expect(evaluateNotificationRule).toHaveBeenCalledTimes(1);
+    expect(created).toEqual(["a", "b", "c"]);
+    expect(delivered).toEqual(["a", "b", "c"]);
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledTimes(1);
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        rule: ordinaryRule,
+        triggeredAt: startSec,
+        cooldownUntil: startSec + 3600,
+        state: { lastBucket: 99 },
+      }),
+    );
+
+    // Authorization re-check: if recipient `b` is revoked before resumption,
+    // only `c` receives the resumed notification (not `b`).
+    advanceNotificationRuleSchedule.mockClear();
+    const authDelivered: string[] = [];
+    resolveNotificationRecipients.mockResolvedValueOnce([
+      { id: "a", email: "a@example.test", preferencesJson: "{}" },
+      { id: "c", email: "c@example.test", preferencesJson: "{}" },
+    ]);
+    deliverNotificationMessage.mockImplementation(async (_env, msg) => {
+      authDelivered.push(msg.userId);
+      return msg;
+    });
+    const revokedResumption = await runNotificationTick({
+      ...context(),
+      checkpoint: roundTrippedCheckpoint,
+      shouldStop: () => null,
+    });
+    expect(revokedResumption.stopped).toBeUndefined();
+    expect(authDelivered).toEqual(["c"]);
+  });
+
+  it("resumes pending delivery without duplicate message creation when delivery throws a subrequest-limit error after insert", async () => {
+    const startSec = 1_700_000_000;
+    setE2eClock(startSec * 1000);
+    const ordinaryRule = rule({
+      id: "rule-delivery-subrequest-limit",
+      type: "threshold",
+    });
+    const triggeredEvaluation = {
+      status: "triggered" as const,
+      cooldownUntil: startSec + 1800,
+      state: { cursor: 7 },
+      message: {
+        type: "threshold" as const,
+        severity: "warning" as const,
+        requiresAttention: true,
+        title: "Alert",
+        summary: "Summary",
+        bodyText: "Body",
+        data: { value: 42 },
+      },
+    };
+    const threeRecipients = [
+      { id: "a", email: "a@example.test", preferencesJson: "{}" },
+      { id: "b", email: "b@example.test", preferencesJson: "{}" },
+      { id: "c", email: "c@example.test", preferencesJson: "{}" },
+    ];
+    listDueNotificationRules.mockResolvedValue([ordinaryRule]);
+    evaluateNotificationRule.mockResolvedValueOnce(triggeredEvaluation);
+    resolveNotificationRecipients.mockResolvedValue(threeRecipients);
+    loadNotificationChart.mockResolvedValue(null);
+
+    const created: string[] = [];
+    const delivered: string[] = [];
+    let failBDeliveryOnce = true;
+    createNotificationMessage.mockImplementation(async (_env, input) => {
+      created.push(input.userId);
+      return message({
+        id: input.id ?? `msg-${input.userId}`,
+        ruleId: input.ruleId,
+        userId: input.userId,
+        batchId: input.batchId ?? null,
+        deliveryStatus: "created",
+      });
+    });
+    deliverNotificationMessage.mockImplementation(async (_env, msg) => {
+      if (msg.userId === "b" && failBDeliveryOnce) {
+        failBDeliveryOnce = false;
+        throw new Error("Too many subrequests");
+      }
+      delivered.push(msg.userId);
+      return { ...msg, deliveryStatus: "sent" };
+    });
+
+    const first = await runNotificationTick(context());
+    expect(first.stopped).toBe("subrequest_limit");
+    expect(created).toEqual(["a", "b"]);
+    expect(delivered).toEqual(["a"]);
+    expect(advanceNotificationRuleSchedule).not.toHaveBeenCalled();
+    expect(first.checkpoint).toMatchObject({
+      activeRuleId: ordinaryRule.id,
+      afterUserId: "a",
+      pendingDelivery: {
+        userId: "b",
+      },
+    });
+
+    // Resume from JSON-serialized checkpoint: b's existing message is delivered
+    // without calling createNotificationMessage for b again, then c is created & delivered.
+    const second = await runNotificationTick({
+      ...context(),
+      checkpoint: JSON.parse(JSON.stringify(first.checkpoint)) as Record<
+        string,
+        unknown
+      >,
+    });
+    expect(second.status).toBe("success");
+    expect(second.stopped).toBeUndefined();
+    expect(second.checkpoint).toBeUndefined();
+    expect(created).toEqual(["a", "b", "c"]);
+    expect(delivered).toEqual(["a", "b", "c"]);
+    expect(advanceNotificationRuleSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses an already-inserted D1 row on resumption after an insertion-before-transport subrequest-limit error", async () => {
+    const startSec = 1_700_000_000;
+    setE2eClock(startSec * 1000);
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(readFileSync("docs/schema.sql", "utf8"));
+      db.exec(`
+        PRAGMA foreign_keys = ON;
+        INSERT INTO users (id, username, email) VALUES
+          ('a', 'ua', 'a@example.test'),
+          ('b', 'ub', 'b@example.test'),
+          ('c', 'uc', 'c@example.test');
+        INSERT INTO teams (id, name, slug, owner_user_id) VALUES ('team-1', 'Team', 'team', 'a');
+        INSERT INTO sites (id, team_id, name, domain) VALUES ('site-1', 'team-1', 'Site', 'example.com');
+        INSERT INTO notification_rules (id, team_id, site_id, name, type, enabled, schedule_json, condition_json, recipient_json, state_json, created_at, updated_at)
+        VALUES ('rule-real-d1', 'team-1', 'site-1', 'Rule', 'threshold', 1, '{}', '{}', '{}', '{}', ${startSec}, ${startSec});
+      `);
+      const realEnv = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "test-secret",
+      } as never;
+
+      const actualMessageStore = await vi.importActual<
+        typeof MessageStoreModule
+      >("@/lib/notifications/edge/message-store");
+
+      const ordinaryRule = rule({
+        id: "rule-real-d1",
+        type: "threshold",
+      });
+      listDueNotificationRules.mockResolvedValue([ordinaryRule]);
+      evaluateNotificationRule.mockResolvedValueOnce({
+        status: "triggered",
+        cooldownUntil: startSec + 600,
+        state: { step: 1 },
+        message: {
+          type: "threshold",
+          severity: "warning",
+          requiresAttention: true,
+          title: "D1 idempotence alert",
+          summary: "Summary",
+          bodyText: "Body",
+          data: { value: 99 },
+        },
+      });
+      resolveNotificationRecipients.mockResolvedValue([
+        { id: "a", email: "a@example.test", preferencesJson: "{}" },
+        { id: "b", email: "b@example.test", preferencesJson: "{}" },
+        { id: "c", email: "c@example.test", preferencesJson: "{}" },
+      ]);
+      loadNotificationChart.mockResolvedValue(null);
+
+      // Simulate insertion-before-transport failure for `b`: the INSERT commits
+      // in SQLite, then createNotificationMessage throws `Too many subrequests`
+      // before returning the row (e.g. on its follow-up read).
+      let failBAfterInsertOnce = true;
+      createNotificationMessage.mockImplementation(async (envArg, input) => {
+        const created = await actualMessageStore.createNotificationMessage(
+          envArg,
+          input,
+        );
+        if (input.userId === "b" && failBAfterInsertOnce) {
+          failBAfterInsertOnce = false;
+          throw new Error("Too many subrequests");
+        }
+        return created;
+      });
+      const delivered: string[] = [];
+      deliverNotificationMessage.mockImplementation(async (_env, msg) => {
+        delivered.push(msg.userId);
+        return { ...msg, deliveryStatus: "sent" };
+      });
+
+      const first = await runNotificationTick({ ...context(), env: realEnv });
+      expect(first.stopped).toBe("subrequest_limit");
+      expect(delivered).toEqual(["a"]);
+      expect(first.checkpoint).toMatchObject({
+        activeRuleId: "rule-real-d1",
+        afterUserId: "a",
+        pendingDelivery: {
+          userId: "b",
+          messageId: expect.any(String),
+        },
+      });
+
+      // Resumption loads the already-inserted row for `b` from SQLite via
+      // getNotificationMessage, delivers [b, c], and leaves exactly 3 rows.
+      const second = await runNotificationTick({
+        ...context(),
+        env: realEnv,
+        checkpoint: JSON.parse(JSON.stringify(first.checkpoint)) as Record<
+          string,
+          unknown
+        >,
+      });
+      expect(second.status).toBe("success");
+      expect(second.stopped).toBeUndefined();
+      expect(second.checkpoint).toBeUndefined();
+      expect(delivered).toEqual(["a", "b", "c"]);
+
+      const rows = db
+        .prepare(
+          "SELECT user_id FROM notification_messages WHERE rule_id = 'rule-real-d1' ORDER BY user_id",
+        )
+        .all() as { user_id: string }[];
+      expect(rows.map((row) => row.user_id)).toEqual(["a", "b", "c"]);
+    } finally {
+      db.close();
+    }
   });
 });
