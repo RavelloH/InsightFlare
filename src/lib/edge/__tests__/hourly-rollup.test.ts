@@ -157,6 +157,8 @@ function createEnv() {
       ON visit_hourly_rollups(site_pk, hour_bucket);
     CREATE INDEX idx_visit_hourly_aggregation_state_site_pk
       ON visit_hourly_aggregation_state(site_pk);
+    CREATE INDEX idx_events_site_time
+      ON events(site_pk, occurred_at);
 
     INSERT INTO site_identities (site_pk, site_id) VALUES (1, 'site-1');
     INSERT INTO sites (id) VALUES ('site-1');
@@ -1332,6 +1334,97 @@ describe("hourly visit rollups", () => {
       [0, 2, 2],
       [1, 1, 1],
     ]);
+    d1.close();
+  });
+
+  it("aggregates standalone and visit-linked events into v2 hourly rollups including event-only sites", async () => {
+    const { d1, env } = createEnv();
+    d1.db.exec(`
+      INSERT INTO site_identities (site_pk, site_id) VALUES (2, 'site-event-only');
+      INSERT INTO sites (id) VALUES ('site-event-only');
+    `);
+    const baseHour = 500_000;
+    const hourMs = 3_600_000;
+    const scheduledTime = (baseHour + 1 + 12) * hourMs;
+
+    // Site 1: 1 visit + 1 standalone server event in baseHour
+    insertVisit(d1, {
+      visitId: "v-1",
+      siteId: "site-1",
+      visitorId: "vis-visit",
+      sessionId: "sess-visit",
+      status: "complete",
+      startedAt: baseHour * hourMs + 60_000,
+      durationMs: 1500,
+    });
+    d1.db
+      .prepare(
+        `INSERT INTO events (site_pk, occurred_at, visit_id, session_id, visitor_id)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(1, baseHour * hourMs + 120_000, null, " sess-srv-1 ", " vis-srv-1 ");
+
+    // Site 2: event-only standalone server identity (0 visits)
+    d1.db
+      .prepare(
+        `INSERT INTO events (site_pk, occurred_at, visit_id, session_id, visitor_id)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(2, baseHour * hourMs + 180_000, null, "sess-only", "vis-only");
+
+    const outcome = await runHourlyAggregation(env, scheduledTime);
+    expect(outcome.status).toBe("success");
+    expect(outcome.summary).toMatchObject({
+      sitesProcessed: 2,
+      rollupRowsWritten: 2,
+    });
+
+    const site1Row = d1.db
+      .prepare(
+        "SELECT * FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+      )
+      .get(baseHour) as Row;
+    expect(site1Row).toMatchObject({
+      site_id: "site-1",
+      views: 1,
+      sessions: 2,
+      visitors: 2,
+      bounces: 1,
+      schema_version: 2,
+    });
+    expect(JSON.parse(String(site1Row.visitor_set_json)).sort()).toEqual([
+      "vis-srv-1",
+      "vis-visit",
+    ]);
+    expect(
+      (
+        JSON.parse(String(site1Row.session_counts_json)) as Array<
+          [string, number]
+        >
+      ).sort((a, b) => a[0].localeCompare(b[0])),
+    ).toEqual([
+      ["sess-srv-1", 0],
+      ["sess-visit", 1],
+    ]);
+
+    const site2Row = d1.db
+      .prepare(
+        "SELECT * FROM visit_hourly_rollups WHERE site_pk = 2 AND hour_bucket = ?",
+      )
+      .get(baseHour) as Row;
+    expect(site2Row).toMatchObject({
+      site_id: "site-event-only",
+      views: 0,
+      sessions: 1,
+      visitors: 1,
+      bounces: 0,
+      schema_version: 2,
+    });
+    expect(JSON.parse(String(site2Row.visitor_set_json))).toEqual(["vis-only"]);
+    expect(JSON.parse(String(site2Row.session_counts_json))).toEqual([
+      ["sess-only", 0],
+    ]);
+
     d1.close();
   });
 });

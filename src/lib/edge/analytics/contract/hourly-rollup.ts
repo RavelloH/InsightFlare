@@ -1,5 +1,5 @@
 export const ROLLUP_LAG_HOURS = 12;
-export const ROLLUP_SCHEMA_VERSION = 1;
+export const ROLLUP_SCHEMA_VERSION = 2;
 
 export interface BasicRollupRow {
   siteId: string;

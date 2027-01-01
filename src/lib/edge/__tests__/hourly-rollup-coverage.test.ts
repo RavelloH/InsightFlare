@@ -11,7 +11,7 @@ import {
 describe("hourly-rollup constants", () => {
   it("exports expected constants", () => {
     expect(ROLLUP_LAG_HOURS).toBe(12);
-    expect(ROLLUP_SCHEMA_VERSION).toBe(1);
+    expect(ROLLUP_SCHEMA_VERSION).toBe(2);
   });
 });
 describe("typed empty filters", () => {

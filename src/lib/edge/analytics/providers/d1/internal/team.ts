@@ -711,7 +711,7 @@ ORDER BY rowType, bucket, siteId
       ]);
       for (const [siteId, value] of separateOverview)
         overview.set(siteId, value);
-      trend.push(...separateTrend);
+      for (const row of separateTrend) trend.push(row);
       continue;
     }
     const rows = await queryD1All<Record<string, unknown>>(

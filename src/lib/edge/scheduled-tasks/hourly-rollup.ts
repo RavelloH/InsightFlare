@@ -1,6 +1,5 @@
 import { createDatabaseRuntime, type DatabaseStatement } from "@/lib/db";
 import {
-  type AggregateSiteHourMetricRow,
   ROLLUP_LAG_HOURS,
   ROLLUP_SCHEMA_VERSION,
   type StoredRollupRow,
@@ -20,6 +19,10 @@ const ROLLUP_MAX_HOURS_PER_SITE = 24 * 7;
 // retroactively backfilled unless visit_hourly_aggregation_state is reset for
 // affected hours.
 const ACTIVE_VISIT_STATUS_SQL = "('open', 'hidden_pending')";
+const EVENT_VISITOR_ID_SQL =
+  "CASE WHEN ce.visit_id IS NULL THEN ce.visitor_id ELSE v.visitor_id END";
+const EVENT_SESSION_ID_SQL =
+  "CASE WHEN ce.visit_id IS NULL THEN ce.session_id ELSE v.session_id END";
 interface HourlyAggregationOptions {
   logger?: ScheduledTaskLogger;
   shouldStop?: ScheduledTaskContext["shouldStop"];
@@ -73,9 +76,16 @@ async function listAggregationCandidates(
              AND v.started_at < ?
            LIMIT 1
          )
+         OR EXISTS (
+           SELECT 1
+           FROM events ce
+           WHERE ce.site_pk = si.site_pk
+             AND ce.occurred_at < ?
+           LIMIT 1
+         )
       ORDER BY COALESCE(st.last_success_at, 0) ASC, s.id ASC
     `,
-    bindings: [endExclusiveMs],
+    bindings: [endExclusiveMs, endExclusiveMs],
     tag: "scheduled-tasks.sites.all",
   });
   return result.results.map((row) => ({
@@ -99,15 +109,36 @@ async function readFirstClosedHour(
   const endExclusiveMs = (endHour + 1) * ONE_HOUR_MS;
   const row = await createDatabaseRuntime(env.DB).first<HourBucketRow>({
     sql: `
-      SELECT CAST(started_at / ? AS INTEGER) AS hourBucket
-      FROM visits
-      WHERE site_pk = ?
-        AND started_at < ?
-        AND status NOT IN ${ACTIVE_VISIT_STATUS_SQL}
-      ORDER BY started_at ASC
-      LIMIT 1
+      SELECT MIN(hourBucket) AS hourBucket
+      FROM (
+        SELECT hourBucket FROM (
+          SELECT CAST(started_at / ? AS INTEGER) AS hourBucket
+          FROM visits
+          WHERE site_pk = ?
+            AND started_at < ?
+            AND status NOT IN ${ACTIVE_VISIT_STATUS_SQL}
+          ORDER BY started_at ASC
+          LIMIT 1
+        )
+        UNION ALL
+        SELECT hourBucket FROM (
+          SELECT CAST(occurred_at / ? AS INTEGER) AS hourBucket
+          FROM events
+          WHERE site_pk = ?
+            AND occurred_at < ?
+          ORDER BY occurred_at ASC
+          LIMIT 1
+        )
+      )
     `,
-    bindings: [ONE_HOUR_MS, sitePk, endExclusiveMs],
+    bindings: [
+      ONE_HOUR_MS,
+      sitePk,
+      endExclusiveMs,
+      ONE_HOUR_MS,
+      sitePk,
+      endExclusiveMs,
+    ],
     tag: "scheduled-tasks.visits.first",
   });
   if (!row || row.hourBucket === null || row.hourBucket === undefined) {
@@ -174,167 +205,139 @@ async function aggregateSiteHours(
   if (endHour < startHour) return 0;
   const startMs = startHour * ONE_HOUR_MS;
   const endExclusiveMs = (endHour + 1) * ONE_HOUR_MS;
-  const metrics = await createDatabaseRuntime(
-    env.DB,
-  ).all<AggregateSiteHourMetricRow>({
+  const metrics = await createDatabaseRuntime(env.DB).all<
+    Omit<StoredRollupRow, "siteId">
+  >({
     sql: `
-      WITH base_visits AS MATERIALIZED (
-        SELECT
-          site_id AS siteId,
-          CAST(started_at / ? AS INTEGER) AS hourBucket,
-          duration_ms,
-          perf_ttfb_ms,
-          perf_fcp_ms,
-          perf_lcp_ms,
-          perf_cls,
-          perf_inp_ms,
-          visitor_id,
-          session_id
-        FROM visits
-        WHERE site_pk = ?
-          AND started_at >= ?
-          AND started_at < ?
-          AND status NOT IN ${ACTIVE_VISIT_STATUS_SQL}
-      )
+      WITH
+        bounds AS MATERIALIZED (
+          SELECT ? AS hour_ms, ? AS site_pk, ? AS start_ms, ? AS end_ms
+        ),
+        base_visits AS MATERIALIZED (
+          SELECT
+            CAST(started_at / b.hour_ms AS INTEGER) AS hourBucket,
+            duration_ms,
+            perf_ttfb_ms,
+            perf_fcp_ms,
+            perf_lcp_ms,
+            perf_cls,
+            perf_inp_ms,
+            TRIM(COALESCE(visitor_id, '')) AS visitor_id,
+            TRIM(COALESCE(session_id, '')) AS session_id
+          FROM bounds b
+          CROSS JOIN visits v
+          WHERE v.site_pk = b.site_pk
+            AND v.started_at >= b.start_ms
+            AND v.started_at < b.end_ms
+            AND v.status NOT IN ${ACTIVE_VISIT_STATUS_SQL}
+        ),
+        base_events AS MATERIALIZED (
+          SELECT
+            CAST(ce.occurred_at / b.hour_ms AS INTEGER) AS hourBucket,
+            TRIM(COALESCE(${EVENT_VISITOR_ID_SQL}, '')) AS visitor_id,
+            TRIM(COALESCE(${EVENT_SESSION_ID_SQL}, '')) AS session_id
+          FROM bounds b
+          CROSS JOIN events ce
+          LEFT JOIN visits v
+            ON v.site_pk = ce.site_pk
+           AND v.visit_id = ce.visit_id
+          WHERE ce.site_pk = b.site_pk
+            AND ce.occurred_at >= b.start_ms
+            AND ce.occurred_at < b.end_ms
+        ),
+        all_hours AS (
+          SELECT DISTINCT hourBucket FROM base_visits
+          UNION
+          SELECT DISTINCT hourBucket FROM base_events
+        ),
+        visit_basic AS (
+          SELECT
+            hourBucket,
+            COUNT(*) AS views,
+            COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS durationMsSum,
+            COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationMsCount,
+            COALESCE(SUM(CASE WHEN perf_ttfb_ms IS NOT NULL THEN perf_ttfb_ms ELSE 0 END), 0) AS perfTtfbSum,
+            COALESCE(SUM(CASE WHEN perf_ttfb_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfTtfbCount,
+            COALESCE(SUM(CASE WHEN perf_fcp_ms IS NOT NULL THEN perf_fcp_ms ELSE 0 END), 0) AS perfFcpSum,
+            COALESCE(SUM(CASE WHEN perf_fcp_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfFcpCount,
+            COALESCE(SUM(CASE WHEN perf_lcp_ms IS NOT NULL THEN perf_lcp_ms ELSE 0 END), 0) AS perfLcpSum,
+            COALESCE(SUM(CASE WHEN perf_lcp_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfLcpCount,
+            COALESCE(SUM(CASE WHEN perf_cls IS NOT NULL THEN perf_cls ELSE 0 END), 0) AS perfClsSum,
+            COALESCE(SUM(CASE WHEN perf_cls IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfClsCount,
+            COALESCE(SUM(CASE WHEN perf_inp_ms IS NOT NULL THEN perf_inp_ms ELSE 0 END), 0) AS perfInpSum,
+            COALESCE(SUM(CASE WHEN perf_inp_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfInpCount
+          FROM base_visits
+          GROUP BY hourBucket
+        ),
+        visitor_hours AS (
+          SELECT
+            hourBucket,
+            COUNT(DISTINCT visitor_id) AS visitors,
+            COALESCE(json_group_array(DISTINCT visitor_id), '[]') AS visitorSetJson
+          FROM (
+            SELECT hourBucket, visitor_id FROM base_visits WHERE visitor_id != ''
+            UNION ALL
+            SELECT hourBucket, visitor_id FROM base_events WHERE visitor_id != ''
+          )
+          GROUP BY hourBucket
+        ),
+        session_rollup AS (
+          SELECT
+            hourBucket,
+            session_id,
+            SUM(is_visit) AS visit_count
+          FROM (
+            SELECT hourBucket, session_id, 1 AS is_visit FROM base_visits WHERE session_id != ''
+            UNION ALL
+            SELECT hourBucket, session_id, 0 AS is_visit FROM base_events WHERE session_id != ''
+          )
+          GROUP BY hourBucket, session_id
+        ),
+        session_hours AS (
+          SELECT
+            hourBucket,
+            COUNT(*) AS sessions,
+            SUM(CASE WHEN visit_count = 1 THEN 1 ELSE 0 END) AS bounces,
+            COALESCE(
+              json_group_array(json_array(session_id, visit_count)),
+              '[]'
+            ) AS sessionCountsJson
+          FROM session_rollup
+          GROUP BY hourBucket
+        )
       SELECT
-        'basic' AS metric,
-        siteId,
-        hourBucket,
-        COUNT(*) AS views,
-        COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS durationMsSum,
-        COALESCE(SUM(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationMsCount,
-        COALESCE(SUM(CASE WHEN perf_ttfb_ms IS NOT NULL THEN perf_ttfb_ms ELSE 0 END), 0) AS perfTtfbSum,
-        COALESCE(SUM(CASE WHEN perf_ttfb_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfTtfbCount,
-        COALESCE(SUM(CASE WHEN perf_fcp_ms IS NOT NULL THEN perf_fcp_ms ELSE 0 END), 0) AS perfFcpSum,
-        COALESCE(SUM(CASE WHEN perf_fcp_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfFcpCount,
-        COALESCE(SUM(CASE WHEN perf_lcp_ms IS NOT NULL THEN perf_lcp_ms ELSE 0 END), 0) AS perfLcpSum,
-        COALESCE(SUM(CASE WHEN perf_lcp_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfLcpCount,
-        COALESCE(SUM(CASE WHEN perf_cls IS NOT NULL THEN perf_cls ELSE 0 END), 0) AS perfClsSum,
-        COALESCE(SUM(CASE WHEN perf_cls IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfClsCount,
-        COALESCE(SUM(CASE WHEN perf_inp_ms IS NOT NULL THEN perf_inp_ms ELSE 0 END), 0) AS perfInpSum,
-        COALESCE(SUM(CASE WHEN perf_inp_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS perfInpCount,
-        CAST(NULL AS TEXT) AS visitorId,
-        CAST(NULL AS TEXT) AS sessionId,
-        CAST(NULL AS INTEGER) AS visitCount
-      FROM base_visits
-      GROUP BY siteId, hourBucket
-
-      UNION ALL
-
-      SELECT
-        'visitor' AS metric,
-        siteId,
-        hourBucket,
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        visitor_id AS visitorId,
-        CAST(NULL AS TEXT) AS sessionId,
-        CAST(NULL AS INTEGER) AS visitCount
-      FROM base_visits
-      WHERE TRIM(COALESCE(visitor_id, '')) != ''
-      GROUP BY siteId, hourBucket, visitor_id
-
-      UNION ALL
-
-      SELECT
-        'session' AS metric,
-        siteId,
-        hourBucket,
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS INTEGER),
-        CAST(NULL AS TEXT) AS visitorId,
-        session_id AS sessionId,
-        COUNT(*) AS visitCount
-      FROM base_visits
-      WHERE TRIM(COALESCE(session_id, '')) != ''
-      GROUP BY siteId, hourBucket, session_id
-      ORDER BY metric ASC, hourBucket ASC, visitorId ASC, sessionId ASC
+        h.hourBucket,
+        COALESCE(vb.views, 0) AS views,
+        COALESCE(sh.sessions, 0) AS sessions,
+        COALESCE(vh.visitors, 0) AS visitors,
+        COALESCE(sh.bounces, 0) AS bounces,
+        COALESCE(vb.durationMsSum, 0) AS durationMsSum,
+        COALESCE(vb.durationMsCount, 0) AS durationMsCount,
+        COALESCE(vh.visitorSetJson, '[]') AS visitorSetJson,
+        COALESCE(sh.sessionCountsJson, '[]') AS sessionCountsJson,
+        COALESCE(vb.perfTtfbSum, 0) AS perfTtfbSum,
+        COALESCE(vb.perfTtfbCount, 0) AS perfTtfbCount,
+        COALESCE(vb.perfFcpSum, 0) AS perfFcpSum,
+        COALESCE(vb.perfFcpCount, 0) AS perfFcpCount,
+        COALESCE(vb.perfLcpSum, 0) AS perfLcpSum,
+        COALESCE(vb.perfLcpCount, 0) AS perfLcpCount,
+        COALESCE(vb.perfClsSum, 0) AS perfClsSum,
+        COALESCE(vb.perfClsCount, 0) AS perfClsCount,
+        COALESCE(vb.perfInpSum, 0) AS perfInpSum,
+        COALESCE(vb.perfInpCount, 0) AS perfInpCount
+      FROM all_hours h
+      LEFT JOIN visit_basic vb ON vb.hourBucket = h.hourBucket
+      LEFT JOIN visitor_hours vh ON vh.hourBucket = h.hourBucket
+      LEFT JOIN session_hours sh ON sh.hourBucket = h.hourBucket
+      ORDER BY h.hourBucket ASC
     `,
     bindings: [ONE_HOUR_MS, sitePk, startMs, endExclusiveMs],
     tag: "scheduled-tasks.visits.all",
   });
-  const byHour = new Map<number, StoredRollupRow>();
-  for (const row of metrics.results.filter((item) => item.metric === "basic")) {
-    byHour.set(Number(row.hourBucket), {
-      siteId,
-      hourBucket: Number(row.hourBucket),
-      views: Number(row.views ?? 0),
-      sessions: 0,
-      visitors: 0,
-      bounces: 0,
-      durationMsSum: Number(row.durationMsSum ?? 0),
-      durationMsCount: Number(row.durationMsCount ?? 0),
-      visitorSetJson: "[]",
-      sessionCountsJson: "[]",
-      perfTtfbSum: Number(row.perfTtfbSum ?? 0),
-      perfTtfbCount: Number(row.perfTtfbCount ?? 0),
-      perfFcpSum: Number(row.perfFcpSum ?? 0),
-      perfFcpCount: Number(row.perfFcpCount ?? 0),
-      perfLcpSum: Number(row.perfLcpSum ?? 0),
-      perfLcpCount: Number(row.perfLcpCount ?? 0),
-      perfClsSum: Number(row.perfClsSum ?? 0),
-      perfClsCount: Number(row.perfClsCount ?? 0),
-      perfInpSum: Number(row.perfInpSum ?? 0),
-      perfInpCount: Number(row.perfInpCount ?? 0),
-    });
-  }
-
-  const visitorsByHour = new Map<number, string[]>();
-  for (const row of metrics.results.filter(
-    (item) => item.metric === "visitor",
-  )) {
-    const hour = Number(row.hourBucket);
-    const list = visitorsByHour.get(hour) ?? [];
-    list.push(String(row.visitorId ?? ""));
-    visitorsByHour.set(hour, list);
-  }
-
-  const sessionsByHour = new Map<number, Array<[string, number]>>();
-  for (const row of metrics.results.filter(
-    (item) => item.metric === "session",
-  )) {
-    const hour = Number(row.hourBucket);
-    const list = sessionsByHour.get(hour) ?? [];
-    list.push([String(row.sessionId ?? ""), Number(row.visitCount ?? 0)]);
-    sessionsByHour.set(hour, list);
-  }
 
   const statements: DatabaseStatement[] = [];
-  for (const [hour, rollup] of byHour.entries()) {
-    const visitorIds = Array.from(new Set(visitorsByHour.get(hour) ?? []))
-      .map((value) => value.trim())
-      .filter(Boolean)
-      .sort();
-    const sessionCounts = (sessionsByHour.get(hour) ?? [])
-      .map(
-        ([sessionId, count]) =>
-          [sessionId.trim(), Math.max(0, count)] as [string, number],
-      )
-      .filter(([sessionId, count]) => sessionId.length > 0 && count > 0)
-      .sort(([left], [right]) => left.localeCompare(right));
-    const bounces = sessionCounts.filter(([, count]) => count === 1).length;
+  for (const row of metrics.results) {
+    const hour = Number(row.hourBucket);
     statements.push({
       sql: `
           INSERT INTO visit_hourly_rollups (
@@ -373,24 +376,24 @@ async function aggregateSiteHours(
         siteId,
         sitePk,
         hour,
-        rollup.views,
-        sessionCounts.length,
-        visitorIds.length,
-        bounces,
-        rollup.durationMsSum,
-        rollup.durationMsCount,
-        JSON.stringify(visitorIds),
-        JSON.stringify(sessionCounts),
-        rollup.perfTtfbSum,
-        rollup.perfTtfbCount,
-        rollup.perfFcpSum,
-        rollup.perfFcpCount,
-        rollup.perfLcpSum,
-        rollup.perfLcpCount,
-        rollup.perfClsSum,
-        rollup.perfClsCount,
-        rollup.perfInpSum,
-        rollup.perfInpCount,
+        Number(row.views ?? 0),
+        Number(row.sessions ?? 0),
+        Number(row.visitors ?? 0),
+        Number(row.bounces ?? 0),
+        Number(row.durationMsSum ?? 0),
+        Number(row.durationMsCount ?? 0),
+        String(row.visitorSetJson ?? "[]"),
+        String(row.sessionCountsJson ?? "[]"),
+        Number(row.perfTtfbSum ?? 0),
+        Number(row.perfTtfbCount ?? 0),
+        Number(row.perfFcpSum ?? 0),
+        Number(row.perfFcpCount ?? 0),
+        Number(row.perfLcpSum ?? 0),
+        Number(row.perfLcpCount ?? 0),
+        Number(row.perfClsSum ?? 0),
+        Number(row.perfClsCount ?? 0),
+        Number(row.perfInpSum ?? 0),
+        Number(row.perfInpCount ?? 0),
         inputCutoffMs,
         ROLLUP_SCHEMA_VERSION,
       ],
@@ -417,7 +420,7 @@ async function aggregateSiteHours(
   });
 
   await createDatabaseRuntime(env.DB).batch(statements);
-  return byHour.size;
+  return metrics.results.length;
 }
 async function markAggregationFailed(
   env: Env,
