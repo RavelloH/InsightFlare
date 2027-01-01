@@ -115,6 +115,72 @@ function resolveConfigOverrides(
   return overrideResult;
 }
 
+export async function withAdjacentTempPrecheckConfig<T>(
+  originalConfigDir: string,
+  content: string,
+  callback: (tempConfigPath: string) => Promise<T>,
+  options?: {
+    fileName?: string;
+    fsOps?: Pick<typeof fs, "closeSync" | "openSync" | "rmSync" | "writeSync">;
+  },
+): Promise<T> {
+  const fsOps = options?.fsOps ?? fs;
+  const tempConfigPath = path.join(
+    originalConfigDir,
+    options?.fileName ??
+      `.insightflare-precheck-${process.pid}-${randomBytes(12).toString("hex")}.toml`,
+  );
+
+  // Acquire exclusive ownership before entering the cleanup scope so EEXIST
+  // (or any open failure) never removes an unrelated pre-existing file.
+  let fd: number | undefined = fsOps.openSync(tempConfigPath, "wx", 0o600);
+  let primaryFailed = false;
+  try {
+    const buffer = Buffer.from(content, "utf8");
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = fsOps.writeSync(
+        fd,
+        buffer,
+        offset,
+        buffer.length - offset,
+      );
+      if (written <= 0) {
+        throw new Error(
+          `Failed to write temporary precheck config: ${tempConfigPath}`,
+        );
+      }
+      offset += written;
+    }
+
+    const openedFd = fd;
+    fd = undefined;
+    fsOps.closeSync(openedFd);
+
+    return await callback(tempConfigPath);
+  } catch (error) {
+    primaryFailed = true;
+    throw error;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fsOps.closeSync(fd);
+      } catch {
+        // Ensure unlink still runs even if closing the failed descriptor throws.
+      }
+    }
+    if (primaryFailed) {
+      try {
+        fsOps.rmSync(tempConfigPath, { force: true });
+      } catch {
+        // Preserve the primary failure rather than masking it with cleanup failure.
+      }
+    } else {
+      fsOps.rmSync(tempConfigPath, { force: true });
+    }
+  }
+}
+
 async function runPrecheck(
   runtime: PrebuildRuntime,
   options: CommonOptions,
@@ -142,27 +208,19 @@ async function runPrecheck(
   const overrideResult = devVarsOptions.overrideResult;
 
   if (overrideResult && overrideResult.applied.length > 0) {
-    const tempConfigPath = path.join(
+    await withAdjacentTempPrecheckConfig(
       originalConfigDir,
-      `.insightflare-precheck-${process.pid}-${randomBytes(12).toString("hex")}.toml`,
+      overrideResult.content,
+      (tempConfigPath) =>
+        checkEnvironmentVariables({
+          configLabel: originalConfigPath,
+          configPath: tempConfigPath,
+          devVarsDir: originalConfigDir,
+          envName: devVarsOptions.envName,
+          runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
+          strict: true,
+        }),
     );
-    fs.writeFileSync(tempConfigPath, overrideResult.content, {
-      encoding: "utf8",
-      flag: "wx",
-      mode: 0o600,
-    });
-    try {
-      await checkEnvironmentVariables({
-        configLabel: originalConfigPath,
-        configPath: tempConfigPath,
-        devVarsDir: originalConfigDir,
-        envName: devVarsOptions.envName,
-        runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
-        strict: true,
-      });
-    } finally {
-      fs.rmSync(tempConfigPath, { force: true });
-    }
     return;
   }
 

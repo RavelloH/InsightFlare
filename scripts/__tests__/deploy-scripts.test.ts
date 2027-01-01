@@ -35,6 +35,7 @@ import {
   migrationArgs,
   runtimeSecretsAvailable,
   shouldPrecheck,
+  withAdjacentTempPrecheckConfig,
 } from "../prebuild";
 import { deployArgs, publishWorker } from "../publish";
 import {
@@ -4293,6 +4294,240 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
         beforeMissingDockerfile,
       );
       expect(listPrecheckTempFiles()).toEqual([]);
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("cleans up partially written adjacent precheck temp files on ENOSPC and never deletes unrelated files on EEXIST collision", async () => {
+    const fixture = createIsolatedWranglerFixture();
+    try {
+      const listPrecheckTempFiles = () =>
+        fs
+          .readdirSync(fixture.dir)
+          .filter((name) => name.startsWith(".insightflare-precheck-"));
+
+      const sampleContent = [
+        'name = "insightflare-temp-test"',
+        'compatibility_date = "2026-03-01"',
+        "[vars]",
+        `MAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+        "",
+      ].join("\n");
+
+      // 1. Success control: creates file adjacent to config with restrictive 0o600 mode (on POSIX) and removes it after callback
+      let seenPath = "";
+      let seenMode: number | undefined;
+      const result = await withAdjacentTempPrecheckConfig(
+        fixture.dir,
+        sampleContent,
+        async (tempConfigPath) => {
+          seenPath = tempConfigPath;
+          expect(path.dirname(tempConfigPath)).toBe(fixture.dir);
+          expect(path.basename(tempConfigPath)).toMatch(
+            /^\.insightflare-precheck-.*\.toml$/,
+          );
+          expect(fs.readFileSync(tempConfigPath, "utf8")).toBe(sampleContent);
+          seenMode = fs.statSync(tempConfigPath).mode & 0o777;
+          return "ok";
+        },
+      );
+      expect(result).toBe("ok");
+      expect(seenPath).not.toBe("");
+      if (process.platform !== "win32") {
+        expect(seenMode).toBe(0o600);
+      }
+      expect(fs.existsSync(seenPath)).toBe(false);
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 2. Partial-write failure (ENOSPC after 73 bytes): closes fd, unlinks partial temp file, does not run callback, propagates ENOSPC
+      const closedFds: number[] = [];
+      let openedFd: number | undefined;
+      let writeAttempts = 0;
+      const callbackSpy = vi.fn(async () => "unreachable");
+      await expect(
+        withAdjacentTempPrecheckConfig(
+          fixture.dir,
+          sampleContent,
+          callbackSpy,
+          {
+            fsOps: {
+              closeSync: (fd) => {
+                closedFds.push(fd);
+                fs.closeSync(fd);
+              },
+              openSync: (filePath, flags, mode) => {
+                openedFd = fs.openSync(filePath, flags, mode);
+                return openedFd;
+              },
+              rmSync: (filePath, rmOptions) => fs.rmSync(filePath, rmOptions),
+              writeSync: ((
+                fd: number,
+                buffer: NodeJS.ArrayBufferView,
+                offset?: number,
+                length?: number,
+              ) => {
+                writeAttempts += 1;
+                if (writeAttempts === 1) {
+                  const partialBytes = Math.min(
+                    73,
+                    length ?? buffer.byteLength,
+                  );
+                  return fs.writeSync(fd, buffer, offset ?? 0, partialBytes);
+                }
+                const enospc = Object.assign(
+                  new Error("ENOSPC: no space left on device, write"),
+                  { code: "ENOSPC" },
+                );
+                throw enospc;
+              }) as typeof fs.writeSync,
+            },
+          },
+        ),
+      ).rejects.toThrow(/ENOSPC/);
+      expect(callbackSpy).not.toHaveBeenCalled();
+      expect(openedFd).toBeTypeOf("number");
+      expect(closedFds).toEqual([openedFd]);
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 3. EEXIST collision: fails without calling callback, closing, or deleting the pre-existing file
+      const collidingName = ".insightflare-precheck-existing-collision.toml";
+      const collidingPath = path.join(fixture.dir, collidingName);
+      const unrelatedSentinel = "# unrelated pre-existing file must survive\n";
+      fs.writeFileSync(collidingPath, unrelatedSentinel, "utf8");
+
+      const rmSpy = vi.fn((filePath: fs.PathLike, rmOptions?: fs.RmOptions) =>
+        fs.rmSync(filePath, rmOptions),
+      );
+      const closeSpy = vi.fn((fd: number) => fs.closeSync(fd));
+      const collisionCallback = vi.fn(async () => "unreachable");
+      await expect(
+        withAdjacentTempPrecheckConfig(
+          fixture.dir,
+          sampleContent,
+          collisionCallback,
+          {
+            fileName: collidingName,
+            fsOps: {
+              closeSync: closeSpy,
+              openSync: (filePath, flags, mode) =>
+                fs.openSync(filePath, flags, mode),
+              rmSync: rmSpy,
+              writeSync: fs.writeSync,
+            },
+          },
+        ),
+      ).rejects.toMatchObject({ code: "EEXIST" });
+      expect(collisionCallback).not.toHaveBeenCalled();
+      expect(closeSpy).not.toHaveBeenCalled();
+      expect(rmSpy).not.toHaveBeenCalled();
+      expect(fs.existsSync(collidingPath)).toBe(true);
+      expect(fs.readFileSync(collidingPath, "utf8")).toBe(unrelatedSentinel);
+      fs.rmSync(collidingPath, { force: true });
+
+      // 4. End-to-end prebuild subprocess with injected partial 73-byte ENOSPC during .insightflare-precheck-*.toml write:
+      // exits 1, leaves no partial temp file, and leaves source config intact.
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "INSIGHTFLARE_VAR_MAIN_SECRET",
+        "INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const baseContent = fs.readFileSync(fixture.configPath, "utf8");
+      const weakConfiguredContent = `${baseContent}\n[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`;
+      fs.writeFileSync(fixture.configPath, weakConfiguredContent);
+
+      const preloadPath = path.join(fixture.dir, "inject-enospc.cjs");
+      fs.writeFileSync(
+        preloadPath,
+        [
+          'const fs = require("node:fs");',
+          "const origOpenSync = fs.openSync;",
+          "const origWriteSync = fs.writeSync;",
+          "const origCloseSync = fs.closeSync;",
+          "const targetFds = new Map();",
+          "fs.openSync = function patchedOpenSync(filePath, flags, mode) {",
+          "  const fd = origOpenSync.call(fs, filePath, flags, mode);",
+          '  if (typeof filePath === "string" && filePath.includes(".insightflare-precheck-")) {',
+          "    targetFds.set(fd, 0);",
+          "  }",
+          "  return fd;",
+          "};",
+          "fs.writeSync = function patchedWriteSync(fd, buffer, offset, length, position) {",
+          "  if (targetFds.has(fd)) {",
+          "    const count = targetFds.get(fd);",
+          "    targetFds.set(fd, count + 1);",
+          "    if (count === 0) {",
+          "      const partial = Math.min(73, typeof length === 'number' ? length : buffer.byteLength);",
+          "      return origWriteSync.call(fs, fd, buffer, offset ?? 0, partial, position);",
+          "    }",
+          '    const err = new Error("ENOSPC: no space left on device, write");',
+          '    err.code = "ENOSPC";',
+          "    throw err;",
+          "  }",
+          "  return origWriteSync.apply(fs, arguments);",
+          "};",
+          "fs.closeSync = function patchedCloseSync(fd) {",
+          "  targetFds.delete(fd);",
+          "  return origCloseSync.call(fs, fd);",
+          "};",
+          "",
+        ].join("\n"),
+      );
+
+      const enospcPrebuild = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          "--require",
+          preloadPath,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: STRONG_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      const enospcOutput = enospcPrebuild.stdout + enospcPrebuild.stderr;
+      expect(enospcPrebuild.status).toBe(1);
+      expect(enospcOutput).toContain("ENOSPC");
+      expect(enospcOutput).not.toContain(STRONG_SECRET);
+      expect(listPrecheckTempFiles()).toEqual([]);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        weakConfiguredContent,
+      );
     } finally {
       fs.rmSync(fixture.dir, { recursive: true, force: true });
     }
