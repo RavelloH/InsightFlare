@@ -87,17 +87,21 @@ export function resolveDemoComparison(
         ? { operation: params.operation }
         : {}),
     });
-  } else if (currentFilters.candidateRange) {
-    const nextCandidateRange = comparisonCandidateRange(
-      referenceFrom,
-      referenceTo,
-    );
-    const { candidateRange: _currentCandidateRange, ...rest } = currentFilters;
+  } else {
+    const {
+      candidateRange: currentCandidateRange,
+      readRange: _currentReadRange,
+      filterRange: _currentFilterRange,
+      filterRangeEmpty: _currentFilterRangeEmpty,
+      fullHistory: _currentFullHistory,
+      ...rest
+    } = currentFilters;
+    const nextCandidateRange = currentCandidateRange
+      ? comparisonCandidateRange(referenceFrom, referenceTo)
+      : undefined;
     filters = nextCandidateRange
       ? { ...rest, candidateRange: nextCandidateRange }
       : rest;
-  } else {
-    filters = currentFilters;
   }
 
   return {

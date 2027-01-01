@@ -10,6 +10,8 @@ export interface DemoQueryFilters {
   filterDocument?: FilterDocument;
   /** Site identity used to synthesize an expanded Mock evaluation source. */
   siteId?: string;
+  /** Evaluate event-level fields (including event.name) against actual event records. */
+  eventDomain?: boolean;
   /** Optional expanded source data used only by the canonical filter evaluator. */
   historyDataset?: DemoFactDataset;
   /** Candidate entities remain bounded separately from historical evaluation. */

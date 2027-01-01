@@ -113,7 +113,11 @@ export function demoSiteEvents(siteId: string, params: Params) {
     return null;
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const all = createDemoSiteEventFacts(siteId, filtered.visits, from, to);
   return {
     from,

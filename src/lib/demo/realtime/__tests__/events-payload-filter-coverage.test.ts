@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { resolveDemoComparison } from "@/lib/demo/realtime/comparison";
 import {
+  generateDemoEventComparison,
+  generateDemoEventsRecords,
+  generateDemoEventsSummary,
+  generateDemoEventTypes,
+} from "@/lib/demo/realtime/events";
+import {
   createDemoCustomEventFacts,
   type DemoCustomEventFact,
 } from "@/lib/demo/realtime/events-facts";
@@ -12,6 +18,7 @@ import {
 } from "@/lib/demo/realtime/fact-filters";
 import { parseDemoFilters } from "@/lib/demo/realtime/filters";
 import type { DemoFactDataset, DemoVisitFact } from "@/lib/demo/realtime/types";
+import { demoQueryParameters } from "@/lib/demo/runtime/query-parameters";
 import {
   analyticsFilterRegistry,
   type CanonicalJsonPath,
@@ -591,6 +598,252 @@ describe("events payload filter complete operator coverage", () => {
         inferredComparison!.filters,
       ).map((e) => e.eventId),
     ).toEqual([prevEvent.eventId]);
+  });
+
+  it("isolates event.name from system events across actual Demo event entrypoints and preserves scope", () => {
+    const from = Date.UTC(2026, 11, 1);
+    const to = Date.UTC(2026, 11, 2);
+    const siteId = "demo-site-002";
+
+    const byNameSummary = generateDemoEventsSummary(siteId, {
+      from,
+      to,
+      scope: "event",
+      __filterDsl: 'event.name eq "purchase"',
+    }) as {
+      summary: { events: number; eventTypes: number };
+      cards: {
+        event: {
+          name: Array<{ label: string; eventKey?: string; views: number }>;
+        };
+      };
+    };
+    const byKeyControlSummary = generateDemoEventsSummary(siteId, {
+      from,
+      to,
+      scope: "event",
+      __filterDsl: 'event.key eq "custom:purchase"',
+    }) as {
+      summary: { events: number; eventTypes: number };
+      cards: {
+        event: {
+          name: Array<{ label: string; eventKey?: string; views: number }>;
+        };
+      };
+    };
+
+    expect(byNameSummary.summary.events).toBeGreaterThan(0);
+    expect(byNameSummary.summary.events).toBe(
+      byKeyControlSummary.summary.events,
+    );
+    expect(byNameSummary.summary.eventTypes).toBe(1);
+    expect(byNameSummary.cards.event.name.map((row) => row.eventKey)).toEqual([
+      "custom:purchase",
+    ]);
+
+    const byNameTypes = generateDemoEventTypes(siteId, {
+      from,
+      to,
+      scope: "event",
+      __filterDsl: 'event.name eq "purchase"',
+    }) as {
+      data: { items: Array<{ eventKey: string; views: number }> };
+    };
+    expect(byNameTypes.data.items.map((item) => item.eventKey)).toEqual([
+      "custom:purchase",
+    ]);
+    expect(byNameTypes.data.items[0]?.views).toBe(
+      byKeyControlSummary.summary.events,
+    );
+
+    const byNameRecords = generateDemoEventsRecords(siteId, {
+      from,
+      to,
+      scope: "event",
+      limit: 50,
+      __filterDsl: 'event.name eq "purchase"',
+    }) as {
+      data: { items: Array<{ eventKey: string; eventName: string }> };
+    };
+    expect(byNameRecords.data.items.length).toBeGreaterThan(0);
+    expect(
+      byNameRecords.data.items.every(
+        (item) =>
+          item.eventKey === "custom:purchase" && item.eventName === "purchase",
+      ),
+    ).toBe(true);
+
+    // System event names must never match ordinary event.name predicates.
+    const systemNameSummary = generateDemoEventsSummary(siteId, {
+      from,
+      to,
+      scope: "event",
+      __filterDsl: 'event.name eq "@purchase"',
+    }) as { summary: { events: number } };
+    expect(systemNameSummary.summary.events).toBe(0);
+
+    // event.name notExists combined with payload predicate must return system @purchase and @refund, not ordinary purchase.
+    const notExistsTypes = generateDemoEventTypes(siteId, {
+      from,
+      to,
+      scope: "event",
+      __filterDsl:
+        'event.name notExists AND event.payload("/amountMinor") gt 0',
+    }) as {
+      data: { items: Array<{ eventKey: string; views: number }> };
+    };
+    const notExistsKeys = notExistsTypes.data.items
+      .map((item) => item.eventKey)
+      .sort();
+    expect(notExistsKeys).toEqual(["system:@purchase", "system:@refund"]);
+
+    // Session and visitor scopes must expand to all in-window events of matching sessions/visitors, matching the event.key control.
+    for (const scope of ["session", "visitor"] as const) {
+      const scopedByName = generateDemoEventTypes(siteId, {
+        from,
+        to,
+        scope,
+        __filterDsl: 'event.name eq "purchase"',
+      }) as { data: { items: Array<{ eventKey: string; views: number }> } };
+      const scopedControl = generateDemoEventTypes(siteId, {
+        from,
+        to,
+        scope,
+        __filterDsl: 'event.key eq "custom:purchase"',
+      }) as { data: { items: Array<{ eventKey: string; views: number }> } };
+      expect(scopedByName.data.items).toEqual(scopedControl.data.items);
+      expect(
+        scopedByName.data.items.some(
+          (item) => item.eventKey === "system:@purchase",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("resolves current and previous comparison bounds independently when runtime supplies current read/filter ranges", () => {
+    const from = Date.UTC(2026, 11, 1);
+    const to = Date.UTC(2026, 11, 2);
+    const siteId = "demo-site-002";
+    const dsl =
+      'time gte @range.start AND time lt @range.end AND event.key eq "custom:purchase"';
+    const filterDoc = parseFilterDsl(dsl, analyticsFilterRegistry);
+
+    const runtimeParams = demoQueryParameters({
+      url: new URL(
+        `https://app.test/api/private/events/comparison?compare=previous&from=${from}&to=${to}`,
+      ),
+      siteId,
+      operation: "comparison",
+      resolvedScope: "session",
+      canonicalQuery: {
+        current: {
+          time: {
+            range: { startMs: from, endExclusiveMs: to },
+            filterRange: { startMs: from, endExclusiveMs: to },
+            readRange: { startMs: from, endExclusiveMs: to },
+            reportingTimeZone: "UTC",
+            capturedAtMs: to - 1,
+          },
+          filters: filterDoc,
+          scopePreference: "session",
+        },
+      },
+    });
+    expect(runtimeParams).not.toBeNull();
+    expect(runtimeParams?.readFromMs).toBe(from);
+    expect(runtimeParams?.filterFromMs).toBe(from);
+
+    type ComparisonRow = {
+      eventKey?: string;
+      views: number;
+      reference: { views: number };
+    };
+    const withRuntimeBounds = generateDemoEventComparison(
+      siteId,
+      "name",
+      runtimeParams!,
+    ) as { ok: boolean; data: { items: ComparisonRow[] } };
+    expect(withRuntimeBounds.ok).toBe(true);
+    const purchaseRow = withRuntimeBounds.data.items.find(
+      (row) => row.eventKey === "custom:purchase",
+    );
+    expect(purchaseRow).toBeDefined();
+    expect(purchaseRow!.views).toBeGreaterThan(0);
+    expect(purchaseRow!.reference.views).toBeGreaterThan(0);
+
+    // Control 1: omitting inherited read/filter bounds yields the exact same counts.
+    const withoutInheritedBounds = generateDemoEventComparison(siteId, "name", {
+      compare: "previous",
+      from,
+      to,
+      timeZone: "UTC",
+      nowMs: to - 1,
+      scope: "session",
+      resolvedScope: "session",
+      __filterDsl: dsl,
+    }) as { ok: boolean; data: { items: ComparisonRow[] } };
+    const controlOmittedRow = withoutInheritedBounds.data.items.find(
+      (row) => row.eventKey === "custom:purchase",
+    );
+    expect(purchaseRow!.views).toBe(controlOmittedRow?.views);
+    expect(purchaseRow!.reference.views).toBe(
+      controlOmittedRow?.reference.views,
+    );
+
+    // Control 2: independent query on the reference window yields the exact same reference count.
+    const comparisonWindow = resolveDemoComparison(
+      runtimeParams!,
+      parseDemoFilters(runtimeParams!),
+    );
+    expect(comparisonWindow).not.toBeNull();
+    const independentRef = generateDemoEventTypes(siteId, {
+      from: comparisonWindow!.from,
+      to: comparisonWindow!.to,
+      timeZone: "UTC",
+      nowMs: to - 1,
+      scope: "session",
+      resolvedScope: "session",
+      __filterDsl: dsl,
+    }) as { data: { items: Array<{ eventKey: string; views: number }> } };
+    const independentPurchase = independentRef.data.items.find(
+      (row) => row.eventKey === "custom:purchase",
+    );
+    expect(purchaseRow!.reference.views).toBe(independentPurchase?.views);
+
+    // 7-day window with runtime-supplied current read/filter bounds must not span both periods or throw filter_activity_limit_exceeded.
+    const weekTo = Date.UTC(2026, 11, 8);
+    const weekParams = demoQueryParameters({
+      url: new URL(
+        `https://app.test/api/private/events/comparison?compare=previous&from=${from}&to=${weekTo}`,
+      ),
+      siteId,
+      operation: "comparison",
+      resolvedScope: "session",
+      canonicalQuery: {
+        current: {
+          time: {
+            range: { startMs: from, endExclusiveMs: weekTo },
+            filterRange: { startMs: from, endExclusiveMs: weekTo },
+            readRange: { startMs: from, endExclusiveMs: weekTo },
+            reportingTimeZone: "UTC",
+            capturedAtMs: weekTo - 1,
+          },
+          filters: filterDoc,
+          scopePreference: "session",
+        },
+      },
+    });
+    const weekComparison = generateDemoEventComparison(
+      siteId,
+      "name",
+      weekParams!,
+    ) as { ok: boolean; data: { items: ComparisonRow[] } };
+    expect(weekComparison.ok).toBe(true);
+    const weekPurchase = weekComparison.data.items.find(
+      (row) => row.eventKey === "custom:purchase",
+    );
+    expect(weekPurchase?.views).toBeGreaterThan(0);
+    expect(weekPurchase?.reference.views).toBeGreaterThan(0);
   });
 });
 function makeDataset(visits: DemoVisitFact[]): DemoFactDataset {

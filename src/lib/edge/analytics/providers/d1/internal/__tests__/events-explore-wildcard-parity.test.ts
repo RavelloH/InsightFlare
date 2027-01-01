@@ -31,6 +31,7 @@ import type {
   EventExploreQuery,
   EventExploreRow,
 } from "@/lib/edge/analytics/contract/operations/events";
+import { prepareScopedQuery } from "@/lib/edge/analytics/contract/scoped-filter";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import { compileExactJsonPointerPredicate } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer";
@@ -1434,6 +1435,7 @@ describe("Demo vs D1 Event Explore wildcard projection parity and SQL budgets", 
         dsl: string,
         startMs: number,
         endExclusiveMs: number,
+        scopePreference: "event" | "session" | "visitor" = "event",
       ) => {
         const filters = parseFilterDsl(dsl, analyticsFilterRegistry);
         const query: EventExploreQuery = {
@@ -1441,22 +1443,37 @@ describe("Demo vs D1 Event Explore wildcard projection parity and SQL budgets", 
           authorizationFingerprint: "fixture-authorized-principal",
           time: createQueryTime(startMs, endExclusiveMs, "UTC", NOW),
           filters,
-          scopePreference: "event",
+          scopePreference,
           grain: "event",
           dimensions: [],
           measures: [{ id: "events", operation: "count", entity: "event" }],
         };
-        const res = await queryEventExploreFromD1(env, SITE_ID, query);
+        const prepared = prepareScopedQuery("explore", query);
+        const res = await queryEventExploreFromD1(env, SITE_ID, prepared);
         return Number(res.value.rows[0]?.measures.events ?? 0);
       };
 
       // 1. System @purchase must NOT match ordinary event.name="purchase" in either SQLite or Demo
+      const nameOnlyFilter = 'event.name eq "purchase"';
       const nameFilter =
         'event.name eq "purchase" AND event.payload("/amountMinor") gt 0';
       const keyFilter =
         'event.key eq "system:@purchase" AND event.payload("/amountMinor") gt 0';
       const notExistsFilter =
         'event.name notExists AND event.payload("/amountMinor") gt 0';
+
+      // Pure event.name eq "purchase" without payload predicate must also exclude system @purchase
+      expect(await queryD1Count(nameOnlyFilter, FROM, NOW)).toBe(0);
+      expect(
+        filterDemoCustomEventsByPayload(
+          [sysPurchaseFact],
+          parseDemoFilters({
+            from: FROM,
+            to: NOW,
+            __filterDsl: nameOnlyFilter,
+          }),
+        ),
+      ).toHaveLength(0);
 
       expect(await queryD1Count(nameFilter, FROM, NOW)).toBe(0);
       expect(
@@ -1487,23 +1504,36 @@ describe("Demo vs D1 Event Explore wildcard projection parity and SQL budgets", 
       ).toHaveLength(1);
 
       // 2. Previous-period comparison window parity (Demo resolveDemoComparison vs SQLite D1 window)
-      const compareParams = {
+      // Include runtime-supplied current readRange/filterRange bounds and relative @range time filter at session scope.
+      const relativeCompareParams = {
         compare: "previous",
         from: FROM,
         to: NOW,
+        readFromMs: FROM,
+        readToMs: NOW,
+        __filterRangeExplicit: "true",
+        filterFromMs: FROM,
+        filterToMs: NOW,
+        scope: "session",
         __filterDsl:
-          'event.name eq "purchase" AND event.payload("/sku") eq "PREV-1"',
+          'time gte @range.start AND time lt @range.end AND EVENT { $.name eq "purchase" AND $.payload("/sku") eq "PREV-1" } exists',
       };
-      const currentFilters = parseDemoFilters(compareParams);
-      const comparison = resolveDemoComparison(compareParams, currentFilters);
+      const currentFilters = parseDemoFilters(relativeCompareParams);
+      const comparison = resolveDemoComparison(
+        relativeCompareParams,
+        currentFilters,
+      );
       expect(comparison).not.toBeNull();
       expect(comparison!.from).toBe(prevFrom);
       expect(comparison!.to).toBe(prevTo);
+      expect(comparison!.filters.readRange).toBeUndefined();
+      expect(comparison!.filters.filterRange).toBeUndefined();
 
       const d1PrevCount = await queryD1Count(
-        compareParams.__filterDsl,
+        relativeCompareParams.__filterDsl,
         comparison!.from,
         comparison!.to,
+        "session",
       );
       const demoPrevMatches = filterDemoCustomEventsByPayload(
         [prevPurchaseFact],

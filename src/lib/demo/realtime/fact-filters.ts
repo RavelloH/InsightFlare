@@ -442,19 +442,33 @@ function finalizeDemoFilteredFacts(
   }
   return result;
 }
-/** The two added fields need actual Event facts, not an approximation from a Visit. */
-export function usesTaggedDemoEventFields(value: unknown): boolean {
+/** Event identity fields need actual Event facts, not an approximation from a Visit. */
+export function usesTaggedDemoEventFields(
+  value: unknown,
+  includeEventName = false,
+): boolean {
   if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(usesTaggedDemoEventFields);
+  if (Array.isArray(value))
+    return value.some((item) =>
+      usesTaggedDemoEventFields(item, includeEventName),
+    );
   const node = value as Record<string, unknown>;
   if (node.kind === "field")
-    return node.field === "event.key" || node.field === "event.source";
+    return (
+      node.field === "event.key" ||
+      node.field === "event.source" ||
+      (includeEventName && node.field === "event.name")
+    );
   if (
     (node.kind === "member" || node.kind === "projection") &&
-    (node.member === "key" || node.member === "source")
+    (node.member === "key" ||
+      node.member === "source" ||
+      (includeEventName && node.member === "name"))
   )
     return true;
-  return Object.values(node).some(usesTaggedDemoEventFields);
+  return Object.values(node).some((item) =>
+    usesTaggedDemoEventFields(item, includeEventName),
+  );
 }
 function applyCanonicalDemoFilters(
   dataset: DemoFactDataset,
@@ -465,7 +479,11 @@ function applyCanonicalDemoFilters(
   const normalized = document.root
     ? normalizeFilterDocument(document, analyticsFilterRegistry)
     : document;
-  const usesEventIdentity = usesTaggedDemoEventFields(normalized.root);
+  const eventDomain = Boolean(filters.eventDomain);
+  const usesEventIdentity = usesTaggedDemoEventFields(
+    normalized.root,
+    eventDomain,
+  );
   if (usesEventIdentity || filterDocumentUsesAdvancedExpressions(normalized)) {
     if (dataset.to <= dataset.from) return finalizeDemoFilteredFacts([]);
     const candidateRange = filters.candidateRange ?? {
@@ -590,7 +608,7 @@ function applyCanonicalDemoFilters(
       candidateFields: fieldsFor(visit, candidateFacts),
     }));
     const eventSource =
-      usesEventIdentity && filters.siteId
+      (usesEventIdentity || eventDomain) && filters.siteId
         ? createDemoSiteEventFacts(
             filters.siteId,
             evaluationDataset.visits,
@@ -659,7 +677,7 @@ function applyCanonicalDemoFilters(
         evaluation.matchingVisitIds.has(visit.visitId),
       ),
     );
-    if (usesEventIdentity)
+    if (usesEventIdentity || eventDomain)
       result.matchingEventIds = evaluation.matchingEventIds;
     return result;
   }

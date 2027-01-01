@@ -36,7 +36,9 @@ function hasPayloadOrEventIdentityCondition(
     return (
       expression.target.kind === "event-payload" ||
       (expression.target.kind === "field" &&
-        ["event.key", "event.source"].includes(expression.target.field))
+        ["event.name", "event.key", "event.source"].includes(
+          expression.target.field,
+        ))
     );
   }
   if (expression.kind === "not") {
