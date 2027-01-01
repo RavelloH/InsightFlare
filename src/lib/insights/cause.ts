@@ -17,6 +17,9 @@ export interface InsightCauseItem {
   readonly expected: number;
 }
 
+/** What of a cause can be looked at. */
+export type InsightCauseView = Pick<InsightCauseItem, "metric" | "name">;
+
 /** What most of one change of a day or a week came from. */
 export interface InsightCause {
   /** The signal that it explains. */

@@ -12,7 +12,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { InsightItem, InsightSettings } from "@/lib/insights/api";
-import type { InsightCause } from "@/lib/insights/cause";
+import type { InsightCause, InsightCauseView } from "@/lib/insights/cause";
 import {
   type InsightMetric,
   type InsightSignal,
@@ -295,6 +295,7 @@ export function insightMainSource({
 }
 
 export interface InsightCauseText {
+  readonly view: InsightCauseView;
   readonly label: string;
   readonly name: string;
   /** The numbers behind it. */
@@ -369,6 +370,7 @@ export function insightCauseTexts(
   const copy = messages.insights.cause;
   const count = (value: number) => numberFormat(locale, Math.round(value));
   const items = cause.items.map(({ metric, name, value, expected }) => ({
+    view: { metric, name },
     label: copy[metric],
     name: insightName({ metric, name }, context),
     numbers: formatI18nTemplate(copy.visitors, {
@@ -381,6 +383,7 @@ export function insightCauseTexts(
     ? [
         ...items,
         {
+          view: { metric: "page" as const, name: page.name },
           label: copy.mostly,
           name: insightName({ metric: "page", name: page.name }, context),
           numbers: formatI18nTemplate(copy.events, {

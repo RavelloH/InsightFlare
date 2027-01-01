@@ -482,13 +482,23 @@ function InsightDetails({
       {causes.length > 0 ? (
         <DetailSection title={messages.insights.cause.title}>
           <dl className="space-y-1.5">
-            {causes.map(({ label, name, numbers }) => (
-              <div key={label} className="flex flex-wrap gap-x-2">
+            {causes.map(({ label, name, numbers, view }) => (
+              <div key={label} className="flex flex-wrap items-center gap-x-2">
                 <dt>{label}</dt>
                 <dd className="min-w-0 font-medium break-all text-foreground">
                   {name}
                 </dd>
                 <dd className="tabular-nums">{numbers}</dd>
+                <dd className="ml-auto">
+                  <TableActionButton
+                    label={copy.view}
+                    onClick={() =>
+                      onView({ ...item.signals[0]!, also: view }, timeZone)
+                    }
+                  >
+                    <RiArrowRightUpLine className="size-4" />
+                  </TableActionButton>
+                </dd>
               </div>
             ))}
           </dl>

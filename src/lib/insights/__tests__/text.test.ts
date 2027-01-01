@@ -245,6 +245,25 @@ describe("the data behind a signal", () => {
     });
   });
 
+  it("asks for a cause together with its change", () => {
+    const page = { metric: "page", name: "/docs" };
+    const both = target("source", "a.com", { also: page });
+    const path = decodeURIComponent(both.path);
+    expect(path).toContain("a.com");
+    expect(path).toContain("/docs");
+    expect(path).toContain("scope=session");
+
+    const alone = decodeURIComponent(
+      target("visitors", "", { also: page }).path,
+    );
+    expect(alone).toContain("page.path");
+    expect(alone).not.toContain("scope=");
+
+    const events = target("event", "signup", { also: page }).path;
+    expect(events.startsWith("/events?")).toBe(true);
+    expect(decodeURIComponent(events)).toContain("/docs");
+  });
+
   it("asks for all hosts of a source site", () => {
     const hosts = ["example.com", "www.example.com"];
     const { path } = target("referrer", "example.com", { hosts });
