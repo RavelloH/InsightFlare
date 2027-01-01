@@ -9,6 +9,7 @@ import { RiAddLine, RiCloseLine, RiEditLine } from "@remixicon/react";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { GuidedFields } from "@/lib/custom-dashboards/presets/guided";
+import { daily } from "@/lib/custom-dashboards/presets/metric-groups";
 import {
   cutText,
   fieldName,
@@ -23,7 +24,6 @@ import {
 import {
   answerOf,
   type Answers,
-  daily,
   isAnswered,
   ONE_UNIT,
   type Question,

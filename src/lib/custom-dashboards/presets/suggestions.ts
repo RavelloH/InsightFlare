@@ -1,6 +1,21 @@
 /** The figures an event most likely answers, and what only its owner can tell
  * before they are right. Nothing that would change a figure is guessed. */
 import {
+  isAmountOf,
+  isCode,
+  isDuration,
+  isGrade,
+  isHeld,
+  isMoney,
+  isObject,
+  isOnce,
+  isPrice,
+  isStatus,
+  isTest,
+  named,
+  WAYS,
+} from "./field-hints";
+import {
   answerable,
   choicesOf,
   environmentField,
@@ -12,6 +27,7 @@ import {
   unitHints,
   yesValues,
 } from "./guided";
+import { daily, MAX_SUGGESTED_CARDS } from "./metric-groups";
 import {
   fieldProblem,
   MAX_GROUPS,
@@ -26,8 +42,6 @@ import {
 
 const MIN_SUGGESTIONS = 3;
 export const MAX_SUGGESTIONS = 6;
-/** The cards made of one event's suggestions at the most. */
-export const MAX_SUGGESTED_CARDS = 12;
 /** More ways than these would leave no room for other figures. */
 const MAX_WAYS = 3;
 /** More bars than these say less than the figure as a whole. */
@@ -81,86 +95,6 @@ export interface Suggestion {
   readonly questions: readonly Question[];
 }
 
-const words = (path: string) =>
-  path
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/);
-const named = (path: string, names: readonly string[], text?: RegExp) =>
-  words(path).some((word) => names.includes(word)) || Boolean(text?.test(path));
-
-const isTest = (path: string) =>
-  named(
-    path,
-    ["test", "istest", "sandbox", "debug", "dummy"],
-    /测试|測試|テスト/,
-  );
-const isStatus = (path: string) =>
-  named(
-    path,
-    ["status", "outcome", "result", "state"],
-    /状态|狀態|结果|結果|状況/,
-  );
-const isDuration = (path: string) =>
-  named(
-    path,
-    ["duration", "latency", "elapsed", "ms", "seconds"],
-    /耗时|耗時|时长|時長|所要時間/,
-  );
-const isMoney = (path: string) =>
-  named(
-    path,
-    ["amount", "revenue", "total", "fee", "cost", "cents", "tax", "discount"],
-    /金额|金額|费|費|収益/,
-  );
-const isAmountOf = (path: string) =>
-  named(
-    path,
-    ["quantity", "qty", "weight", "tokens", "bytes", "points", "usage"],
-    /数量|數量|重量|个数|個數/,
-  );
-const isObject = (path: string) =>
-  named(path, ["id", "no", "number", "uuid"], /编号|編號|单号|單號|番号/) &&
-  !named(path, ["request", "trace", "event", "session", "span"]);
-
-/** How much of something an object has, which its last record says. */
-const isHeld = (path: string) =>
-  named(
-    path,
-    ["balance", "remaining", "stock", "inventory", "left"],
-    /余额|餘額|剩余|剩餘|库存|庫存|残高|在庫/,
-  );
-/** Something that is handed in once, so that two records of it are a repeat. */
-const isOnce = (path: string) =>
-  isObject(path) &&
-  named(
-    path,
-    ["order", "transaction", "txn", "trade", "invoice", "payment", "receipt"],
-    /订单|訂單|交易|单号|單號|注文/,
-  );
-/** Numbers that only name something. */
-const isCode = (path: string) =>
-  named(path, [
-    "code",
-    "status",
-    "version",
-    "year",
-    "month",
-    "port",
-    "index",
-    "timestamp",
-    "date",
-    "epoch",
-  ]);
-/** What one of something costs, which the number sold would have to weigh. */
-const isPrice = (path: string) => named(path, ["price"], /单价|單價/);
-/** What a record was marked as at its end, not what it is about. */
-const isGrade = (path: string) =>
-  named(path, ["grade", "level", "tier", "rank"], /等级|等級/);
-/** Two ways that money or goods go, which a total would mix. */
-const WAYS =
-  /^(in|out|credit|debit|income|expense|deposit|withdrawal|inbound|outbound|收入|支出|入账|出账|转入|转出|入|出)$/i;
-
 /** What was answered. A field that the records of another time do not have is no
  * answer to them. */
 export const answerOf = (
@@ -185,12 +119,6 @@ export function questionsOf(suggestions: readonly Suggestion[]) {
     for (const question of questions) found.set(question.id, question);
   return [...found.values()];
 }
-
-/** The same figure, a day at a time. */
-export const daily = (metric: Metric): Metric => ({
-  ...metric,
-  groups: [{ kind: "time", interval: "day" }, ...metric.groups.slice(0, 1)],
-});
 
 export function suggestMetrics({
   eventKey,

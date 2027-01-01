@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { analysisOfCards } from "@/lib/custom-dashboards/editor/metric-cards";
 import type { GuidedField } from "@/lib/custom-dashboards/presets/guided";
+import { MAX_SUGGESTED_CARDS } from "@/lib/custom-dashboards/presets/metric-groups";
 import {
   metricLabels,
   metricTitle,
@@ -14,7 +15,6 @@ import {
 import {
   type Answers,
   isAnswered,
-  MAX_SUGGESTED_CARDS,
   MAX_SUGGESTIONS,
   ONE_UNIT,
   questionsOf,

@@ -1,0 +1,88 @@
+/** What a field's name hints at. A hint orders what is offered and raises a
+ * question; it never says what a number means. */
+const words = (path: string) =>
+  path
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+export const named = (path: string, names: readonly string[], text?: RegExp) =>
+  words(path).some((word) => names.includes(word)) || Boolean(text?.test(path));
+
+export const isTest = (path: string) =>
+  named(
+    path,
+    ["test", "istest", "sandbox", "debug", "dummy"],
+    /测试|測試|テスト/,
+  );
+export const isStatus = (path: string) =>
+  named(
+    path,
+    ["status", "outcome", "result", "state"],
+    /状态|狀態|结果|結果|状況/,
+  );
+export const isDuration = (path: string) =>
+  named(
+    path,
+    ["duration", "latency", "elapsed", "ms", "seconds"],
+    /耗时|耗時|时长|時長|所要時間/,
+  );
+export const isMoney = (path: string) =>
+  named(
+    path,
+    ["amount", "revenue", "total", "fee", "cost", "cents", "tax", "discount"],
+    /金额|金額|费|費|収益/,
+  );
+export const isAmountOf = (path: string) =>
+  named(
+    path,
+    ["quantity", "qty", "weight", "tokens", "bytes", "points", "usage"],
+    /数量|數量|重量|个数|個數/,
+  );
+export const isObject = (path: string) =>
+  named(path, ["id", "no", "number", "uuid"], /编号|編號|单号|單號|番号/) &&
+  !named(path, ["request", "trace", "event", "session", "span"]);
+
+/** How much of something an object has, which its last record says. */
+export const isHeld = (path: string) =>
+  named(
+    path,
+    ["balance", "remaining", "stock", "inventory", "left"],
+    /余额|餘額|剩余|剩餘|库存|庫存|残高|在庫/,
+  );
+/** Something that is handed in once, so that two records of it are a repeat. */
+export const isOnce = (path: string) =>
+  isObject(path) &&
+  named(
+    path,
+    ["order", "transaction", "txn", "trade", "invoice", "payment", "receipt"],
+    /订单|訂單|交易|单号|單號|注文/,
+  );
+/** Numbers that only name something. */
+export const isCode = (path: string) =>
+  named(path, [
+    "code",
+    "status",
+    "version",
+    "year",
+    "month",
+    "port",
+    "index",
+    "timestamp",
+    "date",
+    "epoch",
+  ]);
+/** What one of something costs, which the number sold would have to weigh. */
+export const isPrice = (path: string) => named(path, ["price"], /单价|單價/);
+/** What a record was marked as at its end, not what it is about. */
+export const isGrade = (path: string) =>
+  named(path, ["grade", "level", "tier", "rank"], /等级|等級/);
+/** How something stood before the record, which is not how it stands. */
+export const isEarlier = (path: string) =>
+  named(
+    path,
+    ["from", "previous", "prev", "prior", "old", "before"],
+    /原状态|原狀態|之前|变更前|變更前/,
+  );
+/** Two ways that money or goods go, which a total would mix. */
+export const WAYS =
+  /^(in|out|credit|debit|income|expense|deposit|withdrawal|inbound|outbound|sale|purchase|payment|charge|refund|收入|支出|入账|出账|转入|转出|付款|销售|退款|入|出)$/i;
