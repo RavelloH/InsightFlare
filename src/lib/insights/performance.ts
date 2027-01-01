@@ -123,14 +123,20 @@ export class PerfCounter {
       [...cells.values()].reduce((sum, cell) => sum + cellSize(cell), 0);
     const pages = [...this.scopes]
       .filter(([name]) => name !== "")
-      .sort(([, left], [, right]) => size(right.cells) - size(left.cells))
+      .sort(
+        ([leftName, left], [rightName, right]) =>
+          size(right.cells) - size(left.cells) ||
+          (leftName < rightName ? -1 : leftName > rightName ? 1 : 0),
+      )
       .slice(0, MAX_PAGES);
     const site = this.scopes.get("");
     return Object.fromEntries(
       [...(site ? [["", site] as const] : []), ...pages].map(
         ([name, { visitors, cells }]) => {
           const sorted = [...cells].sort(
-            ([, left], [, right]) => cellSize(right) - cellSize(left),
+            ([leftKey, left], [rightKey, right]) =>
+              cellSize(right) - cellSize(left) ||
+              (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0),
           );
           const kept = new Map(sorted.slice(0, MAX_CELLS));
           for (const [, cell] of sorted.slice(MAX_CELLS)) {

@@ -9,6 +9,7 @@ import {
   isNotNull,
   jsonExtractText,
   max,
+  neq,
   param,
   project,
   scan,
@@ -339,6 +340,8 @@ export async function readToldInsights(
   rule: NotificationRule,
   /** For what is sent at once: the time from which on changes were sent. */
   liveSince?: number,
+  /** Exact in-flight message ID being resumed, not yet proof of completed delivery. */
+  excludeMessageId?: string,
 ): Promise<ReadonlyMap<string, number>> {
   const messages = scan(schema.notification_messages);
   const recent = filter(
@@ -350,6 +353,9 @@ export async function readToldInsights(
         messages.columns.created_at,
         param(liveSince ?? rule.lastTriggeredAt ?? 0),
       ),
+      ...(excludeMessageId
+        ? [neq(messages.columns.id, param(excludeMessageId))]
+        : []),
     ),
   );
   const { results } = await createD1DatabaseClient(env.DB).all(

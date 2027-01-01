@@ -18,6 +18,7 @@ import {
   runNotificationTick,
   sendLiveInsightsWithProgress,
 } from "@/lib/notifications/edge/notification-task";
+import type * as RuleStoreModule from "@/lib/notifications/edge/rule-store";
 import type { NotificationRule } from "@/lib/notifications/edge/rule-store";
 import type { NotificationMessage } from "@/lib/notifications/message";
 const listDueNotificationRules = vi.hoisted(() => vi.fn());
@@ -1539,6 +1540,253 @@ describe("notification task", () => {
         )
         .all() as { user_id: string }[];
       expect(rows.map((row) => row.user_id)).toEqual(["a", "b", "c"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("resumes pending live-insight delivery idempotently on real SQLite without filtering out the pending row while preserving reauthorization", async () => {
+    const startSec = 1_700_000_000;
+    const yesterday = Math.floor(startSec / 86_400) - 1;
+    setE2eClock(startSec * 1000);
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(readFileSync("docs/schema.sql", "utf8"));
+      const seedDatabase = (ruleId: string, insightId: string) => {
+        db.exec(`
+          PRAGMA foreign_keys = ON;
+          INSERT OR IGNORE INTO users (id, username, email) VALUES
+            ('a', 'ua', 'a@example.test'),
+            ('b', 'ub', 'b@example.test'),
+            ('c', 'uc', 'c@example.test');
+          INSERT OR IGNORE INTO teams (id, name, slug, owner_user_id)
+            VALUES ('team-1', 'Team', 'team', 'a');
+          INSERT OR IGNORE INTO sites (id, team_id, name, domain)
+            VALUES ('site-1', 'team-1', 'Site', 'example.com');
+          INSERT OR REPLACE INTO team_members (team_id, user_id, role, site_ids_json) VALUES
+            ('team-1', 'a', 'owner', '["site-1"]'),
+            ('team-1', 'b', 'member', '["site-1"]'),
+            ('team-1', 'c', 'member', '["site-1"]');
+          INSERT OR IGNORE INTO site_insight_settings (
+            site_id, enabled, time_zone, run_slot, first_day, last_day, updated_at
+          ) VALUES ('site-1', 1, 'UTC', 6, 0, ${yesterday}, 0);
+          INSERT INTO notification_rules (
+            id, team_id, site_id, name, type, enabled, schedule_json,
+            condition_json, recipient_json, state_json, created_at, updated_at
+          ) VALUES (
+            '${ruleId}', 'team-1', 'site-1', 'Live Insights', 'health', 1,
+            '{"kind":"daily","time":"09:00","timezone":"UTC"}',
+            '{"check":"insight","categories":["traffic"],"direction":"both","importantOnly":false,"moments":["live"]}',
+            '{"mode":"all_team_members"}',
+            '{"insight":{"cursor":0}}',
+            ${startSec - 600}, ${startSec - 600}
+          );
+          INSERT INTO site_insights (
+            id, site_id, family, direction, status, important,
+            start_day, last_day, time_zone, data_json, created_at, updated_at
+          ) VALUES (
+            '${insightId}', 'site-1', 'traffic', 'up', 'open', 1,
+            ${yesterday}, ${yesterday}, 'UTC',
+            '${JSON.stringify({
+              signals: [
+                {
+                  metric: "visitors",
+                  name: "",
+                  window: "hours",
+                  value: 300,
+                  expected: 100,
+                  change: 2,
+                  strong: true,
+                  day: yesterday,
+                },
+              ],
+              live: {
+                toldAt: startSec * 1000,
+                hourly: { at: startSec * 1000, now: 300, usual: 100 },
+              },
+              peak: 200,
+              automated: false,
+            })}',
+            ${startSec * 1000}, ${startSec * 1000}
+          );
+          INSERT INTO site_insight_changes (
+            insight_id, site_id, kind, day, notifiable, data_json, created_at
+          ) VALUES (
+            '${insightId}', 'site-1', 'live', ${yesterday}, 1,
+            '${JSON.stringify({
+              lead: {
+                metric: "visitors",
+                name: "",
+                window: "hours",
+                value: 300,
+                expected: 100,
+                change: 2,
+                strong: true,
+                day: yesterday,
+              },
+              live: 1,
+            })}',
+            ${startSec * 1000}
+          );
+        `);
+      };
+
+      const realEnv = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "test-secret",
+      } as never;
+
+      const actualMessageStore = await vi.importActual<
+        typeof MessageStoreModule
+      >("@/lib/notifications/edge/message-store");
+      const actualRuleStore = await vi.importActual<typeof RuleStoreModule>(
+        "@/lib/notifications/edge/rule-store",
+      );
+
+      listEnabledHealthRules.mockImplementation((envArg) =>
+        actualRuleStore.listEnabledHealthRules(envArg),
+      );
+      resolveNotificationRecipients.mockImplementation((envArg, ruleArg) =>
+        actualRuleStore.resolveNotificationRecipients(envArg, ruleArg),
+      );
+      createNotificationMessage.mockImplementation((envArg, input) =>
+        actualMessageStore.createNotificationMessage(envArg, input),
+      );
+      loadNotificationChart.mockResolvedValue(null);
+
+      // Case 1: Same rights & window — b's pending durable row must be resumed,
+      // not filtered out by readToldInsights as a prior live receipt.
+      seedDatabase("rule-live-1", "ins-live-1");
+      let failBTransportOnce = true;
+      const delivered: string[] = [];
+      deliverNotificationMessage.mockImplementation(async (envArg, msg) => {
+        if (msg.userId === "b" && failBTransportOnce) {
+          failBTransportOnce = false;
+          throw new Error("Too many subrequests");
+        }
+        delivered.push(msg.userId);
+        return actualMessageStore.updateNotificationDeliveryResult(envArg, {
+          messageId: msg.id,
+          status: "sent",
+          channels: { inApp: true, email: true },
+          deliveryResults: {
+            inApp: { status: "sent" },
+            email: { status: "sent" },
+          },
+        });
+      });
+
+      const first = await sendLiveInsightsWithProgress({
+        ...context(),
+        env: realEnv,
+      });
+      expect(first.done).toBe(false);
+      expect(first.failed).toBe(0);
+      expect(first.activeRuleId).toBe("rule-live-1");
+      expect(first.lastUserId).toBe("a");
+      expect(first.pendingDelivery).toMatchObject({
+        userId: "b",
+        messageId: expect.any(String),
+      });
+      expect(delivered).toEqual(["a"]);
+
+      const afterFirst = db
+        .prepare(
+          "SELECT user_id, delivery_status FROM notification_messages WHERE rule_id = 'rule-live-1' ORDER BY user_id",
+        )
+        .all() as { user_id: string; delivery_status: string }[];
+      expect(afterFirst).toEqual([
+        { user_id: "a", delivery_status: "sent" },
+        { user_id: "b", delivery_status: "created" },
+      ]);
+
+      const serialized = JSON.parse(JSON.stringify(first)) as {
+        lastRuleId?: string;
+        activeRuleId?: string;
+        lastUserId?: string;
+        batchId?: string;
+        pendingDelivery?: { userId: string; messageId: string };
+      };
+      const resumed = await sendLiveInsightsWithProgress(
+        { ...context(), env: realEnv },
+        {
+          afterRuleId: serialized.lastRuleId,
+          activeRuleId: serialized.activeRuleId,
+          afterUserId: serialized.lastUserId,
+          batchId: serialized.batchId,
+          pendingDelivery: serialized.pendingDelivery,
+        },
+      );
+      expect(resumed).toMatchObject({ done: true, failed: 0 });
+      expect(delivered).toEqual(["a", "b", "c"]);
+
+      const afterResume = db
+        .prepare(
+          "SELECT user_id, delivery_status FROM notification_messages WHERE rule_id = 'rule-live-1' ORDER BY user_id",
+        )
+        .all() as { user_id: string; delivery_status: string }[];
+      expect(afterResume).toEqual([
+        { user_id: "a", delivery_status: "sent" },
+        { user_id: "b", delivery_status: "sent" },
+        { user_id: "c", delivery_status: "sent" },
+      ]);
+
+      // Case 2: Reauthorization preserved — if b loses site access before resume,
+      // b's pending row must NOT be delivered on continuation.
+      db.exec(
+        "UPDATE notification_rules SET enabled = 0 WHERE id = 'rule-live-1'",
+      );
+      seedDatabase("rule-live-2", "ins-live-2");
+      let failBTransportCase2 = true;
+      const delivered2: string[] = [];
+      deliverNotificationMessage.mockImplementation(async (envArg, msg) => {
+        if (msg.userId === "b" && failBTransportCase2) {
+          failBTransportCase2 = false;
+          throw new Error("Too many subrequests");
+        }
+        delivered2.push(msg.userId);
+        return actualMessageStore.updateNotificationDeliveryResult(envArg, {
+          messageId: msg.id,
+          status: "sent",
+          channels: { inApp: true, email: true },
+          deliveryResults: {
+            inApp: { status: "sent" },
+            email: { status: "sent" },
+          },
+        });
+      });
+
+      const first2 = await sendLiveInsightsWithProgress({
+        ...context(),
+        env: realEnv,
+      });
+      expect(first2.done).toBe(false);
+      expect(first2.pendingDelivery?.userId).toBe("b");
+
+      // Revoke b's access to site-1 before continuation (restrict b to another site).
+      db.exec(
+        "UPDATE team_members SET site_ids_json = '[\"other-site\"]' WHERE team_id = 'team-1' AND user_id = 'b'",
+      );
+
+      const serialized2 = JSON.parse(JSON.stringify(first2)) as {
+        lastRuleId?: string;
+        activeRuleId?: string;
+        lastUserId?: string;
+        batchId?: string;
+        pendingDelivery?: { userId: string; messageId: string };
+      };
+      const resumed2 = await sendLiveInsightsWithProgress(
+        { ...context(), env: realEnv },
+        {
+          afterRuleId: serialized2.lastRuleId,
+          activeRuleId: serialized2.activeRuleId,
+          afterUserId: serialized2.lastUserId,
+          batchId: serialized2.batchId,
+          pendingDelivery: serialized2.pendingDelivery,
+        },
+      );
+      expect(resumed2).toMatchObject({ done: true, failed: 0 });
+      expect(delivered2).toEqual(["a", "c"]);
     } finally {
       db.close();
     }

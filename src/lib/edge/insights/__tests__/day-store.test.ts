@@ -1203,4 +1203,133 @@ describe("insight days", () => {
     expect(visitPagesRead).toBe(0);
     expect(tightBudget.used()).toBeLessThanOrEqual(24);
   });
+
+  it("avoids quadratic materialized-CTE joins in sql_landings and aligns deterministic top-10 performance ties with countDay", async () => {
+    const day = dayOf("2026-12-10");
+    const dayStart = insightDayStartMs(day, TIME_ZONE);
+    const pk = sitePk(SITE);
+    const insertStmt = db.prepare(`
+      INSERT INTO visits (
+        visit_id, site_id, site_pk, visitor_id, session_id, status,
+        started_at, last_activity_at, duration_ms, pathname, hostname,
+        referrer_host, country, browser, device_type, perf_lcp_ms
+      )
+      VALUES (?, ?, ?, ?, ?, 'finalized', ?, ?, ?, ?, 'example.com', ?, 'DE', 'Chrome', 'desktop', ?)
+    `);
+    db.exec("BEGIN");
+    // 1 lookback visit for session-0 so first-referrer attribution crosses midnight.
+    insertStmt.run(
+      "v-lookback-0",
+      SITE,
+      pk,
+      "vis-0",
+      "sess-0",
+      dayStart - 60_000,
+      dayStart - 60_000,
+      500,
+      "/landing",
+      "lookback.example",
+      null,
+    );
+    // 600 day visits across 300 sessions and 20 tied performance paths (/path-0../path-19).
+    for (let i = 0; i < 600; i += 1) {
+      const sess = i % 300;
+      const at = dayStart + i * 1000;
+      insertStmt.run(
+        `v-scale-${i}`,
+        SITE,
+        pk,
+        `vis-${sess}`,
+        `sess-${sess}`,
+        at,
+        at,
+        i % 3 === 0 ? 15_000 : 1000,
+        `/path-${i % 20}`,
+        sess === 0 ? "example.com" : `ref-${sess % 15}.example`,
+        1200 + (i % 500),
+      );
+    }
+    db.exec("COMMIT");
+
+    const capturedBindings: Binding[][] = [];
+    const capturedSql: string[] = [];
+    const inspectedEnv = {
+      DB: createSqliteD1Database(db, {
+        preparedSql: capturedSql,
+        bindings: capturedBindings,
+      }),
+      MAIN_SECRET: "test-secret",
+    } as unknown as Env;
+
+    const fromSql = await countDayBySqlBatch(
+      inspectedEnv,
+      SITE,
+      TIME_ZONE,
+      day,
+    );
+
+    // Verify sql_landings uses indexed visits scan + co-routines (no materialized CTE join).
+    const landingsIdx = capturedSql.findIndex((sql) =>
+      sql.includes("per_session"),
+    );
+    expect(landingsIdx).toBeGreaterThanOrEqual(0);
+    const planRows = db
+      .prepare(`EXPLAIN QUERY PLAN ${capturedSql[landingsIdx]!}`)
+      .all(...(capturedBindings[landingsIdx] as Binding[])) as {
+      detail: string;
+    }[];
+    const planText = planRows.map((row) => row.detail).join("\n");
+    expect(planText).toContain("idx_visits_site_pk_started_at");
+    expect(planText).not.toContain("MATERIALIZE");
+
+    // Verify exact parity with normal JS countDay including tied top-10 performance pages
+    // and lookback first-referrer engagement attribution.
+    await buildInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const [fromJs] = await readInsightDays(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+    const jsSplits = await readInsightSplits(
+      env,
+      { siteId: SITE, timeZone: TIME_ZONE },
+      [day],
+    );
+    const jsPerf = await readInsightPerf(env, {
+      siteId: SITE,
+      timeZone: TIME_ZONE,
+      firstDay: day,
+      lastDay: day,
+    });
+
+    const expectedTopPages = [
+      "/path-0",
+      "/path-1",
+      "/path-10",
+      "/path-11",
+      "/path-12",
+      "/path-13",
+      "/path-14",
+      "/path-15",
+      "/path-16",
+      "/path-17",
+    ];
+    expect(
+      Object.keys(jsPerf.get(day) ?? {}).filter((scope) => scope !== ""),
+    ).toEqual(expectedTopPages);
+    expect(
+      Object.keys(fromSql.summary.perf ?? {}).filter((scope) => scope !== ""),
+    ).toEqual(expectedTopPages);
+    expect(fromSql.summary.perf).toEqual(jsPerf.get(day));
+    expect(fromSql.summary.landed).toEqual(fromJs!.landed);
+    expect(fromSql.summary.engaged).toEqual(fromJs!.engaged);
+    expect(fromSql.summary.landed?.["lookback.example"]).toEqual([1, 1]);
+    expect(fromSql.summary.splits).toEqual(jsSplits.get(day));
+  });
 });

@@ -250,7 +250,11 @@ function countLandings(
   const largest = (of: 0 | 1) =>
     [...counts]
       .filter(([, count]) => count[of] > 0)
-      .sort(([, left], [, right]) => right[of] - left[of])
+      .sort(
+        ([leftHost, left], [rightHost, right]) =>
+          right[of] - left[of] ||
+          (leftHost < rightHost ? -1 : leftHost > rightHost ? 1 : 0),
+      )
       .slice(0, MAX_INSIGHT_NAMES);
   return {
     engaged: Object.fromEntries(
@@ -312,7 +316,7 @@ const PERF_SCOPES_CTE = `
     FROM pv
     WHERE page <> ''
     GROUP BY page
-    ORDER BY SUM(samples) DESC
+    ORDER BY SUM(samples) DESC, page
     LIMIT ${PERF_MAX_PAGES}
   ),
   scoped AS (
@@ -330,30 +334,33 @@ const SPLIT_DAY_VISITS_CTE = `
       AND started_at >= ?2 AND started_at < ?4
       AND ${NOT_LOCAL_HOST_SQL}
   ),
-  session_ref AS (
-    SELECT session_id, referrer FROM (
-      SELECT session_id, COALESCE(referrer_host, '') AS referrer,
-        ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at, rowid) AS rn
-      FROM visits
-      WHERE site_pk = ${SITE_PK_PARAM1_SQL}
-        AND started_at >= ?3 AND started_at < ?4
-        AND ${NOT_LOCAL_HOST_SQL}
-    ) WHERE rn = 1
+  session_visits AS (
+    SELECT
+      visitor_id,
+      started_at,
+      FIRST_VALUE(COALESCE(referrer_host, '')) OVER (
+        PARTITION BY session_id ORDER BY started_at, rowid
+      ) AS first_referrer,
+      COALESCE(pathname, '') AS page,
+      COALESCE(country, '') AS country,
+      COALESCE(utm_campaign, '') AS campaign
+    FROM visits
+    WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+      AND started_at >= ?3 AND started_at < ?4
+      AND ${NOT_LOCAL_HOST_SQL}
   ),
   dv AS (
-    SELECT v.visitor_id,
+    SELECT
+      visitor_id,
       CASE
-        WHEN sr.referrer <> '' AND sr.referrer IN (SELECT host FROM own_hosts)
-        THEN '' ELSE sr.referrer
+        WHEN first_referrer <> '' AND first_referrer IN (SELECT host FROM own_hosts)
+        THEN '' ELSE first_referrer
       END AS source,
-      COALESCE(v.pathname, '') AS page,
-      COALESCE(v.country, '') AS country,
-      COALESCE(v.utm_campaign, '') AS campaign
-    FROM visits v
-    JOIN session_ref sr ON sr.session_id = v.session_id
-    WHERE v.site_pk = ${SITE_PK_PARAM1_SQL}
-      AND v.started_at >= ?2 AND v.started_at < ?4
-      AND ${NOT_LOCAL_HOST_SQL}
+      page,
+      country,
+      campaign
+    FROM session_visits
+    WHERE started_at >= ?2
   )`;
 
 function splitPairSql(
@@ -564,36 +571,42 @@ export async function countDayBySqlBatch(
       tag: "insights.days.sql_own_hosts",
     },
     {
-      sql: `WITH session_ref AS (
-          SELECT session_id, referrer FROM (
-            SELECT session_id, COALESCE(referrer_host, '') AS referrer,
-              ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at, rowid) AS rn
-            FROM visits
-            WHERE site_pk = ${SITE_PK_PARAM1_SQL}
-              AND started_at >= ?3 AND started_at < ?4
-              AND ${NOT_LOCAL_HOST_SQL}
-          ) WHERE rn = 1
-        ),
-        day_sessions AS (
-          SELECT session_id,
+      sql: `WITH ordered AS (
+          SELECT
+            session_id,
+            COALESCE(referrer_host, '') AS referrer,
+            CASE WHEN started_at >= ?2 THEN 1 ELSE 0 END AS in_day,
             CASE
-              WHEN COUNT(*) >= 2
-                OR COALESCE(SUM(CASE WHEN COALESCE(duration_ms, 0) > 0 THEN duration_ms ELSE 0 END), 0) >= ${ENGAGED_MS}
-              THEN 1 ELSE 0
-            END AS is_engaged
+              WHEN started_at >= ?2 AND COALESCE(duration_ms, 0) > 0 THEN duration_ms
+              ELSE 0
+            END AS day_dur,
+            ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at, rowid) AS rn
           FROM visits
           WHERE site_pk = ${SITE_PK_PARAM1_SQL}
-            AND started_at >= ?2 AND started_at < ?4
+            AND started_at >= ?3 AND started_at < ?4
             AND ${NOT_LOCAL_HOST_SQL}
+        ),
+        per_session AS (
+          SELECT
+            MAX(CASE WHEN rn = 1 THEN referrer END) AS referrer,
+            SUM(in_day) AS day_pages,
+            SUM(day_dur) AS day_duration
+          FROM ordered
           GROUP BY session_id
+          HAVING SUM(in_day) > 0
         )
-        SELECT sr.referrer AS name,
+        SELECT
+          referrer AS name,
           COUNT(*) AS landed,
-          SUM(ds.is_engaged) AS engaged
-        FROM day_sessions ds
-        JOIN session_ref sr ON sr.session_id = ds.session_id
-        WHERE sr.referrer <> ''
-        GROUP BY sr.referrer`,
+          SUM(
+            CASE
+              WHEN day_pages >= 2 OR day_duration >= ${ENGAGED_MS} THEN 1
+              ELSE 0
+            END
+          ) AS engaged
+        FROM per_session
+        WHERE referrer <> ''
+        GROUP BY referrer`,
       bindings: [siteId, startMs, lookbackStartMs, endMs],
       tag: "insights.days.sql_landings",
     },
@@ -609,7 +622,7 @@ export async function countDayBySqlBatch(
       sql: `WITH ${PERF_SCOPES_CTE},
         ranked_cells AS (
           SELECT scope, cell,
-            ROW_NUMBER() OVER (PARTITION BY scope ORDER BY SUM(samples) DESC) AS rn
+            ROW_NUMBER() OVER (PARTITION BY scope ORDER BY SUM(samples) DESC, cell) AS rn
           FROM scoped
           GROUP BY scope, cell
         ),
@@ -644,23 +657,21 @@ export async function countDayBySqlBatch(
       tag: "insights.days.sql_perf_buckets",
     },
     {
-      sql: `WITH session_first AS (
-          SELECT session_id, is_ai FROM (
-            SELECT session_id,
-              CASE WHEN ${buildTrafficChannelSqlExpression()} = 'ai_assistant' THEN 1 ELSE 0 END AS is_ai,
-              ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at, rowid) AS rn
-            FROM visits
-            WHERE site_pk = ${SITE_PK_PARAM1_SQL}
-              AND started_at >= ?3 AND started_at < ?4
-              AND ${NOT_LOCAL_HOST_SQL}
-          ) WHERE rn = 1 AND is_ai = 1
+      sql: `WITH session_visits AS (
+          SELECT
+            visitor_id,
+            started_at,
+            FIRST_VALUE(
+              CASE WHEN ${buildTrafficChannelSqlExpression()} = 'ai_assistant' THEN 1 ELSE 0 END
+            ) OVER (PARTITION BY session_id ORDER BY started_at, rowid) AS is_ai
+          FROM visits
+          WHERE site_pk = ${SITE_PK_PARAM1_SQL}
+            AND started_at >= ?3 AND started_at < ?4
+            AND ${NOT_LOCAL_HOST_SQL}
         )
-        SELECT COUNT(DISTINCT v.visitor_id) AS ai
-        FROM visits v
-        JOIN session_first sf ON sf.session_id = v.session_id
-        WHERE v.site_pk = ${SITE_PK_PARAM1_SQL}
-          AND v.started_at >= ?2 AND v.started_at < ?4
-          AND ${NOT_LOCAL_HOST_SQL}`,
+        SELECT COUNT(DISTINCT visitor_id) AS ai
+        FROM session_visits
+        WHERE started_at >= ?2 AND is_ai = 1`,
       bindings: [siteId, startMs, lookbackStartMs, endMs],
       tag: "insights.days.sql_ai",
     },
@@ -767,7 +778,11 @@ export async function countDayBySqlBatch(
   const largestLanding = (of: 0 | 1) =>
     [...landingRows]
       .filter(([, count]) => count[of] > 0)
-      .sort(([, left], [, right]) => right[of] - left[of])
+      .sort(
+        ([leftHost, left], [rightHost, right]) =>
+          right[of] - left[of] ||
+          (leftHost < rightHost ? -1 : leftHost > rightHost ? 1 : 0),
+      )
       .slice(0, MAX_INSIGHT_NAMES);
   const engaged: InsightCounts = Object.fromEntries(
     largestLanding(1).map(([host, [, engagedCount]]) => [host, engagedCount]),

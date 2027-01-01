@@ -156,6 +156,7 @@ async function recipientDrafts(
   env: Env,
   rule: NotificationRule,
   { message, insights }: TriggeredEvaluation,
+  pendingDelivery?: PendingNotificationDelivery,
 ): Promise<{ user: NotificationRecipient; draft: NotificationMessageDraft }[]> {
   const recipients = await resolveNotificationRecipients(env, rule);
   if (!insights || recipients.length === 0)
@@ -168,6 +169,7 @@ async function recipientDrafts(
     env,
     rule,
     isLive ? insights.since : undefined,
+    pendingDelivery?.messageId,
   );
   const toldLive = isLive ? null : insights.toldLive;
   const receipts =
@@ -354,7 +356,9 @@ async function createAndDeliverMessages(
   if (pendingDelivery && lastUserId && pendingDelivery.userId <= lastUserId) {
     pendingDelivery = undefined;
   }
-  const allRecipients = (await recipientDrafts(env, rule, evaluation))
+  const allRecipients = (
+    await recipientDrafts(env, rule, evaluation, pendingDelivery)
+  )
     .slice()
     .sort((left, right) =>
       left.user.id < right.user.id ? -1 : left.user.id > right.user.id ? 1 : 0,
