@@ -51,10 +51,11 @@ const per = (
   operation: EventPerObject["operation"],
   field: string,
   having?: EventPerObject["having"],
+  valueType: "string" | "number" | "boolean" = "number",
 ) => ({
   by: by(path),
   operation,
-  field: propertyField(field, "number"),
+  field: propertyField(field, valueType),
   ...(having ? { having } : {}),
 });
 type Selection = Omit<Parameters<typeof eventQuery>[3] & {}, "measures"> & {
@@ -333,6 +334,59 @@ describe("events reduced per object", () => {
     ).toEqual([...last.values()]);
   });
 
+  it("keeps a text, or a yes or no, that an object had last", async () => {
+    recordEvents(db, "business", [
+      { orderId: "a", state: "paid", ok: true },
+      { orderId: "b", state: "paid", ok: false },
+      { orderId: "a", state: "it's sent", ok: false },
+      // Says nothing of its state, and hides nothing.
+      { orderId: "b", note: "x" },
+      { orderId: "c", state: "paid", ok: true },
+    ]);
+    const state = propertyField("/state", "string");
+    const last = (
+      path: string,
+      valueType: "string" | "boolean",
+      having?: EventPerObject["having"],
+      operation: EventPerObject["operation"] = "last",
+    ) => per("/orderId", operation, path, having, valueType);
+    const orders = { orders: countOf("event") };
+    const sorted = (rows: Awaited<ReturnType<typeof read>>) =>
+      rows.map((row) => JSON.stringify(row)).sort();
+    expect(
+      sorted(
+        await read({
+          dimensions: { state },
+          measures: orders,
+          perObject: last("/state", "string"),
+        }),
+      ),
+    ).toEqual(
+      sorted([
+        { state: "it's sent", orders: 1 },
+        { state: "paid", orders: 2 },
+      ]),
+    );
+    const those = (
+      path: string,
+      valueType: "string" | "boolean",
+      value: string | boolean,
+      operation?: EventPerObject["operation"],
+    ) =>
+      read({
+        measures: orders,
+        perObject: last(path, valueType, { operator: "eq", value }, operation),
+      });
+    expect(await those("/state", "string", "it's sent")).toEqual([
+      { orders: 1 },
+    ]);
+    expect(await those("/state", "string", "paid", "first")).toEqual([
+      { orders: 3 },
+    ]);
+    expect(await those("/ok", "boolean", true)).toEqual([{ orders: 1 }]);
+    expect(await those("/ok", "boolean", false)).toEqual([{ orders: 2 }]);
+  });
+
   it("tells a text from a number, and never mixes them up", async () => {
     recordEvents(db, "business", [
       { orderId: "7", amount: 1 },
@@ -407,6 +461,30 @@ describe("what may be asked per object", () => {
         statisticRollup: { by: "visitor", operation: "sum" },
       }),
     ).toBe(false);
+  });
+
+  it("compares a text or a yes or no only as the same", () => {
+    const text = (
+      operation: EventPerObject["operation"],
+      having?: EventPerObject["having"],
+      valueType: "string" | "boolean" = "string",
+    ) =>
+      ok({
+        perObject: per("/orderId", operation, "/state", having, valueType),
+      });
+    for (const operation of ["last", "first", "count"] as const)
+      expect(text(operation)).toBe(true);
+    for (const operation of ["min", "max", "sum"] as const)
+      expect(text(operation)).toBe(false);
+    expect(text("last", { operator: "eq", value: "paid" })).toBe(true);
+    expect(text("last", { operator: "eq", value: true }, "boolean")).toBe(true);
+    expect(text("last", { operator: "gt", value: "paid" })).toBe(false);
+    expect(text("last", { operator: "eq", value: 1 })).toBe(false);
+    expect(text("last", { operator: "eq", value: "true" }, "boolean")).toBe(
+      false,
+    );
+    expect(text("count", { operator: "gte", value: 2 })).toBe(true);
+    expect(text("count", { operator: "eq", value: "paid" })).toBe(false);
   });
 
   it("treats how many events an object has as no amount of money", () => {

@@ -155,7 +155,8 @@ export interface MetricEach {
   /** The field that names the object, or whose records they are. */
   readonly by: string;
   readonly keep: (typeof EACH_KEEPS)[number];
-  /** Of a count, the value that an object has to reach to be counted. */
+  /** Of a count, the value that an object has to reach to be counted, or
+   * "present" for any it has. */
   readonly reach?: {
     readonly path: string;
     readonly operator: ConditionOperator;
@@ -250,7 +251,8 @@ export const MAX_ROWS = 400;
  * eight reads of a hundred rows. */
 const MAX_ROWS_APART = 200;
 export const MAX_GROUPS = 1000;
-export const MAX_SAMPLES = 20_000;
+/** As many as one read returns when all of them differ, however long. */
+export const MAX_SAMPLES = 30_000;
 const FILTER_LENGTH = 65_536;
 const isNumber = (text: string) =>
   /^-?\d+(\.\d+)?$/.test(text) && Number.isFinite(Number(text));
@@ -289,6 +291,30 @@ const literal = (field: GuidedField, value: string) =>
 export const REACHES: Partial<
   Record<ConditionOperator, "eq" | "gt" | "gte" | "lt" | "lte">
 > = { is: "eq", gt: "gt", gte: "gte", lt: "lt", lte: "lte" };
+/** How the one value kept of a field of this type can be compared. */
+export const reachesOf = (
+  keep: MetricEach["keep"],
+  field: GuidedField | undefined,
+): readonly ConditionOperator[] => {
+  const compares: ConditionOperator[] = ["is", "gt", "gte", "lt", "lte"];
+  if (keep === "count") return compares;
+  if (keep !== "latest" && keep !== "first") return compares;
+  return !field || field.valueType === "number" || field.numbers
+    ? ["present", ...compares]
+    : ["present", "is"];
+};
+/** Whether what an object had last is a text, or a yes or no. */
+export const keepsText = (
+  { operation, path }: Pick<Metric, "operation" | "path">,
+  fields: readonly GuidedField[],
+) => {
+  const field = fields.find((entry) => entry.path === path);
+  return (
+    operation === "latest" &&
+    (field?.valueType === "string" || field?.valueType === "boolean") &&
+    !field.numbers
+  );
+};
 /** How many periods the 90 days that a query covers can touch. */
 const PERIODS = { day: 91, week: 14, month: 5 } as const;
 const SYMBOLS = { gt: "gt", gte: "gte", lt: "lt", lte: "lte" } as const;
@@ -514,6 +540,12 @@ export function compileMetric({
       : operation === "count"
         ? reach?.path
         : metric.path);
+  const kept = reduced ? fieldAt(reduced) : undefined;
+  const reaches = reach && reachesOf(each!.keep, kept);
+  /** What is only looked up or compared as it is may be anything. */
+  const plain =
+    reach !== undefined &&
+    (reach.operator === "present" || !reaches!.includes("gt"));
   if (
     each &&
     (!each.by ||
@@ -521,13 +553,36 @@ export function compileMetric({
       fieldAt(each.by)?.valueType === "boolean" ||
       !reduced?.startsWith("/") ||
       (operation === "count" &&
-        !(reach && isNumber(reach.value) && REACHES[reach.operator])))
+        !(
+          reach &&
+          reaches!.includes(reach.operator) &&
+          (reach.operator === "present" ||
+            (plain
+              ? kept!.valueType === "string"
+                ? reach.value !== "" && reach.value.length <= 512
+                : ["true", "false"].includes(reach.value)
+              : isNumber(reach.value)))
+        )))
   )
     return refuse({ code: "incomplete", part: "each" });
+  /** What an object had last, told by its row. */
+  const text = keepsText(metric, fields);
+  const [object] = groups;
+  if (
+    text &&
+    (groups.length !== 1 ||
+      object!.kind !== "field" ||
+      // A yes or no names nothing.
+      fieldAt(object!.path)?.valueType === "boolean")
+  )
+    return refuse({ code: "incomplete", part: "object" });
 
   /** Every number that is worked out, with the records it is taken from. */
   const measured = [
-    ...(each?.keep !== "count" && (needsNumber(operation) || reduced)
+    ...(each?.keep !== "count" &&
+    !text &&
+    !plain &&
+    (needsNumber(operation) || reduced)
       ? [{ path: reduced ?? metric.path!, part: undefined }]
       : []),
     ...parts.flatMap((part) =>
@@ -538,9 +593,10 @@ export function compileMetric({
   ];
   const numbers = measured.map(({ path }) => path);
   const counted = [
-    ...(operation === "distinct"
+    ...(operation === "distinct" || text
       ? [{ path: metric.path!, part: undefined }]
       : []),
+    ...(plain ? [{ path: reduced!, part: undefined }] : []),
     ...(each?.by.startsWith("/") ? [{ path: each.by, part: undefined }] : []),
     ...parts.flatMap((part) =>
       part.operation === "distinct" ? { path: part.path!, part } : [],
@@ -653,7 +709,9 @@ export function compileMetric({
     unitBy && !convert && chosen.every((code) => code === chosen[0])
       ? chosen[0]
       : undefined;
-  const shown = [...groups];
+  const shown: MetricGroup[] = text
+    ? [...groups, { kind: "field", path: metric.path! }]
+    : [...groups];
   if (
     unitBy &&
     !convert &&
@@ -704,7 +762,8 @@ export function compileMetric({
     paired ||
     Boolean(convert) ||
     (unit.kind === "currency" && Boolean(unit.minor && unitBy));
-  const sizes = by.flatMap((group) => {
+  // An object has one text, so that a text adds no rows.
+  const sizes = (text ? groups : by).flatMap((group) => {
     if (group.kind !== "field") return [];
     const { path } = group;
     // The groups of two events are read before either one's conditions hold.
@@ -751,16 +810,16 @@ export function compileMetric({
   // One value of each record that has one, or of each object: kept whole, it
   // stands in one group of every period, and reduced in all that it is in.
   const counts = each?.by ?? metric.path;
-  const kept = each?.keep === "latest" || each?.keep === "first";
+  const whole = each?.keep === "latest" || each?.keep === "first";
   const places = by.reduce(
     (total, group) =>
       group.kind === "time"
         ? total * PERIODS[group.interval]
         : // How many pages and sources an object has is not known.
-          kept || group.kind === "field"
+          whole || group.kind === "field"
           ? total
           : Infinity,
-    kept ? 1 : rows,
+    whole ? 1 : rows,
   );
   const held = counts?.startsWith("/") ? fieldAt(counts) : undefined;
   const samples = held && {
@@ -842,24 +901,34 @@ export function compileMetric({
         ? null
         : countOf("event");
   const queries: ReturnType<typeof eventQuery>[] = [];
-  const perObject = each && {
-    by: each.by.startsWith("/")
-      ? typed(each.by)
-      : { kind: each.by as "visitor" | "session" },
-    operation: each.keep === "latest" ? "last" : each.keep,
-    field:
-      each.keep === "count"
-        ? typed(reduced!)
-        : propertyField(reduced!, "number"),
-    ...(reach
-      ? {
-          having: {
-            operator: REACHES[reach.operator]!,
-            value: Number(reach.value),
-          },
-        }
-      : {}),
-  };
+  const perObject = text
+    ? {
+        by: typed((groups[0] as { path: string }).path),
+        operation: "last",
+        field: typed(metric.path!),
+      }
+    : each && {
+        by: each.by.startsWith("/")
+          ? typed(each.by)
+          : { kind: each.by as "visitor" | "session" },
+        operation: each.keep === "latest" ? "last" : each.keep,
+        field:
+          each.keep === "count" || plain
+            ? typed(reduced!)
+            : propertyField(reduced!, "number"),
+        ...(reach && reach.operator !== "present"
+          ? {
+              having: {
+                operator: REACHES[reach.operator]!,
+                value: !plain
+                  ? Number(reach.value)
+                  : kept!.valueType === "string"
+                    ? reach.value
+                    : reach.value === "true",
+              },
+            }
+          : {}),
+      };
   const read = (
     id: string,
     figures: Readonly<Record<string, MetricPart["operation"] | object>>,
@@ -1077,13 +1146,13 @@ export function compileMetric({
         value:
           operation === "visitors" || operation === "sessions"
             ? countOf(operation === "visitors" ? "visitor" : "session")
-            : operation === "count" ||
-                operation === "distinct" ||
-                operation === "latest"
-              ? figure({ operation, path: metric.path })
-              : quantile
-                ? percentile(field!, quantile)
-                : reduce(operation, field!),
+            : operation === "count" || text
+              ? countOf("event")
+              : operation === "distinct" || operation === "latest"
+                ? figure({ operation, path: metric.path })
+                : quantile
+                  ? percentile(field!, quantile)
+                  : reduce(operation, field!),
       },
       [],
       convert ? undefined : "value",
@@ -1091,7 +1160,7 @@ export function compileMetric({
   }
 
   const codes =
-    unit.kind !== "currency"
+    unit.kind !== "currency" || !numbers.length
       ? []
       : unit.path
         ? single === undefined
@@ -1227,6 +1296,11 @@ export function compileMetric({
     },
   });
   const named = names.slice(0, shown.length).filter((name) => name !== "time");
+  if (text)
+    return card(rows > 5 ? "tall" : "fat", {
+      chart: "table",
+      bind: { dimensions: named, measures: [] },
+    });
   if (interval)
     return card(named.length ? "bigCube" : "fat", {
       // Only what adds up is drawn as bars.

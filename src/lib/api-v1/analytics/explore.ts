@@ -371,11 +371,9 @@ async function executeExplore(
     if (!scopePreference) return invalid("scope", "scope_narrower_than_rows");
     const query: ExploreQuery = {
       ...canonicalParams,
+      canvasGroups: options.canvasGroups === true,
       ...(canonicalParams.source !== "event"
-        ? {
-            canvasGroups: options.canvasGroups === true,
-            pageSeriesLimit: options.pageSeriesLimit,
-          }
+        ? { pageSeriesLimit: options.pageSeriesLimit }
         : {}),
       context,
       authorizationFingerprint,

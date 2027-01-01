@@ -11,6 +11,7 @@ import {
 import type { GuidedField } from "@/lib/custom-dashboards/presets/guided";
 import {
   compileMetric,
+  MAX_SAMPLES,
   type Metric,
   type MetricCondition,
   type MetricGroup,
@@ -192,7 +193,7 @@ describe("the questions a single event answers", () => {
       operation: "count",
       conditions: [is("/ok", "true")],
     } as const;
-    recordEvents(db, "business", rows, 60_000);
+    recordEvents(db, "business", rows, 30_000);
     for (const asked of [
       share,
       { operation: "ratio", parts: [part, part], groups: [by("/kind")] },
@@ -410,6 +411,43 @@ describe("the questions a single event answers", () => {
         rows,
         (row) => row.day,
         (list) => rate(list, (row) => row.status_code >= 500),
+      ),
+    );
+  });
+
+  it("finds a median and a p95 of as many records as it says", async () => {
+    const rows = times(MAX_SAMPLES, (index) => ({
+      // All different, and as long as a number gets.
+      took: -(((index * 7919) % MAX_SAMPLES) + 1) * 1.234567890123456e-7,
+      route: "r" + (index % 3),
+    }));
+    recordEvents(db, "business", rows, 30_000);
+    recorded = rows;
+    const took = (route?: string) =>
+      rows.flatMap((row) => (!route || row.route === route ? row.took : []));
+    const micro = (found: Record<string, unknown>) =>
+      Object.fromEntries(
+        Object.entries(found).map(([name, value]) => [name, +value! * 1e6]),
+      );
+    expect(
+      micro(await figures(rows, { operation: "median", path: "/took" })),
+    ).toEqual(close({ "": quantile(took(), 0.5) * 1e6 }));
+    expect(
+      micro(
+        await figures(rows, {
+          operation: "p95",
+          path: "/took",
+          groups: [by("/route")],
+        }),
+      ),
+    ).toEqual(
+      close(
+        Object.fromEntries(
+          ["r0", "r1", "r2"].map((route) => [
+            route,
+            quantile(took(route), 0.95) * 1e6,
+          ]),
+        ),
       ),
     );
   });
@@ -1001,10 +1039,10 @@ describe("what keeps a figure from being made", () => {
     ).toMatchObject({
       problem: { code: "tooManyGroups", count: 1001, limit: 1000 },
     });
-    const duration = field("/took", "number", { events: 20_001 });
+    const duration = field("/took", "number", { events: 30_001 });
     const median: Asked = { operation: "median", path: "/took" };
     expect(compile(payment, median, [duration])).toMatchObject({
-      problem: { code: "tooManySamples", path: "/took", count: 20_001 },
+      problem: { code: "tooManySamples", path: "/took", count: 30_001 },
     });
     expect(
       compile(payment, { ...median, conditions: [is("/status", "success")] }, [

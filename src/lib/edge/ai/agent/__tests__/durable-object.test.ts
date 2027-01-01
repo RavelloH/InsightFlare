@@ -320,6 +320,50 @@ describe("ConversationAgent", () => {
     });
   });
 
+  it("runs nothing again that failed, but what may be tried once more", async () => {
+    const same = (code: string): [string, object] => [
+      "run_js",
+      { code, why: "Sum" },
+    ];
+    askChat
+      .mockResolvedValueOnce(calls(same("nope")))
+      .mockResolvedValueOnce(calls(same("nope")))
+      .mockResolvedValueOnce(says("Done."));
+    const { id } = await ask("Add them up");
+    await settle();
+    const { messages } = askChat.mock.calls.at(-1)![2] as {
+      messages: { role: string; content: string }[];
+    };
+    const outputs = messages.flatMap(({ role, content }) =>
+      role === "tool" ? [content] : [],
+    );
+    expect(outputs).toHaveLength(2);
+    expect(outputs[0]).not.toContain("was not run");
+    expect(outputs[1]).toContain("exactly the same failed before");
+    expect((await turnsOf(id))[0]).toMatchObject({ status: "done" });
+  });
+
+  it("tries again when what was missing is there", async () => {
+    const add = (): [string, object] => [
+      "run_js",
+      { code: "r1.rows.length", why: "Count" },
+    ];
+    askChat
+      .mockResolvedValueOnce(calls(add()))
+      .mockResolvedValueOnce(
+        calls(["cli", { commands: "traffic", why: "Views" }]),
+      )
+      .mockResolvedValueOnce(calls(add()))
+      .mockResolvedValueOnce(says("Done."));
+    const { id } = await ask("Count them");
+    await settle();
+    expect((await turnsOf(id))[0]!.steps.map(({ state }) => state)).toEqual([
+      "failed",
+      "done",
+      "done",
+    ]);
+  });
+
   it("stops and keeps what there is", async () => {
     askChat.mockResolvedValueOnce(TRAFFIC);
     askChat.mockImplementationOnce(async (_env, _connection, request) => {

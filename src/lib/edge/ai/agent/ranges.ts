@@ -55,6 +55,58 @@ export class Ranges {
     return zonedTimeToUtcMs(this.timeZone, { ...parts, day: parts.day + days });
   }
 
+  /** The same day and time some months before, or the last day of a shorter one. */
+  private monthsBefore(at: number, months: number): number {
+    const parts = zonedParts(at, this.timeZone);
+    const month = parts.month - months;
+    const last = new Date(Date.UTC(parts.year, month, 0)).getUTCDate();
+    return zonedTimeToUtcMs(this.timeZone, {
+      ...parts,
+      month,
+      day: Math.min(parts.day, last),
+    });
+  }
+
+  /** The same dates in the month or the year before. */
+  datesBefore(range: CliRange, unit: "month" | "year"): CliRange {
+    const months = unit === "month" ? 1 : 12;
+    const from = this.monthsBefore(range.from, months);
+    const midnight = (at: number) => startOfZonedDay(at, this.timeZone) === at;
+    const first = (at: number) => startOfZonedMonth(at, this.timeZone) === at;
+    // The end is the midnight after the last day, whose date counts, except
+    // for whole months.
+    const to =
+      range.to !== this.now &&
+      midnight(range.to) &&
+      !(first(range.from) && first(range.to))
+        ? this.shift(this.monthsBefore(this.shift(range.to, -1), months), 1)
+        : this.monthsBefore(range.to, months);
+    if (from >= to)
+      throw new CliUsageError(
+        `The ${unit} before has no such dates. Give the dates to compare with, e.g. --compare 2026-02-27..2026-02-28.`,
+      );
+    if (to > range.from)
+      throw new CliUsageError(
+        `The range is longer than a ${unit}. Give the dates to compare with, e.g. --compare 2026-10-01..2026-11-30.`,
+      );
+    const { label, days } = this.make(from, to);
+    return {
+      from,
+      to,
+      days,
+      label: `${label}${range.to === this.now ? ", up to the same hour" : ""}`,
+    };
+  }
+
+  /** Whether it is a month of the calendar, or what there is of the present one. */
+  isMonth({ from, to }: CliRange): boolean {
+    const start = startOfZonedMonth(to - 1, this.timeZone);
+    return (
+      from === start &&
+      (to === this.now || startOfZonedMonth(to, this.timeZone) === to)
+    );
+  }
+
   private dayStart(text: string): number {
     const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text);
     const at = match

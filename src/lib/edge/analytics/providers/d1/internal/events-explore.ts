@@ -79,10 +79,12 @@ import {
 import { readExplorePages } from "./explore-shared-reads";
 import {
   attachExploreStatistics,
+  eventFrequencies,
   eventStatisticSql,
   MAX_SAMPLES,
   numericStatisticSql,
   readExploreStatistics,
+  supportsFrequencyProjection,
 } from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
@@ -149,13 +151,14 @@ function queryWindow(time: EventExploreQuery["time"]) {
 /** The payload fields that reducing per object reads. */
 function objectFields({ perObject }: EventExploreQuery): EventFieldRef[] {
   if (!perObject) return [];
-  const { by, field } = perObject;
+  const { by, field, operation } = perObject;
   return [
     ...(by.kind === "property" ? [by] : []),
     field,
-    ...(field.valueType === "number"
-      ? []
-      : [{ ...field, valueType: "number" as const }]),
+    // How often a text was recorded is measured as a number.
+    ...(operation === "count" && field.valueType !== "number"
+      ? [{ ...field, valueType: "number" as const }]
+      : []),
   ];
 }
 
@@ -224,11 +227,26 @@ function eventReadBudget(
   return (siteIds: readonly string[]) => budget.admit(siteIds, reads);
 }
 
+/** Whether the statistics of a card need only how often each value occurs. */
+function readsFrequencies({
+  canvasGroups,
+  statisticRollup,
+  statistics = [],
+}: EventExploreQuery): boolean {
+  return Boolean(
+    canvasGroups &&
+    !statisticRollup &&
+    supportsFrequencyProjection(statistics) &&
+    new Set(statistics.map(({ field }) => field.path)).size === 1,
+  );
+}
+
 /** Without a filter or a rollup, each chosen event is a sample of the
  * statistics, which have a limit of their own. */
 function statisticsReadEveryEvent(input: EventExploreQuery): boolean {
   return Boolean(
     input.statistics?.length &&
+    !readsFrequencies(input) &&
     input.grain === "event" &&
     !input.statisticRollup &&
     !input.perObject &&
@@ -518,8 +536,10 @@ async function readEventRowsFromSource(
     having,
   }: NonNullable<EventExploreQuery["perObject"]>) => {
     const value = scalarField(field);
-    // What is measured is always a number, also where text was counted.
-    const result = scalarField({ ...field, valueType: "number" });
+    const result =
+      operation === "count"
+        ? scalarField({ ...field, valueType: "number" })
+        : value;
     const tag = (name: string) => `json_extract(${name},'$.t')`;
     const content = (name: string) => `json_extract(${name},'$.v')`;
     const object =
@@ -541,7 +561,14 @@ async function readEventRowsFromSource(
     const symbol = { eq: "=", gt: ">", gte: ">=", lt: "<", lte: "<=" };
     const compared = (sql: string) =>
       having ? `${sql}${symbol[having.operator]}?` : "";
-    const bindings = having ? [having.value] : [];
+    // A yes is read as 1.
+    const bindings = having
+      ? [
+          typeof having.value === "boolean"
+            ? Number(having.value)
+            : having.value,
+        ]
+      : [];
     if (operation === "last" || operation === "first") {
       const period = dimensions.flatMap(({ field }, i) =>
         field?.kind === "event" && field.field === "occurredAt"
@@ -682,6 +709,9 @@ bounded AS MATERIALIZED (
       D1_MAX_SQL_UTF8_BYTES
   )
     refuseExplore();
+  const frequencies = readsFrequencies(input)
+    ? eventFrequencies(scalarField(statistics[0]!.field))
+    : undefined;
   let raw: Record<string, unknown>[];
   let resultByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
@@ -701,6 +731,7 @@ bounded AS MATERIALIZED (
             : siteNamespaced
               ? "occurred_at,site_pk,event_id"
               : "occurred_at,event_id",
+          ...(frequencies ? { frequencies } : {}),
           values: statisticValues,
           onGroup: (values) => JSON.stringify(rawDims(values)),
         },

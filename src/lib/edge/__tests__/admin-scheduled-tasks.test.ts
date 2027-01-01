@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { FakeD1Database } from "@/lib/edge/scheduled-tasks/__tests__/task-harness";
+import {
+  loadScheduleStates,
+  registerMissingTasks,
+} from "@/lib/edge/scheduled-tasks/execution";
 import type { Env } from "@/lib/edge/types";
 vi.mock("@/lib/scheduled-tasks", () => ({
   SCHEDULED_TASK_LOG_RETENTION_DAYS: 30,
@@ -981,6 +986,107 @@ describe("handleScheduledTasksAdmin", () => {
             message: expect.stringContaining("TASK_RUNNER_DO"),
           },
         });
+      }
+    });
+
+    it("persists disable on an unseeded task and keeps it disabled after a follow-up Cron registration", async () => {
+      const d1 = new FakeD1Database();
+      const basePrepare = d1.prepare.bind(d1);
+      const env = {
+        DB: {
+          prepare: (sql: string) =>
+            sql.includes("scheduled_task_schedule_state")
+              ? basePrepare(sql)
+              : statement(),
+        },
+        DAILY_SALT_SECRET: "test-pagination-secret",
+      } as unknown as Env;
+
+      try {
+        const response = await patch(
+          { taskKey: "hourly-rollup", enabled: false },
+          env,
+        );
+        expect(response.status).toBe(200);
+        expect(d1.state("hourly-rollup")).toMatchObject({
+          task_key: "hourly-rollup",
+          enabled: 0,
+        });
+
+        const states = await loadScheduleStates(env);
+        await registerMissingTasks(env, states, Math.floor(Date.now() / 1000));
+        expect(d1.state("hourly-rollup")).toMatchObject({
+          task_key: "hourly-rollup",
+          enabled: 0,
+        });
+      } finally {
+        d1.close();
+      }
+    });
+
+    it("registers an unseeded daily task before updating its daily schedule", async () => {
+      const d1 = new FakeD1Database();
+      const basePrepare = d1.prepare.bind(d1);
+      const env = {
+        DB: {
+          prepare: (sql: string) =>
+            sql.includes("scheduled_task_schedule_state")
+              ? basePrepare(sql)
+              : statement(),
+        },
+        DAILY_SALT_SECRET: "test-pagination-secret",
+      } as unknown as Env;
+
+      try {
+        const response = await patch(
+          { taskKey: "cleanup", dailyTime: "09:30" },
+          env,
+        );
+        expect(response.status).toBe(200);
+        expect(d1.state("cleanup")).toMatchObject({
+          task_key: "cleanup",
+          schedule_json: JSON.stringify({
+            kind: "daily",
+            timezone: "UTC",
+            time: "09:30",
+          }),
+        });
+      } finally {
+        d1.close();
+      }
+    });
+
+    it("registers an unseeded task before starting a manual run", async () => {
+      start.mockReset().mockResolvedValue(true);
+      const d1 = new FakeD1Database();
+      const basePrepare = d1.prepare.bind(d1);
+      const env = {
+        DB: {
+          prepare: (sql: string) =>
+            sql.includes("scheduled_task_schedule_state")
+              ? basePrepare(sql)
+              : statement(),
+        },
+        DAILY_SALT_SECRET: "test-pagination-secret",
+      } as unknown as Env;
+
+      try {
+        const response = await patch(
+          { taskKey: "hourly-rollup", action: "run" },
+          env,
+        );
+        expect(response.status).toBe(200);
+        expect(d1.state("hourly-rollup")).toMatchObject({
+          task_key: "hourly-rollup",
+          enabled: 1,
+        });
+        expect(start).toHaveBeenCalledWith({
+          taskKey: "hourly-rollup",
+          trigger: "manual",
+          requestedBy: "admin-1",
+        });
+      } finally {
+        d1.close();
       }
     });
   });

@@ -74,7 +74,15 @@ describe("isolated demo Event Explore", () => {
       valueType,
     });
     const took = field("/durationMs", "number");
-    const read = (perObject: object, dimensions: object[] = []) => {
+    const read = (
+      perObject: {
+        by: object;
+        operation: string;
+        field: object;
+        having?: object;
+      },
+      dimensions: object[] = [],
+    ) => {
       const { status, payload } = executeDemoEventExplore(
         siteId,
         {
@@ -82,7 +90,9 @@ describe("isolated demo Event Explore", () => {
           eventTargets: ["custom:analytics-model-run"],
           measures: [
             { id: "objects", operation: "count", entity: "event" },
-            { id: "total", operation: "sum", field: took },
+            ...(perObject.field === took
+              ? [{ id: "total", operation: "sum", field: took }]
+              : []),
           ],
           dimensions,
           perObject,
@@ -127,6 +137,18 @@ describe("isolated demo Event Explore", () => {
           total: sum(models.map((list) => reduce(list.map((run) => run.took)))),
         },
       ]);
+
+    // What a model said last can be a yes or no.
+    const ended = (value: boolean) =>
+      read({
+        by,
+        operation: "last",
+        field: field("/successful", "boolean"),
+        having: { operator: "eq", value },
+      })[0]?.objects ?? 0;
+    const last = models.map((list) => list.at(-1)!);
+    for (const value of [true, false])
+      expect(ended(value)).toBe(last.filter(({ ok }) => ok === value).length);
 
     // One that is kept whole stands in the group of its last event.
     const states = grouped(

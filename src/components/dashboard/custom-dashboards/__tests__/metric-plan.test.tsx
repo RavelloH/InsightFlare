@@ -133,6 +133,7 @@ describe("starting from suggested figures", () => {
     expect(titles()).toEqual([
       "Records, only isTest ≠ true",
       "Records by Day, only isTest ≠ true",
+      "Different orderId by Latest status, only isTest ≠ true",
       "Records by method, only isTest ≠ true",
     ]);
     expect(plan.rows.filter(({ open }) => open)).toHaveLength(2);

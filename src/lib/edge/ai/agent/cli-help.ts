@@ -112,10 +112,10 @@ const commandsOf = (details: boolean) => ({
   props: `props EVENT — the properties that an event carries, with their type.${details ? "" : " Only their names can be read."}`,
   goal: `goal [NAME | 'CONDITION'] [--by day|${filteredBy}] — conversion of a saved goal, of any condition, or of orders (goal @purchase). Without a name: lists the saved goals and funnels.
   Example: goal 'event.name eq "add_to_cart"' --filter 'client.deviceType eq "mobile"'`,
-  funnel: `funnel NAME | 'CONDITION' 'CONDITION' ... — sessions that reached each step, in order, of a saved funnel or of any steps. For how many did one thing after another. goal lists the names.
+  funnel: `funnel NAME | 'CONDITION' 'CONDITION' ... — sessions that reached each step, in order, of a saved funnel or of any steps. For how many did one thing after another. goal lists the names. With --within 24h or 7d, steps can be in several sessions: visitors who did all within that time after they first did the first step in the range.
   Example: funnel 'event.name eq "add_to_cart"' 'event.name eq "@purchase"'`,
   revenue: `revenue [--by ${Object.keys(REVENUE_BY).join("|")}] — orders, revenue, average order, buyers and their share of visitors.`,
-  attribution: `attribution purchase|EVENT|GOAL [--by ${Object.keys(ATTRIBUTION_BY).join("|")}] — which earlier source gets the credit for conversions (last source that is not direct, 30 days back).
+  attribution: `attribution purchase|EVENT|GOAL [--by ${Object.keys(ATTRIBUTION_BY).join("|")}] — which earlier source gets the credit for conversions. Takes a name and no condition (last source that is not direct, 30 days back).
   --by path: the channels of the visits before a conversion, in order (--and source|campaign|landing for those instead). --by visits: how many visits it took. --by delay: how long it took.
   Example: attribution purchase --by campaign`,
   retention:
@@ -140,7 +140,11 @@ export const filterHelp = (
   details: boolean,
 ) => `--filter 'CONDITION'. Operators: eq, neq, in ["a","b"], notIn, contains, startsWith, endsWith, gt, gte, lt, lte, isNull. Join with and, or, not, ( ).
   Fields: page.path, page.title, referrer.domain, traffic.channel, utm.source, utm.medium, utm.campaign, client.deviceType (desktop, mobile, tablet), client.browser, client.os, client.language, geo.country (CN, US), geo.continent${details ? `, geo.region, geo.city, event.payload("/product") for a property of an event` : ""}, event.name (an order is "@purchase").
-  Conditions on referrer, channel and utm keep the whole session; page.path keeps the views of that page. --filter none drops the filter of the page.`;
+  Conditions on referrer, channel and utm keep the whole session; page.path keeps the views of that page. --filter none drops the filter of the page.
+  By what whole sessions or visitors did in the range: 'SESSION { ... } exists' or 'VISITOR { ... } exists', with everything they did. Inside go, joined with AND, OR, NOT:
+  count(PAGE) gte 3; countDistinct(PAGE -> path) gte 5; PAGE { $.path startsWith "/docs" } exists; count(EVENT { $.name eq "signup" }) gte 2; NOT EVENT { $.name eq "@purchase" } exists; $.sessions gte 2 (VISITOR); $.views gte 3, $.durationMs gte 60000, $.entryPath eq "/", $.bounce eq true (SESSION); time(last(PAGE)) lt @now-7d (VISITOR: not seen for 7 days).
+  Example, how many visitors read five pages or more: traffic --filter 'VISITOR { countDistinct(PAGE -> path) gte 5 } exists'
+  They work for every command but goal. For one thing after another use funnel.`;
 
 /** The whole tool, as the model gets it. It is the same for every user. */
 export const cliDescription = (
@@ -157,7 +161,7 @@ ${Object.values(commandHelp(details)).join("\n")}
 Options of every command. Without them a command reads the site, range and filter of the user's page.
 --site NAME: name or domain
 --range R: ${RANGE_HELP}
---compare prev|R: adds the values before and the change. prev is the same length just before.
+--compare prev|prev_month|prev_year|R: adds the values before and the change. prev is as many days just before, prev_month and prev_year the same dates a month or a year before: use prev_month to compare months.
 --limit N
 ${filterHelp(details)}
 

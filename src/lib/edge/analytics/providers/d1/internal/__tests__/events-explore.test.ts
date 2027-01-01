@@ -1998,6 +1998,114 @@ describe("P3 Explore statistics in the real SQLite providers", () => {
     }
   });
 
+  it("takes each value of a card once, and answers the same", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec("INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'timed')");
+      const shown = [
+        3,
+        3,
+        2.5,
+        0.1 + 0.2,
+        -7,
+        1e-9,
+        2 ** 52,
+        3,
+        null,
+        undefined,
+      ];
+      for (let index = 0; index < 300; index++)
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "t" + index,
+          eventNameId: 4,
+          occurredAt: index % 250,
+          visitorId: "u" + (index % 40),
+          properties: {
+            took: shown[(index * 7) % 10],
+            plan: ["a", "b", "", null, undefined][index % 5],
+            size: [1, 1.0, 2.5, null][index % 4],
+            ok: [true, false, undefined][index % 3],
+          },
+        });
+      const took = field("/took");
+      const read = async (
+        selection: Partial<EventExploreQuery>,
+        canvasGroups: boolean,
+      ) => {
+        const { rows } = (
+          await queryEventExploreFromD1(
+            env,
+            "site-a",
+            query({
+              eventTargets: ["timed"],
+              measures: [{ id: "n", operation: "count", entity: "event" }],
+              ...selection,
+              canvasGroups,
+            }),
+          )
+        ).value;
+        return rows;
+      };
+      const percentile = (value: number) => ({
+        id: "p" + value * 100,
+        operation: "percentile" as const,
+        field: took,
+        percentile: value,
+      });
+      const edges = [-10, 0, 3, 10];
+      const figures: EventExploreQuery["statistics"][] = [
+        [percentile(0.95)],
+        [
+          { id: "median", operation: "median", field: took },
+          percentile(0.9),
+          percentile(0.01),
+        ],
+        [{ id: "bins", operation: "histogram", field: took, edges }],
+        [{ id: "cdf", operation: "cdf", field: took, edges }],
+      ];
+      const property = (path: string, valueType: string) =>
+        ({ id: "by", field: { kind: "property", path, valueType } }) as never;
+      const groups: Partial<EventExploreQuery>[] = [
+        {},
+        { dimensions: [property("/plan", "string")] },
+        { dimensions: [property("/size", "number")] },
+        { dimensions: [property("/ok", "boolean")] },
+        {
+          perObject: {
+            by: { kind: "visitor" },
+            operation: "max",
+            field: took,
+          } as never,
+        },
+      ];
+      for (const statistics of figures)
+        for (const group of groups) {
+          const rows = await read({ statistics, ...group }, true);
+          expect(rows.length).toBeGreaterThan(0);
+          expect(rows).toEqual(await read({ statistics, ...group }, false));
+        }
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "text",
+        eventNameId: 4,
+        occurredAt: 110,
+        properties: { took: "3" },
+      });
+      const errors = await Promise.all(
+        [true, false].map((canvasGroups) =>
+          read({ statistics: figures[0] }, canvasGroups).catch(
+            (error) => error.domainError,
+          ),
+        ),
+      );
+      expect(errors[0]).toEqual(errors[1]);
+      expect(errors[0]).toMatchObject({ kind: "invalid-input" });
+    } finally {
+      db.close();
+    }
+  });
+
   it("buckets actual Event X/Y pairs, preserves explicit null and missing, and excludes other sites", async () => {
     const { db, env } = fixture();
     try {

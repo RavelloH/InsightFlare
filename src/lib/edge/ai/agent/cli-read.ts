@@ -14,7 +14,13 @@ import {
   SPEED_METRICS,
   trafficBy,
 } from "./cli-help";
-import { NOT_SHARED, PLACES, sharedCondition } from "./details";
+import {
+  isAboutWhole,
+  NOT_SHARED,
+  PLACES,
+  sharedCondition,
+  WHOLE_CONDITION,
+} from "./details";
 import {
   type EventProperty,
   findProperty,
@@ -155,20 +161,23 @@ export const funnelTable = (
   steps: readonly {
     sessions: number;
     progression: {
+      count: number;
       conversionRate: number | null;
       stepConversionRate: number | null;
     };
   }[],
+  scope: "session" | "visitor" = "session",
 ): CliTable => ({
   columns: [
     { name: "step", key: true },
-    { name: "sessions" },
+    // What the rates are of.
+    { name: `${scope}s` },
     { name: "rate_from_first" },
     { name: "rate_from_previous" },
   ],
-  rows: steps.map(({ sessions, progression }, i) => [
+  rows: steps.map(({ progression }, i) => [
     `${i + 1}. ${conditions[i] ?? ""}`,
-    sessions,
+    progression.count,
     round(progression.conversionRate ?? 0),
     round(progression.stepConversionRate ?? 0),
   ]),
@@ -823,14 +832,16 @@ export async function readCommand(
       { name: "converted_visitors" },
       { name: "visitor_rate" },
     ];
-    if (by && by !== "day") return splitRows(columns);
     const goal = definitions.find(
       (d) => d.kind === "goal" && (d.name === subject || d.id === subject),
     );
+    if (!goal && isAboutWhole(subject))
+      throw new CliUsageError(WHOLE_CONDITION);
     if (!goal && !/["[]|isNull/.test(subject!))
       throw new CliUsageError(
         `There is no goal "${subject}" on ${input.site.name}. Goals: ${namesOf(definitions, "goal")}. A condition looks like 'event.name eq "signup"'.`,
       );
+    if (by && by !== "day") return splitRows(columns);
     const params = goal ? { goalId: goal.id } : { expression: subject };
     const valuesOf = ({ sessions, visitors }: GoalCounts): CliValue[] =>
       [sessions, visitors].flatMap((x) => [
@@ -865,7 +876,10 @@ export async function readCommand(
         `There is no funnel "${subject ?? ""}" on ${input.site.name}. Funnels: ${namesOf(definitions, "funnel")}. For one that is not saved, give the conditions of its steps.`,
       );
     const data = await query<{
-      funnel: { steps: Array<{ filterDsl: string }> };
+      funnel: {
+        progressionScope: "session" | "visitor";
+        steps: Array<{ filterDsl: string }>;
+      };
       analysis: { steps: Parameters<typeof funnelTable>[1] };
     }>("funnel", undefined, { funnelId: funnel.id });
     return funnelTable(
@@ -873,6 +887,7 @@ export async function readCommand(
         sharedCondition(filterDsl, input.details),
       ),
       data.analysis.steps,
+      data.funnel.progressionScope,
     );
   };
 
@@ -1098,7 +1113,10 @@ export async function readCommand(
       ? { kind: "purchase" }
       : goal
         ? { kind: "goal", goalId: goal.id }
-        : { kind: "event", eventKey: `custom:${subject}` };
+        : {
+            kind: "event",
+            eventKey: subject,
+          };
     if (JOURNEY_BY.includes(by ?? "")) return readJourneys(conversion);
     const column = by ?? "channel";
     interface Credited {

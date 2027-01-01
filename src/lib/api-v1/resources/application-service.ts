@@ -103,6 +103,7 @@ import {
   DEFAULT_SITE_SETTINGS,
   type SiteScriptSettings,
   type SiteSettingsConfig,
+  type TrackingStrength,
 } from "@/lib/site-settings";
 type SiteResource = z.infer<typeof SiteResourceSchema>;
 type ProjectResource = z.infer<typeof ProjectResourceSchema>;
@@ -359,16 +360,52 @@ export function trackingSettings(
     excludedPaths: settings.pathBlacklist,
   };
 }
+function visitorIdentificationModeForTrackingStrength(
+  trackingStrength: TrackingStrength,
+): NonNullable<PrivacySettings["visitorIdentificationMode"]> {
+  if (trackingStrength === "strong") return "persistent_local_storage";
+  if (trackingStrength === "weak") return "daily_server_hash";
+  return "eu_daily_hash_non_eu_local_storage";
+}
+export function resolvePrivacyTrackingStrength(
+  current: TrackingStrength,
+  patch: {
+    readonly euMode?: boolean;
+    readonly trackingStrength?: TrackingStrength;
+  },
+): TrackingStrength | undefined {
+  if (patch.trackingStrength !== undefined) {
+    return patch.trackingStrength;
+  }
+  if (patch.euMode === undefined) {
+    return undefined;
+  }
+  if (patch.euMode) {
+    return "weak";
+  }
+  return current === "weak" ? "smart" : current;
+}
 export function privacySettings(
   settings: Pick<
     SiteScriptSettings,
     "respectPrivacySignals" | "trackingStrength"
   >,
+  options?: { readonly includeDetails?: boolean },
 ): PrivacySettings {
   return {
     respectDoNotTrack: settings.respectPrivacySignals,
     anonymizeIp: true,
     euMode: settings.trackingStrength === "weak",
+    ...(options?.includeDetails
+      ? {
+          trackingStrength: settings.trackingStrength,
+          visitorIdentificationMode:
+            visitorIdentificationModeForTrackingStrength(
+              settings.trackingStrength,
+            ),
+          trafficRetentionPolicy: "indefinite" as const,
+        }
+      : {}),
     visitorTokenMode: "daily",
     dataRetentionDays: 180,
   };
@@ -938,7 +975,11 @@ export function createResourceApplicationService(
           return ok(
             operation === "settings.tracking.get"
               ? trackingSettings(existing, site.domain)
-              : privacySettings(existing),
+              : privacySettings(existing, {
+                  includeDetails: (
+                    input as ApiV1ApplicationOperationMap["settings.privacy.get"]["input"]
+                  ).includeDetails,
+                }),
           ) as never;
         }
         if (operation === "settings.sharing.get")
@@ -975,16 +1016,27 @@ export function createResourceApplicationService(
             input as ApiV1ApplicationOperationMap["settings.privacy.update"]["input"];
           const next = await upsertSiteScriptSettings(env, site.id, {
             siteDomain: site.domain,
-            settings: {
-              ...(value.respectDoNotTrack === undefined
-                ? {}
-                : { respectPrivacySignals: value.respectDoNotTrack }),
-              ...(value.euMode === undefined
-                ? {}
-                : { trackingStrength: value.euMode ? "weak" : "strong" }),
+            resolveSettings: (existing) => {
+              const currentTrackingStrength = (
+                existing ?? DEFAULT_SITE_SETTINGS
+              ).trackingStrength;
+              const nextTrackingStrength = resolvePrivacyTrackingStrength(
+                currentTrackingStrength,
+                value,
+              );
+              return {
+                ...(value.respectDoNotTrack === undefined
+                  ? {}
+                  : { respectPrivacySignals: value.respectDoNotTrack }),
+                ...(nextTrackingStrength === undefined
+                  ? {}
+                  : { trackingStrength: nextTrackingStrength }),
+              };
             },
           });
-          return ok(privacySettings(next)) as never;
+          return ok(
+            privacySettings(next, { includeDetails: value.includeDetails }),
+          ) as never;
         }
         const value =
           input as ApiV1ApplicationOperationMap["settings.sharing.update"]["input"];

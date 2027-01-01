@@ -13,7 +13,20 @@ import type { Env } from "@/lib/edge/types";
 import type { AgentSite } from "./access";
 import { canReuse, type CliResults, createCli } from "./cli";
 import { readablePageFilter } from "./details";
-import { isAgentTool, listIn, TOOL_INPUTS, toolInput } from "./store";
+import {
+  callKey,
+  type Failures,
+  isAgentTool,
+  listIn,
+  TOOL_INPUTS,
+  toolInput,
+} from "./store";
+
+/** After this many failures in a row the model is told to come to an end. */
+const MANY_FAILURES = 4;
+/** After this many nothing more is run for it. */
+const MAX_FAILURES = 8;
+const STOP = "Answer now with what you have, and say what is missing.";
 
 export interface ToolContext {
   env: Env;
@@ -26,20 +39,59 @@ export interface ToolContext {
   now: number;
   signal: AbortSignal;
   results: CliResults;
+  /** What did not work before in the same answer. */
+  failures: Failures;
   saveCard: (card: AnswerCard) => void;
   /** A card of the conversation. */
   card: (id: string) => AnswerCard | null;
   saveProposal: (proposal: Omit<AnswerProposal, "created">) => void;
 }
 
+/** Of many commands only some may run at a time. */
+interface ToolPart {
+  from: number;
+  count: number;
+  /** What the ones before returned. */
+  before?: string;
+}
+
+/** Runs a call, unless it cannot be expected to work any more. */
+export async function runTool(
+  call: ChatToolCall,
+  context: ToolContext,
+  part?: ToolPart,
+): Promise<{ text: string; failed: boolean; next?: number }> {
+  const { calls, inRow } = context.failures;
+  if (inRow >= MAX_FAILURES)
+    return {
+      text: `Error: this was not run, as the last ${inRow} calls failed. ${STOP}`,
+      failed: true,
+    };
+  const result = calls.has(callKey(call))
+    ? {
+        text: "Error: this was not run, as exactly the same failed before. Change it, or answer with what you have.",
+        failed: true,
+      }
+    : await runOnce(call, context, part);
+  return result.failed &&
+    !("next" in result && result.next !== undefined) &&
+    inRow + 1 >= MANY_FAILURES &&
+    !/^\[r\d+\]/m.test(`${part?.before ?? ""}\n${result.text}`)
+    ? {
+        ...result,
+        text: `${result.text}\n\n${inRow + 1} calls in a row failed. ${STOP}`,
+      }
+    : result;
+}
+
 /**
  * Runs one call of the model. Mistakes come back as text for the model. Of many
  * commands only some may run now; then `next` is the one to go on with.
  */
-export async function runTool(
+async function runOnce(
   call: ChatToolCall,
   context: ToolContext,
-  part?: { from: number; count: number },
+  part?: ToolPart,
 ): Promise<{ text: string; failed: boolean; next?: number }> {
   const { name } = call.function;
   if (!isAgentTool(name))
@@ -101,7 +153,10 @@ export async function runTool(
         save: context.saveProposal,
       }).exec(listIn(input));
     }
-    const { text, failed, next } = await createCli(common).exec(input, part);
+    const { text, failed, next } = await createCli({
+      ...common,
+      failed: context.failures.lines,
+    }).exec(input, part);
     return { text, failed: failed > 0, next };
   } catch (error) {
     if (signal.aborted) throw error;

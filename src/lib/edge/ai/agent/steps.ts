@@ -23,7 +23,12 @@ import {
 
 import { agentPrincipal } from "./access";
 import { filterHelp } from "./cli-help";
-import { assertShared, usesDetails } from "./details";
+import {
+  assertShared,
+  isAboutWhole,
+  usesDetails,
+  WHOLE_CONDITION,
+} from "./details";
 import { withSystemEvents } from "./lookup";
 import { type CliRange, CliUsageError } from "./ranges";
 
@@ -55,6 +60,7 @@ function explained<T>(text: string, details: boolean, read: () => T): T {
 export const conditionOf = (text: string, details: boolean): string =>
   explained(text, details, () => {
     const filterDsl = withSystemEvents(text.trim());
+    if (isAboutWhole(filterDsl)) throw new CliUsageError(WHOLE_CONDITION);
     documentOf(filterDsl, details);
     // Steps of funnels follow the same rules.
     return validateGoalConfigForWrite({ filterDslVersion: 1, filterDsl })

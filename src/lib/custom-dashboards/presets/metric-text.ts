@@ -69,7 +69,7 @@ const groupText = (group: MetricGroup, copy: Copy) =>
       : copy.groups[group.kind];
 
 /** Where one value of each object is taken first: what it is about. */
-function eachText({ operation, path, each }: Metric, copy: Copy) {
+function eachText({ operation, path, each, groups }: Metric, copy: Copy) {
   const { titles } = copy;
   if (!each) return null;
   const object = each.by.startsWith("/")
@@ -84,15 +84,27 @@ function eachText({ operation, path, each }: Metric, copy: Copy) {
           once: { object, keep: copy.keeps[each.keep] },
         };
   const { reach } = each;
+  const value =
+    each.keep === "count"
+      ? records
+      : formatI18nTemplate(titles[each.keep], {
+          field: fieldName(reach?.path ?? ""),
+        });
+  const state =
+    reach?.operator === "present"
+      ? groups.find(
+          (group) => group.kind === "field" && group.path === reach.path,
+        )
+      : undefined;
   return {
     objects: formatI18nTemplate(titles.distinct, { field: object }),
-    reach: `${
-      each.keep === "count"
-        ? records
-        : formatI18nTemplate(titles[each.keep], {
-            field: fieldName(reach?.path ?? ""),
-          })
-    } ${SIGNS[(reach?.operator ?? "gte") as keyof typeof SIGNS]} ${reach?.value || "…"}`,
+    // Split by the value itself, the objects say which one they have.
+    state: state && { path: reach!.path, text: value },
+    reach: state
+      ? undefined
+      : reach?.operator === "present"
+        ? formatI18nTemplate(titles.present, { field: value })
+        : `${value} ${SIGNS[(reach?.operator ?? "gte") as keyof typeof SIGNS]} ${reach?.value || "…"}`,
   };
 }
 
@@ -104,7 +116,7 @@ export function perObjectText(
   const sign = having && { eq: "=", ...SIGNS }[having.operator];
   const reached = [
     ...(operation === "count" ? [] : [fieldName(field.path)]),
-    ...(having ? [sign, having.value] : []),
+    ...(having ? [sign, String(having.value)] : []),
   ].join(" ");
   return [
     `${copy.each}: ${by.kind === "property" ? fieldName(by.path) : copy.objects[by.kind]}`,
@@ -157,10 +169,12 @@ export function metricTitle(metric: Metric, copy: Copy) {
             .map((part) => partText(part, copy))
             .join(operation === "ratio" ? " ÷ " : " − ")
         : once?.objects
-          ? formatI18nTemplate(titles.where, {
-              title: once.objects,
-              conditions: once.reach,
-            })
+          ? once.reach
+            ? formatI18nTemplate(titles.where, {
+                title: once.objects,
+                conditions: once.reach,
+              })
+            : once.objects
           : formatI18nTemplate(titles[operation], {
               field: once?.field ?? fieldName(metric.path ?? ""),
             });
@@ -173,7 +187,15 @@ export function metricTitle(metric: Metric, copy: Copy) {
   const grouped = groups.length
     ? formatI18nTemplate(titles.by, {
         title: named,
-        groups: groups.map((group) => groupText(group, copy)).join(titles.list),
+        groups: groups
+          .map((group) =>
+            once?.state &&
+            group.kind === "field" &&
+            group.path === once.state.path
+              ? once.state.text
+              : groupText(group, copy),
+          )
+          .join(titles.list),
       })
     : named;
   return conditions.length
