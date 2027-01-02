@@ -307,7 +307,12 @@ export function collectCandidates(
         ...about,
         key: `count:by:${entry.path}`,
         part: "breakdown",
-        worth: 66 - index * 4 - (units.has(entry.path) ? 20 : 0),
+        worth:
+          66 -
+          index * 4 -
+          (units.has(entry.path) ? 20 : 0) -
+          // Of two results, the share of one says it all.
+          (entry.kinds <= 2 && profile.outcomes.includes(entry) ? 15 : 0),
       },
       () => ({ metric }),
     );

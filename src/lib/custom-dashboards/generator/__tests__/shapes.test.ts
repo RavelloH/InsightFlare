@@ -240,6 +240,26 @@ describe("what is measured", () => {
   const read = shownBy(stores, plan);
   const cities = tally(stores, ({ city }) => city);
 
+  it("has room for how each number spreads before yes and no once more", () => {
+    const rows = stores.map((row, i) => ({ ...row, opened: i % 9 > 0 }));
+    const { cards } = planOf(readOf(rows), {
+      "role:/sales": ["measures"],
+      "unit:/sales": [ONE_UNIT],
+      "role:/visits": ["measures"],
+      "unit:/visits": [ONE_UNIT],
+      "related:/sales:/visits": ["show"],
+      "related:/visits:/sales": ["show"],
+      "role:/target_sales": ["goal"],
+      "goalOf:/target_sales": ["/sales"],
+      "unit:/target_sales": [ONE_UNIT],
+      "reached:/opened": ["true"],
+    });
+    const keys = cards.map(({ key }) => key);
+    expect(keys).toContain("spread:/sales");
+    expect(keys).toContain("spread:/visits");
+    expect(keys).not.toContain("count:by:/opened");
+  });
+
   it("shows how its values spread", async () => {
     expectSpread(
       await read("spread:/sales"),
