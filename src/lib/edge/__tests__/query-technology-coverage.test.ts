@@ -1244,7 +1244,12 @@ describe("edge technology query coverage", () => {
       window.startMs,
       window.endExclusiveMs,
       "Chrome",
+      ...visitBindings(),
     ]);
-    expect(referrerEnv.calls[0].bindings).toEqual([...visitBindings(), 5]);
+    expect(referrerEnv.calls[0].bindings).toEqual([
+      ...visitBindings(),
+      ...visitBindings(),
+      5,
+    ]);
   });
 });

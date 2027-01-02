@@ -3,6 +3,8 @@ import type {
   QueryWindow,
   ReferrerRadarRow,
 } from "@/lib/edge/analytics/providers/d1/internal/core";
+import { visitSourceBindings } from "@/lib/edge/analytics/providers/d1/internal/core";
+import { reportSingleVisitSessionSql } from "@/lib/edge/analytics/providers/d1/internal/report-bounces";
 import type { Env } from "@/lib/edge/types";
 
 import {
@@ -18,6 +20,8 @@ type RadarRow = Omit<ReferrerRadarRow, "referrer"> & { label: string };
 /** How visitors behave with each value, such as the browser. */
 function radarReport(
   labelExpr: string,
+  siteId: string,
+  window: QueryWindow,
   { withEmpty = false, limit }: { withEmpty?: boolean; limit?: number } = {},
 ): VisitReport<RadarRow[]> {
   return {
@@ -35,10 +39,11 @@ radar_rows_${slot} AS (
       ORDER BY v.visitors DESC, ${withEmpty ? "s.sessions DESC, " : ""}s.label ASC
     ) AS rowOrder
   FROM (
-    SELECT label, count(*) AS sessions, sum(visits = 1) AS bounces,
+    SELECT label, count(*) AS sessions,
+      sum(CASE WHEN visits = 1 AND ${reportSingleVisitSessionSql("sessionId")} THEN 1 ELSE 0 END) AS bounces,
       sum(visits) AS visits, sum(duration) AS duration
     FROM (
-      SELECT ${label} AS label, sum(visitCount) AS visits, sum(duration) AS duration
+      SELECT ${label} AS label, sessionId, sum(visitCount) AS visits, sum(duration) AS duration
       FROM visit_groups
       WHERE ${counted}sessionId != ''
       GROUP BY ${label}, sessionId
@@ -69,7 +74,10 @@ radar_rows_${slot} AS (
           "visitorSessions",
           "totalVisitors",
         ],
-        bindings: limit === undefined ? [] : [limit],
+        bindings: [
+          ...visitSourceBindings(siteId, window),
+          ...(limit === undefined ? [] : [limit]),
+        ],
       };
     },
     read: (rows) =>
@@ -105,7 +113,7 @@ export async function queryBrowserRadarFromD1(
     siteId,
     window,
     filters,
-    radarReport("TRIM(COALESCE(browser, ''))"),
+    radarReport("TRIM(COALESCE(browser, ''))", siteId, window),
   );
   return rows
     .filter((row) => row.label.length > 0)
@@ -125,7 +133,7 @@ export async function queryReferrerRadarFromD1(
     siteId,
     window,
     filters,
-    radarReport(REFERRER_HOST_SQL, { withEmpty: true, limit }),
+    radarReport(REFERRER_HOST_SQL, siteId, window, { withEmpty: true, limit }),
   );
   return rows.map(({ label, ...row }) => ({ referrer: label, ...row }));
 }
