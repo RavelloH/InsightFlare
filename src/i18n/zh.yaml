@@ -2352,6 +2352,20 @@ retention:
   valueCount: 人数
   clearSelection: 清空选择
   percentagePoints: 个百分点
+  startBehavior: 起始行为
+  returnBehavior: 回访行为
+  granularity: 留存粒度
+  granularityAuto: 跟随全局
+  granularityMinute: 分钟
+  granularityHour: 小时
+  granularityDay: 天
+  granularityWeek: 周
+  granularityMonth: 月
+  pageVisit: 页面访问
+  anyEvent: 任意事件
+  searchEvents: 搜索事件
+  loadingEvents: 正在加载事件
+  noEvents: 没有事件
 geo:
   title: 位置分析
   subtitle: 分析各地点的访问表现

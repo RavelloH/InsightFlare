@@ -2355,6 +2355,20 @@ retention:
   valueCount: 人數
   clearSelection: 清除選取
   percentagePoints: 個百分點
+  startBehavior: 起始行為
+  returnBehavior: 回訪行為
+  granularity: 留存粒度
+  granularityAuto: 跟隨全域
+  granularityMinute: 分鐘
+  granularityHour: 小時
+  granularityDay: 天
+  granularityWeek: 週
+  granularityMonth: 月
+  pageVisit: 頁面造訪
+  anyEvent: 任意事件
+  searchEvents: 搜尋事件
+  loadingEvents: 正在載入事件
+  noEvents: 沒有事件
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現

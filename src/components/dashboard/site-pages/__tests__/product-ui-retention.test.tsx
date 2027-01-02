@@ -172,7 +172,8 @@ describe("RetentionMatrix", () => {
     );
     expect(pressed).toHaveLength(2);
     await act(async () => {
-      pressed.forEach((button) => button.click());
+      pressed[0]?.click();
+      pressed[1]?.click();
     });
     expect(onSelectPeriod).toHaveBeenCalledWith(1);
     expect(onToggleCohort).toHaveBeenCalledWith(first.bucket);

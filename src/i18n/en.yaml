@@ -2371,6 +2371,20 @@ retention:
   valueCount: Visitors
   clearSelection: Clear selection
   percentagePoints: pts
+  startBehavior: Start
+  returnBehavior: Return
+  granularity: Period
+  granularityAuto: Same as dashboard
+  granularityMinute: Minute
+  granularityHour: Hour
+  granularityDay: Day
+  granularityWeek: Week
+  granularityMonth: Month
+  pageVisit: Page view
+  anyEvent: Any event
+  searchEvents: Search events
+  loadingEvents: Loading events
+  noEvents: No events
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.

@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { executePrivateTeamDashboard } from "@/lib/edge/analytics/interfaces/dashboard/private";
 import { handleRetentionContract as handleRetention } from "@/lib/edge/analytics/interfaces/dashboard/protocol/analysis";
 import { parseWindow } from "@/lib/edge/analytics/interfaces/dashboard/protocol/parsers";
@@ -714,6 +715,48 @@ describe("edge journey retention coverage", () => {
       error: { message: "Invalid time window" },
     });
     expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("rejects behaviour keys it cannot honour before querying D1", async () => {
+    const { env, prepare } = createD1Env([]);
+    const request = url("/retention", {
+      from: window.startMs,
+      to: window.endExclusiveMs,
+      startEvent: "signup",
+    });
+    const invalid = await handleRetention(env, siteId, request);
+    expect(invalid.status).toBe(400);
+    await expect(invalid.json()).resolves.toMatchObject({
+      error: { message: "Invalid startEvent" },
+    });
+
+    const shared = await handleRetention(
+      env,
+      siteId,
+      request,
+      undefined,
+      siteQueryContext(siteId, "public-share"),
+    );
+    expect(shared.status).toBe(400);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("builds event cohorts from the requested behaviour keys", async () => {
+    const { env, calls } = createD1Env([[]]);
+    const response = await handleRetention(
+      env,
+      siteId,
+      url("/retention", {
+        from: window.startMs,
+        to: window.endExclusiveMs,
+        startEvent: "custom:signup",
+        returnEvent: "system:purchase",
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(calls[0]?.bindings).toEqual(
+      expect.arrayContaining(["custom:signup", "system:purchase"]),
+    );
   });
 
   it("maps cohort periods, zero-size rates, fallback granularity, and filters", async () => {
