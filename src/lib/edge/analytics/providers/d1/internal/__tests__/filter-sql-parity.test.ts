@@ -1509,4 +1509,359 @@ describe("D1 SQL vs TypeScript reference evaluator differential parity", () => {
       db.close();
     }
   });
+
+  it("matches SQLite and TS for multi-hour periods across DST transitions, shifted window starts, and non-hour offsets", () => {
+    interface TimeVisit {
+      readonly visit_id: string;
+      readonly session_id: string;
+      readonly visitor_id: string;
+      readonly pathname: string;
+      readonly started_at: number;
+    }
+
+    function runTimedPeriodParity(params: {
+      readonly visits: readonly TimeVisit[];
+      readonly timeZone: string;
+      readonly rangeStartMs: number;
+      readonly rangeEndExclusiveMs: number;
+      readonly dsl: string;
+      readonly expectedSessions: readonly string[];
+    }): void {
+      const db = new DatabaseSync(":memory:");
+      try {
+        db.exec(`
+          CREATE TABLE visits (
+            site_pk INTEGER NOT NULL,
+            site_id TEXT NOT NULL,
+            visit_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            visitor_id TEXT NOT NULL,
+            pathname TEXT NOT NULL,
+            started_at INTEGER NOT NULL
+          );
+          CREATE TABLE events (
+            site_pk INTEGER NOT NULL,
+            site_id TEXT NOT NULL,
+            event_pk INTEGER PRIMARY KEY,
+            event_id TEXT NOT NULL,
+            visit_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            visitor_id TEXT NOT NULL,
+            pathname TEXT NOT NULL,
+            event_name TEXT NOT NULL,
+            event_system INTEGER NOT NULL,
+            event_source TEXT NOT NULL,
+            properties_json TEXT NOT NULL,
+            occurred_at INTEGER NOT NULL
+          );
+        `);
+        const insertVisit = db.prepare(
+          "INSERT INTO visits VALUES (1, 'site-a', ?, ?, ?, ?, ?)",
+        );
+        for (const v of params.visits) {
+          insertVisit.run(
+            v.visit_id,
+            v.session_id,
+            v.visitor_id,
+            v.pathname,
+            v.started_at,
+          );
+        }
+
+        const dataset: FilterEvaluationDataset = {
+          pages: params.visits.map((v) => ({
+            kind: "page" as const,
+            id: v.visit_id,
+            visitId: v.visit_id,
+            sessionId: v.session_id,
+            visitorId: v.visitor_id,
+            time: v.started_at,
+            fields: { "page.path": v.pathname },
+          })),
+          events: [],
+          coverageRange: {
+            startMs: params.rangeStartMs,
+            endExclusiveMs: params.rangeEndExclusiveMs,
+          },
+        };
+
+        const doc = parseFilterDsl(params.dsl, analyticsFilterRegistry);
+        const tsResult = evaluateFilterDocument(doc, dataset, {
+          scope: "session",
+          candidateRange: {
+            startMs: params.rangeStartMs,
+            endExclusiveMs: params.rangeEndExclusiveMs,
+          },
+          reportingTimeZone: params.timeZone,
+          capturedAtMs: params.rangeEndExclusiveMs,
+        });
+        const tsIds = [...tsResult.matchingScopeEntityIds].sort();
+
+        const qualification = compileCollectionSqlQualification(
+          doc,
+          "session",
+          {
+            candidateVisits: "visits",
+            candidateEvents: "events",
+            universeVisits: "visits",
+            universeEvents: "events",
+            filterVisits: "visits",
+            filterEvents: "events",
+          },
+          {
+            nowMs: params.rangeEndExclusiveMs,
+            rangeStartMs: params.rangeStartMs,
+            rangeEndExclusiveMs: params.rangeEndExclusiveMs,
+            timeZone: params.timeZone,
+          },
+        );
+        expect(qualification.kind).toBe("entity");
+        if (qualification.kind !== "entity") return;
+        const { ctes, bindings } = composeBoundCtes(qualification.ctes);
+        const sqlIds = db
+          .prepare(
+            `WITH ${ctes} SELECT entity_id AS id FROM ${qualification.qualifiedEntityRelation} ORDER BY id`,
+          )
+          .all(...bindings.map((b) => b.value))
+          .map((row) => String((row as { id: string }).id));
+
+        const label = `${params.timeZone} [${new Date(params.rangeStartMs).toISOString()}, ${new Date(params.rangeEndExclusiveMs).toISOString()}) :: ${params.dsl}`;
+        expect(tsIds, `JS ${label}`).toEqual(params.expectedSessions);
+        expect(sqlIds, `SQL ${label}`).toEqual(params.expectedSessions);
+        expect(sqlIds, `SQL/JS parity ${label}`).toEqual(tsIds);
+      } finally {
+        db.close();
+      }
+    }
+
+    // 1. America/New_York fall-back (2026-11-01): 06:30Z (01:30 EST) and 07:30Z (02:30 EST)
+    //    must land in [06:00Z, 07:00Z) and [07:00Z, 09:00Z) regardless of shifted window start.
+    const fallBackVisits: readonly TimeVisit[] = [
+      {
+        visit_id: "fb-1",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/a",
+        started_at: Date.parse("2026-11-01T06:30:00.000Z"),
+      },
+      {
+        visit_id: "fb-2",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/b",
+        started_at: Date.parse("2026-11-01T07:30:00.000Z"),
+      },
+    ];
+    for (const startIso of [
+      "2026-11-01T04:00:00.000Z",
+      "2026-11-01T05:00:00.000Z",
+      "2026-11-01T06:00:00.000Z",
+      "2026-11-01T06:15:00.000Z",
+    ]) {
+      const rangeStartMs = Date.parse(startIso);
+      const rangeEndExclusiveMs = Date.parse("2026-11-01T10:00:00.000Z");
+      for (const [dsl, expectedSessions] of [
+        ["count(periods(PAGE, 2h)) eq 2", ["s1"]],
+        ["count(periods(PAGE, 2h)) eq 1", []],
+        ["count(periods(PAGE, 1h)) eq 2", ["s1"]],
+        ["count(periods(PAGE, 1h)) eq 1", []],
+        ["countDistinct(bucket(PAGE, 2h)) eq 2", ["s1"]],
+        ["countDistinct(bucket(PAGE, 2h)) eq 1", []],
+      ] as const) {
+        runTimedPeriodParity({
+          visits: fallBackVisits,
+          timeZone: "America/New_York",
+          rangeStartMs,
+          rangeEndExclusiveMs,
+          dsl,
+          expectedSessions,
+        });
+      }
+    }
+
+    // 2. America/New_York spring-forward (2026-03-08): 07:30Z (03:30 EDT) is in [07:00Z, 08:00Z)
+    //    and 08:30Z (04:30 EDT) is in [08:00Z, 10:00Z), invariant to window start.
+    const springVisits: readonly TimeVisit[] = [
+      {
+        visit_id: "sf-1",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/a",
+        started_at: Date.parse("2026-03-08T07:30:00.000Z"),
+      },
+      {
+        visit_id: "sf-2",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/b",
+        started_at: Date.parse("2026-03-08T08:30:00.000Z"),
+      },
+    ];
+    for (const startIso of [
+      "2026-03-08T05:00:00.000Z",
+      "2026-03-08T06:00:00.000Z",
+      "2026-03-08T07:00:00.000Z",
+    ]) {
+      for (const [dsl, expectedSessions] of [
+        ["count(periods(PAGE, 2h)) eq 2", ["s1"]],
+        ["count(periods(PAGE, 2h)) eq 1", []],
+        ["count(periods(PAGE, 1h)) eq 2", ["s1"]],
+      ] as const) {
+        runTimedPeriodParity({
+          visits: springVisits,
+          timeZone: "America/New_York",
+          rangeStartMs: Date.parse(startIso),
+          rangeEndExclusiveMs: Date.parse("2026-03-08T11:00:00.000Z"),
+          dsl,
+          expectedSessions,
+        });
+      }
+    }
+
+    // 3. Australia/Lord_Howe 30-minute DST transitions (fall-back & spring-forward)
+    const lordHoweFallBack: readonly TimeVisit[] = [
+      {
+        visit_id: "lh-fb-1",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/a",
+        started_at: Date.parse("2026-04-04T15:15:00.000Z"), // 01:45 +10:30 -> [15:00Z, 15:30Z)
+      },
+      {
+        visit_id: "lh-fb-2",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/b",
+        started_at: Date.parse("2026-04-04T16:15:00.000Z"), // 02:45 +10:30 -> [15:30Z, 17:30Z)
+      },
+    ];
+    for (const startIso of [
+      "2026-04-04T13:00:00.000Z",
+      "2026-04-04T14:30:00.000Z",
+      "2026-04-04T15:00:00.000Z",
+    ]) {
+      for (const [dsl, expectedSessions] of [
+        ["count(periods(PAGE, 2h)) eq 2", ["s1"]],
+        ["count(periods(PAGE, 2h)) eq 1", []],
+      ] as const) {
+        runTimedPeriodParity({
+          visits: lordHoweFallBack,
+          timeZone: "Australia/Lord_Howe",
+          rangeStartMs: Date.parse(startIso),
+          rangeEndExclusiveMs: Date.parse("2026-04-04T19:00:00.000Z"),
+          dsl,
+          expectedSessions,
+        });
+      }
+    }
+
+    const lordHoweSpring: readonly TimeVisit[] = [
+      {
+        visit_id: "lh-sf-1",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/a",
+        started_at: Date.parse("2026-10-03T16:15:00.000Z"), // 03:15 +11:00 -> [15:30Z, 17:00Z)
+      },
+      {
+        visit_id: "lh-sf-2",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/b",
+        started_at: Date.parse("2026-10-03T17:15:00.000Z"), // 04:15 +11:00 -> [17:00Z, 19:00Z)
+      },
+    ];
+    for (const startIso of [
+      "2026-10-03T13:30:00.000Z",
+      "2026-10-03T15:30:00.000Z",
+    ]) {
+      for (const [dsl, expectedSessions] of [
+        ["count(periods(PAGE, 2h)) eq 2", ["s1"]],
+        ["count(periods(PAGE, 2h)) eq 1", []],
+      ] as const) {
+        runTimedPeriodParity({
+          visits: lordHoweSpring,
+          timeZone: "Australia/Lord_Howe",
+          rangeStartMs: Date.parse(startIso),
+          rangeEndExclusiveMs: Date.parse("2026-10-03T19:00:00.000Z"),
+          dsl,
+          expectedSessions,
+        });
+      }
+    }
+
+    // 4. Non-hour UTC offset zones: Asia/Kolkata (+05:30) and Asia/Kathmandu (+05:45)
+    //    Local 2h boundary in Asia/Kolkata is at :30Z (e.g. 16:30Z = 22:00 IST).
+    const kolkataVisits: readonly TimeVisit[] = [
+      {
+        visit_id: "ist-1",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/a",
+        started_at: Date.parse("2026-05-26T16:15:00.000Z"), // 21:45 IST -> [14:30Z, 16:30Z)
+      },
+      {
+        visit_id: "ist-2",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/b",
+        started_at: Date.parse("2026-05-26T16:45:00.000Z"), // 22:15 IST -> [16:30Z, 18:30Z)
+      },
+    ];
+    for (const startIso of [
+      "2026-05-26T12:30:00.000Z",
+      "2026-05-26T15:00:00.000Z",
+    ]) {
+      for (const [dsl, expectedSessions] of [
+        ["count(periods(PAGE, 2h)) eq 2", ["s1"]],
+        ["count(periods(PAGE, 2h)) eq 1", []],
+        ["count(periods(PAGE, 1h)) eq 2", ["s1"]],
+      ] as const) {
+        runTimedPeriodParity({
+          visits: kolkataVisits,
+          timeZone: "Asia/Kolkata",
+          rangeStartMs: Date.parse(startIso),
+          rangeEndExclusiveMs: Date.parse("2026-05-26T20:30:00.000Z"),
+          dsl,
+          expectedSessions,
+        });
+      }
+    }
+
+    //    Local 2h boundary in Asia/Kathmandu (+05:45) is at :15Z (e.g. 16:15Z = 22:00 +05:45).
+    const kathmanduVisits: readonly TimeVisit[] = [
+      {
+        visit_id: "ktm-1",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/a",
+        started_at: Date.parse("2026-05-26T16:00:00.000Z"), // 21:45 +05:45 -> [14:15Z, 16:15Z)
+      },
+      {
+        visit_id: "ktm-2",
+        session_id: "s1",
+        visitor_id: "u1",
+        pathname: "/b",
+        started_at: Date.parse("2026-05-26T16:30:00.000Z"), // 22:15 +05:45 -> [16:15Z, 18:15Z)
+      },
+    ];
+    for (const startIso of [
+      "2026-05-26T12:15:00.000Z",
+      "2026-05-26T15:00:00.000Z",
+    ]) {
+      for (const [dsl, expectedSessions] of [
+        ["count(periods(PAGE, 2h)) eq 2", ["s1"]],
+        ["count(periods(PAGE, 2h)) eq 1", []],
+      ] as const) {
+        runTimedPeriodParity({
+          visits: kathmanduVisits,
+          timeZone: "Asia/Kathmandu",
+          rangeStartMs: Date.parse(startIso),
+          rangeEndExclusiveMs: Date.parse("2026-05-26T20:15:00.000Z"),
+          dsl,
+          expectedSessions,
+        });
+      }
+    }
+  });
 });

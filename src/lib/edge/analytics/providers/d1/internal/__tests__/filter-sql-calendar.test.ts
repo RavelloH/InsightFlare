@@ -105,17 +105,47 @@ describe("calendar-based SQL range precision for short intervals", () => {
       periods.every((period) => period.end - period.start === 3_600_000),
     ).toBe(true);
 
-    // Multi-hour window starting inside the second 01:xx (EST) aligns to 06:00Z rather than collapsing to 04:00Z
-    const foldMultiHour = sqlCalendarPeriods(duration("h", 2), {
+    // Multi-hour (2h) partition splits cleanly at the 06:00Z fall-back transition
+    // and stays phase-invariant regardless of shifted window start.
+    const fullWindowMultiHour = sqlCalendarPeriods(duration("h", 2), {
+      nowMs: Date.parse("2026-11-01T10:00:00.000Z"),
+      rangeStartMs: start,
+      rangeEndExclusiveMs: Date.parse("2026-11-01T10:00:00.000Z"),
+      timeZone: "America/New_York",
+    });
+    expect(fullWindowMultiHour).toEqual([
+      {
+        start,
+        end: estHour,
+      },
+      {
+        start: estHour,
+        end: postFoldHour,
+      },
+      {
+        start: postFoldHour,
+        end: Date.parse("2026-11-01T09:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-11-01T09:00:00.000Z"),
+        end: Date.parse("2026-11-01T11:00:00.000Z"),
+      },
+    ]);
+
+    const shiftedWindowMultiHour = sqlCalendarPeriods(duration("h", 2), {
       nowMs: Date.parse("2026-11-01T08:00:00.000Z"),
       rangeStartMs: Date.parse("2026-11-01T06:30:00.000Z"),
       rangeEndExclusiveMs: Date.parse("2026-11-01T08:00:00.000Z"),
       timeZone: "America/New_York",
     });
-    expect(foldMultiHour).toEqual([
+    expect(shiftedWindowMultiHour).toEqual([
       {
         start: estHour,
-        end: Date.parse("2026-11-01T08:00:00.000Z"),
+        end: postFoldHour,
+      },
+      {
+        start: postFoldHour,
+        end: Date.parse("2026-11-01T09:00:00.000Z"),
       },
     ]);
   });

@@ -8,6 +8,7 @@ import {
 } from "@/lib/analytics/calculation";
 import {
   addZonedInterval,
+  nextZonedHourBlock,
   startOfZonedHourBlock,
   zonedParts,
   zonedTimeToUtcMs,
@@ -774,6 +775,7 @@ function periodEnd(
   unit: string,
   timeZone: string,
 ): number {
+  if (unit === "h") return nextZonedHourBlock(start, amount, timeZone);
   if (unit === "y")
     return addZonedInterval(start, "month", timeZone, amount * 12);
   return addZonedInterval(start, calendarUnit(unit), timeZone, amount);

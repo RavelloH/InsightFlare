@@ -26,9 +26,12 @@ const subDayBucketClockCache = new Map<string, SubDayBucketClock>();
 const timeZoneNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
 const timeZoneValidityCache = new Map<string, boolean>();
 const MAX_TIME_ZONE_VALIDITY_CACHE_ENTRIES = 128;
+const MAX_SUB_DAY_BUCKET_CLOCK_CACHE_ENTRIES = 256;
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const MAX_OFFSET_PROBE_SPAN_MS = 14 * DAY_MS;
 
 export interface SubDayBucketClock {
   start(ms: number): number;
@@ -411,6 +414,41 @@ function firstOffsetChange(
   return hi;
 }
 
+function findLatestOffsetChange(
+  lo: number,
+  hi: number,
+  hiOffset: number,
+  offsetAt: (ms: number) => number,
+): number | null {
+  let cursor = hi;
+  while (cursor > lo) {
+    const probe = Math.max(lo, cursor - MAX_OFFSET_PROBE_SPAN_MS);
+    const probeOffset = offsetAt(probe);
+    if (probeOffset !== hiOffset) {
+      return firstOffsetChange(probe, cursor, probeOffset, offsetAt);
+    }
+    cursor = probe;
+  }
+  return null;
+}
+
+function findEarliestOffsetChange(
+  lo: number,
+  hi: number,
+  loOffset: number,
+  offsetAt: (ms: number) => number,
+): number | null {
+  let cursor = lo;
+  while (cursor < hi) {
+    const probe = Math.min(hi, cursor + MAX_OFFSET_PROBE_SPAN_MS);
+    if (offsetAt(probe) !== loOffset) {
+      return firstOffsetChange(cursor, probe, loOffset, offsetAt);
+    }
+    cursor = probe;
+  }
+  return null;
+}
+
 export function createSubDayBucketClock(
   widthMs: number,
   timeZone: string,
@@ -443,10 +481,8 @@ export function createSubDayBucketClock(
     const instant = Math.floor(ms);
     const offset = offsetAt(instant);
     const floor = floorAtOffset(instant, offset);
-    const prior = offsetAt(floor);
-    return prior === offset
-      ? floor
-      : firstOffsetChange(floor, instant, prior, offsetAt);
+    const change = findLatestOffsetChange(floor, instant, offset, offsetAt);
+    return change ?? floor;
   };
 
   const next = (ms: number): number => {
@@ -454,9 +490,8 @@ export function createSubDayBucketClock(
     const instant = Math.floor(ms);
     const offset = offsetAt(instant);
     const nextMs = floorAtOffset(instant, offset) + widthMs;
-    return offsetAt(nextMs) === offset
-      ? nextMs
-      : firstOffsetChange(instant, nextMs, offset, offsetAt);
+    const change = findEarliestOffsetChange(instant, nextMs, offset, offsetAt);
+    return change ?? nextMs;
   };
 
   const add = (ms: number, amount: number): number => {
@@ -490,6 +525,12 @@ function getResolvedSubDayBucketClock(
   const cached = subDayBucketClockCache.get(cacheKey);
   if (cached) return cached;
   const clock = createSubDayBucketClock(widthMs, resolved);
+  if (subDayBucketClockCache.size >= MAX_SUB_DAY_BUCKET_CLOCK_CACHE_ENTRIES) {
+    const oldestKey = subDayBucketClockCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      subDayBucketClockCache.delete(oldestKey);
+    }
+  }
   subDayBucketClockCache.set(cacheKey, clock);
   return clock;
 }
@@ -508,32 +549,32 @@ export function startOfZonedHour(
   return getResolvedSubDayBucketClock(HOUR_MS, timeZone).start(timestampMs);
 }
 
+function resolveHourBlockWidthMs(hours: number): number {
+  if (!Number.isFinite(hours)) return Number.NaN;
+  const widthHours = Math.trunc(hours);
+  return widthHours <= 1 ? HOUR_MS : widthHours * HOUR_MS;
+}
+
 export function startOfZonedHourBlock(
   timestampMs: number,
   hours: number,
   timeZone: string,
 ): number {
   if (!Number.isFinite(timestampMs)) return Number.NaN;
-  if (hours <= 1) return startOfZonedHour(timestampMs, timeZone);
-  const resolved = resolveReportingTimeZone(timeZone);
-  const instant = Math.floor(timestampMs);
-  if (resolved === "UTC") {
-    const hourIndex = Math.floor(instant / HOUR_MS);
-    const localHour = ((hourIndex % 24) + 24) % 24;
-    const alignedHour = Math.floor(localHour / hours) * hours;
-    return (hourIndex - (localHour - alignedHour)) * HOUR_MS;
-  }
-  const offsetAtSeconds = createUtcOffsetReader(resolved);
-  const offsetAt = (ms: number) => offsetAtSeconds(ms) * 1000;
-  const offset = offsetAt(instant);
-  const hourIndex = Math.floor((instant + offset) / HOUR_MS);
-  const localHour = ((hourIndex % 24) + 24) % 24;
-  const alignedHour = Math.floor(localHour / hours) * hours;
-  const floor = (hourIndex - (localHour - alignedHour)) * HOUR_MS - offset;
-  const prior = offsetAt(floor);
-  return prior === offset
-    ? floor
-    : firstOffsetChange(floor, instant, prior, offsetAt);
+  const widthMs = resolveHourBlockWidthMs(hours);
+  if (!Number.isFinite(widthMs)) return Number.NaN;
+  return getResolvedSubDayBucketClock(widthMs, timeZone).start(timestampMs);
+}
+
+export function nextZonedHourBlock(
+  timestampMs: number,
+  hours: number,
+  timeZone: string,
+): number {
+  if (!Number.isFinite(timestampMs)) return Number.NaN;
+  const widthMs = resolveHourBlockWidthMs(hours);
+  if (!Number.isFinite(widthMs)) return Number.NaN;
+  return getResolvedSubDayBucketClock(widthMs, timeZone).next(timestampMs);
 }
 
 export function endOfZonedDay(timestampMs: number, timeZone: string): number {

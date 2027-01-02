@@ -1,5 +1,6 @@
 import {
   addZonedInterval,
+  nextZonedHourBlock,
   startOfZonedHourBlock,
   zonedParts,
   zonedTimeToUtcMs,
@@ -81,7 +82,7 @@ function calendarEnd(
   if (unit === "ms") return start + amount;
   if (unit === "s") return start + amount * 1000;
   if (unit === "m") return start + amount * 60000;
-  if (unit === "h") return addZonedInterval(start, "hour", zone, amount);
+  if (unit === "h") return nextZonedHourBlock(start, amount, zone);
   if (unit === "d") return addZonedInterval(start, "day", zone, amount);
   if (unit === "w") return addZonedInterval(start, "week", zone, amount);
   return addZonedInterval(

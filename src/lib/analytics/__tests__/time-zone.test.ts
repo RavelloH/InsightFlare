@@ -10,6 +10,7 @@ import {
   formatTimeZoneOptionLabel,
   formatUtcOffset,
   isValidTimeZone,
+  nextZonedHourBlock,
   normalizeTimeZone,
   resolveReportingTimeZone,
   startOfZonedDay,
@@ -795,6 +796,91 @@ describe("Timezone & Calendar Calculation Utilities", () => {
       expect(startOfZonedHourBlock(ts, 2, "Invalid/Zone")).toBe(
         startOfZonedHourBlock(ts, 2, "UTC"),
       );
+      expect(nextZonedHourBlock(ts, 2, "Invalid/Zone")).toBe(
+        nextZonedHourBlock(ts, 2, "UTC"),
+      );
+    });
+
+    it("forms a single non-overlapping multi-hour partition for lookup and iteration across DST and non-hour offsets", () => {
+      const cases = [
+        {
+          name: "America/New_York fall-back",
+          zone: "America/New_York",
+          from: "2026-11-01T04:00:00.000Z",
+          to: "2026-11-01T12:00:00.000Z",
+          widths: [1, 2, 3],
+        },
+        {
+          name: "America/New_York spring-forward",
+          zone: "America/New_York",
+          from: "2026-03-08T05:00:00.000Z",
+          to: "2026-03-08T13:00:00.000Z",
+          widths: [1, 2, 3],
+        },
+        {
+          name: "Australia/Lord_Howe fall-back",
+          zone: "Australia/Lord_Howe",
+          from: "2026-04-04T13:00:00.000Z",
+          to: "2026-04-04T19:00:00.000Z",
+          widths: [1, 2],
+        },
+        {
+          name: "Australia/Lord_Howe spring-forward",
+          zone: "Australia/Lord_Howe",
+          from: "2026-10-03T13:30:00.000Z",
+          to: "2026-10-03T19:00:00.000Z",
+          widths: [1, 2],
+        },
+        {
+          name: "Asia/Kolkata (+05:30)",
+          zone: "Asia/Kolkata",
+          from: "2026-05-26T12:30:00.000Z",
+          to: "2026-05-26T20:30:00.000Z",
+          widths: [1, 2, 3],
+        },
+        {
+          name: "Asia/Kathmandu (+05:45)",
+          zone: "Asia/Kathmandu",
+          from: "2026-05-26T12:15:00.000Z",
+          to: "2026-05-26T20:15:00.000Z",
+          widths: [1, 2],
+        },
+      ] as const;
+
+      for (const testCase of cases) {
+        const fromMs = Date.parse(testCase.from);
+        const toMs = Date.parse(testCase.to);
+        for (const hours of testCase.widths) {
+          const buckets: Array<{ start: number; end: number }> = [];
+          let cursor = startOfZonedHourBlock(fromMs, hours, testCase.zone);
+          while (cursor < toMs) {
+            const end = nextZonedHourBlock(cursor, hours, testCase.zone);
+            expect(end).toBeGreaterThan(cursor);
+            // Next boundary must be its own block start (contiguous, non-overlapping)
+            expect(startOfZonedHourBlock(end, hours, testCase.zone)).toBe(end);
+            buckets.push({ start: cursor, end });
+            cursor = end;
+          }
+
+          // Every sampled instant inside each bucket resolves back to the exact same [start, end)
+          for (const bucket of buckets) {
+            for (const sample of [
+              bucket.start,
+              Math.floor((bucket.start + bucket.end) / 2),
+              bucket.end - 1,
+            ]) {
+              expect(
+                startOfZonedHourBlock(sample, hours, testCase.zone),
+                `${testCase.name} (${hours}h) start`,
+              ).toBe(bucket.start);
+              expect(
+                nextZonedHourBlock(sample, hours, testCase.zone),
+                `${testCase.name} (${hours}h) next`,
+              ).toBe(bucket.end);
+            }
+          }
+        }
+      }
     });
   });
 
