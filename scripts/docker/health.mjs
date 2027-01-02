@@ -1,5 +1,7 @@
-// Container health check: the application answers and both kinds of database
-// threads do their work.
+// Container health check: the application answers, both kinds of database
+// threads do their work and the volume has room. On a full disk, collection
+// still answers that all is well while the visits are lost.
+import { statfsSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -27,4 +29,9 @@ const checks = await Promise.all([
   }),
   answers({ socketPath: path.join(run, "sqlite.sock"), path: "/health" }),
 ]);
-process.exit(checks.every(Boolean) ? 0 : 1);
+const { bavail, bsize } = statfsSync(
+  process.env.INSIGHTFLARE_DATA_DIR || "/data",
+);
+const free = Math.floor((bavail * bsize) / 2 ** 20);
+if (free < 100) console.error(`Only ${free} MB are free on the volume.`);
+process.exit(checks.every(Boolean) && free >= 100 ? 0 : 1);

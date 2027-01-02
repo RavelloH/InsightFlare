@@ -27,11 +27,30 @@ const PASSED_ON = [
   "INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED",
   "INSIGHTFLARE_LOGIN_TURNSTILE_DISABLED",
   "INSIGHTFLARE_NOTIFICATION_CHANNELS",
+  "CANIUSE_API_BASE_URL",
+  "EXCHANGE_RATE_API_BASE_URL",
+  "GEO_LOCALE_API_BASE_URL",
   "MAP_RELAY_BASE_URL",
   "PARQUET_WASM_URL",
   "SCRIPT_CACHE_TTL_SECONDS",
   "SESSION_WINDOW_MINUTES",
+  "SITE_META_API_BASE_URL",
 ];
+
+// The tests pretend that every visitor is here, as `wrangler dev` does.
+const E2E_PLACE = {
+  asn: 395747,
+  asOrganization: "E2E Network",
+  city: "Austin",
+  colo: "DFW",
+  continent: "NA",
+  country: "US",
+  latitude: "30.27130",
+  longitude: "-97.74260",
+  region: "Texas",
+  regionCode: "TX",
+  timezone: "America/Chicago",
+};
 
 const q = JSON.stringify;
 const list = (items) => `[${items.join(",\n    ")}]`;
@@ -50,7 +69,7 @@ const everyAddress = () => (existsSync("/proc/net/if_inet6") ? "*" : "0.0.0.0");
 /**
  * @param {{
  *   application: string, data: string, run: string, port: number,
- *   env: NodeJS.ProcessEnv, extraNames?: string[], archive?: boolean,
+ *   env: NodeJS.ProcessEnv, extraNames?: string[], e2e?: boolean,
  * }} options
  * @returns {string} the path of the configuration
  */
@@ -109,11 +128,12 @@ const config :Workerd.Config = (
     `(name="kv-data",disk=(path=${q(path.join(data, "kv"))},writable=true))`,
     `(name="database",external=(address=${q(`unix:${path.join(run, "sqlite.sock")}`)},http=()))`,
     `(name="internet",network=(allow=${env.INSIGHTFLARE_ALLOW_PRIVATE_NETWORK === "1" ? `["public","private"]` : `["public"]`},tlsOptions=(trustBrowserCas=true)))`,
-    ...(options.archive
+    ...(options.e2e
       ? [
           `(name="archive",worker = .archive)`,
           `(name="archive-data",disk=(path=${q(path.join(data, "archive"))},writable=true))`,
           `(name="archive-objects",bucket=(path="r2",localDisk="archive-data"))`,
+          `(name="metrics",worker = .metrics)`,
         ]
       : []),
   ])},
@@ -126,6 +146,7 @@ const front :Workerd.Worker = (
   modules=[(name="front.mjs",esModule=embed ${q(front)})],
   bindings=[
     (name="APP",service="assets"),
+    (name="PLACE",json=${q(q(options.e2e ? E2E_PLACE : {}))}),
     (name="TRUST_PROXY",text=${q(env.INSIGHTFLARE_TRUST_PROXY ?? "0")}),
     (name="CLIENT_IP_HEADER",text=${q(env.INSIGHTFLARE_CLIENT_IP_HEADER || "x-forwarded-for")})
   ]
@@ -153,9 +174,12 @@ const app :Workerd.Worker = (
         `(name=${q(name)},kvNamespace=(name="kv",props=(json=${q(q({ namespace: name }))})))`,
     ),
     `(name="DB",wrapped=(moduleName="cloudflare-internal:d1-api",innerBindings=[(name="fetcher",service="database")]))`,
-    ...(options.archive
+    ...(options.e2e
       ? [
           `(name="ARCHIVE_BUCKET",r2Bucket=(name="archive",props=(json=${q(q({ bucket: "archive" }))})))`,
+          ...(wrangler.analytics_engine_datasets ?? []).map(
+            ({ binding }) => `(name=${q(binding)},service="metrics")`,
+          ),
         ]
       : []),
     ...variables,
@@ -183,12 +207,17 @@ const cron :Workerd.Worker = (
   ]
 );
 ${
-  options.archive
+  options.e2e
     ? `
 const archive :Workerd.Worker = (
   ${builtIn},
   modules=[(name="r2.js",bundled="/workerd/r2.js")],
   bindings=[(name="BLOBS",service="archive-objects")]
+);
+
+const metrics :Workerd.Worker = (
+  ${builtIn},
+  modules=[(name="e2e-stand-ins.mjs",esModule=embed ${q(fileURLToPath(new URL("e2e-stand-ins.mjs", import.meta.url)))})]
 );
 `
     : ""

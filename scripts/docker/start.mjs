@@ -204,7 +204,7 @@ try {
     run,
     port,
     env,
-    archive: e2e,
+    e2e,
     extraNames: e2e
       ? Object.keys(env).filter((name) => name.startsWith("INSIGHTFLARE_E2E"))
       : [],
@@ -226,6 +226,7 @@ try {
     });
     return child;
   });
+  let since = started;
   await keepRunning("workerd", async () => {
     const child = launch(
       "workerd",
@@ -240,9 +241,10 @@ try {
     // workerd writes there once it accepts connections.
     child.stdio[3].once("data", () =>
       console.log(
-        `[start] listening on port ${port} after ${Date.now() - started} ms`,
+        `[start] listening on port ${port} after ${Date.now() - since} ms`,
       ),
     );
+    child.once("exit", () => (since = Date.now()));
     return child;
   });
 } catch (error) {

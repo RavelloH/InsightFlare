@@ -18,13 +18,13 @@ env:
 jobs:
   e2e:
     name: Full E2E (${{ matrix.runtime }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runtime == 'docker-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         # A release is still judged by the Cloudflare runtime alone.
-        runtime: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["cloudflare","docker"]' || '["cloudflare"]') }}
+        runtime: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["cloudflare","docker","docker-arm64"]' || '["cloudflare"]') }}
 
     steps:
       - name: Checkout
@@ -75,7 +75,7 @@ jobs:
           find linux -type f -name '*.png' -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/insightflare-visual-reference.sha256"
 
       - name: Build the Docker image
-        if: matrix.runtime == 'docker'
+        if: startsWith(matrix.runtime, 'docker')
         run: docker build -f docker/Dockerfile -t insightflare .
 
       - name: Run E2E
@@ -85,10 +85,17 @@ jobs:
         run: |
           set -euo pipefail
           arguments=(--keep)
-          if [[ "$RUNTIME" == docker ]]; then
+          if [[ "$RUNTIME" == docker* ]]; then
             arguments+=(--self-hosted insightflare)
           fi
           INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e "${arguments[@]}"
+
+      # What the page showed when a test failed, readable without the artifact.
+      - name: Show failed pages
+        if: failure()
+        shell: bash
+        run: |
+          find .tmp/e2e -name error-context.md -size -60k -print -exec cat {} \;
 
       - name: Verify visual reference unchanged
         if: ${{ always() && steps.visual-reference.outcome == 'success' }}

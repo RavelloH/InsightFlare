@@ -25,7 +25,7 @@ export default {
     const response = await env.APP.fetch(
       new Request(url, new Request(request, { headers })),
       // No country or network yet: that needs a local address database.
-      { cf: {} },
+      { cf: env.PLACE },
     );
     // A browser refuses a Secure cookie from http://<address>, which would make
     // signing in on a home network impossible.

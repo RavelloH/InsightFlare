@@ -71,7 +71,16 @@ pnpm test:e2e --self-hosted insightflare
 
 ## Missing
 
-No country, region or network of visitors, no score for bots, no Workers AI, no
-performance figures from Analytics Engine, no command for backup and restore.
-Smart Index does not build indexes, because SQLite does not report how many rows
-a query read.
+- No country, region or network of visitors. The tracking strength "Smart" can
+  therefore not tell visitors from the EU and treats everyone as outside it:
+  choose "Weak" for a site that needs the EU rule.
+- No score for bots, no Workers AI and no performance figures from Analytics
+  Engine.
+- No command for backup and restore.
+- Smart Index does not build indexes, because SQLite does not report how many
+  rows a query read.
+- Long reports share their threads with short requests, so that on a small
+  server with a large database a page can wait for another page's reports.
+
+`/collect` answers 204 also when a visit could not be stored, for example on a
+full disk. The health check therefore fails below 100 MB of free space.
