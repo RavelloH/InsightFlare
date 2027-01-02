@@ -141,9 +141,10 @@ describe("the queue under load", () => {
   it("drains a backlog over several ticks, sending each once", async () => {
     const { ids, ruleId } = await channels(3);
     for (const id of ids) waiting(ruleId, id, 40);
-    for (const total of [50, 100, 120]) {
-      await sendDueDeliveries(context);
+    for (const total of [20, 40, 60, 80, 100, 120]) {
+      const { more } = await sendDueDeliveries(context);
       expect(posted).toHaveLength(total);
+      expect(more).toBe(total < 120);
     }
     expect(new Set(posted).size).toBe(120);
     expect(statuses()).toEqual({ accepted: 120 });
@@ -201,6 +202,17 @@ describe("the queue under load", () => {
     const due = queries.find(
       (sql) => /notification_deliveries/.test(sql) && /^\s*SELECT/i.test(sql),
     )!;
+    const mail = queries.find(
+      (sql) =>
+        /notification_account_emails/.test(sql) && /next_attempt_at/.test(sql),
+    )!;
+    expect(
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${mail}`)
+        .all("pending", NOW, 500)
+        .map((row) => String(row.detail))
+        .join("\n"),
+    ).toContain("idx_notification_account_emails_due");
     const plan = db
       .prepare(`EXPLAIN QUERY PLAN ${due}`)
       .all("pending", NOW, 500)
@@ -209,7 +221,8 @@ describe("the queue under load", () => {
     expect(plan).toContain("idx_notification_deliveries_due");
     expect(plan).not.toContain("TEMP B-TREE");
     // An empty queue costs nothing more.
-    expect(queries.filter((sql) => /^\s*SELECT/i.test(sql))).toHaveLength(1);
+    // Left behind mail, and what is due in each of the two queues.
+    expect(queries.filter((sql) => /^\s*SELECT/i.test(sql))).toHaveLength(3);
   });
 });
 

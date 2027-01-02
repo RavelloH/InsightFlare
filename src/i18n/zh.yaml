@@ -3496,6 +3496,8 @@ notificationCenter:
     skipped: 已跳过
     failed: 失败
     created: 已创建
+    pending: 等待发送
+    unknown: 结果未知
   emailSkipReasons:
     user_preference_disabled: 用户已关闭邮件通知
     system_email_unconfigured: 系统邮件尚未配置
@@ -3504,6 +3506,11 @@ notificationCenter:
     provider_failed: 邮件服务商拒绝发送
     network_failed: 无法连接邮件服务商
     unknown: 未知原因
+    address_changed: 收件地址已变更
+    recipient_changed: 收件人已无权接收该内容
+    rule_changed: 规则已变更或停用
+    stale: 等待发送超时
+    not_checked: 发送前检查失败
   typeFilterLabel: 类型
   severityFilterLabel: 严重程度
   allTypes: 全部类型
@@ -7979,6 +7986,8 @@ notificationChannels:
       accepted: "已接受"
       failed: "失败"
       unknown: "结果未知"
+      pending: "等待发送"
+      skipped: "已跳过"
   columns:
     name: "名称"
     platform: "平台"

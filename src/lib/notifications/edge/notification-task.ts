@@ -33,6 +33,7 @@ import type {
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 
+import { recordAccountEmail } from "./account-emails";
 import {
   deliveryKey,
   type InsightItems,
@@ -136,13 +137,32 @@ async function messageId(key: string, userId: string): Promise<string> {
 }
 
 /** Queuing is keyed and may be repeated, unlike a check of the rule. */
-async function queueWithRetry(queue: () => Promise<number>): Promise<number> {
+async function queueWithRetry<T>(queue: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await queue();
     } catch (error) {
       if (attempt === 3) throw error;
     }
+  }
+}
+
+/** Counts what is known at once; queued mail is counted when it is sent. */
+function countSkipped(summary: NotificationTaskSummary, reason: string) {
+  summary.emailSkipped += 1;
+  if (
+    reason === "user_preference_disabled" ||
+    reason === "user_scope_excluded"
+  ) {
+    summary.skippedByPreference += 1;
+    summary.emailSkippedByPreference += 1;
+  } else if (reason === "recipient_email_invalid") {
+    summary.emailSkippedInvalidRecipient += 1;
+  } else if (
+    reason === "system_email_unconfigured" ||
+    reason === "secret_decryption_failed"
+  ) {
+    summary.emailSkippedBySystem += 1;
   }
 }
 
@@ -163,29 +183,13 @@ function collectDeliveryStats(
     summary.emailFailed += 1;
     return;
   }
-  if (status === "skipped") {
-    const reason = String((email as Record<string, unknown>).reason ?? "");
-    summary.emailSkipped += 1;
-    if (
-      reason === "user_preference_disabled" ||
-      reason === "user_scope_excluded"
-    ) {
-      summary.skippedByPreference += 1;
-      summary.emailSkippedByPreference += 1;
-      return;
-    }
-    if (reason === "recipient_email_invalid") {
-      summary.emailSkippedInvalidRecipient += 1;
-      return;
-    }
-    if (
-      reason === "system_email_unconfigured" ||
-      reason === "secret_decryption_failed"
-    ) {
-      summary.emailSkippedBySystem += 1;
-    }
-  }
+  if (status === "skipped")
+    countSkipped(
+      summary,
+      String((email as Record<string, unknown>).reason ?? ""),
+    );
 }
+
 type TriggeredEvaluation = Extract<
   NotificationRuleEvaluationResult,
   { status: "triggered" }
@@ -409,41 +413,68 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
         },
       );
     }
-    // Made by an earlier run: mailing it again could mail it twice.
     if (existing) {
       toldBefore += 1;
-      continue;
+      // A run that stopped before its mail was queued is made up for.
+      const email = existing.deliveryResults.email as
+        { status?: unknown; reason?: unknown } | undefined;
+      if (email && email.status !== "pending" && email.reason !== "not_queued")
+        continue;
+    } else {
+      summary.messagesCreated += 1;
+      summary.inAppCreated += 1;
+      await context.logger.info(
+        "notification_messages_created",
+        "Notification message created",
+        {
+          ruleId: rule.id,
+          messageId: message.id,
+          userId: user.id,
+          batchId,
+        },
+      );
     }
-    summary.messagesCreated += 1;
-    summary.inAppCreated += 1;
-    await context.logger.info(
-      "notification_messages_created",
-      "Notification message created",
-      {
-        ruleId: rule.id,
-        messageId: message.id,
-        userId: user.id,
-        batchId,
-      },
-    );
-    const delivered = await deliverNotificationMessage(env, message, user, {
-      logger: context.logger,
-      fetchImpl: context.externalFetch,
-      cache,
-      email: await emailMessageFor({
-        rule,
-        evaluation,
-        message,
-        user,
-        preferences,
-        draft: shared,
-        items,
-        ...course,
-        overviewFor: overviewIn,
-      }),
-    });
-    collectDeliveryStats(summary, delivered);
-    if (delivered) messages.push(delivered);
+    try {
+      // Queued once per message, so doing it again cannot mail it twice.
+      const delivered = await queueWithRetry(async () =>
+        deliverNotificationMessage(env, message, user, {
+          logger: context.logger,
+          cache,
+          queue: { ruleId: rule.id, eventKey: input.eventKey },
+          email: await emailMessageFor({
+            rule,
+            evaluation,
+            message,
+            user,
+            preferences,
+            draft: shared,
+            items,
+            ...course,
+            overviewFor: overviewIn,
+          }),
+        }),
+      );
+      collectDeliveryStats(summary, delivered);
+      if (!existing) messages.push(delivered ?? message);
+    } catch (error) {
+      incomplete = true;
+      summary.recipientsFailed += 1;
+      if (!existing) messages.push(message);
+      // Nothing may come by again; a run that repeats the event still queues it.
+      await recordAccountEmail(env, message.id, {
+        status: "failed",
+        reason: "not_queued",
+      }).catch(() => {});
+      await context.logger.error(
+        "notification_delivery_failed",
+        "Email delivery could not be queued",
+        {
+          ruleId: rule.id,
+          userId: user.id,
+          error: error instanceof Error ? error.name : "unknown",
+        },
+      );
+    }
   }
 
   // After the members: a run that fails on them queues nothing that the next
@@ -477,10 +508,18 @@ async function sendToChannels(
   context: ScheduledTaskContext,
   summary: NotificationTaskSummary,
   ruleId?: string,
-): Promise<void> {
-  const { sent, failed } = await sendDueDeliveries(context, ruleId);
+): Promise<boolean> {
+  const { sent, failed, email, more } = await sendDueDeliveries(
+    context,
+    ruleId,
+  );
   summary.channelsSent += sent;
   summary.channelsFailed += failed;
+  summary.emailAttempted += email.sent + email.failed;
+  summary.emailSent += email.sent;
+  summary.emailFailed += email.failed;
+  for (const reason of email.skipped) countSkipped(summary, reason);
+  return more;
 }
 
 export async function runNotificationTick(
@@ -496,7 +535,10 @@ export async function runNotificationTick(
     now,
   });
   await backfillInsightRuleType(env);
-  const rules = await listDueNotificationRules(env, now);
+  // A continuation only sends what the run before it had no room for.
+  const rules = context.continuation
+    ? []
+    : await listDueNotificationRules(env, now);
   summary.rulesScanned = rules.length;
   await logger.info(
     "notification_candidates",
@@ -630,7 +672,7 @@ export async function runNotificationTick(
     }
   }
 
-  await sendToChannels(context, summary);
+  const more = await sendToChannels(context, summary);
   summary.durationMs = Date.now() - startedAt;
   await logger.info("notification_tick_finish", "Notification tick finished", {
     ...summary,
@@ -645,6 +687,7 @@ export async function runNotificationTick(
         ? "partial"
         : "success",
     summary: { ...summary },
+    ...(more ? { more: true } : {}),
   };
 }
 /**
@@ -945,8 +988,8 @@ export async function createManualTestNotification(input: {
   );
   const delivered = await deliverNotificationMessage(env, message, user, {
     logger: context.logger,
-    fetchImpl: context.externalFetch,
     cache,
+    fetchImpl: context.externalFetch,
   });
   collectDeliveryStats(summary, delivered);
   summary.durationMs = Date.now() - context.startedAt;

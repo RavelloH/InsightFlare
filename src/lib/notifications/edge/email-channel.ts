@@ -27,20 +27,28 @@ import {
 
 import { draftWithin, type InsightItems } from "./channel-deliveries";
 import type { NotificationLastDelivery } from "./channel-store";
-import { readEmailConfig } from "./delivery";
 import type { NotificationRuleEvaluationResult } from "./evaluator";
 import type { NotificationSendResult } from "./outbound";
 import type { NotificationPreferences } from "./preferences";
-import {
-  buildResendFromAddress,
-  sendResendEmailWithRetry,
-} from "./resend-client";
+import { buildResendFromAddress, sendResendOnce } from "./resend-client";
+import { readEmailConfig } from "./resend-sender";
 import type { NotificationRecipient, NotificationRule } from "./rule-store";
 
 // The shortest expiry KV accepts.
 const TEST_INTERVAL_SECONDS = 60;
 /** How far back the last email is looked for. */
 const RECENT_MESSAGES = 50;
+const LAST_EMAIL_STATUS: Record<string, NotificationLastDelivery["status"]> = {
+  sent: "accepted",
+  pending: "pending",
+  failed: "failed",
+  skipped: "skipped",
+  unknown: "unknown",
+};
+const PREFERRED_NOT = new Set([
+  "user_preference_disabled",
+  "user_scope_excluded",
+]);
 
 /**
  * What a member is mailed about a rule: undefined for the inbox message as it
@@ -131,24 +139,14 @@ export async function sendTestEmail(
     env,
     config.resend.apiKeyEncrypted,
   );
-  const e2e = env.INSIGHTFLARE_E2E === "1";
-  try {
-    const result = await sendResendEmailWithRetry({
-      apiKey,
-      apiUrl: e2e ? env.INSIGHTFLARE_E2E_RESEND_API_URL : undefined,
-      requireApiUrl: e2e,
-      body: {
-        from: buildResendFromAddress(config),
-        to: [user.email],
-        subject: title,
-        text,
-        reply_to: config.replyTo || undefined,
-      },
-    });
-    return { outcome: result.ok ? "accepted" : "permanent" };
-  } catch {
-    return { outcome: "unknown" };
-  }
+  const { outcome } = await sendResendOnce(env, apiKey, {
+    from: buildResendFromAddress(config),
+    to: [user.email],
+    subject: title,
+    text,
+    ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+  });
+  return { outcome };
 }
 
 export async function readLastEmailDelivery(
@@ -177,11 +175,10 @@ export async function readLastEmailDelivery(
     const email = safeParseRecord(
       safeParseRecord(String(row.results ?? "")).email,
     );
-    if (email.status !== "sent" && email.status !== "failed") continue;
-    return {
-      status: email.status === "sent" ? "accepted" : "failed",
-      at: Math.min(Number(row.createdAt), now),
-    };
+    const status = LAST_EMAIL_STATUS[String(email.status)];
+    // Somebody who asked for no such email was not failed by it.
+    if (!status || PREFERRED_NOT.has(String(email.reason))) continue;
+    return { status, at: Math.min(Number(row.createdAt), now) };
   }
   return null;
 }

@@ -47,6 +47,8 @@ export interface ScheduledTaskContext {
   retention?: ScheduledTaskRetentionConfig;
   /** Tasks that work in batches ask before each one and report the reason. */
   shouldStop?: () => ScheduledTaskStopReason | null;
+  /** This run carries on with what the run before it left over. */
+  continuation?: boolean;
 }
 export type ScheduledTaskStopReason = "requested" | "time_limit";
 export interface ScheduledTaskDefinition {
@@ -64,6 +66,8 @@ export interface ScheduledTaskOutcome {
   summary?: Record<string, unknown>;
   /** Set when work was left for a later run. */
   stopped?: ScheduledTaskStopReason;
+  /** More is due already than one invocation may take on. */
+  more?: true;
 }
 export const STALE_RUNNING_MS = 6 * 60 * 60 * 1000;
 const MAX_BUFFERED_LOG_ENTRIES = 500;
@@ -254,6 +258,7 @@ export async function runScheduledTask(
   ) => Promise<ScheduledTaskOutcome | undefined>,
   observability?: InvocationLogger,
   shouldStop?: ScheduledTaskContext["shouldStop"],
+  continuation?: boolean,
 ): Promise<ScheduledTaskOutcome> {
   // Manual tasks run beneath the Hono request scope; Cron supplies its logger
   // explicitly. Either path must keep task work in the outer invocation record.
@@ -325,6 +330,7 @@ export async function runScheduledTask(
       logger,
       retention,
       shouldStop,
+      continuation,
       externalFetch: (...args) =>
         measureExternalFetch(
           activeObservability,

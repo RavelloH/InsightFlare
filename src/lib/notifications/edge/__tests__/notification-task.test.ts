@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setE2eClock } from "@/lib/edge/runtime/e2e-clock";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
 import { queuePersonalDeliveries } from "@/lib/notifications/edge/channel-deliveries";
+import { sendDueDeliveries } from "@/lib/notifications/edge/delivery-sender";
 import {
   createManualTestNotification,
   createNotificationRulePreview,
@@ -59,7 +60,12 @@ vi.mock("@/lib/notifications/edge/channel-deliveries", () => ({
   queuePersonalDeliveries: vi.fn(async () => 0),
 }));
 vi.mock("@/lib/notifications/edge/delivery-sender", () => ({
-  sendDueDeliveries: vi.fn(async () => ({ sent: 0, failed: 0 })),
+  sendDueDeliveries: vi.fn(async () => ({
+    sent: 0,
+    failed: 0,
+    email: { sent: 0, failed: 0, skipped: [] },
+    more: false,
+  })),
 }));
 vi.mock("@/lib/notifications/edge/delivery", () => ({
   deliverNotificationMessage,
@@ -990,6 +996,45 @@ describe("notification task", () => {
       expect(createNotificationMessage).not.toHaveBeenCalled();
       expect(deliverNotificationMessage).not.toHaveBeenCalled();
       expect(advanceNotificationRuleSchedule).toHaveBeenCalled();
+    });
+
+    it("queues the mail a run before did not get to", async () => {
+      listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
+      getNotificationMessage.mockResolvedValue(
+        message({ deliveryResults: { email: { status: "pending" } } }),
+      );
+
+      await runNotificationTick(context());
+
+      expect(createNotificationMessage).not.toHaveBeenCalled();
+      expect(deliverNotificationMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          queue: { ruleId: "rule-1", eventKey: expect.any(String) },
+        }),
+      );
+    });
+
+    it("only sends when it carries on with what was left over", async () => {
+      vi.mocked(sendDueDeliveries).mockResolvedValue({
+        sent: 0,
+        failed: 1,
+        email: { sent: 2, failed: 0, skipped: ["address_changed"] },
+        more: true,
+      });
+
+      const outcome = await runNotificationTick({
+        ...context(),
+        continuation: true,
+      });
+
+      expect(listDueNotificationRules).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({
+        more: true,
+        summary: { channelsFailed: 1, emailSent: 2, emailSkipped: 1 },
+      });
     });
   });
 });

@@ -124,6 +124,16 @@ function rule() {
     type: "report",
   };
 }
+function memoryKv() {
+  const values = new Map<string, string>();
+  return {
+    get: vi.fn(async (key: string) => values.get(key) ?? null),
+    put: vi.fn(async (key: string, value: string) => {
+      values.set(key, value);
+    }),
+  } as unknown as KVNamespace;
+}
+
 describe("admin notification handlers", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -1039,6 +1049,22 @@ describe("admin notification handlers", () => {
     expect(outOfTeamUser.status).toBe(403);
     expect(crossTeamSite.status).toBe(403);
     expect(unreadableSite.status).toBe(403);
+  });
+
+  it("lets only a few test notifications follow each other", async () => {
+    canReadTeam.mockResolvedValue(true);
+    const env = { SITE_SETTINGS_KV: memoryKv() } as never;
+    const statuses: number[] = [];
+    for (let turn = 0; turn < 4; turn += 1) {
+      const response = await handleNotificationTestAdmin(
+        request("/api/private/admin/notification-test", { teamId: "team-1" }),
+        env,
+      );
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([200, 200, 200, 400]);
+    expect(createManualTestNotification).toHaveBeenCalledTimes(3);
   });
 
   it("validates manual test notification permissions and partial outcomes", async () => {
