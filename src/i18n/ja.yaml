@@ -172,7 +172,7 @@ common:
   sitesFiltered: "{active} / {total} サイトを絞り込み中"
   cumulativeTraffic: 期間累計トラフィック
   cumulativeEvents: 期間累計イベント
-  excludeEuVisitors: '除外する'
+  excludeEuVisitors: "除外する"
 
 ranges:
   last30m: 30分
@@ -1717,8 +1717,8 @@ attribution:
     baidu: "Baidu 広告"
     yandex: "Yandex Direct"
     none: "広告クリックなし"
-  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、コンバージョンは同じ日の訪問にしか帰属できません。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、そのコンバージョンは同じ日の訪問にしか帰属できません。'
+  identityDaily: "このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、コンバージョンは同じ日の訪問にしか帰属できません。"
+  identityDailyEu: "EU の訪問者 ID は毎日変わるため（スマートトラッキング）、そのコンバージョンは同じ日の訪問にしか帰属できません。"
 
 sessionPaths:
   title: "経路"
@@ -2114,8 +2114,8 @@ revenue:
   cumulative: "累計収益"
   viewRevenue: "収益"
   viewComposition: "内訳"
-  compositionMeasure: '内訳の金額'
-  cumulativeNet: '累計純収益'
+  compositionMeasure: "内訳の金額"
+  cumulativeNet: "累計純収益"
   distribution: "注文金額の分布"
   distributionP50: "P50：注文の半数がこの金額以下"
   distributionP90: "P90：注文の90%がこの金額以下"
@@ -2127,17 +2127,18 @@ revenue:
   entryPage: "入口ページ"
   purchasePage: "購入ページ"
   hostname: "ホスト名"
+  grossShare: "総収益に占める割合"
   compositionBy: "内訳の基準"
   otherSeries: "その他"
   cumulativeGross: "累計購入総額"
   cumulativeOrders: "累計注文数"
   conversionRate: "コンバージョン率"
-  viewMetrics: '指標'
-  buyers: '購入者数'
-  netRevenuePerVisitor: '訪問者あたりの純収益'
-  refundRate: '返金額の割合'
-  conversionDetail: '訪問者 {visitors} 人中 {buyers} 人が購入（更新を除く）'
-  ordersWithoutVisitor: '訪問者 ID のない注文 {count} 件'
+  viewMetrics: "指標"
+  buyers: "購入者数"
+  netRevenuePerVisitor: "訪問者あたりの純収益"
+  refundRate: "返金額の割合"
+  conversionDetail: "訪問者 {visitors} 人中 {buyers} 人が購入（更新を除く）"
+  ordersWithoutVisitor: "訪問者 ID のない注文 {count} 件"
   revenuePerVisitor: "訪問者あたりの収益"
   revenuePerVisitorShort: "訪問者あたり"
   revenuePerVisitorDetail: "購入総額 ÷ 全訪問者数"
@@ -2173,8 +2174,8 @@ revenue:
       title: "返金の送信"
       description: "返金の完了後に @refund を送信します。一部返金にも対応しています。"
       usage: "orderId と通貨は元の購入と一致させ、返金ごとに異なる refundId を使います。流入元は元の購入から取得するため、訪問 ID は不要です。"
-  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
+  identityDaily: "このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。"
+  identityDailyEu: "EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。"
 
 goals:
   title: 目標
@@ -2415,13 +2416,13 @@ retention:
   cellReturned: "再訪問"
   cellNotReturned: "再訪問なし"
   cellNotReturnedYet: "未再訪問（期間中）"
-  countBy: '識別方法'
-  countByVisitor: '訪問者単位'
-  countByUser: 'ログインユーザー単位'
-  emptyUserHint: 'user ID を持つ記録だけを数えます。identify() で送信できます。'
-  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。'
-  dailyIdMark: '（日次 ID）'
+  countBy: "識別方法"
+  countByVisitor: "訪問者単位"
+  countByUser: "ログインユーザー単位"
+  emptyUserHint: "user ID を持つ記録だけを数えます。identify() で送信できます。"
+  identityDaily: "このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。"
+  identityDailyEu: "EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。"
+  dailyIdMark: "（日次 ID）"
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。

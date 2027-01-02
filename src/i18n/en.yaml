@@ -172,7 +172,7 @@ common:
   sitesFiltered: "{active} / {total} sites filtered"
   cumulativeTraffic: Cumulative traffic
   cumulativeEvents: Cumulative events
-  excludeEuVisitors: 'Exclude'
+  excludeEuVisitors: "Exclude"
 
 ranges:
   last30m: 30m
@@ -1726,8 +1726,8 @@ attribution:
     baidu: "Baidu Ads"
     yandex: "Yandex Direct"
     none: "No ad click"
-  identityDaily: 'Visitor IDs on this site change daily (weak tracking), so conversions can only be credited to visits on the same day.'
-  identityDailyEu: 'Visitor IDs of EU visitors change daily (smart tracking), so their conversions can only be credited to visits on the same day.'
+  identityDaily: "Visitor IDs on this site change daily (weak tracking), so conversions can only be credited to visits on the same day."
+  identityDailyEu: "Visitor IDs of EU visitors change daily (smart tracking), so their conversions can only be credited to visits on the same day."
 
 sessionPaths:
   title: "Paths"
@@ -2123,8 +2123,8 @@ revenue:
   cumulative: "Cumulative revenue"
   viewRevenue: "Revenue"
   viewComposition: "Composition"
-  compositionMeasure: 'Amount shown'
-  cumulativeNet: 'Cumulative net'
+  compositionMeasure: "Amount shown"
+  cumulativeNet: "Cumulative net"
   distribution: "Order amounts"
   distributionP50: "P50: half of the orders are at most"
   distributionP90: "P90: 90% of the orders are at most"
@@ -2136,17 +2136,18 @@ revenue:
   entryPage: "Entry page"
   purchasePage: "Purchase page"
   hostname: "Hostname"
+  grossShare: "Share of gross"
   compositionBy: "Compose by"
   otherSeries: "Other"
   cumulativeGross: "Total gross"
   cumulativeOrders: "Total orders"
   conversionRate: "Conversion rate"
-  viewMetrics: 'Metrics'
-  buyers: 'Buyers'
-  netRevenuePerVisitor: 'Net revenue per visitor'
-  refundRate: 'Refunded share'
-  conversionDetail: '{buyers} of {visitors} visitors bought, renewals aside'
-  ordersWithoutVisitor: '{count} orders without a visitor ID'
+  viewMetrics: "Metrics"
+  buyers: "Buyers"
+  netRevenuePerVisitor: "Net revenue per visitor"
+  refundRate: "Refunded share"
+  conversionDetail: "{buyers} of {visitors} visitors bought, renewals aside"
+  ordersWithoutVisitor: "{count} orders without a visitor ID"
   revenuePerVisitor: "Revenue per visitor"
   revenuePerVisitorShort: "Per visitor"
   revenuePerVisitorDetail: "Gross divided by all visitors"
@@ -2182,8 +2183,8 @@ revenue:
       title: "Report a refund"
       description: "Send @refund once a full or partial refund is done."
       usage: "orderId and currency must match the purchase, and each refund needs its own refundId. No visit ID is needed, because the source comes from the purchase."
-  identityDaily: 'Visitor IDs on this site change daily (weak tracking), so someone who comes back on a later day counts as a new visitor. This skews buyers, conversion rate and revenue per visitor.'
-  identityDailyEu: 'Visitor IDs of EU visitors change daily (smart tracking), so someone who comes back on a later day counts as a new visitor. This skews buyers, conversion rate and revenue per visitor.'
+  identityDaily: "Visitor IDs on this site change daily (weak tracking), so someone who comes back on a later day counts as a new visitor. This skews buyers, conversion rate and revenue per visitor."
+  identityDailyEu: "Visitor IDs of EU visitors change daily (smart tracking), so someone who comes back on a later day counts as a new visitor. This skews buyers, conversion rate and revenue per visitor."
 
 goals:
   title: Goals
@@ -2430,13 +2431,13 @@ retention:
   cellReturned: "Returned"
   cellNotReturned: "Did not return"
   cellNotReturnedYet: "Not returned yet"
-  countBy: 'Identity'
-  countByVisitor: 'By visitor'
-  countByUser: 'By signed-in user'
-  emptyUserHint: 'Only records with a user ID count. Send one with identify().'
-  identityDaily: 'Visitor IDs on this site change daily (weak tracking), so a return on a later day is not recognised. Counting by signed-in user is not affected.'
-  identityDailyEu: 'Visitor IDs of EU visitors change daily (smart tracking), so their returns on later days are not recognised and lower the rates.'
-  dailyIdMark: '(daily ID)'
+  countBy: "Identity"
+  countByVisitor: "By visitor"
+  countByUser: "By signed-in user"
+  emptyUserHint: "Only records with a user ID count. Send one with identify()."
+  identityDaily: "Visitor IDs on this site change daily (weak tracking), so a return on a later day is not recognised. Counting by signed-in user is not affected."
+  identityDailyEu: "Visitor IDs of EU visitors change daily (smart tracking), so their returns on later days are not recognised and lower the rates."
+  dailyIdMark: "(daily ID)"
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.

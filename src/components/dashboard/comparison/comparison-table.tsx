@@ -93,6 +93,7 @@ export function createSideColumns<
   messages,
   lowerIsBetter,
   isKnown = () => true,
+  formatCrossing,
 }: {
   column: TabbedDataTableColumn<TRow, string, TTab>;
   tab: TTab;
@@ -101,6 +102,8 @@ export function createSideColumns<
   lowerIsBetter?: boolean;
   /** Whether a row has the value of the column. */
   isKnown?: (row: TRow) => boolean;
+  /** Shows the difference instead of a rate if the value changed its sign. */
+  formatCrossing?: (difference: number) => string;
 }) {
   const read = (row: TRow | null | undefined) =>
     row && isKnown(row) ? column.getValue(row, tab) : undefined;
@@ -133,6 +136,7 @@ export function createSideColumns<
     },
     formatCurrent: (_value, row) => show(row.sides?.current),
     formatReference: (_value, row) => show(row.sides?.reference),
+    formatCrossing,
   });
 }
 
@@ -150,6 +154,7 @@ export function createChangeColumns<
   formatCurrent,
   formatReference,
   lowerIsBetter = false,
+  formatCrossing,
 }: {
   currentLabel: string;
   comparisonLabel: string;
@@ -160,6 +165,7 @@ export function createChangeColumns<
   formatCurrent: (value: number, row: TRow) => ReactNode;
   formatReference: (value: number, row: TRow) => ReactNode;
   lowerIsBetter?: boolean;
+  formatCrossing?: (difference: number) => string;
 }): readonly TabbedDataTableColumn<TRow, ComparisonTableSortKey, TTab>[] {
   const changeClass = (value: number | null) =>
     changeRateClass(value && lowerIsBetter ? -value : value);
@@ -192,6 +198,14 @@ export function createChangeColumns<
           return (
             <span className={changeClass(getCurrent(row) > 0 ? 100 : null)}>
               {getCurrent(row) > 0 ? messages.common.new : "—"}
+            </span>
+          );
+        }
+        const previous = getCurrent(row) - change.absolute;
+        if (formatCrossing && getCurrent(row) * previous < 0) {
+          return (
+            <span className={changeClass(change.absolute)}>
+              {formatCrossing(change.absolute)}
             </span>
           );
         }

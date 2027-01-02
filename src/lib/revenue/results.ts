@@ -156,6 +156,8 @@ export function projectRevenueBreakdown<Dimension extends RevenueDimension>(
                     value: row.value,
                     ...amounts(row),
                     visitors: row.visitors ?? null,
+                    buyers: row.buyers ?? 0,
+                    conversionBuyers: row.conversionBuyers ?? 0,
                   },
                 ],
           ),

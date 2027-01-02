@@ -172,7 +172,7 @@ common:
   sitesFiltered: "已篩選 {active} / {total} 個網站"
   cumulativeTraffic: 全部週期累計流量
   cumulativeEvents: 全部週期累計事件
-  excludeEuVisitors: '排除'
+  excludeEuVisitors: "排除"
 
 ranges:
   last30m: 30分鐘
@@ -1716,8 +1716,8 @@ attribution:
     baidu: "百度推廣"
     yandex: "Yandex Direct"
     none: "非廣告點擊"
-  identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），轉換只能歸因到當天的造訪。'
-  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的轉換只能歸因到當天的造訪。'
+  identityDaily: "本站訪客識別碼每天輪替（追蹤強度「弱」），轉換只能歸因到當天的造訪。"
+  identityDailyEu: "歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的轉換只能歸因到當天的造訪。"
 
 sessionPaths:
   title: "路徑"
@@ -2113,8 +2113,8 @@ revenue:
   cumulative: "累計收入"
   viewRevenue: "收入"
   viewComposition: "構成"
-  compositionMeasure: '組成金額'
-  cumulativeNet: '累計淨收入'
+  compositionMeasure: "組成金額"
+  cumulativeNet: "累計淨收入"
   distribution: "訂單金額分布"
   distributionP50: "P50：一半訂單不超過"
   distributionP90: "P90：90% 訂單不超過"
@@ -2126,17 +2126,18 @@ revenue:
   entryPage: "入口頁"
   purchasePage: "購買頁"
   hostname: "網域"
+  grossShare: "毛收入占比"
   compositionBy: "構成維度"
   otherSeries: "其他"
   cumulativeGross: "累計購買總額"
   cumulativeOrders: "累計訂單數"
   conversionRate: "轉換率"
-  viewMetrics: '指標'
-  buyers: '買家數'
-  netRevenuePerVisitor: '訪客均淨收入'
-  refundRate: '退款金額比例'
-  conversionDetail: '{visitors} 位訪客中有 {buyers} 位下單（不含續訂）'
-  ordersWithoutVisitor: '{count} 筆訂單沒有訪客識別碼'
+  viewMetrics: "指標"
+  buyers: "買家數"
+  netRevenuePerVisitor: "訪客均淨收入"
+  refundRate: "退款金額比例"
+  conversionDetail: "{visitors} 位訪客中有 {buyers} 位下單（不含續訂）"
+  ordersWithoutVisitor: "{count} 筆訂單沒有訪客識別碼"
   revenuePerVisitor: "每訪客收入"
   revenuePerVisitorShort: "每訪客"
   revenuePerVisitorDetail: "購買總額除以全部訪客數"
@@ -2172,8 +2173,8 @@ revenue:
       title: "回報退款"
       description: "退款完成後傳送 @refund，支援部分退款。"
       usage: "orderId 和幣別需與原購買一致，每筆退款使用不同的 refundId。無需提供造訪 ID，來源取自原購買。"
-  identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），隔天再來會算作新訪客，買家數、轉換率和訪客均收入會有偏差。'
-  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們隔天再來會算作新訪客，買家數、轉換率和訪客均收入會有偏差。'
+  identityDaily: "本站訪客識別碼每天輪替（追蹤強度「弱」），隔天再來會算作新訪客，買家數、轉換率和訪客均收入會有偏差。"
+  identityDailyEu: "歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們隔天再來會算作新訪客，買家數、轉換率和訪客均收入會有偏差。"
 
 goals:
   title: 目標分析
@@ -2414,13 +2415,13 @@ retention:
   cellReturned: "已回訪"
   cellNotReturned: "未回訪"
   cellNotReturnedYet: "尚未回訪"
-  countBy: '身分'
-  countByVisitor: '依訪客'
-  countByUser: '依登入使用者'
-  emptyUserHint: '僅統計帶有 user ID 的記錄，可透過 identify() 回報。'
-  identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），無法辨識跨天回訪。依登入使用者統計不受影響。'
-  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的跨天回訪無法辨識，會拉低留存率。'
-  dailyIdMark: '（按天識別）'
+  countBy: "身分"
+  countByVisitor: "依訪客"
+  countByUser: "依登入使用者"
+  emptyUserHint: "僅統計帶有 user ID 的記錄，可透過 identify() 回報。"
+  identityDaily: "本站訪客識別碼每天輪替（追蹤強度「弱」），無法辨識跨天回訪。依登入使用者統計不受影響。"
+  identityDailyEu: "歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的跨天回訪無法辨識，會拉低留存率。"
+  dailyIdMark: "（按天識別）"
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現

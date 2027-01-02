@@ -188,6 +188,7 @@ export function registerRevenueProviders(
             conversion,
             input.limit,
             input.interval,
+            input.sort,
           ),
         );
       }),
