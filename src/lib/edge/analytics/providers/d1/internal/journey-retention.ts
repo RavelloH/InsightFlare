@@ -391,24 +391,49 @@ export function retentionMembershipSql(
   // No such bucket has no visitors.
   const target = cohort < 0 ? -1 : cohort + cell.period;
   const identity = identityColumn(cell.countBy);
-  const ctes = `
+  const ctes = byEvent
+    ? `
 retention_activity AS MATERIALIZED (
   SELECT source.site_pk, source.visitor_id, source.${identity} AS person_id,
-    ${bucket.sql} AS bucket${
-      byEvent ? `, ${eventKeySql("source")} AS event_key` : ""
-    }
-  FROM ${byEvent ? base.eventRelation : base.visitRelation} source
+    ${bucket.sql} AS bucket, source.occurred_at, ${eventKeySql("source")} AS event_key
+  FROM ${base.eventRelation} source
+  WHERE source.${identity} != ''
+),
+retention_cohort AS MATERIALIZED (
+  SELECT person_id, MIN(occurred_at) AS entered_at
+  FROM retention_activity
+  WHERE bucket IS NOT NULL${cell.startEvent ? " AND event_key = ?" : ""}
+  GROUP BY person_id
+  HAVING MIN(bucket) = ?
+),
+retention_members AS MATERIALIZED (
+  SELECT DISTINCT ra.site_pk, ra.visitor_id
+  FROM retention_activity ra
+  JOIN retention_cohort rc ON rc.person_id = ra.person_id
+  WHERE ra.visitor_id != ''
+    AND ${cell.outcome === "returned" ? "EXISTS" : "NOT EXISTS"} (
+      SELECT 1 FROM retention_activity ret
+      WHERE ret.person_id = rc.person_id
+        AND ret.bucket ${cell.onOrAfter ? ">=" : "="} ?
+        AND ret.occurred_at >= rc.entered_at${cell.returnEvent ? " AND ret.event_key = ?" : ""}
+    )
+)`
+    : `
+retention_activity AS MATERIALIZED (
+  SELECT source.site_pk, source.visitor_id, source.${identity} AS person_id,
+    ${bucket.sql} AS bucket
+  FROM ${base.visitRelation} source
   WHERE source.${identity} != ''
 ),
 retention_people AS MATERIALIZED (
   SELECT person_id
   FROM retention_activity
-  WHERE bucket IS NOT NULL${cell.startEvent ? " AND event_key = ?" : ""}
+  WHERE bucket IS NOT NULL
   GROUP BY person_id
   HAVING MIN(bucket) = ?
     AND person_id ${cell.outcome === "returned" ? "IN" : "NOT IN"} (
       SELECT person_id FROM retention_activity
-      WHERE bucket ${cell.onOrAfter ? ">=" : "="} ?${cell.returnEvent ? " AND event_key = ?" : ""}
+      WHERE bucket ${cell.onOrAfter ? ">=" : "="} ?
     )
 ),
 retention_members AS MATERIALIZED (
@@ -457,8 +482,8 @@ async function queryEventRetentionFromD1(
   const source = buildEventFilteredSourceCte(siteId, window, filters);
   const sql = `${source.cte},
 event_buckets AS MATERIALIZED (
-  SELECT e.${identity} AS visitor_id, ${bucket.sql} AS bucket, ${eventKeySql("e")} AS event_key${
-    column ? `, e.occurred_at, COALESCE(e.${column}, '') AS segment` : ""
+  SELECT e.${identity} AS visitor_id, ${bucket.sql} AS bucket, e.occurred_at, ${eventKeySql("e")} AS event_key${
+    column ? `, COALESCE(e.${column}, '') AS segment` : ""
   }
   FROM filtered_events e
   WHERE e.${identity} != ''
@@ -467,7 +492,7 @@ cohort_assign AS MATERIALIZED (
   SELECT visitor_id, ${
     column
       ? "bucket AS cohort_bucket, segment, MIN(occurred_at) AS entered_at"
-      : "MIN(bucket) AS cohort_bucket"
+      : "MIN(bucket) AS cohort_bucket, MIN(occurred_at) AS entered_at"
   }
   FROM event_buckets
   WHERE bucket IS NOT NULL${options.startEvent ? " AND event_key = ?" : ""}
@@ -478,7 +503,9 @@ activity AS (
     MAX(eb.bucket) OVER (PARTITION BY eb.visitor_id) AS last_bucket
   FROM event_buckets eb
   JOIN cohort_assign ca ON ca.visitor_id = eb.visitor_id
-  WHERE eb.bucket IS NOT NULL AND eb.bucket >= ca.cohort_bucket${options.returnEvent ? " AND eb.event_key = ?" : ""}
+  WHERE eb.bucket IS NOT NULL
+    AND eb.bucket >= ca.cohort_bucket
+    AND eb.occurred_at >= ca.entered_at${options.returnEvent ? " AND eb.event_key = ?" : ""}
   GROUP BY eb.visitor_id, eb.bucket
 )
 SELECT ca.cohort_bucket AS cohortBucket, a.bucket AS visitBucket, COUNT(*) AS visitors,

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { generateDemoRetention } from "@/lib/demo/analytics/retention";
+import {
+  demoRetentionMembers,
+  generateDemoRetention,
+} from "@/lib/demo/analytics/retention";
 import type * as FactBuilder from "@/lib/demo/realtime/fact-builder";
 import type {
   DemoFactDataset,
@@ -70,6 +73,110 @@ describe("mock/analytics-retention coverage", () => {
         },
       ],
     });
+  });
+
+  it("filters same-bucket event retention returns and members by earliest start timestamp", () => {
+    const visits = [
+      makeVisit({ visitId: "v-pre", visitorId: "u-pre", startedAt: 100 }),
+      makeVisit({
+        visitId: "v-post",
+        visitorId: "u-post",
+        sessionId: "s2",
+        startedAt: 100,
+      }),
+      makeVisit({
+        visitId: "v-same",
+        visitorId: "u-same",
+        sessionId: "s3",
+        startedAt: 100,
+      }),
+      makeVisit({
+        visitId: "v-ooo",
+        visitorId: "u-ooo",
+        sessionId: "s4",
+        startedAt: 100,
+      }),
+      makeVisit({
+        visitId: "v-ooo-pre",
+        visitorId: "u-ooo-pre",
+        sessionId: "s5",
+        startedAt: 100,
+      }),
+    ];
+    const event = (name: string, visit: DemoVisitFact, occurredAt: number) => ({
+      eventId: `${name}-${visit.visitId}-${occurredAt}`,
+      eventName: name,
+      occurredAt,
+      receivedAt: occurredAt,
+      sequence: 0,
+      visit,
+    });
+    mockBuildDemoFactDataset.mockReturnValue(makeDataset(visits));
+    mockApplyDemoFilters.mockReturnValue(makeFiltered(visits));
+    mockSiteEvents.mockReturnValue([
+      event("purchase", visits[0]!, 100),
+      event("signup", visits[0]!, 200),
+      event("signup", visits[1]!, 200),
+      event("purchase", visits[1]!, 300),
+      event("signup", visits[2]!, 250),
+      event("purchase", visits[2]!, 250),
+      event("signup", visits[3]!, 500),
+      event("purchase", visits[3]!, 400),
+      event("signup", visits[3]!, 300),
+      event("signup", visits[4]!, 500),
+      event("purchase", visits[4]!, 250),
+      event("signup", visits[4]!, 300),
+    ]);
+
+    const baseParams = {
+      from: 0,
+      to: 2 * 3_600_000,
+      granularity: "hour",
+      timeZone: "UTC",
+      startEvent: "custom:signup",
+      returnEvent: "custom:purchase",
+    };
+
+    expect(generateDemoRetention("site", baseParams)).toEqual({
+      ok: true,
+      granularity: "hour",
+      cohorts: [
+        {
+          bucket: 0,
+          size: 5,
+          periods: [{ index: 0, visitors: 3, rate: 0.6, lastVisitors: 3 }],
+        },
+      ],
+    });
+
+    const returned = demoRetentionMembers("site", {
+      ...baseParams,
+      retentionCohort: 0,
+      retentionPeriod: 0,
+      analysisOutcome: "returned",
+    });
+    expect([...returned].sort()).toEqual(["u-ooo", "u-post", "u-same"]);
+
+    const notReturned = demoRetentionMembers("site", {
+      ...baseParams,
+      retentionCohort: 0,
+      retentionPeriod: 0,
+      analysisOutcome: "notReturned",
+    });
+    expect([...notReturned].sort()).toEqual(["u-ooo-pre", "u-pre"]);
+
+    const returnedOnOrAfter = demoRetentionMembers("site", {
+      ...baseParams,
+      retentionCohort: 0,
+      retentionPeriod: 0,
+      retentionMode: "onOrAfter",
+      analysisOutcome: "returned",
+    });
+    expect([...returnedOnOrAfter].sort()).toEqual([
+      "u-ooo",
+      "u-post",
+      "u-same",
+    ]);
   });
 
   it("ignores retention event params that are not event keys", () => {
