@@ -231,6 +231,7 @@ describe("collect", () => {
     const sent: string[] = [];
     let throttled = false;
     let databases = 1;
+    let retired = [30];
     const fake = (async (url: string, init?: RequestInit) => {
       const body = String(init?.body ?? "");
       sent.push(body);
@@ -332,7 +333,9 @@ describe("collect", () => {
                   kv: [row({ namespaceId: "kv" }, { requests: 400 })],
                   points: [
                     row({ dataset: "insightflare_request_events" }, {}, 100),
-                    row({ dataset: "insightflare_event_facts" }, {}, 30),
+                    ...retired.map((count) =>
+                      row({ dataset: "insightflare_event_facts" }, {}, count),
+                    ),
                     row(
                       { dataset: "insightflare_invocation_metrics" },
                       {},
@@ -445,6 +448,17 @@ describe("collect", () => {
       expect(timeframe.to).toBeLessThanOrEqual(from + 3_600_000);
       expect(timeframe.to).toBeGreaterThan(timeframe.from);
     }
+
+    // Versions after v0.8 write no traffic or event facts: missing, not zero.
+    expect(result.steps.ingest.aePoints).toBe(130);
+    expect(result.checks.retiredDatasetPoints).toBe(30);
+    retired = [0];
+    expect((await measure(24)).checks.retiredDatasetPoints).toBe(0);
+    retired = [];
+    const later = await measure(24);
+    expect(later.checks.retiredDatasetPoints).toBe("not written");
+    expect(later.steps.ingest.aePoints).toBe(100);
+    expect(later.steps.submit).toEqual(result.steps.submit);
 
     databases = 2000;
     await expect(measure(24)).rejects.toThrow("d1Size");

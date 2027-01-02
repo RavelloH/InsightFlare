@@ -1,10 +1,6 @@
 import { createDatabaseRuntime } from "@/lib/db";
 import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-registry";
 import type {
-  TrafficSessionEndedInput,
-  TrafficVisitFinalizedInput,
-} from "@/lib/edge/analytics-engine/traffic-writer";
-import type {
   InvocationLogger,
   InvocationPerformanceCounter,
 } from "@/lib/edge/observability/logger";
@@ -28,8 +24,6 @@ export interface IngestFlushContext extends SqlWriter {
     startedAt: number,
     durationMs: number | null,
   ): void;
-  writeTrafficVisitFinalizedFact?: (input: TrafficVisitFinalizedInput) => void;
-  writeTrafficSessionEndedFact?: (input: TrafficSessionEndedInput) => void;
   getVisitCleanupDueAt?: () => number | null | undefined;
   setVisitCleanupDueAt?: (dueAt: number | null) => void;
   /**

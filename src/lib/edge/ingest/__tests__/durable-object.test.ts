@@ -3,7 +3,6 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AnalyticsEnginePoint } from "@/lib/edge/analytics-engine/schema";
 import { IngestDurableObject } from "@/lib/edge/ingest/durable-object";
 import {
   readActiveRealtimeVisits,
@@ -1482,12 +1481,6 @@ describe("IngestDurableObject", () => {
         pathname: "/first",
       }),
     );
-    vi.spyOn(
-      ctx.object as unknown as {
-        readTrafficVisitSnapshot: (...args: string[]) => unknown;
-      },
-      "readTrafficVisitSnapshot",
-    ).mockReturnValue(null);
     await postIngest(
       ctx.object,
       envelope({
@@ -1755,15 +1748,8 @@ describe("IngestDurableObject", () => {
     expect(rows[0]?.session_id).not.toBe(rows[1]?.session_id);
   });
 
-  it("writes pageview facts and emits one session-ended fact at expiry", async () => {
-    const points: AnalyticsEnginePoint[] = [];
-    const writeDataPoint = vi.fn((point: AnalyticsEnginePoint) => {
-      points.push(point);
-    });
-    const ctx = createTestDo({
-      SESSION_WINDOW_MINUTES: "1",
-      TRAFFIC_ANALYTICS: { writeDataPoint },
-    });
+  it("counts the pages of a session and drops it at expiry", async () => {
+    const ctx = createTestDo({ SESSION_WINDOW_MINUTES: "1" });
 
     await postIngest(
       ctx.object,
@@ -1795,23 +1781,16 @@ describe("IngestDurableObject", () => {
         )[0]?.session_id,
       )[0]?.page_count,
     ).toBe(2);
-    expect(points.map((point) => point.doubles[0])).toEqual([1, 1]);
-    expect(points.map((point) => point.doubles[6])).toEqual([1, 2]);
 
     vi.setSystemTime(NOW + 60_001);
     await ctx.object.alarm();
 
-    expect(points.map((point) => point.doubles[0])).toEqual([1, 1, 3]);
-    expect(points[2]?.doubles[7]).toBe(2);
     expect(
       localRows<{ sessions: number }>(
         ctx.sql,
         "SELECT COUNT(*) AS sessions FROM analytics_sessions",
       )[0]?.sessions,
     ).toBe(0);
-
-    await ctx.object.alarm();
-    expect(points.map((point) => point.doubles[0])).toEqual([1, 1, 3]);
   });
 
   it("keeps hidden visits pending and lets pagehide override within the grace window", async () => {

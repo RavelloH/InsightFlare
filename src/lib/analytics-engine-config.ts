@@ -2,8 +2,6 @@ export const SYSTEM_ANALYTICS_ENGINE_CONFIG_KEY =
   "system.analytics_engine_reader.v1";
 
 export const REQUEST_ANALYTICS_DATASET = "insightflare_request_events";
-export const TRAFFIC_ANALYTICS_DATASET = "insightflare_traffic_events";
-export const EVENT_ANALYTICS_DATASET = "insightflare_event_facts";
 
 export interface AnalyticsEngineConfig {
   accountId: string;
@@ -24,8 +22,6 @@ export interface PublicAnalyticsEngineConfig {
   analyticsEngineDisabled: boolean;
   analyticsEngineEnableUrl: string;
   requestDataset: typeof REQUEST_ANALYTICS_DATASET;
-  trafficDataset: typeof TRAFFIC_ANALYTICS_DATASET;
-  eventDataset: typeof EVENT_ANALYTICS_DATASET;
   apiTokenConfigured: boolean;
   apiTokenHint: string;
   /** The reader is provided by the deployment and cannot be edited here. */
@@ -86,8 +82,6 @@ export function redactAnalyticsEngineConfig(
     analyticsEngineDisabled: availability?.analyticsEngineDisabled ?? false,
     analyticsEngineEnableUrl: availability?.analyticsEngineEnableUrl ?? "",
     requestDataset: REQUEST_ANALYTICS_DATASET,
-    trafficDataset: TRAFFIC_ANALYTICS_DATASET,
-    eventDataset: EVENT_ANALYTICS_DATASET,
     apiTokenConfigured: config.configured,
     apiTokenHint: config.apiTokenHint,
     managedByEnvironment: config.source === "environment",

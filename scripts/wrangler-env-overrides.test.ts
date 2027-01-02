@@ -58,12 +58,8 @@ binding = "REQUEST_ANALYTICS"
 dataset = "insightflare_request_events"
 
 [[analytics_engine_datasets]]
-binding = "TRAFFIC_ANALYTICS"
-dataset = "insightflare_traffic_events"
-
-[[analytics_engine_datasets]]
-binding = "EVENT_ANALYTICS"
-dataset = "insightflare_event_facts"
+binding = "INVOCATION_METRICS"
+dataset = "insightflare_invocation_metrics"
 
 [env.production]
 name = "insightflare-production"
@@ -82,12 +78,8 @@ binding = "REQUEST_ANALYTICS"
 dataset = "insightflare_request_events"
 
 [[env.production.analytics_engine_datasets]]
-binding = "TRAFFIC_ANALYTICS"
-dataset = "insightflare_traffic_events"
-
-[[env.production.analytics_engine_datasets]]
-binding = "EVENT_ANALYTICS"
-dataset = "insightflare_event_facts"
+binding = "INVOCATION_METRICS"
+dataset = "insightflare_invocation_metrics"
 `;
 
 describe("applyWranglerEnvOverrides", () => {
@@ -259,15 +251,13 @@ invocation_logs = true
     const rootContent = result.content.split("[env.production]")[0] ?? "";
 
     expect(rootContent).not.toContain('binding = "REQUEST_ANALYTICS"');
-    expect(rootContent).not.toContain('binding = "TRAFFIC_ANALYTICS"');
-    expect(rootContent).not.toContain('binding = "EVENT_ANALYTICS"');
+    expect(rootContent).not.toContain('binding = "INVOCATION_METRICS"');
     expect(rootContent).not.toContain(
       'dataset = "insightflare_request_events"',
     );
     expect(rootContent).not.toContain(
-      'dataset = "insightflare_traffic_events"',
+      'dataset = "insightflare_invocation_metrics"',
     );
-    expect(rootContent).not.toContain('dataset = "insightflare_event_facts"');
   });
 
   it("targets environment Analytics Engine binding for env deploys", () => {
@@ -282,8 +272,7 @@ invocation_logs = true
     );
     const envContent = result.content.split("[env.production]")[1] ?? "";
     expect(envContent).not.toContain('binding = "REQUEST_ANALYTICS"');
-    expect(envContent).not.toContain('binding = "TRAFFIC_ANALYTICS"');
-    expect(envContent).not.toContain('binding = "EVENT_ANALYTICS"');
+    expect(envContent).not.toContain('binding = "INVOCATION_METRICS"');
     expect(result.content).toContain("[env.production.vars]");
     expect(result.content).toContain(
       'INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED = "1"',

@@ -5,7 +5,6 @@ import {
   VISIT_TIMEOUT_MS,
   WS_PRESENCE_LEAVE_EVENT,
 } from "@/lib/edge/ingest/constants";
-import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type {
   NormalizedVisibility,
   TrackerPerformancePayload,
@@ -21,8 +20,7 @@ import {
 import type { PendingLifecycleLine, ReducerState, VisitState } from "./state";
 
 export type ReducerEffect = (
-  | { kind: "pageview"; visitId: string; sessionPageIndex: number }
-  | { kind: "visit_finalized"; visit: FrozenVisit; receivedAt: number }
+  | { kind: "pageview"; visitId: string }
   | {
       kind: "duration_finalized";
       visitId: string;
@@ -44,12 +42,6 @@ export type ReducerEffect = (
       /** Null for a standalone (server or Visit-less) M3 event. */
       visitId: string | null;
       record?: EventRecord;
-    }
-  | {
-      kind: "session_ended";
-      session: AnalyticsSessionState;
-      receivedAt: number;
-      endedAt: number;
     }
 ) & { source?: CoreLine };
 
@@ -216,10 +208,7 @@ function finalize(
     source: FrozenVisit["durationSource"];
     reason: string;
     seq: number;
-    receivedAt: number;
     presence: boolean;
-    /** AE uses the pre-leave metrics as fallback; D1 uses the new group. */
-    priorPerformance?: ReturnType<typeof performanceSnapshot>;
   },
   result: ReducerResult,
 ): void {
@@ -236,13 +225,6 @@ function finalize(
   const frozen = frozenVisit(visit);
   state.frozen.set(frozen.visitId, frozen);
   result.frozen.push(frozen);
-  result.effects.push({
-    kind: "visit_finalized",
-    visit: input.priorPerformance
-      ? { ...frozen, ...input.priorPerformance }
-      : frozen,
-    receivedAt: input.receivedAt,
-  });
   if (input.durationMs !== null && input.durationMs > 0) {
     result.effects.push({
       kind: "duration_finalized",
@@ -264,7 +246,7 @@ function finalize(
 function advanceSession(
   state: ReducerState,
   line: Extract<CoreLine, { k: "pv" }>,
-): number {
+): void {
   const record = line.r;
   const current = state.sessions.get(record.sessionId);
   if (!current) {
@@ -280,7 +262,7 @@ function advanceSession(
       lastVisitId: record.visitId,
       nextDueAt: record.startedAt + line.w,
     });
-    return 1;
+    return;
   }
   const isNewest = record.startedAt >= current.lastActivityAt;
   if (isNewest) {
@@ -291,7 +273,6 @@ function advanceSession(
   current.lastActivityAt = Math.max(current.lastActivityAt, record.startedAt);
   current.pageCount += 1;
   current.nextDueAt = current.lastActivityAt + line.w;
-  return current.pageCount;
 }
 
 function createVisit(line: Extract<CoreLine, { k: "pv" }>): VisitState {
@@ -425,7 +406,6 @@ function applyTerminalLeave(
   state: ReducerState,
   line: Extract<CoreLine, { k: "leave" }>,
   result: ReducerResult,
-  priorPerformance?: ReturnType<typeof performanceSnapshot>,
 ) {
   const r = line.r;
   const visit = state.visits.get(r.visitId);
@@ -449,9 +429,7 @@ function applyTerminalLeave(
       source: hiddenTimeout ? "hidden" : "server",
       reason: hiddenTimeout ? "hidden_timeout" : r.exitReason || "pagehide",
       seq: line.s,
-      receivedAt: r.receivedAt,
       presence: true,
-      priorPerformance,
     },
     result,
   );
@@ -484,7 +462,7 @@ function applyPendingLifecycle(
   }
 }
 
-/** Pure state transition: no clock, storage, D1, AE or WebSocket access. */
+/** Pure state transition: no clock, storage, D1 or WebSocket access. */
 export function applyCoreLine(
   state: ReducerState,
   line: CoreLine,
@@ -532,7 +510,6 @@ export function applyCoreLine(
             source: "server",
             reason: "route_change",
             seq: line.s,
-            receivedAt: r.receivedAt,
             presence: false,
           },
           result,
@@ -560,19 +537,15 @@ export function applyCoreLine(
         state.pendingEventsByVisit.get(r.visitId) ?? [],
         line.t,
       );
-      const sessionPageIndex = advanceSession(state, line);
-      result.effects.push({
-        kind: "pageview",
-        visitId: r.visitId,
-        sessionPageIndex,
-      });
+      advanceSession(state, line);
+      result.effects.push({ kind: "pageview", visitId: r.visitId });
       for (const eventId of state.pendingEventsByVisit.get(r.visitId) ?? []) {
         const event = state.events.get(eventId);
         if (event?.waitingForVisit) {
           event.waitingForVisit = false;
           // The dependency consumer delivers this deferred event after
           // confirmed D1 insertion. Snapshot visibility follows the local
-          // parent immediately, but AE/WS must not be emitted twice.
+          // parent immediately, but WS must not be emitted twice.
         }
       }
       state.pendingEventsByVisit.delete(r.visitId);
@@ -586,10 +559,6 @@ export function applyCoreLine(
     case "leave": {
       const r = line.r;
       const perfVisit = state.visits.get(r.performanceVisitId);
-      const priorPerformance =
-        perfVisit && r.performance && r.performanceVisitId === r.visitId
-          ? performanceSnapshot(perfVisit)
-          : undefined;
       const pendingPerf = state.pendingPerformanceByVisit.get(
         r.performanceVisitId,
       );
@@ -626,7 +595,7 @@ export function applyCoreLine(
         result.changed = true;
       }
       if (r.performanceOnly) break;
-      applyTerminalLeave(state, line, result, priorPerformance);
+      applyTerminalLeave(state, line, result);
       break;
     }
     case "id": {
@@ -775,7 +744,6 @@ export function applyCoreLine(
               source: "hidden",
               reason: "hidden_timeout",
               seq: line.s,
-              receivedAt: line.t,
               presence: true,
             },
             result,
@@ -795,7 +763,6 @@ export function applyCoreLine(
               source: "timeout",
               reason: "timeout",
               seq: line.s,
-              receivedAt: line.t,
               presence: true,
             },
             result,
@@ -805,12 +772,6 @@ export function applyCoreLine(
       for (const sessionId of line.sess) {
         const session = state.sessions.get(sessionId);
         if (!session || session.nextDueAt > line.t) continue;
-        result.effects.push({
-          kind: "session_ended",
-          session: { ...session },
-          receivedAt: line.t,
-          endedAt: Math.max(line.t, session.lastActivityAt),
-        });
         state.sessions.delete(sessionId);
         result.changed = true;
       }

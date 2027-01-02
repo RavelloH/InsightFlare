@@ -600,12 +600,9 @@ function engineFixture() {
   initializeWalSchema(storage);
   initializeWalMeta(storage);
   const { d1, db } = database();
-  const writeDataPoint = vi.fn();
   const sockets: WebSocket[] = [];
   const env = {
     DAILY_SALT_SECRET: "test-secret",
-    TRAFFIC_ANALYTICS: { writeDataPoint },
-    EVENT_ANALYTICS: { writeDataPoint },
     DB: d1 as unknown as D1Database,
   } as unknown as Env;
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -626,7 +623,6 @@ function engineFixture() {
     d1,
     db,
     host,
-    writeDataPoint,
     engine: new LogDoEngine(host),
     close() {
       clock.mockRestore();
@@ -719,8 +715,6 @@ describe("LogDO authorized server events", () => {
       expect(f.engine.storageEngine.state.events.get("pay-1")?.system).toBe(
         true,
       );
-      // Only the ordinary server event reaches AE; system facts never do.
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
       const snapshot = (await f.engine
         .snapshot(new URL("https://internal/snapshot"))
         .json()) as { events: Array<{ eventId?: string }> };
@@ -922,8 +916,6 @@ describe("LogDO of a deleted site", () => {
       options?.initialAlarmAt !== undefined
         ? options.initialAlarmAt
         : now + 60_000;
-    const trafficWriteDataPoint = vi.fn();
-    const eventWriteDataPoint = vi.fn();
     const makeId = (siteName: string) => {
       const token = `opaque:${siteName}`;
       return {
@@ -948,12 +940,6 @@ describe("LogDO of a deleted site", () => {
         idFromName: (siteName: string) => makeId(siteName),
       } as unknown as DurableObjectNamespace,
       DAILY_SALT_SECRET: "test-secret-with-enough-entropy",
-      TRAFFIC_ANALYTICS: {
-        writeDataPoint: trafficWriteDataPoint,
-      } as unknown as AnalyticsEngineDataset,
-      EVENT_ANALYTICS: {
-        writeDataPoint: eventWriteDataPoint,
-      } as unknown as AnalyticsEngineDataset,
     } as Env;
     const object = new IngestDurableObject(makeState(storage), env);
     if (options?.seedRows !== false) {
@@ -1065,8 +1051,6 @@ describe("LogDO of a deleted site", () => {
       },
       env,
       object,
-      trafficWriteDataPoint,
-      eventWriteDataPoint,
       d1Counts,
       localTables,
       bufferedCounts,
@@ -1091,8 +1075,6 @@ describe("LogDO of a deleted site", () => {
       await f.object.alarm();
 
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
       expect(f.localTables()).toEqual([]);
       expect(f.storage.alarmAt).toBeNull();
 
@@ -1126,8 +1108,6 @@ describe("LogDO of a deleted site", () => {
       }
 
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
       expect(f.storage.alarmAt).toBeNull();
     } finally {
       f.close();
@@ -1152,8 +1132,6 @@ describe("LogDO of a deleted site", () => {
           expect(await res.json()).toEqual({ ok: true });
         }
         expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-        expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-        expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
         expect(f.localTables()).toEqual([]);
         expect(f.storage.alarmAt).toBeNull();
       } finally {
@@ -1177,14 +1155,10 @@ describe("LogDO of a deleted site", () => {
         "transient storage failure",
       );
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
       expect(f.storage.alarmAt).not.toBeNull();
 
       await f.object.alarm();
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
       expect(f.localTables()).toEqual([]);
       expect(f.storage.alarmAt).toBeNull();
     } finally {
@@ -1215,8 +1189,6 @@ describe("LogDO of a deleted site", () => {
         ).rejects.toThrow("transient storage failure");
 
         expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-        expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-        expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
         expect(f.bufferedCounts()).toEqual({ visits: 1, events: 1 });
         expect(f.storage.alarmAt).not.toBeNull();
         expect(f.storage.alarmAt!).toBeGreaterThan(1234);
@@ -1228,8 +1200,6 @@ describe("LogDO of a deleted site", () => {
         await restarted.object.alarm();
 
         expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-        expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-        expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
         expect(f.localTables()).toEqual([]);
         expect(restarted.storage.alarmAt).toBeNull();
       } finally {
@@ -1261,15 +1231,11 @@ describe("LogDO of a deleted site", () => {
       expect(f.storage.alarmAt).not.toBeNull();
       expect(f.storage.alarmAt!).toBeGreaterThan(1234);
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
 
       await f.object.alarm();
       expect(f.localTables()).toEqual([]);
       expect(f.storage.alarmAt).toBeNull();
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();
       errorSpy.mockRestore();
@@ -1299,8 +1265,6 @@ describe("LogDO of a deleted site", () => {
       expect(f.storage.alarmAt).not.toBeNull();
       expect(f.storage.alarmAt!).toBeGreaterThan(1234);
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
 
       // After restart with no external requests, readLegacySiteId() recovers
       // the site from the still-buffered rows and alarm() finishes cleanup.
@@ -1310,8 +1274,6 @@ describe("LogDO of a deleted site", () => {
       expect(f.localTables()).toEqual([]);
       expect(restarted.storage.alarmAt).toBeNull();
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();
       errorSpy.mockRestore();
@@ -1351,8 +1313,6 @@ describe("LogDO of a deleted site", () => {
 
       expect(prepareSpy).not.toHaveBeenCalled();
       expect(f.d1Counts()).toEqual({ visits: 0, events: 0 });
-      expect(f.trafficWriteDataPoint).not.toHaveBeenCalled();
-      expect(f.eventWriteDataPoint).not.toHaveBeenCalled();
     } finally {
       prepareSpy.mockRestore();
       f.close();
