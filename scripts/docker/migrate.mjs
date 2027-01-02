@@ -1,22 +1,21 @@
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { backup, Database } from "node:sqlite";
+import { Database } from "node:sqlite";
 
 /**
  * Applies the migrations that a database still lacks, with the bookkeeping of
  * `wrangler d1 migrations`, so that an exported D1 database can continue here.
  */
-export async function migrate({
-  file,
-  migrations,
-  backups,
-  log = console.log,
-}) {
-  const db = new Database(file, { timeout: 5_000 });
-  try {
-    db.exec(
+export async function migrate({ file, migrations, beforeUpgrade }) {
+  const open = () => {
+    const opened = new Database(file, { timeout: 5_000 });
+    opened.exec(
       "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON",
     );
+    return opened;
+  };
+  let db = open();
+  try {
     db.exec(
       "CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)",
     );
@@ -37,14 +36,11 @@ export async function migrate({
     const missing = known.filter((name) => !applied.has(name));
     if (missing.length === 0) return 0;
 
-    if (applied.size > 0) {
-      mkdirSync(backups, { recursive: true });
-      const copy = path.join(
-        backups,
-        `before-${path.basename(missing[0], ".sql")}-${Date.now()}.sqlite`,
-      );
-      await backup(db, copy);
-      log(`[start] saved the database to ${copy} before the upgrade`);
+    if (applied.size > 0 && beforeUpgrade) {
+      // The backup checks that nobody else has the files open.
+      db.close();
+      await beforeUpgrade(path.basename(missing[0], ".sql"));
+      db = open();
     }
     const note = db.prepare("INSERT INTO d1_migrations(name) VALUES (?)");
     for (const name of missing) {
@@ -65,6 +61,6 @@ export async function migrate({
     }
     return missing.length;
   } finally {
-    db.close();
+    if (db.isOpen) db.close();
   }
 }

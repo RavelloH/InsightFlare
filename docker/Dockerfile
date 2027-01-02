@@ -27,10 +27,15 @@ COPY --from=workerd /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /src/dist /app/dist
 COPY migrations /app/migrations
 COPY scripts/docker /app/docker
-RUN mkdir /data && chown node:node /data
+# The commands "backup" and "restore".
+RUN chmod +x /app/docker/backup.mjs /app/docker/restore.mjs \
+  && ln -s /app/docker/backup.mjs /usr/local/bin/backup \
+  && ln -s /app/docker/restore.mjs /usr/local/bin/restore \
+  && mkdir /data && chown node:node /data
 USER node
 VOLUME /data
 EXPOSE 8787
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["node", "/app/docker/health.mjs"]
-ENTRYPOINT ["node", "/app/docker/start.mjs"]
+# Not an entry point, so that "run ... restore" takes its place.
+CMD ["node", "/app/docker/start.mjs"]

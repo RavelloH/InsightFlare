@@ -1,7 +1,7 @@
 // The first process of the container: prepares the volume, then runs the
 // database service and workerd, and restarts either of them if it stops.
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   accessSync,
   constants,
@@ -17,8 +17,17 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { saveVolume } from "./backup.mjs";
 import { writeConfig } from "./config.mjs";
 import { migrate } from "./migrate.mjs";
+import {
+  completeRestore,
+  DATABASE,
+  lockVolume,
+  removeUnfinished,
+  secretFingerprint,
+  stamp,
+} from "./volume.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = { ...process.env };
@@ -27,7 +36,7 @@ const migrations = env.INSIGHTFLARE_MIGRATIONS_DIR || "/app/migrations";
 const workerd = env.INSIGHTFLARE_WORKERD || "/usr/local/bin/workerd";
 const data = path.resolve(env.INSIGHTFLARE_DATA_DIR || "/data");
 const port = Number(env.PORT || 8787);
-const file = path.join(data, "insightflare.sqlite");
+const file = path.join(data, DATABASE);
 
 const STOP_MS = 8_000;
 const RESTARTS = 5;
@@ -57,24 +66,19 @@ function prepareSecrets() {
   const given = env.MAIN_SECRET?.trim();
   if (given && given.length < 32)
     throw new Error("MAIN_SECRET needs at least 32 characters.");
-  const fingerprint = (secret) =>
-    createHash("sha256")
-      .update(`insightflare:volume:${secret}`)
-      .digest("hex")
-      .slice(0, 32);
 
   if (!saved && existsSync(file) && !given)
     throw new Error(
       "The volume has a database but no secret. Set MAIN_SECRET to the value it was used with.",
     );
-  if (saved && given && saved.fingerprint !== fingerprint(given))
+  if (saved && given && saved.fingerprint !== secretFingerprint(given))
     throw new Error(
       "MAIN_SECRET is not the one this volume was used with. Remove the setting or set the old value.",
     );
   if (!saved) {
     const secret = given || randomBytes(32).toString("hex");
     const fresh = {
-      fingerprint: fingerprint(secret),
+      fingerprint: secretFingerprint(secret),
       // A secret that the operator keeps is not copied to the volume.
       ...(given ? {} : { mainSecret: secret }),
     };
@@ -188,13 +192,30 @@ try {
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true, mode: 0o700 });
   prepareVolume();
+  // Held until this process ends.
+  if (!lockVolume(data, 10_000))
+    throw new Error(
+      "The volume is in use by another container, a backup or a restore.",
+    );
+  if (completeRestore(data))
+    console.log("[start] completed a restore that was interrupted");
+  removeUnfinished(data);
   const firstStart = !existsSync(file);
   prepareSecrets();
   prepareFirstPassword(firstStart);
   const applied = await migrate({
     file,
     migrations,
-    backups: path.join(data, "backups"),
+    beforeUpgrade: async (name) => {
+      const saved = await saveVolume({
+        data,
+        name: `before-${name}-${stamp()}`,
+        locked: true,
+      });
+      console.log(
+        `[start] saved the volume to ${saved.file} before the upgrade`,
+      );
+    },
   });
   if (applied > 0) console.log(`[start] applied ${applied} migrations`);
   const e2e = env.INSIGHTFLARE_E2E === "1";

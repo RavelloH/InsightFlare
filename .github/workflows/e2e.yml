@@ -78,6 +78,21 @@ jobs:
         if: startsWith(matrix.runtime, 'docker')
         run: docker build -f docker/Dockerfile -t insightflare .
 
+      - name: Restore a backup of the running container elsewhere
+        if: startsWith(matrix.runtime, 'docker')
+        shell: bash
+        run: |
+          set -euo pipefail
+          healthy() { timeout 60 bash -c "until docker exec $1 node /app/docker/health.mjs; do sleep 1; done"; }
+          docker run --detach --name first --volume first:/data insightflare
+          healthy first
+          docker exec first backup - > "$RUNNER_TEMP/backup.tar.zst"
+          docker run --rm --interactive --volume second:/data insightflare restore - < "$RUNNER_TEMP/backup.tar.zst"
+          docker run --detach --name second --volume second:/data insightflare
+          healthy second
+          docker rm --force --volumes first second
+          docker volume rm first second
+
       - name: Run E2E
         shell: bash
         env:

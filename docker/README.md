@@ -37,6 +37,78 @@ Without HTTPS the session cookie is sent without `Secure`, so that signing in
 works on a home network. Put an HTTPS proxy in front of a public server; it
 should also compress responses, which workerd does not do.
 
+## Backup
+
+Saves everything into one file while the application runs:
+
+```bash
+docker compose -f docker/compose.yaml exec insightflare backup
+```
+
+The last lines name the file. Copy it to another machine, because a backup on
+the same disk is lost with that disk:
+
+```bash
+docker compose -f docker/compose.yaml cp insightflare:/data/backups/NAME .
+```
+
+`backup -` sends the file to the standard output instead and leaves none on the
+volume. `docker compose` needs `exec -T` for that, and PowerShell damages such
+output:
+
+```bash
+docker compose -f docker/compose.yaml exec -T insightflare backup - > NAME.tar.zst
+```
+
+- **Content:** the main database, the Durable Objects, the site settings and the
+  secret. Not the cache and not other backups.
+- **Moment:** all parts are from the same moment, at which the application waits
+  for some milliseconds. A restore gives back what a power cut at that moment
+  would have left. Visits that were answered but not stored yet are missing:
+  some milliseconds' worth, or a few seconds' on an overloaded server.
+- **Space:** a running application needs room on the volume for a second,
+  uncompressed copy of the databases while the command works, and 256 MB always
+  stay free. Otherwise the command refuses. With the application stopped,
+  `docker compose run --rm insightflare backup` needs no copy.
+- **Secret:** a secret that was made on the first start is in the file, so that
+  the file alone is enough for a restore. Whoever has it can sign in as anybody:
+  keep it private. `backup --without-secret` leaves the secret out; read it with
+  `docker compose exec insightflare cat /data/secrets.json` and keep it
+  elsewhere. A `MAIN_SECRET` of your own is never in the file.
+
+Before an upgrade changes the database, the container saves the volume to
+`/data/backups/before-...` in the same way. Nothing deletes old backups:
+`docker compose exec insightflare rm /data/backups/NAME`.
+
+## Restore
+
+The application must be stopped. The same commands work on a new server:
+
+```bash
+docker compose -f docker/compose.yaml stop
+docker compose -f docker/compose.yaml run --rm -T insightflare restore - < NAME.tar.zst
+docker compose -f docker/compose.yaml up --detach
+```
+
+`restore NAME.tar.zst` takes a file from `/data/backups` instead, and
+`restore --check` in the same place only reads a backup, looks for damage in its
+databases too and changes nothing. It also works while the application runs.
+
+The backup is unpacked and checked beside the data, so the volume needs room for
+both. Then only names change: interrupted before that, nothing has changed;
+interrupted later, the next start completes it. What was there before stays in
+`/data/replaced-...` until you delete it, and this brings it back:
+
+```bash
+docker compose -f docker/compose.yaml run --rm insightflare restore --undo
+```
+
+- A backup of an older version is upgraded at the next start. One of a newer
+  version is refused.
+- If `MAIN_SECRET` was set when the backup was made, set the same value.
+- To go back to an older version after an upgrade, restore the
+  `before-...` backup with the older image.
+
 ## How it works
 
 The image contains the same build as Cloudflare gets. Three processes run as an
@@ -51,6 +123,12 @@ unprivileged user:
 - `scripts/docker/sqlite-service.mjs` answers the D1 binding from an ordinary
   SQLite file, with one thread that writes and several that read.
 
+`scripts/docker/backup.mjs` and `restore.mjs` are the two commands. The Durable
+Objects and the main database both count what was handed over, so a backup has to
+show them at the same moment. All of them are SQLite files in WAL mode: workerd
+is paused while a read begins in each, and the copies are made from those reads
+while it goes on.
+
 On the volume:
 
 | Path | Content |
@@ -59,8 +137,10 @@ On the volume:
 | `objects/` | Durable Objects: data on its way to the database, tasks, conversations |
 | `kv/` | Site settings that collection reads |
 | `cache/` | Cache, can be deleted while stopped |
-| `backups/` | Copy of the main database before each upgrade |
+| `backups/` | Backups, also those before each upgrade |
+| `replaced-.../` | What a restore replaced |
 | `secrets.json` | The secret, if you did not set one |
+| `lock` | Keeps two containers from using the volume at once |
 
 ## Test
 
@@ -76,7 +156,7 @@ pnpm test:e2e --self-hosted insightflare
   choose "Weak" for a site that needs the EU rule.
 - No score for bots, no Workers AI and no performance figures from Analytics
   Engine.
-- No command for backup and restore.
+- Backups are not made on a schedule and not sent to other storage.
 - Smart Index does not build indexes, because SQLite does not report how many
   rows a query read.
 - Long reports share their threads with short requests, so that on a small
