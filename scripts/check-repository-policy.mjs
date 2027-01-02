@@ -47,6 +47,11 @@ const exact = new Set([
   "docs/openapi.yaml",
   "docs/schema.sql",
   "docs/skills.json",
+  // The self-hosted image (approved by the maintainer on 2027-01-02).
+  "docker/Dockerfile",
+  "docker/Dockerfile.dockerignore",
+  "docker/README.md",
+  "docker/compose.yaml",
   "scripts/skills-template.json",
   "public/site.webmanifest",
   "public/favicon.ico",

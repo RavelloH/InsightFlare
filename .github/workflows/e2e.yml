@@ -17,9 +17,14 @@ env:
 
 jobs:
   e2e:
-    name: Full E2E
+    name: Full E2E (${{ matrix.runtime }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # A release is still judged by the Cloudflare runtime alone.
+        runtime: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["cloudflare","docker"]' || '["cloudflare"]') }}
 
     steps:
       - name: Checkout
@@ -69,11 +74,21 @@ jobs:
           test "$(find linux -type f -name '*.png' | wc -l)" -eq 10
           find linux -type f -name '*.png' -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/insightflare-visual-reference.sha256"
 
+      - name: Build the Docker image
+        if: matrix.runtime == 'docker'
+        run: docker build -f docker/Dockerfile -t insightflare .
+
       - name: Run E2E
         shell: bash
+        env:
+          RUNTIME: ${{ matrix.runtime }}
         run: |
           set -euo pipefail
-          INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e
+          arguments=(--keep)
+          if [[ "$RUNTIME" == docker ]]; then
+            arguments+=(--self-hosted insightflare)
+          fi
+          INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e "${arguments[@]}"
 
       - name: Verify visual reference unchanged
         if: ${{ always() && steps.visual-reference.outcome == 'success' }}
@@ -85,11 +100,14 @@ jobs:
           sha256sum -c "$RUNNER_TEMP/insightflare-visual-reference.sha256"
 
       - name: Upload E2E diagnostics
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-diagnostics-${{ matrix.engine }}
+          name: e2e-diagnostics-${{ matrix.runtime }}
           path: |
-            .tmp/e2e/
+            .tmp/e2e/*/artifacts/
+            .tmp/e2e/*/logs/
+            .tmp/e2e/*/manifest/
             logs/e2e.log
+          include-hidden-files: true
           if-no-files-found: ignore

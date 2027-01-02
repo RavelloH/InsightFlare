@@ -1,0 +1,29 @@
+services:
+  insightflare:
+    image: insightflare
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    # Time for open requests to end and the database to close.
+    stop_grace_period: 20s
+    ports:
+      - "${INSIGHTFLARE_PORT:-8787}:8787"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Without it, a secret is made on the first start and kept on the volume.
+      MAIN_SECRET:
+      # Set to 1 behind your own HTTPS proxy, so that visitors' addresses and
+      # the protocol are taken from its X-Forwarded-For and X-Forwarded-Proto.
+      INSIGHTFLARE_TRUST_PROXY: ${INSIGHTFLARE_TRUST_PROXY:-0}
+
+volumes:
+  data:

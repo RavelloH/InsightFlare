@@ -750,13 +750,23 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const configuredState = process.env.INSIGHTFLARE_E2E_PERSISTENCE_PATH;
       if (!configuredState || resolve(configuredState) !== isolatedState)
         throw new Error("Expected the isolated E2E persistence directory");
-      const d1 = join(isolatedState, "v3", "d1", "miniflare-D1DatabaseObject");
-      const candidates = readdirSync(d1).filter((file) =>
-        /^[0-9a-f]{64}\.sqlite$/.test(file),
-      );
-      expect(candidates).toHaveLength(1);
+      const databaseFile = () => {
+        if (process.env.INSIGHTFLARE_E2E_SELF_HOSTED === "1")
+          return join(isolatedState, "insightflare.sqlite");
+        const d1 = join(
+          isolatedState,
+          "v3",
+          "d1",
+          "miniflare-D1DatabaseObject",
+        );
+        const candidates = readdirSync(d1).filter((file) =>
+          /^[0-9a-f]{64}\.sqlite$/.test(file),
+        );
+        expect(candidates).toHaveLength(1);
+        return join(d1, candidates[0]!);
+      };
       const readStored = () => {
-        const db = new DatabaseSync(join(d1, candidates[0]!), {
+        const db = new DatabaseSync(databaseFile(), {
           readOnly: true,
         });
         try {

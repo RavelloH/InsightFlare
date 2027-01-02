@@ -28,6 +28,8 @@ interface Options {
   headed: boolean;
   production: boolean;
   keep: boolean;
+  /** Docker image to run the application in, instead of Cloudflare's runtime. */
+  selfHosted: string | undefined;
   serve: boolean;
   ui: boolean;
   updateSnapshots: boolean;
@@ -134,6 +136,7 @@ function parseOptions(argv: string[]): Options {
     headed: argv.includes("--headed"),
     production: argv.includes("--production"),
     keep: argv.includes("--keep"),
+    selfHosted: optionValue(argv, "self-hosted"),
     serve: argv.includes("--serve"),
     ui: argv.includes("--ui"),
     updateSnapshots: argv.includes("--update-snapshots"),
@@ -266,6 +269,7 @@ async function writeRunManifest(
         debug: options.debug,
         headed: options.headed,
         production: options.production,
+        selfHosted: options.selfHosted ?? null,
         keep: options.keep,
         phase: 3,
         port: environment.port,
@@ -944,12 +948,13 @@ async function runPreparationStep<T>(
 
 async function startProcess(input: {
   args: string[];
+  command?: string;
   env: NodeJS.ProcessEnv;
   logPath: string;
   name: string;
 }): Promise<StartedProcess> {
   const log = await fs.open(input.logPath, "w");
-  const child = spawn(process.execPath, input.args, {
+  const child = spawn(input.command ?? process.execPath, input.args, {
     cwd: ROOT_DIR,
     env: input.env,
     stdio: ["ignore", "pipe", "pipe"],
@@ -1131,6 +1136,47 @@ function workerEnvironment(environment: Environment): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * Runs the build in the container, with the same settings as the local Worker.
+ * The image brings the runtime; the application is mounted because a test
+ * build contains the address of this run's GitHub mock.
+ */
+function selfHostedArgs(environment: Environment, image: string): string[] {
+  const service = environment.testSiteURL;
+  const settings = {
+    BOOTSTRAP_ADMIN_PASSWORD: environment.adminPassword,
+    DISABLE_CRON_TASKS: "1",
+    // The mocks run on this machine.
+    INSIGHTFLARE_ALLOW_PRIVATE_NETWORK: "1",
+    INSIGHTFLARE_E2E: "1",
+    INSIGHTFLARE_E2E_CLOUDFLARE_API_URL: `${service}/cloudflare/client/v4/accounts`,
+    INSIGHTFLARE_E2E_CONTROL_TOKEN: environment.controlToken,
+    INSIGHTFLARE_E2E_NOW: String(environment.nowMs),
+    INSIGHTFLARE_E2E_RESEND_API_URL: `${service}/resend/emails`,
+    INSIGHTFLARE_E2E_TEST_SITE_URL: service,
+    INSIGHTFLARE_E2E_TURNSTILE_SITEVERIFY_URL: `${service}/turnstile/siteverify`,
+    INSIGHTFLARE_TRUST_PROXY: "1",
+    MAIN_SECRET: environment.mainSecret,
+    PORT: String(environment.port),
+  };
+  return [
+    "run",
+    "--rm",
+    `--name=${workerName(environment.id)}`,
+    "--network=host",
+    "--read-only",
+    "--tmpfs=/tmp",
+    // The tests read the database file, so it belongs to the same user.
+    `--user=${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
+    `--volume=${environment.persistencePath}:/data`,
+    `--volume=${path.join(ROOT_DIR, "dist")}:/app/dist:ro`,
+    ...Object.entries(settings).map(
+      ([name, value]) => `--env=${name}=${value}`,
+    ),
+    image,
+  ];
+}
+
 function localBin(packageName: string, relativePath: string): string {
   return path.join(ROOT_DIR, "node_modules", packageName, relativePath);
 }
@@ -1181,6 +1227,7 @@ async function runPlaywright(
         "seed.json",
       ),
       INSIGHTFLARE_E2E_PERSISTENCE_PATH: environment.persistencePath,
+      INSIGHTFLARE_E2E_SELF_HOSTED: options.selfHosted ? "1" : "0",
       INSIGHTFLARE_E2E_NOW_MS: String(environment.nowMs),
       INSIGHTFLARE_E2E_MOCK_CONTROL_TOKEN: environment.mockControlToken,
       INSIGHTFLARE_E2E_RUN_ID: environment.id,
@@ -1240,36 +1287,39 @@ async function main(): Promise<void> {
       ...env,
       NODE_ENV: options.production ? "production" : "development",
     };
-    const updateMigrationProgress = createMigrationProgress(
-      await migrationFileCount(),
-    );
-    await runPreparationStep("Applying D1 migrations", () =>
-      runCommand({
-        args: [
-          localBin("wrangler", "bin/wrangler.js"),
-          "d1",
-          "migrations",
-          "apply",
-          workerName(activeEnvironment.id),
-          "--config",
-          activeEnvironment.configPath,
-          "--local",
-          "--persist-to",
-          activeEnvironment.persistencePath,
-        ],
-        env,
-        logPath: path.join(
-          activeEnvironment.directory,
-          "logs",
-          "migrations.log",
-        ),
-        name: "D1 migrations",
-        onOutput: updateMigrationProgress.update,
-        signal: shutdown.signal,
-      }),
-    );
-    if (!updateMigrationProgress.complete()) {
-      rlog.progress(MIGRATION_PROGRESS_MAX, PREPARATION_PROGRESS_MAX);
+    // The container applies the migrations itself when it starts.
+    if (!options.selfHosted) {
+      const updateMigrationProgress = createMigrationProgress(
+        await migrationFileCount(),
+      );
+      await runPreparationStep("Applying D1 migrations", () =>
+        runCommand({
+          args: [
+            localBin("wrangler", "bin/wrangler.js"),
+            "d1",
+            "migrations",
+            "apply",
+            workerName(activeEnvironment.id),
+            "--config",
+            activeEnvironment.configPath,
+            "--local",
+            "--persist-to",
+            activeEnvironment.persistencePath,
+          ],
+          env,
+          logPath: path.join(
+            activeEnvironment.directory,
+            "logs",
+            "migrations.log",
+          ),
+          name: "D1 migrations",
+          onOutput: updateMigrationProgress.update,
+          signal: shutdown.signal,
+        }),
+      );
+      if (!updateMigrationProgress.complete()) {
+        rlog.progress(MIGRATION_PROGRESS_MAX, PREPARATION_PROGRESS_MAX);
+      }
     }
     await runPreparationStep("Building tracker SDK", () =>
       runCommand({
@@ -1288,15 +1338,15 @@ async function main(): Promise<void> {
       }),
     );
     rlog.progress(TRACKER_BUILD_PROGRESS, PREPARATION_PROGRESS_MAX);
-    if (options.production) {
-      rlog.info("Building isolated production Worker artifacts...");
+    if (options.production || options.selfHosted) {
+      rlog.info("Building isolated Worker artifacts...");
       await runPreparationStep("Building production Worker", () =>
         runCommand({
           args: [
             localBin("vite", "bin/vite.js"),
             "build",
             "--mode",
-            "production",
+            options.production ? "production" : "development",
           ],
           env: viteEnv,
           logPath: path.join(
@@ -1311,19 +1361,22 @@ async function main(): Promise<void> {
     }
     await runPreparationStep("Starting local Worker", async () => {
       const startedWorker = await startProcess({
-        args: options.production
-          ? [
-              localBin("vite", "bin/vite.js"),
-              "preview",
-              "--mode",
-              "production",
-              "--host",
-              "127.0.0.1",
-              "--port",
-              String(activeEnvironment.port),
-              "--strictPort",
-            ]
-          : [localBin("vite", "bin/vite.js"), "dev", "--mode", "development"],
+        command: options.selfHosted ? "docker" : undefined,
+        args: options.selfHosted
+          ? selfHostedArgs(activeEnvironment, options.selfHosted)
+          : options.production
+            ? [
+                localBin("vite", "bin/vite.js"),
+                "preview",
+                "--mode",
+                "production",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                String(activeEnvironment.port),
+                "--strictPort",
+              ]
+            : [localBin("vite", "bin/vite.js"), "dev", "--mode", "development"],
         env: viteEnv,
         logPath: path.join(activeEnvironment.directory, "logs", "worker.log"),
         name: "E2E worker",
