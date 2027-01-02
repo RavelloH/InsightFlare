@@ -270,6 +270,28 @@ describe("edge site settings store", () => {
     });
   });
 
+  it.each(["match", "put"] as const)(
+    "reads KV settings when the edge cache fails (%s)",
+    async (method) => {
+      const cache = cacheWithResponse();
+      cache[method].mockRejectedValue(new Error("cache unavailable"));
+      vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue(cache) });
+      const get = vi
+        .fn()
+        .mockResolvedValue(JSON.stringify({ siteDomain: "example.com" }));
+
+      await expect(
+        readSiteTrackingConfig(envWithKv({ get }), "site-1"),
+      ).resolves.toMatchObject({ siteDomain: "example.com" });
+      expect(get).toHaveBeenCalledTimes(1);
+
+      get.mockRejectedValue(new Error("KV unavailable"));
+      await expect(
+        readSiteTrackingConfig(envWithKv({ get }), "site-1"),
+      ).rejects.toThrow("KV unavailable");
+    },
+  );
+
   it("reads KV settings, handles invalid JSON, and writes normalized cache entries", async () => {
     const cache = cacheWithResponse();
     vi.stubGlobal("caches", {
