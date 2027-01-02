@@ -10,6 +10,7 @@ import { registerCustomAnalysisScenario } from "./custom-analytics";
 import { registerLayerSystemScenarios } from "./layer-system";
 import { registerMobileLayoutRegressionScenario } from "./mobile-layout-regression";
 import { registerNonFunnelCoverageScenarios } from "./non-funnel-coverage";
+import { registerNotificationChannelScenario } from "./notification-channels";
 import { registerNotificationScenarios } from "./notifications";
 import { registerP2AnalyticsScenario } from "./p2-analytics";
 import { registerPerceptionScenarios } from "./perception-search";
@@ -46,6 +47,7 @@ test.describe.serial("InsightFlare E2E", () => {
   registerAnalyticsArchiveScenarios(context);
   registerNotificationScenarios(context);
   registerPlatformIntegrationScenarios(context);
+  registerNotificationChannelScenario(context);
   registerNonFunnelCoverageScenarios(context);
   registerSystemLifecycleScenarios(context);
   registerLayerSystemScenarios(context);

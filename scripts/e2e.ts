@@ -184,6 +184,7 @@ binding = "ASSETS"
 DEMO_MODE = "0"
 DISABLE_CRON_TASKS = "1"
 INSIGHTFLARE_E2E = "1"
+INSIGHTFLARE_NOTIFICATION_CHANNELS = "1"
 INSIGHTFLARE_E2E_CONTROL_TOKEN = ${tomlString(input.controlToken)}
 INSIGHTFLARE_E2E_NOW = ${tomlString(String(input.nowMs))}
 INSIGHTFLARE_E2E_TEST_SITE_URL = ${tomlString(input.testSiteURL)}
