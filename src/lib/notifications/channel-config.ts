@@ -1,4 +1,10 @@
-export const NOTIFICATION_CHANNEL_PROVIDERS = ["webhook", "telegram"] as const;
+import { isValidEmail } from "./email-config";
+
+export const NOTIFICATION_CHANNEL_PROVIDERS = [
+  "webhook",
+  "telegram",
+  "email",
+] as const;
 
 export type NotificationChannelProvider =
   (typeof NOTIFICATION_CHANNEL_PROVIDERS)[number];
@@ -14,9 +20,14 @@ export interface TelegramChannelConfig {
   topicId?: string;
 }
 
+export interface EmailChannelConfig {
+  to: string;
+}
+
 export type NotificationChannelConfig =
   | { provider: "webhook"; settings: WebhookChannelConfig }
-  | { provider: "telegram"; settings: TelegramChannelConfig };
+  | { provider: "telegram"; settings: TelegramChannelConfig }
+  | { provider: "email"; settings: EmailChannelConfig };
 
 export function isNotificationChannelProvider(
   value: unknown,
@@ -84,6 +95,12 @@ export function parseNotificationChannelConfig(
       settings: { url, ...(signingSecret ? { signingSecret } : {}) },
     };
   }
+  if (provider === "email") {
+    const to = merged(input, current, "to");
+    // One address, and nothing that a mail server could read as more of them.
+    if (!isValidEmail(to) || /[,;<>"]/.test(to)) throw invalid("to");
+    return { provider, settings: { to } };
+  }
   const botToken = merged(input, current, "botToken");
   if (!/^\d{1,20}:[\w-]{30,100}$/.test(botToken)) throw invalid("botToken");
   const chatId = merged(input, current, "chatId");
@@ -101,6 +118,7 @@ export function notificationChannelTarget(
   config: NotificationChannelConfig,
 ): string {
   if (config.provider === "webhook") return config.settings.url;
+  if (config.provider === "email") return config.settings.to.toLowerCase();
   const { botToken, chatId, topicId } = config.settings;
   return [botToken.split(":")[0], chatId, topicId ?? ""].join(":");
 }
@@ -111,6 +129,10 @@ export function notificationChannelHint(
 ): string {
   if (config.provider === "webhook") {
     return `https://${new URL(config.settings.url).host}/…`;
+  }
+  if (config.provider === "email") {
+    const [local = "", domain = ""] = config.settings.to.split("@");
+    return `${local.length > 2 ? local.slice(0, 2) : ""}***@${domain}`;
   }
   const { botToken, chatId } = config.settings;
   return `bot ${botToken.split(":")[0]} → …${chatId.slice(-4)}`;

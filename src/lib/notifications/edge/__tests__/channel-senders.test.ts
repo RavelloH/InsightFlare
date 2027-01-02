@@ -2,8 +2,11 @@ import { createHmac } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { Env } from "@/lib/edge/types";
 import { sendToNotificationChannel } from "@/lib/notifications/edge/channel-senders";
 
+// Only email reads anything from it.
+const env = {} as Env;
 const message = {
   type: "test",
   id: "d1",
@@ -34,7 +37,9 @@ afterEach(() => vi.unstubAllGlobals());
 describe("notification channel senders", () => {
   it("signs a webhook and follows no redirect", async () => {
     const fetched = answer(new Response(null, { status: 204 }));
-    await expect(sendToNotificationChannel(webhook, message)).resolves.toEqual({
+    await expect(
+      sendToNotificationChannel(env, webhook, message),
+    ).resolves.toEqual({
       outcome: "accepted",
       status: 204,
     });
@@ -56,7 +61,7 @@ describe("notification channel senders", () => {
   it("sends Telegram plain text to the topic", async () => {
     const fetched = answer(Response.json({ ok: true }));
     await expect(
-      sendToNotificationChannel(telegram, message),
+      sendToNotificationChannel(env, telegram, message),
     ).resolves.toMatchObject({ outcome: "accepted" });
     const [url, init] = fetched.mock.calls[0]!;
     expect(url).toBe("https://api.telegram.org/bot1:token/sendMessage");
@@ -77,7 +82,7 @@ describe("notification channel senders", () => {
       [new Error("https://hooks.example.com/in"), "unknown"],
     ] as const) {
       answer(response);
-      const result = await sendToNotificationChannel(webhook, message);
+      const result = await sendToNotificationChannel(env, webhook, message);
       expect(result.outcome).toBe(outcome);
       expect(JSON.stringify(result)).not.toMatch(/secret|hooks/);
     }
@@ -87,12 +92,12 @@ describe("notification channel senders", () => {
         { status: 429 },
       ),
     );
-    await expect(sendToNotificationChannel(telegram, message)).resolves.toEqual(
-      {
-        outcome: "retryable",
-        status: 429,
-        retryAfterSeconds: 30,
-      },
-    );
+    await expect(
+      sendToNotificationChannel(env, telegram, message),
+    ).resolves.toEqual({
+      outcome: "retryable",
+      status: 429,
+      retryAfterSeconds: 30,
+    });
   });
 });

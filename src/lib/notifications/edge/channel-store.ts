@@ -355,6 +355,10 @@ export async function createNotificationChannel(
   if (!isNotificationChannelProvider(input.provider)) {
     throw new Error("Invalid notification channel provider");
   }
+  // People already get emails at their own address; this one is not verified.
+  if (input.provider === "email" && !("teamId" in owner)) {
+    throw new Error("Invalid notification channel provider");
+  }
   const existing = await listNotificationChannels(env, actor, owner);
   if (existing.length >= CHANNELS_PER_OWNER) {
     throw new Error("Too many notification channels");
@@ -558,7 +562,7 @@ export async function testNotificationChannel(
   const { title, text } =
     NOTIFICATION_EMAIL_MESSAGES[resolveNotificationLocale(row.locale)]
       .channelTest;
-  return sendToNotificationChannel(config, {
+  return sendToNotificationChannel(env, config, {
     type: "test",
     id: crypto.randomUUID(),
     sentAt: new Date(appNow()).toISOString(),

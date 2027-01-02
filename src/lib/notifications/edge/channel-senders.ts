@@ -1,3 +1,6 @@
+import { decryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
+import { readConfig } from "@/lib/edge/system-config";
+import type { Env } from "@/lib/edge/types";
 import type { NotificationChannelConfig } from "@/lib/notifications/channel-config";
 import {
   channelContentBlocks,
@@ -8,11 +11,19 @@ import {
   type NotificationSendResult,
   postNotification,
 } from "@/lib/notifications/edge/outbound";
+import {
+  normalizeNotificationEmailConfig,
+  SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
+} from "@/lib/notifications/email-config";
 import { safeParseRecord } from "@/lib/notifications/json";
 import type {
   NotificationRuleType,
   NotificationSeverity,
 } from "@/lib/notifications/message-types";
+
+import { buildResendFromAddress } from "./resend-client";
+
+const RESEND_URL = "https://api.resend.com/emails";
 
 /** Telegram counts this many characters at most. */
 const TELEGRAM_LIMIT = 4096;
@@ -99,11 +110,70 @@ async function sendTelegram(
   return result;
 }
 
-export function sendToNotificationChannel(
+/** One request through the email settings of the instance. */
+async function sendEmail(
+  env: Env,
+  settings: { to: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  let saved: Record<string, unknown> | null;
+  try {
+    saved = await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
+  } catch {
+    // Nothing has left yet.
+    return { outcome: "retryable" };
+  }
+  const config = normalizeNotificationEmailConfig(saved);
+  const url =
+    env.INSIGHTFLARE_E2E === "1"
+      ? env.INSIGHTFLARE_E2E_RESEND_API_URL
+      : RESEND_URL;
+  if (
+    !url ||
+    !config.enabled ||
+    config.provider !== "resend" ||
+    !config.fromEmail ||
+    !config.resend.configured
+  ) {
+    return { outcome: "permanent" };
+  }
+  let apiKey: string;
+  try {
+    apiKey = await decryptNotificationSecret(
+      env,
+      config.resend.apiKeyEncrypted,
+    );
+  } catch {
+    return { outcome: "permanent" };
+  }
+  const { body: _, ...result } = await postNotification(
+    url,
+    {
+      authorization: `Bearer ${apiKey}`,
+      "content-type": "application/json",
+      // A new key for each test, the same one for each try of a delivery.
+      "idempotency-key": message.id,
+    },
+    JSON.stringify({
+      from: buildResendFromAddress(config),
+      to: [settings.to],
+      subject: message.title,
+      text: channelContentBlocks(message).join("\n\n"),
+      ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+    }),
+  );
+  return result;
+}
+
+export async function sendToNotificationChannel(
+  env: Env,
   config: NotificationChannelConfig,
   message: NotificationChannelMessage,
 ): Promise<NotificationSendResult> {
-  return config.provider === "webhook"
-    ? sendWebhook(config.settings, message)
-    : sendTelegram(config.settings, message);
+  if (config.provider === "webhook") {
+    return sendWebhook(config.settings, message);
+  }
+  return config.provider === "telegram"
+    ? sendTelegram(config.settings, message)
+    : sendEmail(env, config.settings, message);
 }

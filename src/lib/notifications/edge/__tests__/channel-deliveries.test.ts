@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import type { Actor } from "@/lib/edge/admin/auth";
+import { encryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import { upsertConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 import { buildChannelContent } from "@/lib/notifications/channel-content";
 import {
@@ -21,6 +23,7 @@ import {
   createNotificationRule,
   getNotificationRule,
 } from "@/lib/notifications/edge/rule-store";
+import { SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY } from "@/lib/notifications/email-config";
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 
 const HOUR = 3600;
@@ -422,5 +425,74 @@ describe("sending what is queued", () => {
     await tick(NOW + 60);
     expect(posted).not.toHaveBeenCalled();
     expect(rows()).toMatchObject([{ status: "unknown" }]);
+  });
+});
+
+describe("an email channel of a team", () => {
+  const emailChannel = (to = "Alerts@Example.test") =>
+    createNotificationChannel(
+      env,
+      actor,
+      { teamId: "team" },
+      { provider: "email", name: "Mail", config: { to } },
+    );
+
+  const configureEmail = async () =>
+    upsertConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY, {
+      enabled: true,
+      provider: "resend",
+      fromEmail: "from@example.test",
+      resend: {
+        apiKeyEncrypted: await encryptNotificationSecret(env, "re_key"),
+        configured: true,
+      },
+    });
+
+  it("is sent through the email settings of the instance", async () => {
+    await configureEmail();
+    const mail = await emailChannel();
+    expect(mail.hint).toBe("Al***@Example.test");
+    await rule([mail.id]);
+    found("a");
+    await tick();
+
+    expect(posted).toHaveBeenCalledTimes(1);
+    const [url, init] = posted.mock.calls[0]!;
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(init!.headers).toMatchObject({
+      authorization: "Bearer re_key",
+      "idempotency-key": db
+        .prepare("SELECT id FROM notification_deliveries")
+        .get()!.id,
+    });
+    expect(JSON.parse(String(init!.body))).toMatchObject({
+      to: ["Alerts@Example.test"],
+      subject: "one.example · Visitors: clearly up",
+    });
+    expect(deliveries()).toMatchObject([{ status: "accepted" }]);
+  });
+
+  it("fails while the instance cannot send email", async () => {
+    const mail = await emailChannel();
+    await rule([mail.id]);
+    found("a");
+    await tick();
+
+    expect(posted).not.toHaveBeenCalled();
+    expect(deliveries()).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("takes one address, and only for a team", async () => {
+    await expect(emailChannel("a@b.test,c@d.test")).rejects.toThrow(
+      "config.to",
+    );
+    await expect(
+      createNotificationChannel(
+        env,
+        actor,
+        { userId: "owner" },
+        { provider: "email", name: "Mail", config: { to: "a@b.test" } },
+      ),
+    ).rejects.toThrow("provider");
   });
 });

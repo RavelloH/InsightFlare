@@ -221,10 +221,10 @@ function retryDelay(
   provider: string,
   attempt: number,
 ): number | null {
-  // A webhook can tell a repeated delivery by its id, others cannot.
+  // Webhooks and Resend can tell a repeated delivery by its id.
   const again =
     result.outcome === "retryable" ||
-    (result.outcome === "unknown" && provider === "webhook");
+    (result.outcome === "unknown" && provider !== "telegram");
   if (!again || attempt >= ATTEMPTS) return null;
   const backoff = FIRST_RETRY_SECONDS * 2 ** (attempt - 1);
   return Math.min(
@@ -274,7 +274,7 @@ async function send(
   }
   const content = safeParseRecord(delivery.contentJson);
   const severity = normalizeNotificationSeverity(content.severity);
-  const result = await sendToNotificationChannel(target.config, {
+  const result = await sendToNotificationChannel(env, target.config, {
     type: delivery.type as NotificationChannelMessage["type"],
     id: delivery.id,
     eventId: delivery.eventKey,
