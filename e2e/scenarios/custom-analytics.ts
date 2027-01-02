@@ -857,11 +857,14 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             });
             const generated = sample.mode === "Generate from events";
             if (generated) {
-              // What was sent last is there to recognise the event by.
+              // A record is there to recognise the event by. All of them were
+              // sent at once, so that any may be the latest.
               await expect(
                 page.getByText(/^From the latest records of /),
               ).toBeVisible();
-              await expect(page.getByText('"monthly"').first()).toBeVisible();
+              await expect(
+                page.getByText(/^"(monthly|yearly)"$/).first(),
+              ).toBeVisible();
               await confirmCheckoutFigures(page, planned);
               await page
                 .getByRole("button", { name: "Remember answers", exact: true })
