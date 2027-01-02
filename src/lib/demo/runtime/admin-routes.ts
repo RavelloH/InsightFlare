@@ -147,6 +147,12 @@ export function handleDemoAdminRoutes(
     if (path.includes("/admin/notification-channels")) {
       return demoBadRequest("The demo cannot save notification channels");
     }
+    if (
+      path === "/api/private/notifications/preferences" &&
+      bodyRecord.email !== undefined
+    ) {
+      return demoBadRequest("The demo cannot save notification channels");
+    }
     if (path.includes("/admin/scheduled-tasks")) {
       if (
         bodyRecord.action !== undefined &&

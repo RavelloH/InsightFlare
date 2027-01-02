@@ -57,7 +57,9 @@ function fallbackRenderedEmail(message: NotificationMessage) {
   };
 }
 /** Links use the public address of the instance, if it has one. */
-async function readEmailConfig(env: Env): Promise<NotificationEmailConfig> {
+export async function readEmailConfig(
+  env: Env,
+): Promise<NotificationEmailConfig> {
   const config = normalizeNotificationEmailConfig(
     await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY),
   );
@@ -106,6 +108,11 @@ export async function deliverNotificationMessage(
     logger?: NotificationDeliveryLogger;
     fetchImpl?: typeof fetch;
     cache?: NotificationInvocationCache;
+    /**
+     * What is mailed when it is not the inbox message itself; null when the
+     * person takes no email about it.
+     */
+    email?: NotificationMessage | null;
   },
 ): Promise<NotificationMessage | null> {
   const preferences = normalizeNotificationPreferences(user.preferencesJson);
@@ -114,10 +121,14 @@ export async function deliverNotificationMessage(
     inApp: { status: "sent" },
   };
 
-  if (!preferences.email) {
+  const mailed = context.email === undefined ? message : context.email;
+  if (!preferences.email || !mailed) {
+    const reason = preferences.email
+      ? "user_scope_excluded"
+      : "user_preference_disabled";
     results.email = {
       status: "skipped",
-      reason: "user_preference_disabled",
+      reason,
     };
     await context.logger?.info(
       "notification_delivery_skipped",
@@ -126,7 +137,7 @@ export async function deliverNotificationMessage(
         messageId: message.id,
         userId: user.id,
         channel: "email",
-        reason: "user_preference_disabled",
+        reason,
       },
     );
     return updateNotificationDeliveryResult(env, {
@@ -231,21 +242,21 @@ export async function deliverNotificationMessage(
   });
 
   try {
-    let rendered = fallbackRenderedEmail(message);
+    let rendered = fallbackRenderedEmail(mailed);
     try {
       const locale = resolveNotificationMessageLocale({
-        messageLocale: message.data.locale,
+        messageLocale: mailed.data.locale,
         userLocale: user.preferredLocale,
       });
       const { baseUrl } = config;
       rendered = await renderNotificationEmail({
-        message,
+        message: mailed,
         locale,
         timeZone: user.timeZone,
         ...(baseUrl
           ? {
               baseUrl,
-              places: await placesFor(env, message, context.cache),
+              places: await placesFor(env, mailed, context.cache),
               imageUrl: (chart, tone) =>
                 notificationImageUrl(env, baseUrl, chart, tone),
             }

@@ -35,7 +35,7 @@ import {
   RiSave3Line,
   RiUserSettingsLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { PersonalChannelsCard } from "@/components/dashboard/admin/notification-channels/personal-channels-card";
@@ -85,7 +85,6 @@ function sameNotificationPreferences(
   const normalizedRight = normalizeNotificationPreferencesData(right);
   return (
     normalizedLeft.inApp === normalizedRight.inApp &&
-    normalizedLeft.email === normalizedRight.email &&
     normalizedLeft.webPush === normalizedRight.webPush &&
     normalizedLeft.attention.reportsCreateUnread ===
       normalizedRight.attention.reportsCreateUnread &&
@@ -147,6 +146,7 @@ export function AccountSettingsClient({
   const [notificationPreferencesSaving, setNotificationPreferencesSaving] =
     useState(false);
   const appliedNotificationPreferencesUserIdRef = useRef<string | null>(null);
+  const queryClient = useQueryClient();
   const notificationPreferencesQuery = useQuery({
     ...accountPreferencesQueryOptions(user.id, deferredData),
     initialData: initialData?.preferences,
@@ -396,12 +396,17 @@ export function AccountSettingsClient({
         "notifications/preferences",
         {
           method: "PATCH",
-          body: draftNotificationPreferences,
+          // The email channel saves its own part.
+          body: { attention: draftNotificationPreferences.attention },
         },
       );
       const normalized = normalizeNotificationPreferencesData(saved);
       setNotificationPreferences(normalized);
       setDraftNotificationPreferences(normalized);
+      queryClient.setQueryData(
+        accountPreferencesQueryOptions(user.id).queryKey,
+        normalized,
+      );
       toast.success(notificationCopy.preferencesSaved);
       router.refresh();
     } catch {
@@ -762,25 +767,6 @@ export function AccountSettingsClient({
                     <div className="grid gap-4 md:grid-cols-2">
                       <Field>
                         <FieldLabel>
-                          {notificationCopy.emailNotificationsLabel}
-                        </FieldLabel>
-                        <div className="flex items-start gap-3">
-                          <Checkbox
-                            checked={draftNotificationPreferences.email}
-                            disabled={notificationPreferencesSaving}
-                            onCheckedChange={(checked) =>
-                              updateDraftNotificationPreferences({
-                                email: !!checked,
-                              })
-                            }
-                          />
-                          <FieldDescription>
-                            {notificationCopy.emailNotificationsDescription}
-                          </FieldDescription>
-                        </div>
-                      </Field>
-                      <Field>
-                        <FieldLabel>
                           {notificationCopy.reportsUnreadLabel}
                         </FieldLabel>
                         <div className="flex items-start gap-3">
@@ -887,6 +873,7 @@ export function AccountSettingsClient({
           locale={locale}
           messages={messages}
           userId={user.id}
+          email={profileUser.email}
           teams={teams}
         />
 

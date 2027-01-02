@@ -3517,10 +3517,8 @@ notificationCenter:
   severityFilterLabel: 重要度
   allTypes: すべての種別
   allSeverities: すべての重要度
-  preferencesTitle: 通知設定
-  preferencesDescription: これらの設定は、メール配信と、どのメッセージを要対応として未読のままにするかを制御します。
-  emailNotificationsLabel: メール通知
-  emailNotificationsDescription: ルールが発火したときにメールを送信します。
+  preferencesTitle: "未読設定"
+  preferencesDescription: "未読のまま残すアプリ内メッセージを選びます。"
   reportsUnreadLabel: レポートを未読にする
   reportsUnreadDescription: 作成後のレポートを未読のままにします。
   milestonesUnreadLabel: マイルストーンを未読にする
@@ -7934,6 +7932,13 @@ customAnalyses:
     resultCount: "検索結果数"
 
 notificationChannels:
+  emailChannel:
+    defaultTag: "デフォルト"
+    editTitle: "メールチャンネルを編集"
+    dialogDescription: "アカウントのメールアドレスに送信します。"
+    accountLanguage: "アカウントの言語"
+    notConfigured: "システムメールが設定されていません"
+    testSent: "テストメールをメールサービスに渡しました"
   title: "通知チャンネル"
   subtitle: "ルールの結果をチャットツールや Webhook などに送信します。"
   add: "チャンネルを追加"

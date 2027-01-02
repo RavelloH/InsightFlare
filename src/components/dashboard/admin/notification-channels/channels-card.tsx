@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -70,6 +70,7 @@ export function NotificationChannelsCard({
   failed,
   reload,
   className,
+  pinned,
 }: {
   locale: Locale;
   messages: AppMessages;
@@ -83,6 +84,8 @@ export function NotificationChannelsCard({
   loading: boolean;
   failed: boolean;
   reload: () => Promise<unknown>;
+  /** A row that is always there, above the saved channels. */
+  pinned?: ReactNode;
 }) {
   const copy = messages.notificationChannels;
   const [open, setOpen] = useState(false);
@@ -160,7 +163,7 @@ export function NotificationChannelsCard({
     ? "loading"
     : failed
       ? "failed"
-      : channels.length === 0
+      : channels.length === 0 && !pinned
         ? "empty"
         : "table";
 
@@ -227,6 +230,7 @@ export function NotificationChannelsCard({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {pinned}
                   {channels.map((channel) => (
                     <TableRow key={channel.id}>
                       <TableCell>

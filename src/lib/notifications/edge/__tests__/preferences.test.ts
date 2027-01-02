@@ -58,6 +58,8 @@ describe("notification preferences", () => {
     expect(merged).toEqual({
       inApp: true,
       email: true,
+      emailScope: { teamIds: null, siteIds: null },
+      emailLocale: "",
       webPush: true,
       attention: {
         reportsCreateUnread: true,
@@ -66,6 +68,33 @@ describe("notification preferences", () => {
       },
     });
     expect(mergeNotificationPreferencesUpdate(merged, null)).toEqual(merged);
+  });
+
+  it("keeps the email range until another is given", () => {
+    const current = {
+      emailScope: { teamIds: ["team-1"], siteIds: null },
+      emailLocale: "ja",
+    };
+    expect(
+      mergeNotificationPreferencesUpdate(current, { email: false }),
+    ).toMatchObject(current);
+    expect(
+      mergeNotificationPreferencesUpdate(current, {
+        emailScope: { teamIds: null, siteIds: ["site-1", 2] },
+        emailLocale: "",
+      }),
+    ).toMatchObject({
+      emailScope: { teamIds: null, siteIds: ["site-1"] },
+      emailLocale: "",
+    });
+  });
+
+  it("takes an unreadable email range as nothing", () => {
+    for (const emailScope of ["all", false, []]) {
+      expect(
+        normalizeNotificationPreferences({ emailScope }).emailScope,
+      ).toEqual({ teamIds: [], siteIds: [] });
+    }
   });
 
   it("checks channel and unread attention rules", () => {
@@ -161,6 +190,8 @@ describe("notification preferences", () => {
       JSON.stringify({
         inApp: true,
         email: true,
+        emailScope: { teamIds: null, siteIds: null },
+        emailLocale: "",
         webPush: false,
         attention: {
           reportsCreateUnread: true,

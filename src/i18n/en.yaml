@@ -3574,12 +3574,8 @@ notificationCenter:
   severityFilterLabel: Severity
   allTypes: All types
   allSeverities: All severities
-  preferencesTitle: Notification preferences
-  preferencesDescription:
-    These settings control email delivery and which messages
-    remain unread for attention.
-  emailNotificationsLabel: Email notifications
-  emailNotificationsDescription: Send email when a rule triggers.
+  preferencesTitle: "Read status"
+  preferencesDescription: "Choose which in-app messages stay unread."
   reportsUnreadLabel: Reports unread
   reportsUnreadDescription: Keep reports unread after creation.
   milestonesUnreadLabel: Milestones unread
@@ -8039,6 +8035,13 @@ customAnalyses:
     resultCount: "Result count"
 
 notificationChannels:
+  emailChannel:
+    defaultTag: "Default"
+    editTitle: "Edit email channel"
+    dialogDescription: "Mail sent to the address of your account."
+    accountLanguage: "Account language"
+    notConfigured: "System email is not configured"
+    testSent: "The test email was handed to the mail service"
   title: "Notification Channels"
   subtitle: "Send what rules find to chat tools, webhooks and other places."
   add: "Add channel"
