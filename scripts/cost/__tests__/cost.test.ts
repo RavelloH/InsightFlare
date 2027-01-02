@@ -121,6 +121,11 @@ describe("snapshots", () => {
   it("rejects files that are not snapshots", () => {
     expect(() => parseSnapshot("{}")).toThrow("Not a cost snapshot");
     expect(parseSnapshot(JSON.stringify(snapshot())).records).toBe(1000);
+    for (const requests of ["100", -1]) {
+      const broken = JSON.parse(JSON.stringify(snapshot()));
+      broken.steps.submit.workerRequests = requests;
+      expect(() => parseSnapshot(JSON.stringify(broken))).toThrow("snapshot");
+    }
   });
 });
 
@@ -137,8 +142,8 @@ describe("what-if", () => {
 
   it("merges calls without touching CPU, duration or analytics records", () => {
     const after = applyWhatIf(snapshot(), {
-      recordsPerRequest: 2,
-      recordsPerDoCall: 4,
+      mergeRequests: 2,
+      mergeDoCalls: 4,
     });
     expect(after.steps.submit).toMatchObject({
       workerRequests: 600,
@@ -157,7 +162,7 @@ describe("what-if", () => {
 
   it("rejects impossible changes", () => {
     expect(() => applyWhatIf(snapshot(), { logSample: 2 })).toThrow();
-    expect(() => applyWhatIf(snapshot(), { recordsPerRequest: 0 })).toThrow();
+    expect(() => applyWhatIf(snapshot(), { mergeRequests: 0 })).toThrow();
   });
 });
 
@@ -186,6 +191,15 @@ describe("reports and commands", () => {
     expect(await run(["price", "doRequests=1500000"])).toContain("$0.15");
     await expect(run(["price", "nothing=1"])).rejects.toThrow("Unknown");
     await expect(run(["price", "kvReads="])).rejects.toThrow("number");
+    await expect(run(["price", "kvReads"])).rejects.toThrow("number");
+    await expect(run(["price", "kvReads=-1"])).rejects.toThrow("negative");
+    await expect(run(["whatif", file, "--d1-rows-saved=-500"])).rejects.toThrow(
+      "negative",
+    );
+    // Stored volume typed in from a bill wins over the derived one.
+    expect(await run(["price", "logGb=75", "logStorageGbMonth=30"])).toContain(
+      "$8.25",
+    );
     await expect(run(["report"])).rejects.toThrow("required");
   });
 });
@@ -216,6 +230,7 @@ describe("collect", () => {
     const from = Date.parse("2027-01-01T00:00:00Z");
     const sent: string[] = [];
     let throttled = false;
+    let databases = 1;
     const fake = (async (url: string, init?: RequestInit) => {
       const body = String(init?.body ?? "");
       sent.push(body);
@@ -299,7 +314,7 @@ describe("collect", () => {
                       { rowsRead: 0, rowsWritten: 40 },
                     ),
                   ],
-                  d1Size: [
+                  d1Size: Array.from({ length: databases }, () => [
                     {
                       dimensions: { databaseId: "db", datetimeHour: "b" },
                       max: { databaseSizeBytes: 3e8 },
@@ -312,7 +327,7 @@ describe("collect", () => {
                       dimensions: { databaseId: "db2", datetimeHour: "b" },
                       max: { databaseSizeBytes: 1e8 },
                     },
-                  ],
+                  ]).flat(),
                   objectSize: [],
                   kv: [row({ namespaceId: "kv" }, { requests: 400 })],
                   points: [
@@ -353,27 +368,25 @@ describe("collect", () => {
         return new Response("slow down", { status: 429 });
       }
       const value = (key: string | undefined) =>
-        key === "performance.doCalls"
-          ? 100
-          : key === "performance.kvOperations"
-            ? calls({ "/submit": 6 })
-            : key === "$workers.cpuTimeMs"
-              ? calls({ "POST /submit": 800, stateless: 1600 })
-              : key === "$workers.wallTimeMs"
-                ? calls({ "POST /ingest": 300, alarm: 100 })
-                : key === "performance.doSqlRowsWritten"
-                  ? calls({ "/ingest": 100, alarm: 20 })
-                  : key
-                    ? calls({ "/ingest": 10, alarm: 10 })
-                    : calls({
-                        "POST /submit": 110,
-                        "/submit": 110,
-                        "POST /ingest": 100,
-                        "/ingest": 100,
-                        alarm: 10,
-                        "POST /reconcile": 10,
-                        "/reconcile": 10,
-                      });
+        key === "performance.kvOperations"
+          ? calls({ "/submit": 6 })
+          : key === "$workers.cpuTimeMs"
+            ? calls({ "POST /submit": 800, stateless: 1600 })
+            : key === "$workers.wallTimeMs"
+              ? calls({ "POST /ingest": 300, alarm: 100 })
+              : key === "performance.doSqlRowsWritten"
+                ? calls({ "/ingest": 100, alarm: 20 })
+                : key
+                  ? calls({ "/ingest": 10, alarm: 10 })
+                  : calls({
+                      "POST /submit": 110,
+                      "/submit": 110,
+                      "POST /ingest": 100,
+                      "/ingest": 100,
+                      alarm: 10,
+                      "POST /reconcile": 10,
+                      "/reconcile": 10,
+                    });
       return reply({
         result: {
           calculations: query.parameters.calculations!.map(
@@ -386,15 +399,17 @@ describe("collect", () => {
       });
     }) as unknown as typeof fetch;
 
-    const result = await collect({
-      accountId: "acct-123",
-      token: "secret-token",
-      script: "app",
-      database: "app",
-      from,
-      to: from + 24 * 3_600_000,
-      fetch: fake,
-    });
+    const measure = (hours: number) =>
+      collect({
+        accountId: "acct-123",
+        token: "secret-token",
+        script: "app",
+        database: "app",
+        from,
+        to: from + hours * 3_600_000,
+        fetch: fake,
+      });
+    const result = await measure(24);
     expect(result.records).toBe(100);
     // Shares come from logs, totals from the account's analytics.
     expect(result.steps.submit.workerCpuMs).toBeCloseTo(1000);
@@ -418,6 +433,21 @@ describe("collect", () => {
     expect(costReport(result)).toContain("D1 grew by 100.0 MB");
     expect(sent.join("")).not.toContain("secret-token");
     expect(JSON.stringify(result)).not.toContain("acct-123");
+
+    // Samples stay inside the window, however short it is.
+    sent.length = 0;
+    await measure(1);
+    const samples = sent.filter((body) => body.includes('"view":"events"'));
+    expect(samples.length).toBeGreaterThan(12);
+    for (const body of samples) {
+      const { timeframe } = JSON.parse(body);
+      expect(timeframe.from).toBeGreaterThanOrEqual(from);
+      expect(timeframe.to).toBeLessThanOrEqual(from + 3_600_000);
+      expect(timeframe.to).toBeGreaterThan(timeframe.from);
+    }
+
+    databases = 2000;
+    await expect(measure(24)).rejects.toThrow("d1Size");
   });
 
   it("refuses a window that is not made of full hours", async () => {

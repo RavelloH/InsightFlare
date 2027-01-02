@@ -12,6 +12,8 @@ const SLICES = 12;
 /** The log API also limits the bytes it scans, so go easy and wait on 429. */
 const PARALLEL = 4;
 const ATTEMPTS = 12;
+/** Most rows one group of a GraphQL query returns. */
+const PAGE = 5000;
 /** Tables the Durable Object flushes to; the rest belongs to cron and admin. */
 const WRITE_TABLES = new Set([
   "visits",
@@ -134,15 +136,15 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
   const hours = `datetimeHour_geq:"${iso(from)}",datetimeHour_lt:"${iso(to)}"`;
   const graphql = (await call("/graphql", {
     query: `{viewer{accounts(filter:{accountTag:"${accountId}"}){
-      workers:workersInvocationsAdaptive(limit:5000,filter:{${hours}}){dimensions{scriptName eventType}sum{requests cpuTimeUs}}
-      calls:durableObjectsInvocationsAdaptiveGroups(limit:5000,filter:{${hours}}){dimensions{namespaceId type}sum{requests}}
-      objects:durableObjectsPeriodicGroups(limit:5000,filter:{${hours}}){dimensions{namespaceId}sum{duration rowsRead rowsWritten}}
-      d1:d1AnalyticsAdaptiveGroups(limit:5000,filter:{${hours}}){dimensions{databaseId}sum{rowsRead rowsWritten}}
-      statements:d1QueriesAdaptiveGroups(limit:5000,orderBy:[sum_rowsWritten_DESC],filter:{databaseId:"${databaseId}",${hours}}){dimensions{query}sum{rowsRead rowsWritten}}
-      kv:kvOperationsAdaptiveGroups(limit:5000,filter:{actionType:"read",${hours}}){dimensions{namespaceId}sum{requests}}
-      d1Size:d1StorageAdaptiveGroups(limit:5000,filter:{${hours}}){dimensions{databaseId datetimeHour}max{databaseSizeBytes}}
-      objectSize:durableObjectsSqlStorageGroups(limit:5000,filter:{${hours}}){dimensions{namespaceId datetimeHour}max{storedBytes}}
-      points:workersAnalyticsEngineAdaptiveGroups(limit:5000,filter:{${hours}}){count dimensions{dataset}}
+      workers:workersInvocationsAdaptive(limit:${PAGE},filter:{${hours}}){dimensions{scriptName eventType}sum{requests cpuTimeUs}}
+      calls:durableObjectsInvocationsAdaptiveGroups(limit:${PAGE},filter:{${hours}}){dimensions{namespaceId type}sum{requests}}
+      objects:durableObjectsPeriodicGroups(limit:${PAGE},filter:{${hours}}){dimensions{namespaceId}sum{duration rowsRead rowsWritten}}
+      d1:d1AnalyticsAdaptiveGroups(limit:${PAGE},filter:{${hours}}){dimensions{databaseId}sum{rowsRead rowsWritten}}
+      statements:d1QueriesAdaptiveGroups(limit:${PAGE},orderBy:[sum_rowsWritten_DESC],filter:{databaseId:"${databaseId}",${hours}}){dimensions{query}sum{rowsRead rowsWritten}}
+      kv:kvOperationsAdaptiveGroups(limit:${PAGE},filter:{actionType:"read",${hours}}){dimensions{namespaceId}sum{requests}}
+      d1Size:d1StorageAdaptiveGroups(limit:${PAGE},filter:{${hours}}){dimensions{databaseId datetimeHour}max{databaseSizeBytes}}
+      objectSize:durableObjectsSqlStorageGroups(limit:${PAGE},filter:{${hours}}){dimensions{namespaceId datetimeHour}max{storedBytes}}
+      points:workersAnalyticsEngineAdaptiveGroups(limit:${PAGE},filter:{${hours}}){count dimensions{dataset}}
     }}}`,
   })) as {
     errors?: Array<{ message: string }>;
@@ -151,6 +153,10 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
   if (graphql.errors?.length)
     throw new Error(`GraphQL: ${graphql.errors[0]!.message}`);
   const usage = graphql.data.viewer.accounts[0];
+  // A full page means missing rows. Statements are sorted, so theirs are tiny.
+  for (const [group, rows] of Object.entries(usage))
+    if (group !== "statements" && rows.length >= PAGE)
+      throw new Error(`Too much usage data (${group}): use a shorter window`);
   const total = (
     group: string,
     field: string,
@@ -227,6 +233,7 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     const count = (await sums(filters, []))[0]!;
     if (!count) return { count, gb: 0 };
     const slice = (to - from) / SLICES;
+    const length = Math.min(slice, 600_000);
     let bytes = 0;
     let events = 0;
     const page = async (start: number, end: number) =>
@@ -242,8 +249,9 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
       await Promise.all(
         Array.from({ length: SLICES }, (_, index) => {
           // A different minute in every slice, so no cron tick is overrepresented.
-          const start = from + index * slice + ((index * 17) % 50) * 60_000;
-          return page(start, start + 600_000);
+          const offset = (((index * 17) % 50) / 50) * (slice - length);
+          const start = Math.floor(from + index * slice + offset);
+          return page(start, Math.floor(start + length));
         }),
       )
     ).flat();
@@ -368,10 +376,6 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     alarm: woken,
     reconcile: swept,
   };
-  const logDelivered = await sum(
-    [ours, own, is("source", "worker"), route("/submit")],
-    "performance.doCalls",
-  );
   const [callLogs, ownLogs, foreignLogs] = await Promise.all([
     volume([ours, fromCloudflare]),
     volume([ours, own]),
@@ -502,7 +506,9 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
       d1RowsRead: total("d1", "rowsRead", base),
       d1RowsWritten: total("d1", "rowsWritten", base),
       // KV is not split by Worker here; one namespace can serve several.
-      kvReads: inScript ? kvReads : total("kv", "requests") - kvReads,
+      kvReads: inScript
+        ? kvReads
+        : Math.max(0, total("kv", "requests") - kvReads),
       logGb: inScript ? scriptLogs : foreignLogs.gb,
       aePoints: total(
         "points",
@@ -538,7 +544,8 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     [...stored.values()].reduce((gb, { last }) => gb + last, 0);
   const ownDatabase = d1Sizes.get(databaseId);
 
-  const records = logDelivered || measured.ingest.calls;
+  // The object gets one call per record, whichever route it came in by.
+  const records = measured.ingest.calls;
   if (!records) throw new Error("No records were ingested in this window");
   return {
     schema: 1,

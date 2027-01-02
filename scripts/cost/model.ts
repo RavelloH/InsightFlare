@@ -154,10 +154,10 @@ export interface WhatIf {
   noInvocationLogs?: boolean;
   /** Share of the Worker's own log records that is still written, 0 to 1. */
   logSample?: number;
-  /** Average records in one /submit request; the window had one. */
-  recordsPerRequest?: number;
-  /** Average records in one Durable Object call; needs a code change. */
-  recordsPerDoCall?: number;
+  /** Every n /submit requests of the window become one. */
+  mergeRequests?: number;
+  /** Every n Durable Object calls become one; needs a code change. */
+  mergeDoCalls?: number;
   /** D1 rows no longer written in this window, for example by one index. */
   d1RowsSaved?: number;
 }
@@ -175,8 +175,8 @@ export function applyWhatIf(snapshot: Snapshot, change: WhatIf): Snapshot {
   if (!(sample >= 0 && sample <= 1))
     throw new Error("logSample must be between 0 and 1");
   const merge: Record<WriteStep, number> = {
-    submit: atLeastOne(change.recordsPerRequest, "recordsPerRequest"),
-    ingest: atLeastOne(change.recordsPerDoCall, "recordsPerDoCall"),
+    submit: atLeastOne(change.mergeRequests, "mergeRequests"),
+    ingest: atLeastOne(change.mergeDoCalls, "mergeDoCalls"),
     alarm: 1,
     reconcile: 1,
   };
@@ -210,13 +210,21 @@ export function applyWhatIf(snapshot: Snapshot, change: WhatIf): Snapshot {
   return { ...snapshot, steps };
 }
 
+const isUsage = (usage: object | undefined) =>
+  !!usage &&
+  Object.values(usage).every(
+    (value) => typeof value === "number" && value >= 0 && value < Infinity,
+  );
+
 export function parseSnapshot(text: string): Snapshot {
   const value = JSON.parse(text) as Snapshot;
   if (
     value?.schema !== 1 ||
     !(value.records > 0) ||
     !(windowDays(value) > 0) ||
-    WRITE_STEPS.some((step) => !value.steps?.[step])
+    !WRITE_STEPS.every((step) => isUsage(value.steps?.[step])) ||
+    !isUsage(value.otherInScript) ||
+    !isUsage(value.otherInAccount)
   )
     throw new Error("Not a cost snapshot: run the collect command first");
   return value;

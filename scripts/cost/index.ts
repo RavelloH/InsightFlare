@@ -28,7 +28,8 @@ const HELP = `Usage: pnpm cost <command>
   whatif <file>              Price a change before building it
       --no-invocation-logs   Cloudflare's own log event per call is switched off
       --log-sample <0-1>     Share of the Worker's own log records that is kept
-      --records-per-request <n>, --records-per-do-call <n>
+      --merge-requests <n>, --merge-do-calls <n>
+                             Every n calls of this window become one
       --d1-rows-saved <n>    D1 rows no longer written in this window
   price <resource=amount>... Price any usage, for example from a bill
       ${RESOURCES.join(", ")}
@@ -48,6 +49,7 @@ const amount = (value: string | undefined, name: string) => {
   const parsed = Number(value);
   if (!value.trim() || !Number.isFinite(parsed))
     throw new Error(`${name} needs a number`);
+  if (parsed < 0) throw new Error(`${name} cannot be negative`);
   return parsed;
 };
 const time = (value: string | undefined, name: string) => {
@@ -75,8 +77,8 @@ export async function run(argv: string[]): Promise<string> {
       growth: { type: "string", default: "1,2,5,10,50" },
       "no-invocation-logs": { type: "boolean" },
       "log-sample": { type: "string" },
-      "records-per-request": { type: "string" },
-      "records-per-do-call": { type: "string" },
+      "merge-requests": { type: "string" },
+      "merge-do-calls": { type: "string" },
       "d1-rows-saved": { type: "string" },
     },
   });
@@ -104,8 +106,6 @@ export async function run(argv: string[]): Promise<string> {
       const growths = values.growth
         .split(",")
         .map((value) => amount(value, "--growth")!);
-      if (growths.some((growth) => growth < 0))
-        throw new Error("--growth cannot be negative");
       return `${forecastReport(read(files[0]), growths)}\n`;
     }
     case "whatif": {
@@ -113,14 +113,8 @@ export async function run(argv: string[]): Promise<string> {
       const change: WhatIf = {
         noInvocationLogs: values["no-invocation-logs"],
         logSample: amount(values["log-sample"], "--log-sample"),
-        recordsPerRequest: amount(
-          values["records-per-request"],
-          "--records-per-request",
-        ),
-        recordsPerDoCall: amount(
-          values["records-per-do-call"],
-          "--records-per-do-call",
-        ),
+        mergeRequests: amount(values["merge-requests"], "--merge-requests"),
+        mergeDoCalls: amount(values["merge-do-calls"], "--merge-do-calls"),
         d1RowsSaved: amount(values["d1-rows-saved"], "--d1-rows-saved"),
       };
       return compareReport(before, applyWhatIf(before, change));
@@ -131,7 +125,7 @@ export async function run(argv: string[]): Promise<string> {
         const [name, value] = pair.split("=");
         if (!RESOURCES.includes(name as Resource))
           throw new Error(`Unknown resource: ${name}`);
-        usage[name as Resource] = amount(value, name!)!;
+        usage[name as Resource] = amount(value ?? "", name!)!;
       }
       return priceReport(usage);
     }

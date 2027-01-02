@@ -1,5 +1,4 @@
 import {
-  addUsage,
   growthToOverage,
   listPrice,
   listTotal,
@@ -337,7 +336,8 @@ export function compareReport(before: Snapshot, after: Snapshot): string {
 
 /** Price usage typed in by hand or taken from a bill, without a snapshot. */
 export function priceReport(input: Usage): string {
-  const usage = withLogStorage(addUsage(input));
+  const usage =
+    input.logStorageGbMonth === undefined ? withLogStorage(input) : input;
   return [
     table(
       ["Resource", "Used", "List price", "Above included amount"],
