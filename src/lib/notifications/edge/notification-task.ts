@@ -23,18 +23,21 @@ import type {
 } from "@/lib/edge/scheduled-tasks/runner";
 import { isSubrequestLimitError } from "@/lib/edge/scheduled-tasks/subrequest-budget";
 import type { Env } from "@/lib/edge/types";
+import { clampString } from "@/lib/edge/utils";
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationChart } from "@/lib/notifications/chart";
 import {
   insightMessageDraft,
   type InsightNotificationItem,
 } from "@/lib/notifications/insight-message";
+import { safeJsonStringify } from "@/lib/notifications/json";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import { buildLocalizedNotificationMessageFields } from "@/lib/notifications/localized-message";
 import type {
   NotificationMessage,
   NotificationMessageDraft,
 } from "@/lib/notifications/message";
+import { normalizeNotificationSeverity } from "@/lib/notifications/message-types";
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 
@@ -54,6 +57,7 @@ import {
 import {
   createNotificationMessage,
   getNotificationMessage,
+  updatePendingNotificationMessageContent,
 } from "./message-store";
 import {
   createNotificationInvocationCache,
@@ -289,6 +293,30 @@ export function serializePendingNotificationDelivery(
     ...(pending.message ? { message: pending.message } : {}),
   };
 }
+/** Returns true when a persisted pending message already matches recomputed content. */
+function pendingContentMatches(
+  existing: NotificationMessage,
+  next: {
+    readonly severity: NotificationMessage["severity"];
+    readonly requiresAttention: boolean;
+    readonly title: string;
+    readonly summary: string;
+    readonly bodyText: string;
+    readonly bodyHtml: string;
+    readonly data: Record<string, unknown>;
+  },
+): boolean {
+  return (
+    existing.severity === normalizeNotificationSeverity(next.severity) &&
+    existing.requiresAttention === next.requiresAttention &&
+    existing.title === clampString(next.title.trim(), 240) &&
+    existing.summary === clampString(next.summary.trim(), 500) &&
+    existing.bodyText === clampString(next.bodyText.trim(), 4000) &&
+    existing.bodyHtml === clampString(next.bodyHtml.trim(), 12000) &&
+    safeJsonStringify(existing.data) === safeJsonStringify(next.data)
+  );
+}
+
 /** The numbers of a message without the many of its chart. */
 function loggedData({ chart: _chart, ...data }: Record<string, unknown> = {}) {
   return data;
@@ -445,8 +473,9 @@ async function createAndDeliverMessages(
     let createdMessage: NotificationMessage | undefined;
     try {
       let alreadyDelivered = false;
+      let fromDb: NotificationMessage | null = null;
       if (activePending) {
-        const fromDb = env?.DB
+        fromDb = env?.DB
           ? await getNotificationMessage(env, activePending.messageId, {
               includeExpired: true,
             })
@@ -460,7 +489,7 @@ async function createAndDeliverMessages(
           createdMessage = activePending.message;
         }
       }
-      if (!createdMessage) {
+      if (!createdMessage || (!alreadyDelivered && evaluation.insights)) {
         const locale = resolveNotificationLocale(user.preferredLocale);
         const overview =
           overviews.get(locale) ?? (await overviewFor(input, locale));
@@ -479,15 +508,7 @@ async function createAndDeliverMessages(
           type: draft.type,
           fallback: draft.requiresAttention,
         });
-        createdMessage = await createNotificationMessage(env, {
-          id: currentMessageId,
-          teamId: rule.teamId,
-          siteId: rule.siteId,
-          userId: user.id,
-          ruleId: rule.id,
-          runId: context.runId,
-          batchId,
-          type: draft.type,
+        const nextContent = {
           severity: draft.severity,
           requiresAttention,
           title: localized.title,
@@ -501,22 +522,67 @@ async function createAndDeliverMessages(
             ...course,
             locale: localized.locale,
           },
-          triggeredAt,
-          retention,
-        });
-        currentMessageId = createdMessage.id;
-        summary.messagesCreated += 1;
-        summary.inAppCreated += 1;
-        await context.logger.info(
-          "notification_messages_created",
-          "Notification message created",
-          {
-            ruleId: rule.id,
-            messageId: createdMessage.id,
+        };
+        if (createdMessage) {
+          if (!pendingContentMatches(createdMessage, nextContent)) {
+            if (fromDb && env?.DB) {
+              // Avoid caching stale content in checkpoint if the update hits a subrequest limit.
+              createdMessage = undefined;
+              const refreshed = await updatePendingNotificationMessageContent(
+                env,
+                {
+                  messageId: fromDb.id,
+                  ...nextContent,
+                },
+              );
+              if (refreshed) {
+                createdMessage = refreshed;
+                alreadyDelivered =
+                  refreshed.deliveryStatus === "sent" ||
+                  refreshed.deliveryStatus === "failed";
+              }
+            } else {
+              createdMessage = {
+                ...createdMessage,
+                severity: normalizeNotificationSeverity(nextContent.severity),
+                requiresAttention: nextContent.requiresAttention,
+                title: clampString(nextContent.title.trim(), 240),
+                summary: clampString(nextContent.summary.trim(), 500),
+                bodyText: clampString(nextContent.bodyText.trim(), 4000),
+                bodyHtml: clampString(nextContent.bodyHtml.trim(), 12000),
+                data: nextContent.data,
+              };
+            }
+          }
+        }
+        if (!createdMessage) {
+          createdMessage = await createNotificationMessage(env, {
+            id: currentMessageId,
+            teamId: rule.teamId,
+            siteId: rule.siteId,
             userId: user.id,
+            ruleId: rule.id,
+            runId: context.runId,
             batchId,
-          },
-        );
+            type: draft.type,
+            ...nextContent,
+            triggeredAt,
+            retention,
+          });
+          currentMessageId = createdMessage.id;
+          summary.messagesCreated += 1;
+          summary.inAppCreated += 1;
+          await context.logger.info(
+            "notification_messages_created",
+            "Notification message created",
+            {
+              ruleId: rule.id,
+              messageId: createdMessage.id,
+              userId: user.id,
+              batchId,
+            },
+          );
+        }
       }
       if (alreadyDelivered) {
         collectDeliveryStats(summary, createdMessage);

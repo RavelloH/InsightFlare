@@ -1792,4 +1792,263 @@ describe("notification task", () => {
       db.close();
     }
   });
+
+  it("re-scopes persisted pending content and resumed delivery on partial site-access revocation for team-scoped rules", async () => {
+    const startSec = 1_700_000_000;
+    const yesterday = Math.floor(startSec / 86_400) - 1;
+    setE2eClock(startSec * 1000);
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(readFileSync("docs/schema.sql", "utf8"));
+      const insightData = JSON.stringify({
+        signals: [
+          {
+            metric: "visitors",
+            name: "",
+            window: "hours",
+            value: 300,
+            expected: 100,
+            change: 2,
+            strong: true,
+            day: yesterday,
+          },
+        ],
+        live: {
+          toldAt: startSec * 1000,
+          hourly: { at: startSec * 1000, now: 300, usual: 100 },
+        },
+        peak: 200,
+        automated: false,
+      });
+      const changeData = JSON.stringify({
+        lead: {
+          metric: "visitors",
+          name: "",
+          window: "hours",
+          value: 300,
+          expected: 100,
+          change: 2,
+          strong: true,
+          day: yesterday,
+        },
+        live: 1,
+      });
+      db.exec(`
+        PRAGMA foreign_keys = ON;
+        INSERT INTO users (id, username, email) VALUES
+          ('a', 'ua', 'a@example.test'),
+          ('b', 'ub', 'b@example.test'),
+          ('c', 'uc', 'c@example.test');
+        INSERT INTO teams (id, name, slug, owner_user_id)
+          VALUES ('team-1', 'Team', 'team', 'a');
+        INSERT INTO sites (id, team_id, name, domain) VALUES
+          ('site-a', 'team-1', 'Alpha Site', 'alpha.example.com'),
+          ('site-b', 'team-1', 'Beta Site', 'beta.example.com');
+        INSERT INTO team_members (team_id, user_id, role, site_ids_json) VALUES
+          ('team-1', 'a', 'owner', '["site-a","site-b"]'),
+          ('team-1', 'b', 'member', '["site-a","site-b"]'),
+          ('team-1', 'c', 'member', '["site-a","site-b"]');
+        INSERT INTO site_insight_settings (
+          site_id, enabled, time_zone, run_slot, first_day, last_day, updated_at
+        ) VALUES
+          ('site-a', 1, 'UTC', 6, 0, ${yesterday}, 0),
+          ('site-b', 1, 'UTC', 6, 0, ${yesterday}, 0);
+        INSERT INTO notification_rules (
+          id, team_id, site_id, name, type, enabled, schedule_json,
+          condition_json, recipient_json, state_json, created_at, updated_at
+        ) VALUES (
+          'rule-team-live', 'team-1', NULL, 'Team Live Insights', 'insight', 1,
+          '{"kind":"daily","time":"09:00","timezone":"UTC"}',
+          '{"check":"insight","categories":["traffic"],"direction":"both","importantOnly":false,"moments":["live"]}',
+          '{"mode":"all_team_members"}',
+          '{"insight":{"cursor":0}}',
+          ${startSec - 600}, ${startSec - 600}
+        );
+        INSERT INTO site_insights (
+          id, site_id, family, direction, status, important,
+          start_day, last_day, time_zone, data_json, created_at, updated_at
+        ) VALUES
+          ('ins-a', 'site-a', 'traffic', 'up', 'open', 1, ${yesterday}, ${yesterday}, 'UTC', '${insightData}', ${startSec * 1000}, ${startSec * 1000}),
+          ('ins-b', 'site-b', 'traffic', 'up', 'open', 0, ${yesterday}, ${yesterday}, 'UTC', '${insightData}', ${startSec * 1000}, ${startSec * 1000});
+        INSERT INTO site_insight_changes (
+          insight_id, site_id, kind, day, notifiable, data_json, created_at
+        ) VALUES
+          ('ins-a', 'site-a', 'live', ${yesterday}, 1, '${changeData}', ${startSec * 1000}),
+          ('ins-b', 'site-b', 'live', ${yesterday}, 1, '${changeData}', ${startSec * 1000});
+      `);
+
+      const realEnv = {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "test-secret",
+      } as never;
+
+      const actualMessageStore = await vi.importActual<
+        typeof MessageStoreModule
+      >("@/lib/notifications/edge/message-store");
+      const actualRuleStore = await vi.importActual<typeof RuleStoreModule>(
+        "@/lib/notifications/edge/rule-store",
+      );
+
+      listEnabledInsightRules.mockImplementation((envArg) =>
+        actualRuleStore.listEnabledInsightRules(envArg),
+      );
+      resolveNotificationRecipients.mockImplementation((envArg, ruleArg) =>
+        actualRuleStore.resolveNotificationRecipients(envArg, ruleArg),
+      );
+      createNotificationMessage.mockImplementation((envArg, input) =>
+        actualMessageStore.createNotificationMessage(envArg, input),
+      );
+      loadNotificationChart.mockResolvedValue(null);
+
+      let failBTransportOnce = true;
+      const deliveredMessages: NotificationMessage[] = [];
+      deliverNotificationMessage.mockImplementation(async (envArg, msg) => {
+        if (msg.userId === "b" && failBTransportOnce) {
+          failBTransportOnce = false;
+          throw new Error("Too many subrequests");
+        }
+        deliveredMessages.push(msg);
+        return actualMessageStore.updateNotificationDeliveryResult(envArg, {
+          messageId: msg.id,
+          status: "sent",
+          channels: { inApp: true, email: true },
+          deliveryResults: {
+            inApp: { status: "sent" },
+            email: { status: "sent" },
+          },
+        });
+      });
+
+      const first = await sendLiveInsightsWithProgress({
+        ...context(),
+        env: realEnv,
+      });
+      expect(first.done).toBe(false);
+      expect(first.failed).toBe(0);
+      expect(first.activeRuleId).toBe("rule-team-live");
+      expect(first.lastUserId).toBe("a");
+      expect(first.pendingDelivery?.userId).toBe("b");
+      const pendingMessageId = first.pendingDelivery!.messageId;
+      expect(pendingMessageId).toBeTruthy();
+
+      // Before revocation, b's persisted pending row contains both site-a and site-b.
+      const bBefore = db
+        .prepare(
+          "SELECT id, delivery_status, data_json FROM notification_messages WHERE id = ?",
+        )
+        .get(pendingMessageId) as {
+        id: string;
+        delivery_status: string;
+        data_json: string;
+      };
+      expect(bBefore.delivery_status).toBe("created");
+      const bBeforeInsights = (
+        JSON.parse(bBefore.data_json) as {
+          insights: { siteId: string; insightId: string }[];
+        }
+      ).insights;
+      expect(bBeforeInsights.map((item) => item.siteId).sort()).toEqual([
+        "site-a",
+        "site-b",
+      ]);
+
+      // Partially revoke b's access: remove site-a, retain site-b.
+      db.exec(
+        "UPDATE team_members SET site_ids_json = '[\"site-b\"]' WHERE team_id = 'team-1' AND user_id = 'b'",
+      );
+
+      const serialized = JSON.parse(JSON.stringify(first)) as {
+        lastRuleId?: string;
+        activeRuleId?: string;
+        lastUserId?: string;
+        batchId?: string;
+        pendingDelivery?: {
+          userId: string;
+          messageId: string;
+          message?: NotificationMessage;
+        };
+      };
+      const resumed = await sendLiveInsightsWithProgress(
+        { ...context(), env: realEnv },
+        {
+          afterRuleId: serialized.lastRuleId,
+          activeRuleId: serialized.activeRuleId,
+          afterUserId: serialized.lastUserId,
+          batchId: serialized.batchId,
+          pendingDelivery: serialized.pendingDelivery,
+        },
+      );
+      expect(resumed).toMatchObject({ done: true, failed: 0 });
+      expect(deliveredMessages.map((msg) => msg.userId)).toEqual([
+        "a",
+        "b",
+        "c",
+      ]);
+
+      // Resumed delivery for b preserves the stable message ID and scopes content to site-b only.
+      const deliveredB = deliveredMessages.find((msg) => msg.userId === "b")!;
+      expect(deliveredB.id).toBe(pendingMessageId);
+      const deliveredBInsights = deliveredB.data.insights as {
+        siteId: string;
+        insightId: string;
+      }[];
+      expect(deliveredBInsights.map((item) => item.siteId)).toEqual(["site-b"]);
+      expect(deliveredBInsights.map((item) => item.insightId)).toEqual([
+        "ins-b",
+      ]);
+      expect(deliveredB.title).not.toContain("Alpha Site");
+      expect(deliveredB.summary).not.toContain("Alpha Site");
+      expect(deliveredB.bodyText).not.toContain("Alpha Site");
+
+      // a and c still received both sites.
+      for (const uid of ["a", "c"]) {
+        const msg = deliveredMessages.find((entry) => entry.userId === uid)!;
+        const siteIds = (msg.data.insights as { siteId: string }[])
+          .map((item) => item.siteId)
+          .sort();
+        expect(siteIds).toEqual(["site-a", "site-b"]);
+      }
+
+      // Persisted row in D1 for b keeps the same stable ID, is marked sent, and has only site-b.
+      const persistedRows = db
+        .prepare(
+          "SELECT id, user_id, delivery_status, title, summary, body_text, data_json FROM notification_messages WHERE rule_id = 'rule-team-live' ORDER BY user_id",
+        )
+        .all() as {
+        id: string;
+        user_id: string;
+        delivery_status: string;
+        title: string;
+        summary: string;
+        body_text: string;
+        data_json: string;
+      }[];
+      expect(persistedRows.map((row) => row.user_id)).toEqual(["a", "b", "c"]);
+      const persistedB = persistedRows.find((row) => row.user_id === "b")!;
+      expect(persistedB.id).toBe(pendingMessageId);
+      expect(persistedB.delivery_status).toBe("sent");
+      expect(persistedB.title).not.toContain("Alpha Site");
+      expect(persistedB.summary).not.toContain("Alpha Site");
+      expect(persistedB.body_text).not.toContain("Alpha Site");
+      const persistedBData = JSON.parse(persistedB.data_json) as {
+        insights: { siteId: string; insightId: string }[];
+        liveUpTo?: number;
+      };
+      expect(persistedBData.insights.map((item) => item.siteId)).toEqual([
+        "site-b",
+      ]);
+      expect(persistedBData.liveUpTo).toBeGreaterThan(0);
+
+      // Idempotency: a subsequent live check in the same window does not re-notify a, b, or c.
+      const countBeforeThird = deliveredMessages.length;
+      const third = await sendLiveInsightsWithProgress({
+        ...context(),
+        env: realEnv,
+      });
+      expect(third).toMatchObject({ done: true, failed: 0 });
+      expect(deliveredMessages.length).toBe(countBeforeThird);
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -14,6 +14,7 @@ import {
   isNull,
   limit,
   lt,
+  neq,
   onConflictDoNothing,
   or,
   param,
@@ -493,4 +494,44 @@ export async function updateNotificationDeliveryResult(
     ),
   );
   return getNotificationMessage(env, input.messageId);
+}
+export async function updatePendingNotificationMessageContent(
+  env: Env,
+  input: {
+    messageId: string;
+    severity?: NotificationSeverity;
+    requiresAttention: boolean;
+    title: string;
+    summary?: string;
+    bodyText?: string;
+    bodyHtml?: string;
+    data?: Record<string, unknown>;
+    now?: number;
+  },
+): Promise<NotificationMessage | null> {
+  const now = Math.trunc(input.now ?? Date.now() / 1000);
+  const severity = normalizeNotificationSeverity(input.severity);
+  await createD1DatabaseClient(env.DB).run(
+    compileD1Mutation(
+      update(schema.notification_messages, (columns) => ({
+        set: {
+          severity,
+          requires_attention: input.requiresAttention ? 1 : 0,
+          title: clampString(input.title.trim(), 240),
+          summary: clampString((input.summary ?? "").trim(), 500),
+          body_text: clampString((input.bodyText ?? "").trim(), 4000),
+          body_html: clampString((input.bodyHtml ?? "").trim(), 12000),
+          data_json: safeJsonStringify(input.data ?? {}),
+          updated_at: now,
+        },
+        where: and(
+          eq(columns.id, param(input.messageId)),
+          neq(columns.delivery_status, param("sent")),
+          neq(columns.delivery_status, param("failed")),
+        ),
+      })),
+      { tag: "notifications.messages.update_pending_content" },
+    ),
+  );
+  return getNotificationMessage(env, input.messageId, { includeExpired: true });
 }
