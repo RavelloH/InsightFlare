@@ -110,6 +110,31 @@ function walk(value: unknown, visit: (value: unknown) => void) {
 }
 
 describe("api v1 public docs", () => {
+  it("describes AI v1 and shows status-specific, internally consistent receipts", () => {
+    const spec = readJson<OpenApiSpec>("docs/openapi.json");
+    const op = spec.paths["/api/v1/ai-requests"].post;
+    for (const [status, newCount, duplicate] of [
+      ["200", 0, 1],
+      ["202", 1, 0],
+    ] as const) {
+      expect(
+        op.responses?.[status].content?.["application/json"]?.example,
+      ).toMatchObject({
+        data: {
+          accepted: newCount,
+          duplicate,
+          durability: "accepted",
+          results: [
+            {
+              requestId: "origin-123",
+              status: duplicate ? "duplicate" : "accepted",
+            },
+          ],
+        },
+      });
+    }
+    expect(JSON.stringify(op.requestBody)).not.toContain("Always `2`");
+  });
   it("generates an OpenAPI contract without deprecated public API shapes", () => {
     const spec = readJson<OpenApiSpec>("docs/openapi.json");
     const raw = JSON.stringify(spec);

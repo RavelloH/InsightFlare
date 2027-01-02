@@ -1,6 +1,6 @@
 import { expect, type Request, test } from "@playwright/test";
 
-import { apiRequest } from "../support/api";
+import { apiRequest, apiV1Request } from "../support/api";
 import { createSiteThroughUi, signIn } from "../support/browser";
 import type {
   ApiKey,
@@ -97,6 +97,33 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
     await expect(page.locator("#site-settings-domain")).toHaveValue(
       "analytics-a.example.test",
     );
+
+    // These values remain in this editor only, never in browser storage.
+    const collectionTab = page.locator('a[href*="section=collection"]').first();
+    await collectionTab.click();
+    const tokenField = page.getByLabel("Cloudflare API 令牌", { exact: true });
+    const fixture = "ephemeral-ui-fixture";
+    await tokenField.fill(fixture);
+    await page.getByLabel("Zone ID", { exact: true }).fill("c".repeat(32));
+    await page.locator('a[href*="section=plugins"]').first().click();
+    await expect(tokenField).toHaveCount(0);
+    await collectionTab.click();
+    await expect(tokenField).toHaveValue(fixture);
+    await expect(page.getByLabel("Zone ID", { exact: true })).toHaveValue(
+      "c".repeat(32),
+    );
+    expect(
+      await page.evaluate(() =>
+        JSON.stringify([
+          Object.entries(localStorage),
+          Object.entries(sessionStorage),
+          location.href,
+        ]),
+      ),
+    ).not.toContain(fixture);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(tokenField).toHaveValue("");
+    await expect(page.getByLabel("Zone ID", { exact: true })).toHaveValue("");
 
     await createSiteThroughUi(page, {
       teamSlug: teamA?.slug || "",
@@ -505,6 +532,67 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       `/api/private/admin/api-keys?teamId=${encodeURIComponent(teamA?.id || "")}`,
     );
     expect(denied.status).toBe(403);
+  });
+
+  test("7b. AI request keys accept and deduplicate scoped crawler traffic", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const { teamA } = seed.teams;
+    const { siteA, siteB } = seed.sites;
+    const { analyticsRead } = seed.apiKeys;
+    if (!teamA || !siteA || !siteB || !analyticsRead)
+      throw new Error(
+        "AI ingestion requires the seeded teams, sites and read key",
+      );
+
+    await signIn(page, "owner-a", ownerAPassword);
+    const created = await apiRequest<CreatedApiKey>(
+      page,
+      "POST",
+      "/api/private/admin/api-keys",
+      {
+        expiresInDays: 30,
+        name: "E2E AI Request Site A Write",
+        scopes: ["ai_requests:write"],
+        siteIds: [siteA.id],
+        teamId: teamA.id,
+      },
+    );
+    expect(created.status).toBe(200);
+    const secret = created.payload.data?.secret ?? "";
+    expect(secret).toMatch(/^ifk_live_/);
+
+    const body = {
+      siteId: siteA.id,
+      requests: [
+        {
+          requestId: "e2e-ai-request",
+          hostname: siteA.domain,
+          path: "/docs",
+          status: 200,
+          userAgent: "GPTBot/1.0",
+        },
+      ],
+    };
+    const submit = (key: string, siteId = siteA.id) =>
+      apiV1Request(page, "POST", "/api/v1/ai-requests", key, {
+        ...body,
+        siteId,
+      });
+
+    expect((await submit(analyticsRead.secret)).status).toBe(403);
+    expect((await submit(secret, siteB.id)).status).toBe(404);
+    const accepted = await submit(secret);
+    expect(accepted.status).toBe(202);
+    expect(accepted.payload.data).toMatchObject({
+      durability: "accepted",
+      accepted: 1,
+      duplicate: 0,
+    });
+    const replay = await submit(secret);
+    expect(replay.status).toBe(200);
+    expect(replay.payload.data).toMatchObject({ accepted: 0, duplicate: 1 });
   });
 
   test("8. team invites preserve site scope, support registration, and can be revoked", async ({

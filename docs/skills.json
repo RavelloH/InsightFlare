@@ -876,7 +876,8 @@
       "operations": [
         "tracker.script",
         "collect.ingest",
-        "events.ingest"
+        "events.ingest",
+        "aiRequests.ingest"
       ],
       "decisionBranches": [
         "Use tracker.script for installation guidance.",

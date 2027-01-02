@@ -14,6 +14,10 @@ import { normalizeWebDomain } from "@/lib/project-type";
 import { useRouter, useSearchParams } from "@/lib/router";
 import type { SiteSettingsConfig } from "@/lib/site-settings";
 
+import {
+  AiCloudflareSettings,
+  useAiCloudflareDraft,
+} from "./ai-cloudflare-settings";
 import { BasicSection } from "./basic-section";
 import { CollectionSection } from "./collection-section";
 import { DangerSection } from "./danger-section";
@@ -97,6 +101,7 @@ export function SettingsClientPage({
   const queryClient = useQueryClient();
   const copy = messages.siteSettings;
   const section = readSettingsSection(searchParams.get("section"));
+  const aiCloudflareDraft = useAiCloudflareDraft();
   const pageRef = useRef<HTMLDivElement>(null);
 
   const [savedInfo, setSavedInfo] = useState(() => siteInfo(site));
@@ -430,7 +435,18 @@ export function SettingsClientPage({
           >
             <div className="space-y-4">
               {section === "collection" ? (
-                <CollectionSection {...configProps} />
+                <>
+                  <CollectionSection {...configProps} />
+                  <AiCloudflareSettings
+                    draft={aiCloudflareDraft}
+                    key={site.id}
+                    siteId={site.id}
+                    userId={userId}
+                    domain={savedInfo.domain}
+                    locale={locale}
+                    copy={copy.aiCloudflare}
+                  />
+                </>
               ) : section === "plugins" ? (
                 <SettingsSection
                   title={copy.plugins.title}

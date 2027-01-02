@@ -6,6 +6,10 @@ import type { z } from "zod";
 
 import { type ApiV1ApplicationOperationId } from "@/lib/api-v1/application/registry";
 import type {
+  AiRequestsRequestSchema,
+  AiRequestsResponseSchema,
+} from "@/lib/api-v1/contract/dto/ai-requests";
+import type {
   SiteBreakdownQueryDtoSchema,
   SiteChannelsQueryDtoSchema,
   SiteComparisonBreakdownV2QueryDtoSchema,
@@ -577,6 +581,16 @@ export interface ApiV1EventIngestRouteDescriptor {
   }[];
   readonly requestSchema: typeof ServerEventsRequestSchema;
   readonly responseSchema: typeof ServerEventsResponseSchema;
+  readonly declaredErrors: readonly ApiV1ErrorCode[];
+}
+export interface ApiV1AiRequestIngestRouteDescriptor {
+  readonly id: "aiRequests.ingest";
+  readonly lifecycle: ApiV1RouteLifecycle;
+  readonly method: "POST";
+  readonly path: "/api/v1/ai-requests";
+  readonly scopes: readonly ["ai_requests:write"];
+  readonly requestSchema: typeof AiRequestsRequestSchema;
+  readonly responseSchema: typeof AiRequestsResponseSchema;
   readonly declaredErrors: readonly ApiV1ErrorCode[];
 }
 export type ApiV1RouteVariantId = "default" | "previous-period" | "explicit";

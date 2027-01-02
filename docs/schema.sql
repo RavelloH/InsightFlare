@@ -31,6 +31,166 @@ CREATE INDEX idx_account_action_tokens_team
 CREATE INDEX idx_account_action_tokens_user
   ON account_action_tokens(user_id, type, created_at DESC);
 
+CREATE TABLE ai_cf_connections (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  zone_id TEXT NOT NULL,
+  token_ciphertext TEXT NOT NULL,
+  generation INTEGER NOT NULL DEFAULT 1 CHECK (generation > 0),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  capability_json TEXT NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  retry_at_ms INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (team_id, zone_id)
+);
+
+CREATE TABLE ai_cf_hosts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  site_pk INTEGER NOT NULL REFERENCES ai_cf_sites(site_pk) ON DELETE CASCADE,
+  connection_id TEXT NOT NULL REFERENCES ai_cf_connections(id) ON DELETE CASCADE,
+  hostname TEXT NOT NULL,
+  first_hour INTEGER NOT NULL,
+  primary_from_hour INTEGER,
+  end_hour INTEGER,
+  active INTEGER NOT NULL CHECK (active IN (0, 1)),
+  initial_hour INTEGER NOT NULL,
+  recent_backfill_hour INTEGER NOT NULL,
+  backfill_hour INTEGER NOT NULL,
+  next_run_at_ms INTEGER NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  lease_until_ms INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  next_complete_hour INTEGER,
+  CHECK (end_hour IS NULL OR end_hour >= first_hour)
+);
+
+CREATE UNIQUE INDEX idx_ai_cf_active_host ON ai_cf_hosts(site_pk, hostname) WHERE active = 1;
+CREATE INDEX idx_ai_cf_host_conn ON ai_cf_hosts(connection_id);
+CREATE INDEX idx_ai_cf_host_due ON ai_cf_hosts(next_run_at_ms) WHERE active = 1;
+
+CREATE TABLE ai_cf_hour_blocks (
+  host_id INTEGER NOT NULL REFERENCES ai_cf_hosts(id) ON DELETE CASCADE,
+  hour_bucket INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  block_id INTEGER NOT NULL,
+  client_id INTEGER NOT NULL,
+  verification INTEGER NOT NULL,
+  status INTEGER NOT NULL,
+  path_prefix TEXT NOT NULL,
+  path_min TEXT,
+  path_max TEXT,
+  paths_json TEXT,
+  request_count INTEGER NOT NULL CHECK (request_count > 0),
+  response_bytes_sum INTEGER NOT NULL CHECK (response_bytes_sum >= 0),
+  response_bytes_count INTEGER NOT NULL CHECK (response_bytes_count BETWEEN 0 AND request_count),
+  PRIMARY KEY (host_id, hour_bucket, revision, block_id)
+);
+
+CREATE TABLE ai_cf_hour_state (
+  host_id INTEGER NOT NULL REFERENCES ai_cf_hosts(id) ON DELETE CASCADE,
+  hour_bucket INTEGER NOT NULL,
+  active_revision INTEGER,
+  coverage_from_ms INTEGER,
+  coverage_until_ms INTEGER,
+  observed_at_ms INTEGER,
+  sampling TEXT CHECK (sampling IN ('sampled', 'unknown')),
+  last_attempt_at_ms INTEGER NOT NULL,
+  last_attempt TEXT NOT NULL CHECK (last_attempt IN ('published', 'unobserved', 'truncated', 'failed')),
+  PRIMARY KEY (host_id, hour_bucket)
+);
+
+CREATE TABLE ai_cf_sites (
+  site_pk INTEGER PRIMARY KEY REFERENCES site_identities(site_pk),
+  site_id TEXT NOT NULL UNIQUE REFERENCES sites(id) ON DELETE CASCADE,
+  reset_hour INTEGER NOT NULL DEFAULT 0,
+  settings_nonce TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE ai_cf_source_changes (
+  host_id INTEGER NOT NULL REFERENCES ai_cf_hosts(id) ON DELETE CASCADE,
+  from_hour INTEGER NOT NULL,
+  is_primary INTEGER NOT NULL CHECK (is_primary IN (0,1)),
+  PRIMARY KEY (host_id, from_hour)
+);
+
+CREATE TABLE ai_request_buffer_cleanup (
+  site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk),
+  generation INTEGER NOT NULL CHECK (generation > 0),
+  retry_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_pk, generation)
+);
+
+CREATE INDEX idx_ai_request_cleanup_due ON ai_request_buffer_cleanup(retry_at);
+
+CREATE TABLE ai_request_hostnames (
+  id INTEGER PRIMARY KEY,
+  site_pk INTEGER NOT NULL REFERENCES ai_request_server_sites(site_pk) ON DELETE CASCADE,
+  hostname TEXT NOT NULL,
+  UNIQUE(site_pk, hostname),
+  UNIQUE(site_pk, id)
+);
+
+CREATE TABLE ai_request_server_batches (
+  site_pk INTEGER NOT NULL REFERENCES ai_request_server_sites(site_pk) ON DELETE CASCADE,
+  batch_id INTEGER NOT NULL,
+  hour_bucket INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  block_count INTEGER NOT NULL CHECK (block_count > 0),
+  request_count INTEGER NOT NULL CHECK (request_count > 0),
+  published_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY (site_pk, batch_id)
+);
+
+CREATE TABLE ai_request_server_hour_issues (
+  site_pk INTEGER NOT NULL REFERENCES ai_request_server_sites(site_pk) ON DELETE CASCADE,
+  hour_bucket INTEGER NOT NULL,
+  batch_id INTEGER NOT NULL,
+  issue TEXT NOT NULL CHECK (issue = 'batch_conflict'),
+  recorded_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  PRIMARY KEY (site_pk, hour_bucket)
+);
+
+CREATE TABLE ai_request_server_sites (
+  site_pk INTEGER PRIMARY KEY REFERENCES site_identities(site_pk),
+  site_id TEXT NOT NULL UNIQUE REFERENCES sites(id) ON DELETE CASCADE,
+  generation INTEGER NOT NULL DEFAULT 1 CHECK (generation > 0),
+  closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1)),
+  reset_at_ms INTEGER NOT NULL DEFAULT 0,
+  recover_after INTEGER
+);
+
+CREATE INDEX idx_ai_request_recovery ON ai_request_server_sites(recover_after)
+  WHERE recover_after IS NOT NULL;
+
+CREATE TABLE ai_requests_hourly (
+  site_pk INTEGER NOT NULL,
+  hour_bucket INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source = 'server'),
+  hostname_id INTEGER NOT NULL,
+  batch_id INTEGER NOT NULL,
+  block_id INTEGER NOT NULL,
+  schema_version INTEGER NOT NULL CHECK (schema_version > 0),
+  client_id INTEGER NOT NULL,
+  verification INTEGER NOT NULL,
+  status INTEGER NOT NULL CHECK (status BETWEEN 100 AND 599),
+  method INTEGER NOT NULL,
+  content_type INTEGER NOT NULL,
+  cache_status INTEGER NOT NULL,
+  path_prefix TEXT NOT NULL,
+  path_min TEXT,
+  path_max TEXT,
+  paths_json TEXT,
+  request_count INTEGER NOT NULL CHECK (request_count > 0),
+  response_bytes_sum INTEGER NOT NULL CHECK (response_bytes_sum >= 0),
+  response_bytes_count INTEGER NOT NULL CHECK (response_bytes_count BETWEEN 0 AND request_count),
+  duration_ms_sum INTEGER NOT NULL CHECK (duration_ms_sum >= 0),
+  duration_ms_count INTEGER NOT NULL CHECK (duration_ms_count BETWEEN 0 AND request_count),
+  UNIQUE (site_pk, hour_bucket, source, hostname_id, batch_id, block_id),
+  FOREIGN KEY (site_pk, hostname_id) REFERENCES ai_request_hostnames(site_pk, id) ON DELETE CASCADE,
+  FOREIGN KEY (site_pk, batch_id) REFERENCES ai_request_server_batches(site_pk, batch_id) ON DELETE CASCADE,
+  CHECK ((path_min IS NULL) = (path_max IS NULL))
+);
+
 CREATE TABLE analysis_definitions (
   id TEXT PRIMARY KEY,
   site_id TEXT NOT NULL,
@@ -1032,6 +1192,8 @@ CREATE INDEX idx_widgets_site_type ON widgets(site_id, type);
 
 INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-130, NULL, '#engagement', 0), (-129, NULL, '#ui_interaction', 0), (-128, NULL, '#anchor_navigation', 0), (-127, NULL, '#file_select', 0), (-126, NULL, '#network_change', 0), (-125, NULL, '#print', 0), (-124, NULL, '#form_field', 0), (-123, NULL, '#share', 0), (-122, NULL, '#contact_click', 0), (-121, NULL, '#internal_click', 0), (-118, NULL, '#pwa_launch', 0), (-117, NULL, '#pwa_install', 0), (-116, NULL, '#pwa_install_prompt', 0), (-115, NULL, '#site_search', 0), (-114, NULL, '#media_error', 0), (-113, NULL, '#media_end', 0), (-112, NULL, '#media_progress', 0), (-111, NULL, '#media_pause', 0), (-110, NULL, '#media_start', 0), (-109, NULL, '#webmcp_call', 0), (-108, NULL, '#copy', 0), (-107, NULL, '#form_submit', 0), (-106, NULL, '#form_start', 0), (-105, NULL, '#element_impression', 0), (-104, NULL, '#element_click', 0), (-103, NULL, '#file_download', 0), (-102, NULL, '#404', 0), (-100, NULL, '#outbound_click', 0), (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
 
+INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('ai_requests_sync', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
+
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('background_upgrade', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('database_maintenance', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
@@ -1136,4 +1298,8 @@ INSERT INTO d1_migrations (name) VALUES
   ('0070_expand_dashboard_config_limit.sql'),
   ('0071_seed_site_insights_schedule_state.sql'),
   ('0072_notification_channels.sql'),
-  ('0073_notification_deliveries.sql');
+  ('0073_notification_deliveries.sql'),
+  ('0074_ai_request_ingestion.sql'),
+  ('0075_ai_cloudflare_snapshots.sql'),
+  ('0076_ai_cf_primary_history.sql'),
+  ('0077_ai_cf_completion_cursor.sql');

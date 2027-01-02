@@ -752,7 +752,7 @@
         "site identifier when required by the selected integration operation"
       ],
       "preparation": ["settings.tracking.get"],
-      "operations": ["tracker.script", "collect.ingest", "events.ingest"],
+      "operations": ["tracker.script", "collect.ingest", "events.ingest", "aiRequests.ingest"],
       "decisionBranches": [
         "Use tracker.script for installation guidance.",
         "Treat collect.ingest as a website integration protocol only; never use it to create synthetic analytics data or simulate user activity.",

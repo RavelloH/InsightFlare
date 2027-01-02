@@ -2573,6 +2573,23 @@ performance:
   statusColumn: 状態
 share: {}
 siteSettings:
+  aiCloudflare:
+    title: "Cloudflare AI トラフィック"
+    description: "Zone Analytics Read 権限のトークンでプロキシ済みゾーンを接続します。"
+    loading: "接続を確認中…"
+    unavailable: "Cloudflare AI トラフィック設定を利用できません。"
+    zone: "ゾーン ID"
+    token: "Cloudflare API トークン"
+    hosts: "ホスト名"
+    hostsHelp: "このサイトに許可されたホスト名をカンマで区切って入力してください。"
+    primary: "Cloudflare をクローラーの主要ソースにする"
+    primaryHelp: "次の UTC 正時から適用されます。"
+    syncError: "Cloudflare の同期に失敗しました"
+    backfill: "バックフィル待ち"
+    noObservation: "一致するリクエストは未観測です"
+    saveFailed: "Cloudflare の設定を保存できませんでした。"
+    save: "確認して保存"
+    disconnect: "切断"
   sdkGuide:
     title: "高度な使い方"
     description: "ほとんどのサイトはスクリプトの設置だけで十分です。より多くの項目を計測したい場合や、送信内容を調整したい場合に参考にしてください。"
@@ -4172,6 +4189,7 @@ teamManagement:
       expired: 期限切れ
       revoked: 取り消し済み
     scopes:
+      aiRequestsWrite: AI リクエストの書き込み
       analyticsRead: 分析の読み取り
       analysisRead: 分析定義の読み取り
       analysisWrite: 分析定義の書き込み
@@ -4182,6 +4200,7 @@ teamManagement:
       eventsWrite: イベントの書き込み
       eventsSystemWrite: システムイベントの書き込み
     scopeDescriptions:
+      aiRequestsWrite: 信頼できるサーバーから AI クローラーのリクエストを送信
       analyticsRead: 訪問、訪問者、ページビュー、その他の分析データを表示
       analysisRead: 共有保存フィルターとファネル定義を表示
       analysisWrite: ファネル定義を作成、更新、削除
@@ -4192,6 +4211,7 @@ teamManagement:
       eventsWrite: イベント取り込み API でサーバー側のカスタムイベントを送信
       eventsSystemWrite: 購入や返金などの信頼されたシステムイベント（収益データ）を送信
     scopeGroups:
+      aiRequests: AI リクエスト
       analytics: 分析
       analysis: 分析定義
       site: "プロジェクト"
@@ -4471,6 +4491,7 @@ managementPages:
     disable: "無効にする"
     disableTitle: "このタスクを無効にしますか？"
     disableWarnings:
+      ai_requests_sync: "Cloudflare のクローラースナップショットの更新が停止します。"
       visit_hourly_rollup: "新しい時間帯が集計されなくなり、ダッシュボードが読み取る生データが増えて、訪問数の増加とともに遅くなります。"
       event_hourly_rollup: "新しい時間帯が集計されなくなり、イベントレポートが読み取る生データが増え、新しいイベントフィールドも登録されません。"
       site_insights: "新しいインサイトは検出されなくなり、要求済みの分析はタスクが再び有効になるまで待機します。"
@@ -4517,6 +4538,10 @@ managementPages:
       failed: 失敗
       skipped: スキップ
     taskDefinitions:
+      ai_requests_sync:
+        name: "Cloudflare AI リクエストの同期"
+        description: "許可された Cloudflare ホストのクローラーリクエストを更新します。"
+        schedule: "30 分ごと"
       background_upgrade:
         name: "バックグラウンドアップグレード"
         description: "保留中のデータベースアップグレードを完了し、不要なスキーマを安全に削除します。"

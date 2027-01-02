@@ -61,6 +61,19 @@ export const SCHEDULED_TASKS = [
     stoppable: true,
   },
   {
+    key: "ai_requests_sync",
+    name: "Cloudflare AI request sync",
+    description:
+      "Refreshes crawler request snapshots for authorized Cloudflare hostnames.",
+    schedule: "Every 30 minutes",
+    trigger: "cron",
+    enabled: true,
+    internalSchedule: { kind: "interval", everyMinutes: 30 },
+    manualRun: true,
+    retryable: true,
+    stoppable: true,
+  },
+  {
     key: "database_maintenance",
     name: "Database maintenance",
     description:

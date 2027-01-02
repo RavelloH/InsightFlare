@@ -244,7 +244,8 @@ function queryParameters(
 }
 function tagForOperation(operationId: string): string {
   if (operationId.startsWith("customAnalyses.")) return "Custom Analyses";
-  if (operationId === "events.ingest") return "Ingestion";
+  if (operationId === "events.ingest" || operationId === "aiRequests.ingest")
+    return "Ingestion";
   if (operationId.includes(".performance")) return "Performance";
   if (operationId.includes(".realtime")) return "Realtime";
   if (
@@ -295,7 +296,8 @@ function operationDoc(operationId: string): ApiV1OperationDoc {
 function successStatus(method: string, operationId: string): string {
   if (operationId === "customAnalyses.archive") return "200";
   if (method === "DELETE") return "204";
-  if (operationId === "events.ingest") return "202";
+  if (operationId === "events.ingest" || operationId === "aiRequests.ingest")
+    return "202";
   if (
     operationId === "sites.create" ||
     operationId === "customAnalyses.create" ||
@@ -542,6 +544,13 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
         ? { "x-api-v1-conditional-scopes": route.conditionalScopes }
         : {}),
     };
+    if (operationId === "aiRequests.ingest") {
+      operation.responses["200"] = {
+        ...operation.responses["202"]!,
+        description:
+          "No requests were newly stored. Check the per-item results.",
+      };
+    }
     paths[route.path] ??= {};
     paths[route.path][method] = operation;
   }

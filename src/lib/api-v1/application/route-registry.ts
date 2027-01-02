@@ -7,6 +7,10 @@ import { z } from "zod";
 import { apiV1CoreRouteRegistry } from "@/lib/api-v1/application/core-registry";
 import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
 import {
+  AiRequestsRequestSchema,
+  AiRequestsResponseSchema,
+} from "@/lib/api-v1/contract/dto/ai-requests";
+import {
   SiteBreakdownQueryDtoSchema,
   SiteChannelsQueryDtoSchema,
   SiteComparisonBreakdownV2QueryDtoSchema,
@@ -178,6 +182,7 @@ import {
  * consumer and rollout gates recorded in the migration matrix are satisfied.
  */
 import type {
+  ApiV1AiRequestIngestRouteDescriptor,
   ApiV1AnalyticsAttributionRouteDescriptor,
   ApiV1AnalyticsBreakdownRouteDescriptor,
   ApiV1AnalyticsComparisonRouteDescriptor,
@@ -2152,6 +2157,27 @@ export const apiV1BatchRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1BatchRouteDescriptor[];
+export const apiV1AiRequestIngestRouteRegistry = [
+  {
+    id: "aiRequests.ingest",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/ai-requests",
+    scopes: ["ai_requests:write"],
+    requestSchema: AiRequestsRequestSchema,
+    responseSchema: AiRequestsResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "payload_too_large",
+      "unsupported_media_type",
+      "resource_exhausted",
+      "temporarily_unavailable",
+    ],
+  },
+] as const satisfies readonly ApiV1AiRequestIngestRouteDescriptor[];
+
 export const apiV1EventIngestRouteRegistry = [
   {
     id: "events.ingest",
@@ -2293,6 +2319,7 @@ export const apiV1RouteRegistry = [
   ...apiV1AnalyticsRealtimeRouteRegistry,
   ...apiV1ApplicationRouteRegistry,
   ...apiV1EventIngestRouteRegistry,
+  ...apiV1AiRequestIngestRouteRegistry,
   ...apiV1BatchRouteRegistry,
 ] as const;
 /** Stable rollout keys are derived from semantic route variants, never paths. */

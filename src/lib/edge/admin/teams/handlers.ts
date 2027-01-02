@@ -54,6 +54,7 @@ import {
   parseJson,
 } from "@/lib/edge/admin/response";
 import { teamDeletionMutations } from "@/lib/edge/admin/teams/deletion";
+import { fenceDeletedAiRequestSites } from "@/lib/edge/ai-requests/lifecycle";
 import {
   assertSitesBelongToTeam,
   normalizeMemberSiteIds,
@@ -410,6 +411,7 @@ export async function handleTeamsAdmin(
       if (siteIds.length > 0) {
         const client = database(env);
         await fenceDeletedSiteStreams(createDatabaseRuntime(env.DB), siteIds);
+        await fenceDeletedAiRequestSites(env, siteIds);
         await deleteLegacyEventCopies(createDatabaseRuntime(env.DB), siteIds);
         for (const mutation of teamDeletionMutations(siteIds))
           await client.run(mutation);

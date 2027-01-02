@@ -10,6 +10,13 @@ import path from "node:path";
  */
 export const SHORT_TABLES = new Set([
   "account_action_tokens",
+  "ai_cf_connections",
+  "ai_cf_hosts",
+  "ai_cf_sites",
+  "ai_request_buffer_cleanup",
+  "ai_request_hostnames",
+  "ai_request_server_hour_issues",
+  "ai_request_server_sites",
   "analysis_definitions",
   "annotations",
   "api_keys",
@@ -54,6 +61,11 @@ export const SHORT_TABLES = new Set([
 
 /** Tables that grow with visits, events or time and are read in bulk. */
 export const LARGE_TABLES = new Set([
+  "ai_cf_hour_blocks",
+  "ai_cf_hour_state",
+  "ai_cf_source_changes",
+  "ai_request_server_batches",
+  "ai_requests_hourly",
   "archive_objects",
   "custom_event_json_keys",
   "custom_event_json_nodes",

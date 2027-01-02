@@ -12,6 +12,7 @@ export interface Env {
   /** Set to 0 to force in-process aggregation steps (A/B drills, rollback). */
   EVENT_AGGREGATION_LOOPBACK?: string;
   INGEST_DO: DurableObjectNamespace;
+  AI_REQUESTS_DO?: DurableObjectNamespace;
   /** One instance per scheduled task. */
   TASK_RUNNER_DO?: DurableObjectNamespace<TaskRunner>;
   /** Workers AI; absent locally, in the demo and on older installations. */

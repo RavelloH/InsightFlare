@@ -4369,14 +4369,16 @@ function populateTypedApiV1Examples(spec: OpenAPISpec): void {
       const requestContent = jsonContent(typedOperation.requestBody);
       const hasDocumentedRequestExample = requestContent?.example !== undefined;
       const bodies = [
-        ...(hasDocumentedRequestExample ? [] : [typedOperation.requestBody]),
+        ...(hasDocumentedRequestExample
+          ? []
+          : [{ body: typedOperation.requestBody, status: "" }]),
         ...Object.entries(
           (typedOperation.responses ?? {}) as Record<string, unknown>,
         )
           .filter(([status]) => ["200", "201", "202"].includes(status))
-          .map(([, response]) => response),
+          .map(([status, body]) => ({ status, body })),
       ];
-      for (const body of bodies) {
+      for (const { body, status } of bodies) {
         if (!body || typeof body !== "object") continue;
         const content = (body as Record<string, unknown>).content as
           Record<string, unknown> | undefined;
@@ -4387,6 +4389,8 @@ function populateTypedApiV1Examples(spec: OpenAPISpec): void {
           body === typedOperation.requestBody
             ? exampleForSchema(spec, jsonContent.schema)
             : (apiV1OperationDocs[String(typedOperation.operationId)]
+                ?.responseExamplesByStatus?.[status] ??
+              apiV1OperationDocs[String(typedOperation.operationId)]
                 ?.responseExample ??
               exampleForSchema(
                 spec,

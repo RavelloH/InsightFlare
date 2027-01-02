@@ -1,3 +1,4 @@
+import { AI_REQUEST_LIMITS } from "@insightflare/sdk-core/ai-request-protocol";
 import {
   EVENT_IDENTIFIER_LIMITS,
   SERVER_EVENT_LIMITS,
@@ -7,6 +8,53 @@ import {
 import { parseStrictJsonObject } from "@insightflare/sdk-core/strict-json";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+
+import {
+  captureAIRequest,
+  confirmAIRequests,
+  prepareAIRequest,
+} from "./ai-requests";
+import {
+  createDeliveryQueue,
+  field,
+  type PreparedItem,
+  type Rejection,
+} from "./transport";
+
+export interface AiRequestInput {
+  requestId?: string;
+  occurredAt?: Date | number | string;
+  hostname?: string;
+  path: string;
+  status: number;
+  userAgent: string;
+  ip?: string;
+  method?: string;
+  contentType?: string;
+  cacheStatus?: string;
+  responseBytes?: number;
+  durationMs?: number;
+}
+
+export interface CollectAiRequestOptions {
+  requestId?: string;
+  occurredAt?: Date | number | string;
+  responseBytes?: number;
+  durationMs?: number;
+  cacheStatus?: string;
+  /** Return the source IP from an authenticated reverse proxy or server context. */
+  trustedIp?: (request: Request) => string | undefined;
+  /** Override the default crawler candidate filter. The collector still classifies each request. */
+  isCandidate?: (request: Request) => boolean;
+  /** Return a reporting path or null to omit this request. */
+  mapPath?: (pathname: string) => string | null;
+}
+
+export interface AiRequestDeliveryError {
+  code: string;
+  requestIds: string[];
+  status?: number;
+}
 
 export interface InsightFlareServerOptions {
   /** Origin of the InsightFlare deployment. */
@@ -28,6 +76,11 @@ export interface InsightFlareServerOptions {
   shutdownTimeoutMs?: number;
   /** Called for every event that will not be delivered. */
   onError?: (error: DeliveryError) => unknown;
+  /** Optional separate API key with ai_requests:write. Defaults to apiKey. */
+  aiRequestApiKey?: string;
+  /** Explicitly allow remote plaintext HTTP for AI reporting on a trusted network. */
+  allowInsecureAiHttp?: boolean;
+  onAIRequestError?: (error: AiRequestDeliveryError) => unknown;
   fetch?: typeof fetch;
 }
 
@@ -107,6 +160,14 @@ export interface InsightFlareServer {
   purchase(purchase: PurchaseOptions): boolean;
   /** track() for a confirmed full or partial refund, "@refund". */
   refund(refund: RefundOptions): boolean;
+  /** Queues a crawler request for the independent AI ingestion endpoint. */
+  trackAIRequest(request: AiRequestInput): boolean;
+  /** Captures a candidate from a Fetch Request and Response without reading either body. */
+  collectAIRequest(
+    request: Request,
+    response: Response,
+    options?: CollectAiRequestOptions,
+  ): boolean;
   /**
    * Sends what is queued at the time of the call. False if an event was not
    * confirmed as accepted,
@@ -118,27 +179,8 @@ export interface InsightFlareServer {
   shutdown(): Promise<boolean>;
 }
 
-interface QueuedEvent {
-  eventId: string;
-  json: string;
-  bytes: number;
-}
-
-interface Rejection {
-  eventId: string;
-  code: string;
-}
-
-const MAX_RETRY_DELAY_MS = 30_000;
-const MAX_TIMER_MS = 2_147_483_647;
 // Without an offset, the same string means a different time on each machine.
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/;
-
-function field(value: unknown, key: string): unknown {
-  return value !== null && typeof value === "object"
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
-}
 
 /**
  * The rejected events of a reply that accounts for every event of the batch
@@ -176,7 +218,7 @@ function confirmation(
     if (outcome === "rejected" && typeof code === "string") {
       // An id repeated in a batch counts once: its first copy was accepted.
       if (code !== "duplicate_event_id" || status !== 202)
-        rejected.push({ eventId: eventIds[index], code });
+        rejected.push({ id: eventIds[index], code });
     }
     // A 400 means that nothing was accepted.
     else if (outcome !== "accepted" || status !== 202) return null;
@@ -202,15 +244,7 @@ function factTime(occurredAt: TrackOptions["occurredAt"]) {
   return occurredAt ?? Number.NaN;
 }
 
-function requireInteger(name: string, value: number, min: number, max: number) {
-  if (!Number.isInteger(value) || value < min || value > max)
-    throw new TypeError(`${name} must be an integer from ${min} to ${max}`);
-}
-
-function prepare(
-  name: string,
-  options: TrackOptions,
-): QueuedEvent | { eventId: string; error: string } {
+function prepare(name: string, options: TrackOptions): PreparedItem {
   const eventId = options.eventId ?? crypto.randomUUID();
   const occurredAt = options.occurredAt ?? Date.now();
   try {
@@ -234,224 +268,66 @@ function prepare(
       maxNodes: SERVER_EVENT_LIMITS.maxPropertiesNodes + 16,
       maxDepth: SERVER_EVENT_LIMITS.maxPropertiesDepth + 3,
     });
-    if (!parsed.ok) return { eventId, error: "invalid_properties" };
+    if (!parsed.ok) return { id: eventId, error: "invalid_properties" };
     // Scopes belong to the key, so only the server can decide them.
     const validation = validateServerEvent(parsed.value, {
       receivedAt: Date.now(),
       scopes: { write: true, systemWrite: true },
       numberToken: parsed.numberToken,
     });
-    if (!validation.ok) return { eventId, error: validation.error };
-    return { eventId, json, bytes: new TextEncoder().encode(json).byteLength };
+    if (!validation.ok) return { id: eventId, error: validation.error };
+    return {
+      id: eventId,
+      json,
+      bytes: new TextEncoder().encode(json).byteLength,
+    };
   } catch {
-    return { eventId, error: "invalid_properties" };
+    return { id: eventId, error: "invalid_properties" };
   }
 }
 
-/**
- * The queue and its timers belong to the client. On Cloudflare Workers, create
- * one per request and pass flush() to waitUntil; sharing a client between
- * requests is not supported there.
- */
+/** Queue responses report durable receipt. Keep one client per Worker request. */
 export function createInsightFlare(
   options: InsightFlareServerOptions,
 ): InsightFlareServer {
-  const {
-    siteId,
-    apiKey,
-    flushAt = 20,
-    flushIntervalMs = 5000,
-    maxQueueSize = 1000,
-    maxRetries = 3,
-    timeoutMs = 10_000,
-    shutdownTimeoutMs = 10_000,
-  } = options;
-  const url = new URL("/api/v1/events", options.host);
-  if (!/^https?:$/.test(url.protocol) || !siteId || !apiKey)
-    throw new TypeError("Invalid InsightFlare server configuration");
-  requireInteger("flushAt", flushAt, 1, Number.MAX_SAFE_INTEGER);
-  requireInteger("flushIntervalMs", flushIntervalMs, 0, MAX_TIMER_MS);
-  requireInteger("maxQueueSize", maxQueueSize, 1, Number.MAX_SAFE_INTEGER);
-  requireInteger("maxRetries", maxRetries, 0, 100);
-  requireInteger("timeoutMs", timeoutMs, 1, MAX_TIMER_MS);
-  requireInteger("shutdownTimeoutMs", shutdownTimeoutMs, 1, MAX_TIMER_MS);
-  const send = options.fetch ?? fetch;
-  const prefix = `{"siteId":${JSON.stringify(siteId)},"events":[`;
-  const overhead = new TextEncoder().encode(prefix).byteLength + 2;
-
-  const queue: QueuedEvent[] = [];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let draining: Promise<void> | undefined;
-  let closed = false;
-  // Batches with an undelivered event, and how many of them a caller has seen.
-  let failures = 0;
-  let observedFailures = 0;
-  // Events ever queued and ever finished, to tell what a flush() waits for.
-  let enqueued = 0;
-  let settled = 0;
-  const waiters: { target: number; done: () => void }[] = [];
-  const stop = new AbortController();
-
-  function report(error: DeliveryError) {
-    try {
-      // An async handler can fail later, which the catch below cannot see.
-      void Promise.resolve(options.onError?.(error)).catch(() => {});
-    } catch {
-      // A failing error handler must not stop delivery.
-    }
-  }
-
-  function takeBatch(): QueuedEvent[] {
-    let bytes = overhead;
-    let count = 0;
-    while (count < queue.length && count < SERVER_EVENT_LIMITS.maxBatchEvents) {
-      bytes += queue[count].bytes + 1;
-      if (count > 0 && bytes > SERVER_EVENT_LIMITS.maxBodyBytes) break;
-      count++;
-    }
-    return queue.splice(0, count);
-  }
-
-  function pause(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const end = () => {
-        clearTimeout(wait);
-        stop.signal.removeEventListener("abort", end);
-        resolve();
-      };
-      const wait = setTimeout(end, ms);
-      stop.signal.addEventListener("abort", end);
-    });
-  }
-
-  async function deliver(batch: QueuedEvent[]): Promise<boolean> {
-    const body = `${prefix}${batch.map((event) => event.json).join(",")}]}`;
-    const eventIds = batch.map((event) => event.eventId);
-    for (let attempt = 0; ; attempt++) {
-      let response: Response | undefined;
-      let reply: unknown;
-      if (stop.signal.aborted) {
-        report({ code: "shutdown_timeout", eventIds });
-        return false;
-      }
-      const request = new AbortController();
-      const cancel = () => request.abort();
-      const limit = setTimeout(cancel, timeoutMs);
-      stop.signal.addEventListener("abort", cancel);
-      try {
-        response = await send(url, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${apiKey}`,
-            "content-type": "application/json",
-          },
-          body,
-          signal: request.signal,
-        });
-        reply = await response.json();
-      } catch {
-        // A missing or unreadable reply is retried below; ids make it safe.
-      } finally {
-        clearTimeout(limit);
-        stop.signal.removeEventListener("abort", cancel);
-      }
-      const status = response?.status;
-      const rejected =
-        status === undefined ? null : confirmation(status, reply, eventIds);
-      if (rejected) {
-        for (const { eventId, code } of rejected)
-          report({ code, eventIds: [eventId], status });
-        return rejected.length === 0;
-      }
-      if (stop.signal.aborted) continue;
-      const retryable =
-        status === undefined ||
-        status < 400 ||
-        status === 408 ||
-        status === 429 ||
-        status >= 500;
-      if (!retryable || attempt >= maxRetries) {
-        const code = field(field(reply, "error"), "code");
-        report({
-          code: typeof code === "string" ? code : "send_failed",
-          eventIds,
-          ...(status === undefined ? {} : { status }),
-        });
-        return false;
-      }
-      const retryAfter = Number(response?.headers.get("retry-after")) * 1000;
-      await pause(
-        Math.min(retryAfter || 500 * 2 ** attempt, MAX_RETRY_DELAY_MS),
-      );
-    }
-  }
-
-  async function drain(): Promise<void> {
-    try {
-      while (queue.length) {
-        const batch = takeBatch();
-        try {
-          if (!(await deliver(batch))) failures++;
-        } catch {
-          failures++;
-          report({
-            code: "send_failed",
-            eventIds: batch.map((event) => event.eventId),
-          });
-        }
-        settled += batch.length;
-        while (waiters.length && waiters[0].target <= settled)
-          waiters.shift()!.done();
-      }
-    } finally {
-      // Cleared in the same tick as the last queue check, so nothing is stranded.
-      draining = undefined;
-    }
-  }
-
-  function sendQueued(): Promise<void> {
-    clearTimeout(timer);
-    timer = undefined;
-    if (draining) return draining;
-    if (!queue.length) return Promise.resolve();
-    draining = drain();
-    return draining;
-  }
-
-  function flush(): Promise<boolean> {
-    // Read before waiting, so that concurrent callers get the same answer.
-    const observed = observedFailures;
-    const target = enqueued;
-    void sendQueued();
-    return new Promise((resolve) => {
-      const done = () => {
-        observedFailures = failures;
-        resolve(failures === observed);
-      };
-      if (settled >= target) done();
-      else waiters.push({ target, done });
-    });
-  }
+  const events = createDeliveryQueue(options, {
+    collection: "events",
+    maxItems: SERVER_EVENT_LIMITS.maxBatchEvents,
+    maxBytes: SERVER_EVENT_LIMITS.maxBodyBytes,
+    confirm: confirmation,
+    report: ({ ids, ...error }) =>
+      options.onError?.({ ...error, eventIds: ids }),
+  });
+  const requests = createDeliveryQueue(
+    {
+      ...options,
+      apiKey: options.aiRequestApiKey ?? options.apiKey,
+    },
+    {
+      collection: "requests",
+      maxItems: AI_REQUEST_LIMITS.items,
+      maxBytes: AI_REQUEST_LIMITS.bodyBytes,
+      confirm: confirmAIRequests,
+      report: ({ ids, ...error }) =>
+        options.onAIRequestError?.({ ...error, requestIds: ids }),
+    },
+  );
 
   function track(name: string, trackOptions: TrackOptions = {}): boolean {
-    const prepared = prepare(name, trackOptions);
-    const refuse = (code: string) => {
-      report({ code, eventIds: [prepared.eventId] });
-      return false;
-    };
-    if (closed) return refuse("closed");
-    if ("error" in prepared) return refuse(prepared.error);
-    if (queue.length >= maxQueueSize) return refuse("queue_full");
-    queue.push(prepared);
-    enqueued++;
-    if (queue.length >= flushAt) void sendQueued();
-    // A referenced timer lets a short script send before the process exits.
-    else timer ??= setTimeout(() => void sendQueued(), flushIntervalMs);
-    return true;
+    return events.enqueue(prepare(name, trackOptions));
+  }
+
+  function trackAIRequest(input: AiRequestInput): boolean {
+    return requests.enqueue(prepareAIRequest(input));
   }
 
   return {
     track,
+    trackAIRequest,
+    collectAIRequest(request, response, captureOptions) {
+      const captured = captureAIRequest(request, response, captureOptions);
+      return captured ? trackAIRequest(captured) : false;
+    },
     purchase(purchase) {
       // Plain JavaScript can pass nothing, which must not throw either.
       const {
@@ -493,15 +369,19 @@ export function createInsightFlare(
         },
       });
     },
-    flush,
+    async flush() {
+      const [eventsAccepted, requestsAccepted] = await Promise.all([
+        events.flush(),
+        requests.flush(),
+      ]);
+      return eventsAccepted && requestsAccepted;
+    },
     async shutdown() {
-      closed = true;
-      const deadline = setTimeout(() => stop.abort(), shutdownTimeoutMs);
-      try {
-        return await flush();
-      } finally {
-        clearTimeout(deadline);
-      }
+      const [eventsAccepted, requestsAccepted] = await Promise.all([
+        events.shutdown(),
+        requests.shutdown(),
+      ]);
+      return eventsAccepted && requestsAccepted;
     },
   };
 }

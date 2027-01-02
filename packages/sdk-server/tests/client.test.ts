@@ -562,3 +562,253 @@ describe("purchase() and refund()", () => {
     });
   });
 });
+
+describe("server crawler collection", () => {
+  const request = {
+    path: "/docs/install",
+    status: 200,
+    userAgent: "GPTBot/1.2",
+  };
+  const receipt = (ids: string[], duplicate = false) =>
+    Response.json(
+      {
+        data: {
+          durability: "accepted",
+          accepted: duplicate ? 0 : ids.length,
+          duplicate: duplicate ? ids.length : 0,
+          ignored: 0,
+          rejected: 0,
+          results: ids.map((requestId, index) => ({
+            index,
+            requestId,
+            status: duplicate ? "duplicate" : "accepted",
+          })),
+        },
+      },
+      { status: duplicate ? 200 : 202 },
+    );
+
+  it.each([
+    ["http://localhost:3000", false, true],
+    ["http://127.0.0.1", false, true],
+    ["http://[::1]", false, true],
+    ["http://example.test", false, false],
+    ["http://example.test", true, true],
+    ["https://example.test", false, true],
+  ] as const)(
+    "uses explicit transport consent for %s opt-in=%s",
+    async (host, optIn, allowed) => {
+      const fetcher = vi.fn(async () => receipt(["transport"]));
+      const onAIRequestError = vi.fn();
+      const client = createInsightFlare({
+        host,
+        siteId: "site",
+        apiKey: "fixture",
+        allowInsecureAiHttp: optIn,
+        onAIRequestError,
+        fetch: fetcher,
+      });
+      expect(
+        client.trackAIRequest({ ...request, requestId: "transport" }),
+      ).toBe(allowed);
+      await client.shutdown();
+      expect(fetcher).toHaveBeenCalledTimes(Number(allowed));
+      if (!allowed)
+        expect(onAIRequestError).toHaveBeenCalledWith({
+          code: "insecure_transport",
+          requestIds: ["transport"],
+        });
+    },
+  );
+
+  it("keeps event and AI delivery independent and splits 413 without changing IDs", async () => {
+    const sent: Array<{
+      url: string;
+      authorization: string | null;
+      ids: string[];
+    }> = [];
+    const client = createInsightFlare({
+      host: "https://example.com",
+      siteId: "site",
+      apiKey: "event-key",
+      aiRequestApiKey: "ai-key",
+      flushAt: 10,
+      fetch: async (url, init) => {
+        const data = JSON.parse(String(init?.body));
+        const endpoint = String(url);
+        if (endpoint.endsWith("/events")) {
+          sent.push({
+            url: endpoint,
+            authorization: new Headers(init?.headers).get("authorization"),
+            ids: data.events.map((event: { eventId: string }) => event.eventId),
+          });
+          return Response.json(
+            {
+              data: {
+                durability: "accepted",
+                results: [{ index: 0, eventId: "event", status: "accepted" }],
+              },
+            },
+            { status: 202 },
+          );
+        }
+        expect(init?.redirect).toBe("error");
+        const ids = data.requests.map(
+          (item: { requestId: string }) => item.requestId,
+        );
+        sent.push({
+          url: endpoint,
+          authorization: new Headers(init?.headers).get("authorization"),
+          ids,
+        });
+        return ids.length > 1
+          ? new Response(null, { status: 413 })
+          : receipt(ids, ids[0] === "one");
+      },
+    });
+    expect(client.track("signup", { eventId: "event" })).toBe(true);
+    expect(client.trackAIRequest({ ...request, requestId: "one" })).toBe(true);
+    expect(client.trackAIRequest({ ...request, requestId: "two" })).toBe(true);
+    await expect(client.flush()).resolves.toBe(true);
+    expect(sent).toEqual([
+      {
+        url: "https://example.com/api/v1/events",
+        authorization: "Bearer event-key",
+        ids: ["event"],
+      },
+      {
+        url: "https://example.com/api/v1/ai-requests",
+        authorization: "Bearer ai-key",
+        ids: ["one", "two"],
+      },
+      {
+        url: "https://example.com/api/v1/ai-requests",
+        authorization: "Bearer ai-key",
+        ids: ["one"],
+      },
+      {
+        url: "https://example.com/api/v1/ai-requests",
+        authorization: "Bearer ai-key",
+        ids: ["two"],
+      },
+    ]);
+  });
+
+  it("captures public requests without reading bodies or taking an untrusted forwarded address", async () => {
+    let delivered: Record<string, unknown> | undefined;
+    const client = createInsightFlare({
+      host: "https://example.com",
+      siteId: "site",
+      apiKey: "ai-key",
+      fetch: async (_url, init) => {
+        const batch = JSON.parse(String(init?.body)) as {
+          requests: { requestId: string }[];
+        };
+        delivered = batch.requests[0];
+        return receipt([batch.requests[0]!.requestId]);
+      },
+    });
+    const headers = {
+      "user-agent": "GPTBot/1.2",
+      "x-forwarded-for": "198.51.100.22",
+    };
+    const origin = new Request(
+      "https://docs.example.com/docs/install?token=private",
+      { headers },
+    );
+    const response = new Response("content", {
+      headers: { "content-type": "text/markdown", "content-length": "7" },
+    });
+    expect(
+      client.collectAIRequest(
+        new Request("https://docs.example.com/private/reset", { headers }),
+        response,
+      ),
+    ).toBe(false);
+    expect(
+      client.collectAIRequest(
+        new Request("https://docs.example.com/docs/install", {
+          method: "POST",
+          headers,
+          body: "unused",
+        }),
+        response,
+      ),
+    ).toBe(false);
+    expect(
+      client.collectAIRequest(origin, response, {
+        mapPath: () => "/docs/:slug",
+      }),
+    ).toBe(true);
+    expect(origin.bodyUsed).toBe(false);
+    expect(response.bodyUsed).toBe(false);
+    await expect(client.shutdown()).resolves.toBe(true);
+    expect(delivered).toMatchObject({
+      path: "/docs/:slug",
+      hostname: "docs.example.com",
+      contentType: "text/markdown",
+    });
+    expect(delivered).not.toHaveProperty("ip");
+    expect(delivered).not.toHaveProperty("responseBytes");
+  });
+
+  it("reports invalid crawler inputs without sending them through the event queue", () => {
+    const onAIRequestError = vi.fn();
+    const onError = vi.fn();
+    const fetcher = vi.fn();
+    const client = createInsightFlare({
+      host: "https://example.com",
+      siteId: "site",
+      apiKey: "key",
+      fetch: fetcher,
+      onAIRequestError,
+      onError,
+    });
+
+    expect(
+      client.trackAIRequest({
+        ...request,
+        requestId: "invalid",
+        path: "/docs?token=private",
+      }),
+    ).toBe(false);
+    expect(onAIRequestError).toHaveBeenCalledWith({
+      code: "invalid_path",
+      requestIds: ["invalid"],
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/sitemap.xml", true],
+    ["/maps/sitemap-news.2027_en.xml", true],
+    ["/sitemap_archive-en.xml", true],
+    ["/sitemap-.xml", false],
+    ["/sitemap..xml", false],
+    ["/sitemap-news.txt", false],
+  ])(
+    "recognizes sitemap requests by filename at %s",
+    async (path, expected) => {
+      const fetcher = vi.fn(async () => receipt(["sitemap"]));
+      const client = createInsightFlare({
+        host: "https://example.com",
+        siteId: "site",
+        apiKey: "key",
+        fetch: fetcher,
+      });
+      const origin = new Request(`https://docs.example.com${path}`, {
+        headers: { "user-agent": request.userAgent },
+      });
+      const response = new Response(null, {
+        headers: { "content-type": "application/octet-stream" },
+      });
+
+      expect(
+        client.collectAIRequest(origin, response, { requestId: "sitemap" }),
+      ).toBe(expected);
+      await expect(client.shutdown()).resolves.toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(Number(expected));
+    },
+  );
+});

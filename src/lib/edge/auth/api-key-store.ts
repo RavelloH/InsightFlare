@@ -35,6 +35,7 @@ export const API_KEY_SCOPES = [
   "site_config:write",
   "events:write",
   "events:system:write",
+  "ai_requests:write",
 ] as const;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];

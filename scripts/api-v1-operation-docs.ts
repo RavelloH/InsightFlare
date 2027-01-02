@@ -33,6 +33,7 @@ export type ApiV1OperationDoc = {
    * self-consistent numbers. Used instead of the generated example.
    */
   responseExample?: Record<string, unknown>;
+  responseExamplesByStatus?: Record<string, Record<string, unknown>>;
 };
 
 /** Tag order and descriptions, as published in the OpenAPI `tags` list. */
@@ -839,6 +840,57 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     description:
       "Returns totals for custom events in the range (events, event types, sessions, visitors, and events per session) and the top event and page.",
     requestExample: { timeRange: last7Days },
+  },
+  "aiRequests.ingest": {
+    summary: "Send AI crawler requests from a server",
+    description:
+      "Report up to 500 requests in a 256 KiB JSON batch for one site using the ai_requests:write scope. HTTP 202 confirms that new requests were stored durably. HTTP 200 returns results when nothing new was stored. Accepted and duplicate results confirm durable receipt. Retry a transport failure, 429, or 503 with the same request IDs. This dataset measures crawler requests separately from traffic analytics.",
+    fields: {
+      version: "Optional request format version. When supplied, use 1.",
+    },
+    responseExamplesByStatus: {
+      "202": {
+        data: {
+          durability: "accepted",
+          accepted: 1,
+          duplicate: 0,
+          ignored: 0,
+          rejected: 0,
+          results: [{ index: 0, requestId: "origin-123", status: "accepted" }],
+        },
+        meta: {
+          requestId: "req_01J7EXAMPLE",
+          generatedAt: "2026-11-22T08:30:12Z",
+        },
+      },
+      "200": {
+        data: {
+          durability: "accepted",
+          accepted: 0,
+          duplicate: 1,
+          ignored: 0,
+          rejected: 0,
+          results: [{ index: 0, requestId: "origin-123", status: "duplicate" }],
+        },
+        meta: {
+          requestId: "req_01J7EXAMPLE",
+          generatedAt: "2026-11-22T08:30:13Z",
+        },
+      },
+    },
+    requestExample: {
+      siteId: "site_8f2c41a9",
+      requests: [
+        {
+          requestId: "origin-123",
+          hostname: "docs.example.com",
+          path: "/guide",
+          method: "GET",
+          status: 200,
+          userAgent: "GPTBot/1.2",
+        },
+      ],
+    },
   },
   "events.ingest": {
     summary: "Send events from a server",

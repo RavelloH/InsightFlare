@@ -2570,6 +2570,23 @@ performance:
   statusColumn: 狀態
 share: {}
 siteSettings:
+  aiCloudflare:
+    title: "Cloudflare AI 流量"
+    description: "使用具備 Zone Analytics Read 權限的權杖連接已代理的 Zone。"
+    loading: "正在檢查連線…"
+    unavailable: "暫時無法讀取 Cloudflare AI 流量設定。"
+    zone: "Zone ID"
+    token: "Cloudflare API 權杖"
+    hosts: "主機名稱"
+    hostsHelp: "輸入本站已授權的主機名稱，以逗號分隔。"
+    primary: "將 Cloudflare 用作爬蟲流量的主要來源"
+    primaryHelp: "從下一個 UTC 整點生效。"
+    syncError: "Cloudflare 同步失敗"
+    backfill: "等待回補"
+    noObservation: "尚未觀測到符合的請求"
+    saveFailed: "無法儲存 Cloudflare 設定。"
+    save: "驗證並儲存"
+    disconnect: "中斷連線"
   sdkGuide:
     title: "進階用法"
     description: "多數網站只需安裝指令碼。想統計更多內容或控制傳送時，可以參考這些寫法。"
@@ -4163,6 +4180,7 @@ teamManagement:
       expired: 已過期
       revoked: 已撤銷
     scopes:
+      aiRequestsWrite: 寫入 AI 請求
       analyticsRead: 讀取分析
       analysisRead: 讀取分析定義
       analysisWrite: 寫入分析定義
@@ -4173,6 +4191,7 @@ teamManagement:
       eventsWrite: 寫入事件
       eventsSystemWrite: 寫入系統事件
     scopeDescriptions:
+      aiRequestsWrite: 從可信的伺服器回報 AI 爬蟲請求
       analyticsRead: 檢視造訪量、訪客、頁面瀏覽等分析資料
       analysisRead: 檢視團隊共享的已儲存篩選器和漏斗定義
       analysisWrite: 建立、更新或刪除漏斗定義
@@ -4183,6 +4202,7 @@ teamManagement:
       eventsWrite: 透過事件擷取 API 傳送伺服器端自訂事件
       eventsSystemWrite: 傳送購買、退款等可信系統事件（收入資料）
     scopeGroups:
+      aiRequests: AI 請求
       analytics: 分析
       analysis: 分析定義
       site: "專案"
@@ -4462,6 +4482,7 @@ managementPages:
     disable: "停用"
     disableTitle: "停用此任務？"
     disableWarnings:
+      ai_requests_sync: "Cloudflare 爬蟲請求快照將停止更新。"
       visit_hourly_rollup: "新的小時資料將不再彙總，儀表板需要讀取更多原始資料，造訪量增長後會變慢。"
       event_hourly_rollup: "新的小時資料將不再彙總，事件報告需要讀取更多原始資料，新的事件欄位也不會收錄。"
       site_insights: "將不再發現新的洞察，已要求的分析會等到任務重新啟用後再進行。"
@@ -4508,6 +4529,10 @@ managementPages:
       failed: 失敗
       skipped: 已跳過
     taskDefinitions:
+      ai_requests_sync:
+        name: "Cloudflare AI 請求同步"
+        description: "更新已授權 Cloudflare 主機的爬蟲請求快照。"
+        schedule: "每 30 分鐘"
       background_upgrade:
         name: "背景升級"
         description: "完成待處理的資料庫升級，並安全清理廢棄的資料庫結構。"

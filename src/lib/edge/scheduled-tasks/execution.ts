@@ -13,6 +13,7 @@ import {
   update,
 } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
+import { runAiCloudflareSync } from "@/lib/edge/ai-requests/cloudflare-task";
 import { runEventAggregationTask } from "@/lib/edge/events/aggregation/task";
 import { runLegacyEventCleanup } from "@/lib/edge/events/legacy-cleanup";
 import { runOutboundRename } from "@/lib/edge/events/outbound-rename";
@@ -56,6 +57,7 @@ export const TASK_HANDLERS = {
     }),
   database_maintenance: runDatabaseMaintenance,
   event_hourly_rollup: runEventAggregationTask,
+  ai_requests_sync: runAiCloudflareSync,
   site_insights: runInsightTask,
   performance_report: runAutomaticIssueFeedback,
 } satisfies Record<ScheduledTaskKey, ScheduledTaskHandler>;

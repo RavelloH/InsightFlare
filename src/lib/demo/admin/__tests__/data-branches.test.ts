@@ -188,6 +188,7 @@ describe("mock/admin branch coverage", () => {
           "event_hourly_rollup",
           "notification_tick",
           "site_insights",
+          "ai_requests_sync",
           "database_maintenance",
           "performance_report",
         ]);

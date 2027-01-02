@@ -485,7 +485,7 @@ describe("target API v1 route registry", () => {
 
   it("includes planned saved-filter collection and item contracts", () => {
     expect(apiV1ApplicationRouteRegistry).toHaveLength(34);
-    expect(apiV1RouteRegistry).toHaveLength(108);
+    expect(apiV1RouteRegistry).toHaveLength(109);
     expect(apiV1AnalyticsRouteById("team.analytics.explore")).toMatchObject({
       path: "/api/v1/team/analytics/explore",
       method: "POST",
@@ -504,6 +504,19 @@ describe("target API v1 route registry", () => {
       expect(route.method).toBe("GET");
       expect(route.scopes).toEqual(["analysis:read"]);
     }
+  });
+
+  it("registers AI request ingestion with a dedicated scope outside batch", () => {
+    expect(apiV1RouteById("aiRequests.ingest")).toMatchObject({
+      path: "/api/v1/ai-requests",
+      method: "POST",
+      lifecycle: "exposed",
+      scopes: ["ai_requests:write"],
+    });
+    expect(apiV1RouteById("events.ingest")).toMatchObject({
+      scopes: ["events:write"],
+    });
+    expect(isApiV1BatchEligible("aiRequests.ingest")).toBe(false);
   });
 
   it("registers the full custom analysis contract without admitting its routes into batch", () => {
