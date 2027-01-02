@@ -11,5 +11,6 @@ export * from "./filter-semantics";
 export * from "./filter-types";
 export * from "./filter-value-semantics";
 export * from "./filters";
+export * from "./json-pointer";
 export * from "./scope-preference";
 export type * from "./types";

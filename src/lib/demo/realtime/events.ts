@@ -77,7 +77,11 @@ export function generateDemoEventsSummary(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
@@ -126,11 +130,24 @@ export function generateDemoEventComparison(
     end: number,
     periodFilters: typeof filters,
   ) => {
+    const legCandidateRange =
+      Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start
+        ? { startMs: start, endExclusiveMs: end }
+        : undefined;
+    const { candidateRange: _inheritedCandidateRange, ...basePeriodFilters } =
+      periodFilters;
+    const scopedPeriodFilters = legCandidateRange
+      ? { ...basePeriodFilters, candidateRange: legCandidateRange }
+      : basePeriodFilters;
     const dataset = buildDemoFactDataset(siteId, start, end);
-    const filtered = applyDemoFilters(dataset, { ...periodFilters, siteId });
+    const filtered = applyDemoFilters(dataset, {
+      ...scopedPeriodFilters,
+      siteId,
+      eventDomain: true,
+    });
     const events = filterDemoCustomEventsByPayload(
       createDemoSiteEventFacts(siteId, filtered.visits, start, end),
-      periodFilters,
+      scopedPeriodFilters,
       {
         allVisits: dataset.visits,
         matchingEventIds: filtered.matchingEventIds,
@@ -189,7 +206,11 @@ export function generateDemoEventsTrend(
   const filters = parseDemoFilters(params);
   const timeZone = parseDemoTimeZone(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const allEvents = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
@@ -309,7 +330,11 @@ export function generateDemoEventsRecords(
   const eventName = demoTargetName(params);
   const search = normalizeDemoSearch(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
@@ -361,7 +386,11 @@ export function generateDemoEventTypeDetail(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const allEvents = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
@@ -469,7 +498,11 @@ export function generateDemoEventTypeContext(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
@@ -529,7 +562,11 @@ export function generateDemoEventFields(
   const to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
@@ -591,7 +628,11 @@ export function generateDemoEventTypeFieldValues(
     };
   }
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,
@@ -798,7 +839,11 @@ export function generateDemoEventTypes(
     to = parseDemoNumber(params.to, Date.now());
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const events = filterDemoCustomEventsByPayload(
     createDemoSiteEventFacts(siteId, filtered.visits, from, to),
     filters,

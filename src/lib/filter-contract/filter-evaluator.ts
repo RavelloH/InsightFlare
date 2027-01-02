@@ -46,6 +46,10 @@ import {
   isLegacyFilterTarget,
   normalizeFilterDocument,
 } from "./filters";
+import {
+  projectJsonPointerValue,
+  resolveJsonPointerValues,
+} from "./json-pointer";
 import type { FilterScope } from "./scope-preference";
 
 export type FilterEvaluationEntityKind =
@@ -107,9 +111,26 @@ const MISSING = Symbol("filter-missing");
 type Missing = typeof MISSING;
 const isMissing = (value: unknown): value is Missing => value === MISSING;
 
+const DURATION_VALUE_BRAND = Symbol("filter-duration-value");
+
 interface DurationValue {
+  readonly [DURATION_VALUE_BRAND]: true;
   readonly kind: "duration-value";
   readonly milliseconds: number;
+}
+
+function makeDurationValue(milliseconds: number): DurationValue {
+  return {
+    [DURATION_VALUE_BRAND]: true,
+    kind: "duration-value",
+    milliseconds,
+  };
+}
+
+function isDurationValue(value: unknown): value is DurationValue {
+  return (
+    value !== null && typeof value === "object" && DURATION_VALUE_BRAND in value
+  );
 }
 interface CalendarPeriodValue {
   readonly kind: "calendar-period-value";
@@ -510,25 +531,13 @@ function createRuntimeContext(
   };
 }
 
-function decodePointer(path: string): string[] {
-  return path
-    .slice(1)
-    .split("/")
-    .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
+function payloadPathValues(payload: unknown, path: string): unknown[] {
+  return resolveJsonPointerValues(payload, path);
 }
 
 function payloadPath(payload: unknown, path: string): RuntimeValue {
-  let current: unknown = payload;
-  for (const segment of decodePointer(path)) {
-    if (
-      current === null ||
-      typeof current !== "object" ||
-      !Object.prototype.hasOwnProperty.call(current, segment)
-    )
-      return MISSING;
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return current;
+  const projected = projectJsonPointerValue(payload, path);
+  return projected.found ? projected.value : MISSING;
 }
 
 function fieldValue(
@@ -832,18 +841,12 @@ function targetValue(
       const sequence = frame.sequence;
       if (!sequence) return MISSING;
       if (target.intrinsic === "span")
-        return {
-          kind: "duration-value",
-          milliseconds: sequence.spanMs,
-        } satisfies DurationValue;
+        return makeDurationValue(sequence.spanMs);
       if (target.intrinsic === "gap") {
         const from = sequence.steps[target.from - 1]?.time;
         const to = sequence.steps[target.to - 1]?.time;
         if (typeof from !== "number" || typeof to !== "number") return MISSING;
-        return {
-          kind: "duration-value",
-          milliseconds: to - from,
-        } satisfies DurationValue;
+        return makeDurationValue(to - from);
       }
       const values = sequence.steps.map((occurrence) =>
         targetValue(
@@ -1018,10 +1021,7 @@ function targetValue(
         typeof left === "number" &&
         typeof right === "number"
       )
-        return {
-          kind: "duration-value",
-          milliseconds: left - right,
-        } satisfies DurationValue;
+        return makeDurationValue(left - right);
       return calculateArithmetic(target.operator, left, right);
     }
     case "duration":
@@ -1031,10 +1031,7 @@ function targetValue(
           amount: target.amount,
           unit: target.unit,
         } satisfies CalendarPeriodValue;
-      return {
-        kind: "duration-value",
-        milliseconds: elapsedMilliseconds(target.amount, target.unit),
-      } satisfies DurationValue;
+      return makeDurationValue(elapsedMilliseconds(target.amount, target.unit));
     case "time-anchor": {
       const base =
         target.anchor === "now"
@@ -1620,17 +1617,14 @@ function resolveConditionSubjects(
   return { mode: "direct", subjects: [current] };
 }
 
-function conditionMatchesOnEntity(
+function conditionMatchesValue(
+  actual: RuntimeValue,
   condition: FilterCondition,
   entity: FilterEvaluationEntity | undefined,
-  frame: RuntimeFrame,
+  scopedFrame: RuntimeFrame,
   context: RuntimeContext,
   legacy: boolean,
 ): boolean {
-  const scopedFrame = entity
-    ? { ...frame, current: entity, legacyFieldEvaluation: legacy }
-    : frame;
-  const actual = targetValue(condition.target, scopedFrame, context);
   const op = condition.operator;
   const valueItems = Array.isArray(condition.value)
     ? condition.value
@@ -1705,6 +1699,176 @@ function conditionMatchesOnEntity(
         : op === "lte"
           ? order <= 0
           : false;
+}
+
+type JsonLeafValueType = 0 | 1 | 2 | 3 | 4 | 5;
+
+function jsonLeafValueType(value: unknown): JsonLeafValueType | null {
+  if (value === null) return 0;
+  if (typeof value === "string") return 1;
+  if (typeof value === "number" && Number.isFinite(value)) return 2;
+  if (typeof value === "boolean") return 3;
+  if (Array.isArray(value)) return 5;
+  if (typeof value === "object") return 4;
+  return null;
+}
+
+function normalizeJsonPayloadOperand(value: unknown): unknown {
+  return isDurationValue(value) ? value.milliseconds : value;
+}
+
+function jsonPayloadLeafMatches(
+  leaf: unknown,
+  condition: FilterCondition,
+  scopedFrame: RuntimeFrame,
+  context: RuntimeContext,
+): boolean {
+  const leafType = jsonLeafValueType(leaf);
+  if (leafType === null) return false;
+  const op = condition.operator;
+  if (op === "isNull") return leafType === 0;
+  if (op === "notNull") return leafType !== 0;
+  if (op === "isEmpty" || op === "notEmpty") {
+    const empty =
+      (leafType === 1 && leaf === "") ||
+      (leafType === 5 && (leaf as readonly unknown[]).length === 0) ||
+      (leafType === 4 &&
+        Object.keys(leaf as Record<string, unknown>).length === 0);
+    return op === "isEmpty" ? empty : !empty;
+  }
+  const valueItems = Array.isArray(condition.value)
+    ? condition.value
+    : condition.value === undefined
+      ? []
+      : [condition.value];
+  if (op === "in" || op === "notIn") {
+    // Missing is excluded by the caller; containers are not JSON scalar values.
+    if (leafType > 3) return false;
+    const found = valueItems.some((expected) => {
+      const normalizedExpected = normalizeJsonPayloadOperand(
+        isTargetExpression(expected)
+          ? targetValue(expected, scopedFrame, context)
+          : expected,
+      );
+      const expectedType = jsonLeafValueType(normalizedExpected);
+      if (expectedType === null || expectedType > 3) return false;
+      if (leafType !== expectedType) return false;
+      return leafType === 0 ? true : leaf === normalizedExpected;
+    });
+    return op === "in" ? found : !found;
+  }
+  if (op === "between") {
+    if (valueItems.length < 2) return false;
+    const lowerValue = normalizeJsonPayloadOperand(
+      isTargetExpression(valueItems[0])
+        ? targetValue(valueItems[0], scopedFrame, context)
+        : valueItems[0],
+    );
+    const upperValue = normalizeJsonPayloadOperand(
+      isTargetExpression(valueItems[1])
+        ? targetValue(valueItems[1], scopedFrame, context)
+        : valueItems[1],
+    );
+    const lowerType = jsonLeafValueType(lowerValue);
+    const upperType = jsonLeafValueType(upperValue);
+    if (
+      lowerType === null ||
+      lowerType === 0 ||
+      lowerType > 3 ||
+      lowerType !== upperType ||
+      leafType !== lowerType
+    )
+      return false;
+    const leafScalar = leaf as string | number | boolean;
+    const lowerScalar = lowerValue as string | number | boolean;
+    const upperScalar = upperValue as string | number | boolean;
+    return (
+      compareScalar(leafScalar, lowerScalar) >= 0 &&
+      compareScalar(leafScalar, upperScalar) <= 0
+    );
+  }
+  const expectedTarget = normalizeJsonPayloadOperand(
+    isTargetExpression(condition.value)
+      ? targetValue(condition.value, scopedFrame, context)
+      : valueItems[0],
+  );
+  if (op === "contains" || op === "startsWith" || op === "endsWith") {
+    if (leafType !== 1 || typeof expectedTarget !== "string") return false;
+    const text = leaf as string;
+    return op === "contains"
+      ? text.includes(expectedTarget)
+      : op === "startsWith"
+        ? text.startsWith(expectedTarget)
+        : text.endsWith(expectedTarget);
+  }
+  const expectedType = jsonLeafValueType(expectedTarget);
+  if (expectedType === null || expectedType > 3) return false;
+  if (expectedType === 0) {
+    return op === "eq" ? leafType === 0 : op === "neq" ? leafType !== 0 : false;
+  }
+  if (op === "neq") {
+    // Matches D1: present non-null JSON scalars of another type or unequal
+    // value satisfy neq; explicit null and containers remain outside the domain.
+    if (leafType < 1 || leafType > 3) return false;
+    return leafType !== expectedType || leaf !== expectedTarget;
+  }
+  if (op === "eq") {
+    return leafType === expectedType && leaf === expectedTarget;
+  }
+  if (leafType !== expectedType) return false;
+  const order = compareScalar(
+    leaf as string | number | boolean,
+    expectedTarget as string | number | boolean,
+  );
+  return op === "gt"
+    ? order > 0
+    : op === "gte"
+      ? order >= 0
+      : op === "lt"
+        ? order < 0
+        : op === "lte"
+          ? order <= 0
+          : false;
+}
+
+function conditionMatchesOnEntity(
+  condition: FilterCondition,
+  entity: FilterEvaluationEntity | undefined,
+  frame: RuntimeFrame,
+  context: RuntimeContext,
+  legacy: boolean,
+): boolean {
+  const scopedFrame = entity
+    ? { ...frame, current: entity, legacyFieldEvaluation: legacy }
+    : frame;
+  if (
+    condition.target.kind === "event-payload" ||
+    condition.target.kind === "current-payload"
+  ) {
+    const payloadEntity =
+      condition.target.kind === "event-payload"
+        ? currentEntity(scopedFrame)
+        : currentEntityBinding(scopedFrame);
+    const resolved =
+      payloadEntity?.kind === "event"
+        ? payloadPathValues(payloadEntity.payload, condition.target.path)
+        : [];
+    if (condition.operator === "exists") return resolved.length > 0;
+    if (condition.operator === "notExists") return resolved.length === 0;
+    if (resolved.length === 0) return false;
+    return resolved.some((leaf) =>
+      jsonPayloadLeafMatches(leaf, condition, scopedFrame, context),
+    );
+  }
+  const actual = targetValue(condition.target, scopedFrame, context);
+  return conditionMatchesValue(
+    actual,
+    condition,
+    entity,
+    scopedFrame,
+    context,
+    legacy,
+  );
 }
 
 function fieldIdFor(

@@ -22,9 +22,11 @@ function encoded(node: JsonNodeSql): string {
 }
 
 /**
- * Fetch one exact JSON pointer node from properties_json: arrays use numeric
- * indexes and object members their literal keys. Containers have a
- * value_type and are not Missing.
+ * Fetch one JSON pointer node from properties_json: arrays use numeric indexes
+ * or `*` wildcards (resolving deterministically to the first matching array
+ * position in lexicographical index order via `ORDER BY resolved.ord ASC LIMIT 1`),
+ * and object members use their literal keys. Containers have a value_type and
+ * are not Missing.
  */
 export function compileJsonPointerValue(
   eventAlias: string,
@@ -43,11 +45,14 @@ export function compileJsonPointerValue(
     };
   }
   const segments = jsonPointerSegments(pointer);
+  const hasWildcard = segments.some(
+    (segment) => segment.arrayWildcard === true,
+  );
   return {
-    sql: `(WITH RECURSIVE ${jsonPointerNodesCte(alias)}
+    sql: `(WITH RECURSIVE ${jsonPointerNodesCte(alias, { trackOrder: hasWildcard })}
     SELECT ${encoded(TRAVERSED_NODE)}
     FROM pointer_nodes resolved
-    WHERE resolved.depth = ? LIMIT 1)`,
+    WHERE resolved.depth = ?${hasWildcard ? " ORDER BY resolved.ord ASC" : ""} LIMIT 1)`,
     bindings: [JSON.stringify(segments), segments.length],
   };
 }

@@ -19,9 +19,11 @@ export interface DemoCustomEventFact {
 }
 
 /** Seeded custom facts are browser events; generated system purchases/refunds are server events. */
-export function demoEventFilterFields(event: DemoCustomEventFact) {
+export function demoEventFilterFields(
+  event: Pick<DemoCustomEventFact, "eventName" | "system" | "source">,
+) {
   return {
-    ...(event.system ? {} : { "event.name": event.eventName }),
+    "event.name": event.system ? undefined : event.eventName,
     "event.key": eventKey(event.eventName, Boolean(event.system)),
     "event.source": event.source ?? (event.system ? "server" : "browser"),
   };
