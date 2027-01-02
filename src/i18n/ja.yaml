@@ -2394,7 +2394,8 @@ retention:
   countByUser: 'ログインユーザー単位'
   emptyUserHint: 'user ID を持つ記録だけを数えます。identify() で送信できます。'
   identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。geo.isEU を false に絞ると除外できます。'
+  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。'
+  identityExclude: '除外する'
   dailyIdMark: '（日次 ID）'
 geo:
   title: 地域分析
