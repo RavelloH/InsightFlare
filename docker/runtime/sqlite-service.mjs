@@ -328,6 +328,7 @@ async function read() {
   const [file, kind, cacheMb] = process.argv.slice(3);
   // The service is gone, and with it whoever waited for an answer.
   process.on("disconnect", () => process.exit());
+  process.on("error", () => process.exit());
   // Where processors are short, everything else goes before a report.
   if (kind === "report")
     os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
