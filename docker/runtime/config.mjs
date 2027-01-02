@@ -15,7 +15,10 @@ import { fileURLToPath } from "node:url";
 
 import { WORKERD_CONFIG } from "./volume.mjs";
 
-/** What a binding of Analytics Engine writes here: see observability.mjs. */
+/**
+ * The bindings of Analytics Engine, whatever the build says of them, and the
+ * table for each: see observability.mjs.
+ */
 const OBSERVED = {
   REQUEST_ANALYTICS: "requests",
   INVOCATION_METRICS: "invocations",
@@ -113,11 +116,7 @@ export function writeConfig(options) {
   // For workerd's own modules, which ask for RPC.
   const builtIn = `compatibilityDate="2026-03-01"`;
   const front = fileURLToPath(new URL("front.mjs", import.meta.url));
-  const observed = options.observabilitySocket
-    ? (wrangler.analytics_engine_datasets ?? []).filter(
-        ({ binding }) => OBSERVED[binding],
-      )
-    : [];
+  const observed = options.observabilitySocket ? Object.entries(OBSERVED) : [];
   const metrics = fileURLToPath(
     new URL("observability-binding.mjs", import.meta.url),
   );
@@ -186,8 +185,8 @@ const app :Workerd.Worker = (
     ),
     `(name="DB",wrapped=(moduleName="cloudflare-internal:d1-api",innerBindings=[(name="fetcher",service="database")]))`,
     ...observed.map(
-      ({ binding }) =>
-        `(name=${q(binding)},wrapped=(moduleName="insightflare:metrics",innerBindings=[(name="dataset",text=${q(OBSERVED[binding])}),(name="service",service="observability")]))`,
+      ([binding, dataset]) =>
+        `(name=${q(binding)},wrapped=(moduleName="insightflare:metrics",innerBindings=[(name="dataset",text=${q(dataset)}),(name="service",service="observability")]))`,
     ),
     ...(extra.bindings ?? []),
     ...variables,

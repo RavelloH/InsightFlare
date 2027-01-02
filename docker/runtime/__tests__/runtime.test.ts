@@ -288,6 +288,8 @@ describe.runIf(canRun)("configuration of workerd", () => {
     expect(text).toContain(
       `(name="REQUEST_ANALYTICS",wrapped=(moduleName="insightflare:metrics",innerBindings=[(name="dataset",text="requests"),(name="service",service="observability")]))`,
     );
+    // This one is not in the build: E2E builds name only the first.
+    expect(text).toContain(`(name="INVOCATION_METRICS",wrapped=`);
     expect(text).toContain(`address="unix:/run/o.sock"`);
     expect((await config({})).text).not.toMatch(/insightflare:metrics|o\.sock/);
   });
