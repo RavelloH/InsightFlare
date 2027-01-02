@@ -1,4 +1,5 @@
 /** When a number also shows how it came about, day by day. */
+import { renameDatasets } from "@/lib/custom-dashboards/presets/instantiate";
 import { daily } from "@/lib/custom-dashboards/presets/metric-groups";
 import type {
   Metric,
@@ -9,6 +10,7 @@ import type {
   RecipeField,
 } from "@/lib/custom-dashboards/presets/types";
 
+import type { EventProfile } from "./profile";
 import { sameFigure } from "./select";
 
 /** Fewer days than these are no course of anything. */
@@ -25,6 +27,15 @@ const COUNTED: readonly MetricOperation[] = [
 const MIDDLES: readonly MetricOperation[] = ["avg", "median"];
 const ENOUGH = 20;
 
+/** How many records a figure is taken from, as far as it is known. */
+function takenFrom({ path }: Metric, { records, read }: HistoryProfile) {
+  const field = read.fields.find((entry) => entry.path === path);
+  return path === undefined
+    ? records
+    : Math.min(records, field?.numbers ?? field?.events ?? 0);
+}
+type HistoryProfile = Pick<EventProfile, "records" | "read">;
+
 const overall = (metric: Metric) => sameFigure({ ...metric, groups: [] });
 
 /** The same figure for every day, where that is worth to be drawn behind it:
@@ -32,15 +43,17 @@ const overall = (metric: Metric) => sameFigure({ ...metric, groups: [] });
 export function historyOf(
   metric: Metric,
   others: readonly Metric[],
-  { records, days = 0 }: { readonly records: number; readonly days?: number },
+  profile: HistoryProfile,
+  days = 0,
 ): Metric | null {
   const least = COUNTED.includes(metric.operation)
     ? 1
-    : MIDDLES.includes(metric.operation)
+    : // How many records the conditions leave is not known.
+      MIDDLES.includes(metric.operation) && !metric.conditions.length
       ? ENOUGH
       : Infinity;
   return days >= LEAST_DAYS &&
-    records >= days * least &&
+    takenFrom(metric, profile) >= days * least &&
     !metric.groups.length &&
     // What a thing came to in the end is no matter of single days.
     !metric.each &&
@@ -70,6 +83,7 @@ export function withHistory(
       ...step,
       id: named(step.id),
       inputs: (step.inputs as readonly string[]).map(named),
+      params: renameDatasets(step.params, named),
     })),
   ];
   return {

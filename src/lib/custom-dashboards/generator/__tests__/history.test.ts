@@ -77,6 +77,39 @@ describe("the days behind a number", () => {
     ]);
   });
 
+  it("are worked out in the unit of the number", () => {
+    const seconds = Array.from({ length: 300 }, (_, i) => ({
+      wait: 1 + ((i * 7) % 50) / 10,
+      stage: ["a", "b"][i % 2],
+    }));
+    const key = "own:wait";
+    const made = planOf(
+      readOf(seconds),
+      {},
+      {
+        own: [
+          {
+            id: "wait",
+            metric: {
+              operation: "avg",
+              path: "/wait",
+              conditions: [],
+              groups: [],
+              unit: { kind: "duration", recorded: "s" },
+            },
+          },
+        ],
+      },
+      10,
+    );
+    const { recipe } = made.cards.find((card) => card.key === key)!.display;
+    expect(recipe.options).toMatchObject({ trend: "area" });
+    expect(recipe.transforms).toHaveLength(2);
+    expect(JSON.stringify(recipe.transforms![1]!.params)).not.toContain(
+      '"figures"',
+    );
+  });
+
   it("need enough records, and a figure that a day has one of", () => {
     const of = (
       metric: Partial<Metric>,
@@ -92,7 +125,16 @@ describe("the days behind a number", () => {
           ...metric,
         },
         others,
-        about,
+        {
+          records: about.records,
+          read: readOf(
+            Array.from({ length: about.records }, (_, i) => ({
+              a: i,
+              ...(i < 2 ? { rare: i } : {}),
+            })),
+          ),
+        },
+        about.days,
       );
     const sum = { operation: "sum", path: "/a" } as const;
     expect(of(sum)?.groups).toEqual([{ kind: "time", interval: "day" }]);
@@ -101,6 +143,15 @@ describe("the days behind a number", () => {
     expect(of({ operation: "avg", path: "/a" })).not.toBeNull();
     expect(
       of({ operation: "avg", path: "/a" }, { records: 90, days: 30 }),
+    ).toBeNull();
+    // Few of the records have it, or how many do is not known.
+    expect(of({ operation: "avg", path: "/rare" })).toBeNull();
+    expect(
+      of({
+        operation: "avg",
+        path: "/a",
+        conditions: [{ path: "/b", operator: "present", values: [] }],
+      }),
     ).toBeNull();
     for (const operation of ["ratio", "share", "p95", "latest"] as const)
       expect(of({ operation, path: "/a" }), operation).toBeNull();
@@ -129,6 +180,14 @@ describe("what a link event shows", () => {
   it("sets no name against the address that is made from it", () => {
     const both = plan.cards.filter(({ key }) => /^count:by:\/\w+:\//.test(key));
     for (const { key } of both) expect(key).not.toMatch(/hostname/);
+    // Words in common are no address: every two of these do meet.
+    const words = Array.from({ length: 120 }, (_, i) => ({
+      market: ["north", "south"][i % 2],
+      product: ["north jacket", "south jacket"][(i >> 1) % 2],
+    }));
+    expect(planOf(readOf(words)).cards.map(({ key }) => key)).toContainEqual(
+      expect.stringMatching(/^count:by:\/(market:\/product|product:\/market)$/),
+    );
   });
 
   it("shows codes of countries as their names, in every chart", () => {
@@ -139,6 +198,41 @@ describe("what a link event shows", () => {
         recipe.styles?.filter(({ style }) => style.valueDisplay === "country"),
         id,
       ).toHaveLength(1);
+    // Also where the field has a name of its own already.
+    for (const metric of [
+      { operation: "quartiles", path: "/size" },
+      { operation: "pair", path: "/size", other: "/weight" },
+    ] as const) {
+      const shaped = planOf(
+        readOf(
+          links.map((row, i) => ({ ...row, size: i % 97, weight: i % 89 })),
+        ),
+        {},
+        {
+          own: [
+            {
+              id: "shaped",
+              metric: {
+                ...metric,
+                conditions: [],
+                groups: [{ kind: "field", path: "/country" }],
+                unit: { kind: "none" },
+              },
+            },
+          ],
+        },
+      ).cards.find(({ key }) => key === "own:shaped")!;
+      for (const { id, recipe } of shaped.displays) {
+        const [style, ...more] = recipe.styles!.filter(
+          ({ field }) => field === "group" || field === "category",
+        );
+        expect(more, id).toEqual([]);
+        expect(style!.style, id).toMatchObject({
+          label: expect.any(String),
+          valueDisplay: "country",
+        });
+      }
+    }
     // A name or any other code is left as it was sent.
     const other = planOf(
       readOf(links.map((row) => ({ ...row, country: row.country + "1" }))),

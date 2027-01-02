@@ -255,7 +255,7 @@ export function planAnalysis({
     chosen.flatMap(({ candidate, metric, made }) => {
       const wanted =
         spare > 0 && made.card.recipe.chart === "metric"
-          ? historyOf(metric, shownMetrics, { records: profile.records, days })
+          ? historyOf(metric, shownMetrics, profile, days)
           : null;
       if (!wanted) return [];
       const written = own.find(({ id }) => candidate.key === `own:${id}`);
@@ -289,9 +289,10 @@ export function planAnalysis({
       days,
     }).map((entry) => {
       const history = histories.get(candidate.key);
-      return history && entry.id === "metric"
-        ? { ...entry, recipe: withHistory(entry.recipe, history) }
-        : entry;
+      if (!history || entry.id !== "metric") return entry;
+      const both = { ...entry, recipe: withHistory(entry.recipe, history) };
+      // The number is worth more than its days.
+      return buildable(made.card, both, both.size) ? both : entry;
     });
     const order = [
       ...displays.filter(({ id }) => id === wish?.display),

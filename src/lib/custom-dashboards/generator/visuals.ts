@@ -120,23 +120,37 @@ export function displaysOf(
     ...(recipe.bind.dimensions ?? []),
     ...(recipe.bind.category ?? []),
     ...(recipe.bind.series ?? []),
+    ...(recipe.bind.group ?? []),
+    ...(recipe.bind.label ?? []),
   ];
   const isCountries = (path: string) => {
     const entry = profile.at(path);
     return entry !== undefined && countries(entry);
   };
-  const flagged = metric.groups
+  const places = metric.groups
     .filter(({ kind }) => kind !== "time")
     .flatMap((group, index) =>
       group.kind === "field" &&
       bound[index] !== undefined &&
       isCountries(group.path)
-        ? {
-            field: bound[index],
-            style: { valueDisplay: "country" as const },
-          }
+        ? [bound[index]]
         : [],
     );
+  type Styles = NonNullable<CardRecipe["styles"]>;
+  /** Only the first style of a field is looked at, so each has one. */
+  const withPlaces = (list: Styles): Styles => [
+    ...list.map((entry) =>
+      places.includes(entry.field)
+        ? {
+            ...entry,
+            style: { ...entry.style, valueDisplay: "country" as const },
+          }
+        : entry,
+    ),
+    ...places
+      .filter((place) => !list.some(({ field }) => field === place))
+      .map((field) => ({ field, style: { valueDisplay: "country" as const } })),
+  ];
   const named =
     value === undefined || style?.label
       ? styles
@@ -148,9 +162,9 @@ export function displaysOf(
           },
         ];
   const written: CardRecipe =
-    named === styles && !flagged.length
+    named === styles && !places.length
       ? recipe
-      : { ...recipe, styles: [...named, ...flagged] };
+      : { ...recipe, styles: withPlaces(named) };
   const isAddress = (path: string) => {
     const values = profile.at(path)?.field.values ?? [];
     return (
@@ -159,7 +173,7 @@ export function displaysOf(
     );
   };
   /** A table heads its columns with names, not with paths. */
-  const headed = [
+  const headed = withPlaces([
     ...named,
     ...metric.groups
       .filter(({ kind }) => kind !== "time")
@@ -174,14 +188,12 @@ export function displaysOf(
                 // Without what they all begin with, more of each is seen.
                 ...(isAddress(group.path)
                   ? { valueDisplay: "link" as const }
-                  : isCountries(group.path)
-                    ? { valueDisplay: "country" as const }
-                    : {}),
+                  : {}),
               },
             }
           : [],
       ),
-  ];
+  ]);
   const display = (
     chart: CardRecipe["chart"],
     sizes: readonly CardSize[],
