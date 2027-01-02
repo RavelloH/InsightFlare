@@ -99,8 +99,8 @@ async function readDue(env: Env, now: number, ruleId?: string) {
   );
   const ids = inTurns(queue.results);
   if (ids.length === 0) return [];
-  // Still due: one of them may have been tried and put off in between.
-  const taken = filter(deliveries, and(inList(columns.id, ids), isDue));
+  // By id alone, so that the database does not walk the whole queue again.
+  const taken = filter(deliveries, inList(columns.id, ids));
   const { results } = await client.all(
     compileD1Query(
       project(taken, {
@@ -115,6 +115,8 @@ async function readDue(env: Env, now: number, ruleId?: string) {
         contentJson: taken.columns.content_json,
         dataJson: taken.columns.data_json,
         createdAt: taken.columns.created_at,
+        status: taken.columns.status,
+        nextAttemptAt: taken.columns.next_attempt_at,
       }),
       { tag: "notifications.deliveries.take" },
     ),
@@ -122,7 +124,10 @@ async function readDue(env: Env, now: number, ruleId?: string) {
   const rows = new Map(results.map((row) => [String(row.id), row]));
   return ids.flatMap((id) => {
     const row = rows.get(id);
-    return row ? [{ ...row, id }] : [];
+    // One may have been tried and put off since the queue was read.
+    return row?.status === "pending" && Number(row.nextAttemptAt) <= now
+      ? [{ ...row, id }]
+      : [];
   });
 }
 

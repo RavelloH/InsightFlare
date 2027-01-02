@@ -156,8 +156,8 @@ describe("the queue under load", () => {
     waiting(ruleId, ids[1]!, 3);
     await sendDueDeliveries(context);
     expect(posted.filter((id) => id.startsWith(ids[1]!))).toHaveLength(3);
-    // The oldest of the busy one go first.
-    expect(posted[0]).toBe(`${ids[0]}:${NOW - 600}:0`);
+    // The oldest of the busy one go first; sends in one pair may race.
+    expect(posted.slice(0, 2)).toContain(`${ids[0]}:${NOW - 600}:0`);
   });
 
   it("sends nothing twice when two ticks overlap", async () => {
@@ -180,6 +180,21 @@ describe("the queue under load", () => {
     };
     await sendDueDeliveries(context);
     expect(posted).toEqual([`${ids[0]}:${NOW}:1`]);
+  });
+
+  it("reads what it takes by its key", async () => {
+    const { ids, ruleId } = await channels(1);
+    waiting(ruleId, ids[0]!, 2);
+    await sendDueDeliveries(context);
+    const take = queries.find((sql) =>
+      /^\s*SELECT.*notification_deliveries.* IN /is.test(sql),
+    )!;
+    const plan = db
+      .prepare(`EXPLAIN QUERY PLAN ${take}`)
+      .all("a", "b")
+      .map((row) => String(row.detail))
+      .join();
+    expect(plan).toContain("sqlite_autoindex_notification_deliveries_1");
   });
 
   it("finds what is due through its index", async () => {

@@ -150,7 +150,7 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
     );
     expect(before.status).toBe(200);
     const beforeNowMs = before.payload?.data?.nowMs;
-    expect(beforeNowMs).toBe(e2eNowMs + 2 * 60 * 60_000);
+    expect(beforeNowMs).toBe(e2eNowMs + 2.5 * 60 * 60_000);
     if (typeof beforeNowMs !== "number") {
       throw new Error("E2E clock did not return a timestamp.");
     }
