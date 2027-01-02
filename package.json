@@ -55,7 +55,6 @@
     "check:ui-contracts": "tsx scripts/check-ui-contracts.ts",
     "check:layer": "tsx scripts/check-layer-contract.ts",
     "measure:db-bundle": "tsx scripts/measure-db-bundle.ts",
-    "cost": "tsx scripts/cost/index.ts",
     "check:verify": "pnpm run generate:messages && tsx scripts/check.ts --verify",
     "check:e2e": "pnpm run check:full && pnpm run test:e2e",
     "check:verbose": "pnpm run generate:messages && tsx scripts/check.ts --verbose",
