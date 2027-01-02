@@ -107,8 +107,7 @@ export function RuleFormFields({
   currentUserId: string;
   channels: NotificationChannel[];
   channelNames: Map<string, string>;
-  /** Left out while channels are switched off. */
-  onCreateChannel?: () => void;
+  onCreateChannel: () => void;
   onChange: (patch: Partial<RuleFormState>) => void;
   /** The filter editor is a dialog of its own, next to this form. */
   onEditFilter: (conditionId: string) => void;
@@ -758,13 +757,9 @@ export function RuleFormFields({
                       <SelectItem value="custom">
                         {copy.recipientKinds.custom}
                       </SelectItem>
-                      {channels.length > 0 ||
-                      onCreateChannel ||
-                      form.recipientKind === "channels" ? (
-                        <SelectItem value="channels">
-                          {copy.recipientKinds.channels}
-                        </SelectItem>
-                      ) : null}
+                      <SelectItem value="channels">
+                        {copy.recipientKinds.channels}
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </Field>
@@ -859,8 +854,9 @@ export function RuleFormFields({
                 </p>
               ) : null}
 
-              {channels.length > 0 || onCreateChannel ? (
-                <Field>
+              {/* Room for focus rings, which the resizer would cut off. */}
+              <AutoResizer duration={0.2} className="-mx-1">
+                <Field className="px-1 py-0.5">
                   <FieldLabel>{copy.teamChannels}</FieldLabel>
                   <FieldDescription>{copy.teamChannelsHint}</FieldDescription>
                   {channels.length > 0 ? (
@@ -891,30 +887,40 @@ export function RuleFormFields({
                             <span className="block truncate">
                               {channel.name}
                             </span>
-                            {channelSeesSite(channel, form.siteId) ? null : (
-                              <span className="block text-xs text-warning-text">
-                                {copy.channelWithoutSite}
-                              </span>
-                            )}
+                            <AutoTransition
+                              as="span"
+                              className="block"
+                              transitionKey={
+                                channelSeesSite(channel, form.siteId)
+                                  ? "seen"
+                                  : "unseen"
+                              }
+                              duration={0.18}
+                              initial={false}
+                            >
+                              {channelSeesSite(channel, form.siteId) ? null : (
+                                <span className="block text-xs text-warning-text">
+                                  {copy.channelWithoutSite}
+                                </span>
+                              )}
+                            </AutoTransition>
                           </span>
                         </label>
                       ))}
                     </div>
                   ) : null}
-                  {onCreateChannel ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="self-start"
-                      onClick={onCreateChannel}
-                    >
-                      <RiAddLine data-icon="inline-start" />
-                      {copy.newChannel}
-                    </Button>
-                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    onClick={onCreateChannel}
+                  >
+                    <RiAddLine data-icon="inline-start" />
+                    {copy.newChannel}
+                  </Button>
                 </Field>
-              ) : null}
+              </AutoResizer>
             </div>
 
             {metricRule ? (

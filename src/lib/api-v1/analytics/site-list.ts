@@ -635,6 +635,15 @@ export async function handlePlannedSiteList<
       if (serviceResult.error.kind === "invalid-cursor") {
         return errorResponse("invalid_cursor");
       }
+      if (
+        (operation === "site.analytics.performanceTimeseries" ||
+          operation === "site.analytics.eventsTimeseries") &&
+        serviceResult.error.kind === "domain-error" &&
+        serviceResult.error.error.kind === "range-not-supported" &&
+        serviceResult.error.error.reason === "too-many-buckets"
+      ) {
+        return errorResponse("too_many_buckets");
+      }
       return errorResponse("unsupported_query");
     }
     const value = snapshot

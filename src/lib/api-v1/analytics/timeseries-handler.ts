@@ -59,6 +59,8 @@ async function readBody(request: Request): Promise<unknown> {
 }
 function mapAdapterError(error: {
   readonly kind: string;
+  readonly reason?: string;
+  readonly error?: { readonly kind: string; readonly reason?: string };
 }): keyof typeof apiV1ErrorRegistry {
   if (
     error.kind === "request_cancelled" ||
@@ -67,6 +69,19 @@ function mapAdapterError(error: {
     return "internal_error";
   }
   if (error.kind === "query-cost-exceeded") return "unsupported_query";
+  if (
+    error.kind === "range-not-supported" &&
+    error.reason === "too-many-buckets"
+  ) {
+    return "too_many_buckets";
+  }
+  if (
+    error.kind === "domain-error" &&
+    error.error?.kind === "range-not-supported" &&
+    error.error.reason === "too-many-buckets"
+  ) {
+    return "too_many_buckets";
+  }
   if (
     error.kind === "deadline_exceeded" ||
     error.kind === "deadline-exceeded"
@@ -82,7 +97,6 @@ function mapAdapterError(error: {
     return "resource_not_found";
   }
   if (error.kind === "invalid_input") return "validation_failed";
-  if (error.kind === "query-cost-exceeded") return "unsupported_query";
   return "internal_error";
 }
 function adapterIssues(error: {
@@ -94,6 +108,9 @@ function adapterIssues(error: {
   }[];
   readonly reason?: string;
 }): ApiV1ErrorIssue[] {
+  if (error.kind === "range-not-supported" || error.kind === "domain-error") {
+    return [];
+  }
   return fromInputIssues(
     error.issues ?? (error.reason ? [{ path: "", code: error.reason }] : []),
   );

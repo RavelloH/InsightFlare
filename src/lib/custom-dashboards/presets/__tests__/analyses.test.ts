@@ -167,7 +167,7 @@ describe("deterministic event analysis", () => {
       field("/metadata/plan", "number", 20),
       field("/metadata/score", "number", 90),
       field("/email", "string", 60),
-      field("/items/*/name", "string", 90),
+      field("/items/~2/name", "string", 90),
       field("/enabled", "boolean", 75),
       { ...field("/tokenizedLabel", "string", 50), distinctValues: 200 },
       field("/empty", "null", 70),
@@ -188,7 +188,7 @@ describe("deterministic event analysis", () => {
       ok: true,
       omittedFields: [
         { path: "/email", reason: "privacy" },
-        { path: "/items/*/name", reason: "invalid_path" },
+        { path: "/items/~2/name", reason: "invalid_path" },
         { path: "/metadata/plan", reason: "mixed_type" },
       ],
     });

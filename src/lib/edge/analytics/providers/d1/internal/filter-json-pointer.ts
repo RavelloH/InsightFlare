@@ -8,6 +8,7 @@ import type {
   FilterCondition,
   FilterValue,
 } from "@/lib/filter-contract/filters";
+import { decodeJsonPointerSegments } from "@/lib/filter-contract/json-pointer";
 
 import { safeQualificationIdentifier } from "./filter-qualification";
 import { JSON_EACH_SET_THRESHOLD } from "./filter-sql-set";
@@ -18,31 +19,28 @@ export interface JsonPointerPredicateSql {
 }
 
 /**
- * Decode *exact* RFC 6901 member tokens. Array steps are only canonical
- * nonnegative decimal indices; for an Object parent even '*' and '01' remain
- * literal member names.
+ * Decode RFC 6901 member tokens. Array steps accept canonical nonnegative
+ * decimal indices or `*` as an array wildcard; for an Object parent even '*'
+ * and '01' remain literal member names.
  */
-export function jsonPointerSegments(
-  pointer: string,
-): readonly { readonly member: string; readonly arrayIndex: number | null }[] {
-  if (pointer === "/") return [];
-  if (!pointer.startsWith("/")) {
-    throw new TypeError("Invalid JSON pointer: missing leading slash.");
-  }
-  return pointer
-    .slice(1)
-    .split("/")
-    .map((token) => {
-      if (/~(?![01])/.test(token)) {
-        throw new TypeError("Invalid JSON pointer escape.");
-      }
-      const member = token.replace(/~1/g, "/").replace(/~0/g, "~");
-      const index = /^(?:0|[1-9][0-9]*)$/.test(member) ? Number(member) : NaN;
-      return {
-        member,
-        arrayIndex: Number.isSafeInteger(index) ? index : null,
-      };
-    });
+export function jsonPointerSegments(pointer: string): readonly {
+  readonly member: string;
+  readonly arrayIndex: number | null;
+  readonly arrayWildcard?: true;
+}[] {
+  return decodeJsonPointerSegments(pointer).map((member) => {
+    const index = /^(?:0|[1-9][0-9]*)$/.test(member) ? Number(member) : NaN;
+    return member === "*"
+      ? {
+          member,
+          arrayIndex: null,
+          arrayWildcard: true,
+        }
+      : {
+          member,
+          arrayIndex: Number.isSafeInteger(index) ? index : null,
+        };
+  });
 }
 
 /** SQLite's names of the JSON types; the index is the code used below. */
@@ -147,12 +145,42 @@ function scalarValue(value: FilterValue): string | number {
 }
 
 /**
- * Recursive CTE resolving an exact RFC 6901 pointer inside the Event's
- * properties_json. Segments are bound as JSON; no path text reaches SQL.
- * Each step reads only the current container's direct members. Scalar
- * values are returned in SQL form (text, number, 1/0 for booleans).
+ * Recursive CTE resolving an RFC 6901 pointer (with `*` array wildcard
+ * expansion) inside the Event's properties_json. Segments are bound as JSON;
+ * no path text reaches SQL. Each step reads only the current container's direct
+ * members. Scalar values are returned in SQL form (text, number, 1/0 for
+ * booleans).
  */
-export function jsonPointerNodesCte(alias: string): string {
+export function jsonPointerNodesCte(
+  alias: string,
+  options?: { readonly trackOrder?: boolean },
+): string {
+  if (options?.trackOrder) {
+    return `pointer_nodes(depth, value, value_type, ord) AS (
+      SELECT 0, root.properties_json, 4, ''
+      FROM events root
+      WHERE root.event_pk = ${alias}.event_pk
+      UNION ALL
+      SELECT parent.depth + 1, child.value,
+        CASE child.type WHEN 'null' THEN 0 WHEN 'text' THEN 1
+          WHEN 'integer' THEN 2 WHEN 'real' THEN 2 WHEN 'true' THEN 3
+          WHEN 'false' THEN 3 WHEN 'object' THEN 4 ELSE 5 END,
+        parent.ord || '/' || CASE WHEN parent.value_type = 5
+          THEN printf('%010d', CAST(child.key AS INTEGER))
+          ELSE '0000000000' END
+      FROM pointer_nodes parent
+      INNER JOIN json_each(?) segment
+        ON CAST(segment.key AS INTEGER) = parent.depth
+      CROSS JOIN json_each(CASE WHEN parent.value_type IN (4, 5) THEN parent.value ELSE '[]' END) child
+      WHERE (parent.value_type = 4
+          AND child.key = json_extract(segment.value, '$.member'))
+        OR (parent.value_type = 5
+          AND (
+            json_extract(segment.value, '$.arrayWildcard') = 1
+            OR child.key = json_extract(segment.value, '$.arrayIndex')
+          ))
+    )`;
+  }
   return `pointer_nodes(depth, value, value_type) AS (
       SELECT 0, root.properties_json, 4
       FROM events root
@@ -169,7 +197,10 @@ export function jsonPointerNodesCte(alias: string): string {
       WHERE (parent.value_type = 4
           AND child.key = json_extract(segment.value, '$.member'))
         OR (parent.value_type = 5
-          AND child.key = json_extract(segment.value, '$.arrayIndex'))
+          AND (
+            json_extract(segment.value, '$.arrayWildcard') = 1
+            OR child.key = json_extract(segment.value, '$.arrayIndex')
+          ))
     )`;
 }
 

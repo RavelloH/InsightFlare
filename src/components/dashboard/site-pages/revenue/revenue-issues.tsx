@@ -108,7 +108,8 @@ export function RevenueIssues({
           children: (
             <>
               <TableCell adjustCheckboxPadding={false} className="pl-4">
-                {names[row.issue]}
+                {/* As tall as the ignore button, which not every row has. */}
+                <div className="flex h-6 items-center">{names[row.issue]}</div>
               </TableCell>
               <TableCell adjustCheckboxPadding={false} className="max-w-64">
                 <AnalyticsDetailsTooltipTarget

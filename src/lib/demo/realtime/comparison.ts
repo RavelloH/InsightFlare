@@ -32,6 +32,12 @@ export interface DemoComparisonWindow {
   filters: DemoQueryFilters;
 }
 
+function comparisonCandidateRange(start: number, end: number) {
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start
+    ? { startMs: start, endExclusiveMs: end }
+    : undefined;
+}
+
 export function resolveDemoComparison(
   params: Record<string, string | number>,
   currentFilters: DemoQueryFilters,
@@ -54,16 +60,15 @@ export function resolveDemoComparison(
   const to = parseDemoNumber(params.to, Date.now());
   if (to <= from) return null;
 
-  const filters = hasCompareFilter
-    ? parseDemoFilters({
-        ...compareFilterParams,
-        ...(params.operation !== undefined
-          ? { operation: params.operation }
-          : {}),
-      })
-    : currentFilters;
-
   if (mode === "same") {
+    const filters = parseDemoFilters({
+      ...compareFilterParams,
+      from,
+      to,
+      ...(params.operation !== undefined
+        ? { operation: params.operation }
+        : {}),
+    });
     return { mode, from, to, filters };
   }
 
@@ -71,6 +76,33 @@ export function resolveDemoComparison(
   const referenceTo = Math.max(from - 1, 0);
   const referenceFrom = Math.max(referenceTo - span, 0);
   if (referenceFrom >= referenceTo) return null;
+
+  let filters: DemoQueryFilters;
+  if (hasCompareFilter) {
+    filters = parseDemoFilters({
+      ...compareFilterParams,
+      from: referenceFrom,
+      to: referenceTo,
+      ...(params.operation !== undefined
+        ? { operation: params.operation }
+        : {}),
+    });
+  } else {
+    const {
+      candidateRange: currentCandidateRange,
+      readRange: _currentReadRange,
+      filterRange: _currentFilterRange,
+      filterRangeEmpty: _currentFilterRangeEmpty,
+      fullHistory: _currentFullHistory,
+      ...rest
+    } = currentFilters;
+    const nextCandidateRange = currentCandidateRange
+      ? comparisonCandidateRange(referenceFrom, referenceTo)
+      : undefined;
+    filters = nextCandidateRange
+      ? { ...rest, candidateRange: nextCandidateRange }
+      : rest;
+  }
 
   return {
     mode,

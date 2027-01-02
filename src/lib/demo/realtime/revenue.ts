@@ -49,6 +49,7 @@ import {
   REVENUE_DIMENSIONS,
   REVENUE_IDENTITIES,
   REVENUE_REFUND_STATES,
+  REVENUE_SORT_KEYS,
   type RevenueDimension,
   type RevenueIdentity,
   type RevenueIssue,
@@ -119,7 +120,11 @@ export function demoSiteEvents(siteId: string, params: Params) {
     return null;
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const all = createDemoSiteEventFacts(siteId, filtered.visits, from, to);
   return {
     from,
@@ -339,6 +344,49 @@ function demoDimension(
     : demoVisitValue(visit, dimension);
 }
 
+/** The groups of each value, with their buyers counted once. */
+function demoBreakdownGroups(
+  facts: readonly DemoRevenueFact[],
+  dimension: RevenueDimension,
+  currencyOf: (item: DemoRevenueFact) => string,
+) {
+  const groups = new Map<
+    string,
+    ReturnType<typeof demoRevenueValueGroup> & {
+      currency: string;
+      buyers: Set<string>;
+      conversionBuyers: Set<string>;
+    }
+  >();
+  for (const item of facts) {
+    const next = demoRevenueValueGroup(item, dimension);
+    const currency = currencyOf(item);
+    const key = JSON.stringify([next.fact, currency, next.value]);
+    let group = groups.get(key);
+    if (group) {
+      group.facts += 1;
+      group.amount += next.amount;
+    } else {
+      group = {
+        ...next,
+        currency,
+        buyers: new Set(),
+        conversionBuyers: new Set(),
+      };
+      groups.set(key, group);
+    }
+    if (item.fact !== "purchase" || item.identity !== "visit") continue;
+    group.buyers.add(item.event.visit.visitorId);
+    if (item.kind !== "renewal")
+      group.conversionBuyers.add(item.event.visit.visitorId);
+  }
+  return [...groups.values()].map((group) => ({
+    ...group,
+    buyers: group.buyers.size,
+    conversionBuyers: group.conversionBuyers.size,
+  }));
+}
+
 function demoRevenueValueGroup(
   item: DemoRevenueFact,
   dimension: RevenueDimension,
@@ -532,36 +580,55 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
   );
   if (!dimension) return demoBadRequest("Invalid dimension");
   const { timestamps, bucketOf } = demoRevenueBuckets(source, params);
-  const groups = selected.facts
-    .filter((item) => !selected.converted || item.converted !== null)
-    .map((item) => ({
-      ...demoRevenueValueGroup(item, dimension),
-      bucket: bucketOf(item.event.occurredAt),
-    }));
+  const facts = selected.facts.filter(
+    (item) => !selected.converted || item.converted !== null,
+  );
   const limit = parseDemoLimit(params.limit, 50, 1, 200);
   if (params.interval !== undefined)
     return {
       ok: true,
-      data: buildRevenueBreakdownTrend(groups, limit, timestamps),
+      data: buildRevenueBreakdownTrend(
+        facts.map((item) => ({
+          ...demoRevenueValueGroup(item, dimension),
+          bucket: bucketOf(item.event.occurredAt),
+        })),
+        limit,
+        timestamps,
+      ),
     };
-  const breakdown = buildRevenueBreakdown(groups, limit);
-  if (dimension === "kind" || !source.visits)
-    return { ok: true, data: breakdown };
-  const visitors = new Map<string, number>();
-  for (const { value } of breakdown.items)
-    if (value !== null)
-      visitors.set(
-        value,
-        distinctVisitors(
-          source.visits.filter(
-            (visit) =>
-              (dimension === "entryPage"
-                ? source.entryPathOf(visit)
-                : demoVisitValue(visit, dimension)) === value,
+  const groups = demoBreakdownGroups(facts, dimension, () => selected.currency);
+  const visitorsOf = (values: readonly (string | null)[]) => {
+    if (dimension === "kind" || !source.visits) return undefined;
+    const visitors = new Map<string, number>();
+    for (const value of values)
+      if (value !== null)
+        visitors.set(
+          value,
+          distinctVisitors(
+            source.visits.filter(
+              (visit) =>
+                (dimension === "entryPage"
+                  ? source.entryPathOf(visit)
+                  : demoVisitValue(visit, dimension)) === value,
+            ),
           ),
-        ),
-      );
-  return { ok: true, data: withRevenueVisitors(breakdown, visitors) };
+        );
+    return visitors;
+  };
+  const key = REVENUE_SORT_KEYS.find((item) => item === params.sort);
+  const breakdown = buildRevenueBreakdown(
+    groups,
+    limit,
+    key && {
+      sort: { key, direction: params.direction === "asc" ? "asc" : "desc" },
+      visitors: visitorsOf([...new Set(groups.map((group) => group.value))]),
+    },
+  );
+  const visitors = visitorsOf(breakdown.items.map((row) => row.value));
+  return {
+    ok: true,
+    data: visitors ? withRevenueVisitors(breakdown, visitors) : breakdown,
+  };
 }
 
 export function generateDemoRevenueCurrencyBreakdown(
@@ -576,15 +643,14 @@ export function generateDemoRevenueCurrencyBreakdown(
   if (!dimension) return demoBadRequest("Invalid dimension");
   const { facts, reporting } = demoReporting(siteId, source.facts, params);
   if (reporting.unavailable) return demoBadRequest("Revenue rates unavailable");
-  const groups = facts
-    .filter(
+  const groups = demoBreakdownGroups(
+    facts.filter(
       (item) =>
         params.currency === undefined || item.currency === params.currency,
-    )
-    .map((item) => ({
-      ...demoRevenueValueGroup(item, dimension),
-      currency: item.converted === null ? item.currency : reporting.currency!,
-    }));
+    ),
+    dimension,
+    (item) => (item.converted === null ? item.currency : reporting.currency!),
+  );
   return {
     ok: true as const,
     data: {

@@ -472,6 +472,34 @@ describe("revenue report", () => {
     );
   });
 
+  it("keeps the values that the sort puts first within the limit", async () => {
+    const first = async (sort: string, direction = "desc") => {
+      const { items, other } = await read<RevenueBreakdown>(
+        "revenue-breakdown",
+        {
+          currency: "USD",
+          dimension: "country",
+          limit: "1",
+          sort,
+          direction,
+        },
+      );
+      expect(other).toMatchObject({ values: 1 });
+      expect(other!.buyers).toBeUndefined();
+      return items[0]!.value;
+    };
+    visit("c1", "c", FROM + 100);
+    // The order of DE is larger and fully refunded.
+    expect(await first("gross")).toBe("DE");
+    expect(await first("net")).toBe("US");
+    expect(await first("refunds", "asc")).toBe("US");
+    expect(await first("aov", "asc")).toBe("US");
+    // More visitors in US, so less of them ordered.
+    expect(await first("visitors")).toBe("US");
+    expect(await first("rpv")).toBe("DE");
+    await expect(first("margin")).rejects.toThrow();
+  });
+
   it("spreads each breakdown row over time", async () => {
     for (const filter of [undefined, 'event.payload("/currency") eq "USD"'])
       for (const dimension of REVENUE_DIMENSIONS) {
@@ -490,7 +518,13 @@ describe("revenue report", () => {
         const rows = [...trend.items, ...(trend.other ? [trend.other] : [])];
         expect(rows).toEqual(
           [...plain.items, ...(plain.other ? [plain.other] : [])].map(
-            ({ visitors: _visitors, ...row }) => expect.objectContaining(row),
+            // A trend does not count people, whom its points would split.
+            ({
+              visitors: _visitors,
+              buyers: _buyers,
+              conversionBuyers: _conversionBuyers,
+              ...row
+            }) => expect.objectContaining(row),
           ),
         );
         const buckets = [0, 0, 0];

@@ -18,6 +18,7 @@ import type {
   RevenueOrdersPage,
   RevenueRefundState,
   RevenueReport,
+  RevenueSort,
 } from "@/lib/revenue/report";
 import type {
   SessionPathOptions,
@@ -269,6 +270,8 @@ export interface RevenueBreakdownQuery extends BaseQuery {
   readonly limit: number;
   /** Also read each value over time. */
   readonly interval?: Interval;
+  /** Without it, the highest gross first. */
+  readonly sort?: RevenueSort;
 }
 
 export interface RevenueCurrencyBreakdownQuery extends BaseQuery {

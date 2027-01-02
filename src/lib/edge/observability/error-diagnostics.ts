@@ -44,6 +44,8 @@ const CODES = [
   "ae_reader_upstream_failed",
   "ae_reader_invalid_response",
   "ae_reader_config_failed",
+  "integrations_unhandled_error",
+  "mcp_tool_failed",
   "unclassified_logged_error",
 ] as const;
 const OPERATIONS = [
@@ -63,6 +65,8 @@ const OPERATIONS = [
   "do.flush.custom_event",
   "query.application",
   "ae.reader.sql",
+  "integrations.route",
+  "mcp.tool",
 ] as const;
 const CATEGORIES = [
   "database",
@@ -177,7 +181,10 @@ const FILES = [
   "src/lib/edge/ingest/alarm-sweep.ts",
   "src/lib/hono/middleware/error-boundary.ts",
   "src/lib/hono/middleware/observability.ts",
+  "src/lib/hono/routes/integrations.ts",
   "src/lib/hono/routes/public/widgets.ts",
+  "src/lib/mcp/server.ts",
+  "src/lib/mcp/user-dispatch.ts",
 ] as const;
 const VIEWS = ["overview", "routes", "hotspots", "errors", "samples"] as const;
 const STATEMENTS = [
@@ -332,6 +339,7 @@ function messageTemplate(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const bounded = value.slice(0, 4096);
   return (
+    allowed(MESSAGES, bounded) ??
     MESSAGE_RULES.find(([, pattern]) => pattern.test(bounded))?.[0] ??
     // Extended codes such as SQLITE_IOERR_READ count as their primary code.
     allowed(SQLITE_CODES, /\bSQLITE_[A-Z]+/.exec(bounded)?.[0])
@@ -384,6 +392,60 @@ function fingerprint(
   for (let i = 0; i < text.length; i++)
     hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function rawErrorText(value: unknown): string | undefined {
+  if (value instanceof Error) return value.message || undefined;
+  if (typeof value === "string") return value || undefined;
+  return undefined;
+}
+
+/**
+ * Project an arbitrary thrown value onto the closed-vocabulary allowlist so
+ * invocation logs never emit raw exception messages, stacks, causes, tokens,
+ * or user data while preserving Analytics Engine errorDiagnostics.
+ */
+export function safeErrorLogData(error: unknown): Record<string, string> {
+  if (!(error instanceof Error)) {
+    const safeMessage = messageTemplate(rawErrorText(error));
+    return {
+      errorName: "NonError",
+      ...(safeMessage ? { errorMessage: safeMessage } : {}),
+    };
+  }
+
+  const data: Record<string, string> = {
+    errorName: allowed(NAMES, error.name || "Error") ?? "Unknown",
+  };
+  const safeMessage = messageTemplate(error.message);
+  if (safeMessage) data.errorMessage = safeMessage;
+
+  const frames = parseStack(error.stack);
+  if (frames.length > 0) {
+    data.errorStack = [
+      data.errorName,
+      ...frames.map(
+        (frame) => `    at ${frame.file}:${frame.line}:${frame.column}`,
+      ),
+    ].join("\n");
+  }
+
+  const details = error as Error & { cause?: unknown };
+  if (details.cause !== undefined) {
+    const firstCause = messageTemplate(rawErrorText(details.cause));
+    if (firstCause) data.errorCause = firstCause;
+    const seen = new Set<unknown>([error]);
+    let cause: unknown = details.cause;
+    for (let depth = 2; depth <= 3; depth++) {
+      if (!(cause instanceof Error) || seen.has(cause)) break;
+      seen.add(cause);
+      cause = Object.getOwnPropertyDescriptor(cause, "cause")?.value;
+      if (cause === undefined || seen.has(cause)) break;
+      const safeCause = messageTemplate(rawErrorText(cause));
+      if (safeCause) data[`errorCause${depth}`] = safeCause;
+    }
+  }
+  return data;
 }
 
 export function captureErrorDiagnostic(

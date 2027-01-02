@@ -102,8 +102,101 @@ describe("mock/comparison", () => {
 
       expect(result).toMatchObject({
         mode: "previous",
-        filters: { path: "/pricing" },
+        filters: {
+          path: "/pricing",
+          candidateRange: { startMs: 999, endExclusiveMs: 2_999 },
+        },
       });
+    });
+
+    it("rewrites an inherited current candidateRange to the previous comparison window", () => {
+      const currentFilters = parseDemoFilters({
+        from: 3_000,
+        to: 5_000,
+        "filter[geo.country]": "US",
+      });
+      expect(currentFilters.candidateRange).toEqual({
+        startMs: 3_000,
+        endExclusiveMs: 5_000,
+      });
+
+      const result = resolveDemoComparison(
+        { compare: "previous", from: 3_000, to: 5_000 },
+        currentFilters,
+      );
+
+      expect(result).toMatchObject({
+        mode: "previous",
+        from: 999,
+        to: 2_999,
+        filters: {
+          geo: "us",
+          candidateRange: { startMs: 999, endExclusiveMs: 2_999 },
+        },
+      });
+    });
+
+    it("drops inherited current readRange, filterRange, filterRangeEmpty, and fullHistory on compare=previous", () => {
+      const currentFilters = parseDemoFilters({
+        from: 3_000,
+        to: 5_000,
+        readFromMs: 3_000,
+        readToMs: 5_000,
+        __filterRangeExplicit: "true",
+        filterFromMs: 3_000,
+        filterToMs: 5_000,
+        __filterRangeEmpty: "true",
+        __filterFullHistory: "true",
+        scope: "session",
+        __filterDsl:
+          'time gte @range.start AND time lt @range.end AND event.key eq "custom:purchase"',
+      });
+      expect(currentFilters.readRange).toEqual({
+        startMs: 3_000,
+        endExclusiveMs: 5_000,
+      });
+      expect(currentFilters.filterRange).toEqual({
+        startMs: 3_000,
+        endExclusiveMs: 5_000,
+      });
+      expect(currentFilters.filterRangeEmpty).toBe(true);
+      expect(currentFilters.fullHistory).toBe(true);
+
+      const result = resolveDemoComparison(
+        { compare: "previous", from: 3_000, to: 5_000 },
+        currentFilters,
+      );
+
+      expect(result).not.toBeNull();
+      expect(result?.from).toBe(999);
+      expect(result?.to).toBe(2_999);
+      expect(result?.filters.candidateRange).toEqual({
+        startMs: 999,
+        endExclusiveMs: 2_999,
+      });
+      expect(result?.filters.readRange).toBeUndefined();
+      expect(result?.filters.filterRange).toBeUndefined();
+      expect(result?.filters.filterRangeEmpty).toBeUndefined();
+      expect(result?.filters.fullHistory).toBeUndefined();
+      expect(result?.filters.scope).toBe("session");
+
+      // Also drop derived ranges when currentFilters has no candidateRange
+      const noCandidateCurrent = parseDemoFilters({
+        readFromMs: 3_000,
+        readToMs: 5_000,
+        __filterRangeExplicit: "true",
+        filterFromMs: 3_000,
+        filterToMs: 5_000,
+        __filterFullHistory: "true",
+      });
+      const noCandidateResult = resolveDemoComparison(
+        { compare: "previous", from: 3_000, to: 5_000 },
+        noCandidateCurrent,
+      );
+      expect(noCandidateResult?.filters.candidateRange).toBeUndefined();
+      expect(noCandidateResult?.filters.readRange).toBeUndefined();
+      expect(noCandidateResult?.filters.filterRange).toBeUndefined();
+      expect(noCandidateResult?.filters.fullHistory).toBeUndefined();
     });
   });
 

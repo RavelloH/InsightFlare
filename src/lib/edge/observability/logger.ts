@@ -6,6 +6,7 @@ import {
   appendErrorDiagnostic,
   captureErrorDiagnostic,
   type ErrorDiagnostics,
+  safeErrorLogData,
 } from "./error-diagnostics";
 import {
   appendSqlSemanticObservation,
@@ -19,6 +20,8 @@ import {
   toInvocationSnapshot,
   withSqlSemanticObservations,
 } from "./snapshot";
+
+export { safeErrorLogData };
 
 export const OBSERVABILITY_LOG_VERSION = 1 as const;
 // One record is emitted for each invocation. Keep this comfortably below the
@@ -61,7 +64,9 @@ export type InvocationSafeErrorCode =
   | "ae_reader_timeout"
   | "ae_reader_upstream_failed"
   | "ae_reader_invalid_response"
-  | "ae_reader_config_failed";
+  | "ae_reader_config_failed"
+  | "integrations_unhandled_error"
+  | "mcp_tool_failed";
 
 export interface InvocationSafeErrorSignal {
   readonly category: "database" | "application" | "infrastructure";
@@ -177,6 +182,22 @@ function trustedErrorSignal(
       category: "application",
       code: "query_application_failed",
       operation: "query.application",
+      severity: "error",
+    };
+  }
+  if (message === "integrations.unhandled_error") {
+    return {
+      category: "application",
+      code: "integrations_unhandled_error",
+      operation: "integrations.route",
+      severity: "error",
+    };
+  }
+  if (message === "mcp.tool.failed") {
+    return {
+      category: "application",
+      code: "mcp_tool_failed",
+      operation: "mcp.tool",
       severity: "error",
     };
   }

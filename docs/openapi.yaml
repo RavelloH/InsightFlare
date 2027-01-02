@@ -13765,6 +13765,25 @@ paths:
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
         "500":
           description: "API v1 error: internal_error."
           headers:
@@ -14489,6 +14508,25 @@ paths:
                 error:
                   code: unsupported_media_type
                   message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -23633,7 +23671,8 @@ paths:
       operationId: site.analytics.goalTimeseries
       summary: Get goal time series
       description: Returns the conversions of a goal, or of a condition that is not
-        saved, for each time bucket. Send either goalId or expression.
+        saved, for each time bucket (maximum 512 buckets). Send either goalId or
+        expression.
       tags:
         - Goals
       security:
@@ -24414,6 +24453,25 @@ paths:
                 error:
                   code: unsupported_media_type
                   message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -26089,6 +26147,25 @@ paths:
                 error:
                   code: unsupported_media_type
                   message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
@@ -30180,6 +30257,25 @@ paths:
                   retryable: false
                 meta:
                   requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: too_many_buckets."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: too_many_buckets
+                  message: The requested trend contains too many buckets.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
         "500":
           description: "API v1 error: internal_error."
           headers:
@@ -32210,10 +32306,12 @@ paths:
         its visit, and kind is the order type sent with the purchase. An empty
         value means that the session or order has none; `unknown` has the orders
         without a recorded session or visit and refunds without a purchase, and
-        `other` adds up the values beyond `limit`. Amounts are exact decimal
-        strings in integer minor units; `exponent` is the number of minor-unit
-        digits of the currency. Without `convertTo`, each currency is reported
-        on its own and never converted, whatever currency the site reports in;
+        `other` adds up the values beyond `limit`. `buyers` of a value are the
+        visitors who ordered, and `conversionBuyers` those of them whose order
+        was not a renewal. Amounts are exact decimal strings in integer minor
+        units; `exponent` is the number of minor-unit digits of the currency.
+        Without `convertTo`, each currency is reported on its own and never
+        converted, whatever currency the site reports in;
         `meta.currencyConversion` states what was done.
       tags:
         - Analytics
@@ -32860,6 +32958,14 @@ paths:
                                         minimum: 0
                                         maximum: 9007199254740991
                                       - type: "null"
+                                  buyers:
+                                    type: integer
+                                    minimum: 0
+                                    maximum: 9007199254740991
+                                  conversionBuyers:
+                                    type: integer
+                                    minimum: 0
+                                    maximum: 9007199254740991
                                 required:
                                   - value
                                   - grossMinor
@@ -32867,6 +32973,8 @@ paths:
                                   - netMinor
                                   - orders
                                   - visitors
+                                  - buyers
+                                  - conversionBuyers
                                 additionalProperties: false
                             other:
                               anyOf:
@@ -32951,12 +33059,16 @@ paths:
                           netMinor: "590100"
                           orders: 71
                           visitors: 1672
+                          buyers: 68
+                          conversionBuyers: 61
                         - value: direct
                           grossMinor: "451000"
                           refundsMinor: "24000"
                           netMinor: "427000"
                           orders: 52
                           visitors: 1075
+                          buyers: 49
+                          conversionBuyers: 45
                       other:
                         values: 3
                         grossMinor: "218500"
@@ -51630,8 +51742,14 @@ paths:
       operationId: settings.tracking.get
       summary: Get tracking settings
       description: "Returns what the tracking script records for the site: query
-        strings, hashes, Web Vitals, outbound links, tracking strength, allowed
-        domains, and excluded paths."
+        strings, hashes, Web Vitals, outbound links, tracking strength, and
+        normalized legacy allowedDomains and excludedPaths projections (empty
+        when governed by versioned blocking rules, v1 or v2). For legacy
+        allowedDomains, GET returns the normalized legacy list without adding
+        the site's primary domain; domain restriction applies only when entries
+        compile into executable collector allow rules, whereas an empty list or
+        a legacy list with zero compiled rules imposes no domain allowlist
+        restriction."
       tags:
         - Settings
       security:
@@ -51764,7 +51882,12 @@ paths:
       operationId: settings.tracking.update
       summary: Update tracking settings
       description: Updates the tracking settings. Send only the fields to change. The
-        tracking script picks up the change on its next load.
+        tracking script picks up the change on its next load. Updating
+        `allowedDomains` or `excludedPaths` is rejected when versioned blocking
+        rules (v1 or v2) govern that field, and `allowedDomains` is rejected
+        with a validation error (`validation_failed`) if it contains more than
+        200 distinct normalized entries or if a non-empty list compiles no
+        executable collector allow rule.
       tags:
         - Settings
       security:
@@ -51805,12 +51928,20 @@ paths:
                   type: array
                   items:
                     type: string
-                  description: Hostnames allowed to send data. Empty allows the site's own domain.
+                  description: Legacy domain allowlist (up to 200 distinct normalized hostnames).
+                    When non-empty, domain restriction applies to entries that
+                    compile into executable collector allow rules (include the
+                    site's primary domain if it should remain allowed); an empty
+                    list clears the legacy allowlist. Rejected with a validation
+                    error if versioned blocking rules (v1 or v2) govern domains,
+                    if the normalized list exceeds 200 distinct entries, or if a
+                    non-empty list compiles no executable collector allow rule.
                 excludedPaths:
                   type: array
                   items:
                     type: string
-                  description: Path patterns that are never recorded.
+                  description: Legacy path patterns that are never recorded. Rejected if versioned
+                    blocking rules (v1 or v2) govern paths.
               additionalProperties: false
             example:
               trackQuery: true
@@ -55222,7 +55353,7 @@ paths:
               filterDslVersion: 1
               filterDsl: event.name eq "newsletter_signup"
       responses:
-        "200":
+        "201":
           description: Successful response.
           headers:
             ETag:
@@ -60067,10 +60198,22 @@ components:
               type: array
               items:
                 type: string
+              description: Legacy domain allowlist projection. When versioned blocking rules
+                (blockingRules v1 or v2) do not govern domains, GET returns the
+                normalized legacy list without adding the site's primary domain;
+                domain restriction takes effect only when entries compile into
+                executable collector allow rules (include the site's primary
+                domain if it should remain allowed), whereas an empty list or a
+                legacy list whose entries compile to zero rules imposes no
+                domain allowlist restriction. When versioned blocking rules (v1
+                or v2) govern domains, this legacy field is empty and effective
+                domain filtering is governed by the versioned blocking rules.
             excludedPaths:
               type: array
               items:
                 type: string
+              description: Legacy excluded path list projection. Empty when versioned blocking
+                rules (blockingRules v1 or v2) govern paths.
           required:
             - trackPageviews
             - trackQuery

@@ -244,8 +244,9 @@ pnpm test:e2e --self-hosted insightflare
 ## Missing
 
 - No country, region or network of visitors. The tracking strength "Smart" can
-  therefore not tell visitors from the EU and treats everyone as outside it:
-  choose "Weak" for a site that needs the EU rule.
+  therefore not tell who is outside the EU and treats everyone like a visitor
+  from the EU: whoever comes back on a later day counts as a new visitor.
+  Choose "Strong" to recognise them, where the law allows it.
 - No score for bots and no Workers AI.
 - Backups are not made on a schedule and not sent to other storage.
 - Smart Index does not build indexes, because SQLite does not report how many

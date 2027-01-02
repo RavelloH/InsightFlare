@@ -4,10 +4,7 @@ import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 
 import type { NotificationChannelList } from "./model";
 
-/**
- * The channels of a team, or the person's own without one; off until the server
- * says they are switched on.
- */
+/** The channels of a team, or the person's own without one. */
 export function useNotificationChannels(userId: string, teamId?: string) {
   const queryClient = useQueryClient();
   const queryKey = ["dashboard", "notification-channels", userId, teamId];
@@ -21,9 +18,9 @@ export function useNotificationChannels(userId: string, teamId?: string) {
     enabled: typeof window !== "undefined",
   });
   return {
-    enabled: query.data?.enabled ?? false,
     channels: query.data?.channels ?? [],
-    failed: query.isError,
+    loading: query.isPending,
+    failed: query.isError && !query.data,
     reload: () => queryClient.invalidateQueries({ queryKey }),
   };
 }

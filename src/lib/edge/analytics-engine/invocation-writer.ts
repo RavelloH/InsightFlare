@@ -164,6 +164,16 @@ const ERROR_DEFINITIONS = {
     errorClass: "ae_reader",
     operation: "ae.reader.sql",
   },
+  integrations_unhandled_error: {
+    category: "application",
+    errorClass: "integrations",
+    operation: "integrations.route",
+  },
+  mcp_tool_failed: {
+    category: "application",
+    errorClass: "mcp",
+    operation: "mcp.tool",
+  },
 } as const;
 
 function finite(value: unknown): number {

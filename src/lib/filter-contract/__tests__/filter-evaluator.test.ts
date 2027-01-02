@@ -1795,11 +1795,9 @@ describe("filter evaluator", () => {
       ['event.payload("/value") notNull', ["number", "string"]],
       ['event.payload("/empty") isEmpty', ["number"]],
       ['event.payload("/text") notEmpty', ["number", "string"]],
-      ['event.payload("/array") exists', []],
-      [
-        'event.payload("/array") notExists',
-        ["number", "string", "missing", "region"],
-      ],
+      ['event.payload("/array") exists', ["number"]],
+      ['event.payload("/array") notExists', ["string", "missing", "region"]],
+      ['event.payload("/array") isEmpty', ["number"]],
       ['event.payload("/value") eq 2', ["number"]],
       ['event.payload("/value") neq 2', ["string"]],
       ['event.payload("/value") in [1, 2]', ["number"]],
@@ -2760,5 +2758,253 @@ describe("filter evaluator", () => {
         },
       ),
     ).toThrow("filter_sequence_match_limit_exceeded");
+  });
+
+  it("evaluates '*' array wildcards, literal '*' object keys, and negated operators with D1/Demo parity", () => {
+    const dataset: FilterEvaluationDataset = {
+      pages: [page("v1", 10, "s1", "u1", "/shop")],
+      coverageRange: { startMs: 0, endExclusiveMs: 100 },
+      events: [
+        event("e-ab", "purchase", 20, "s1", "u1", {
+          "*": "literal-star",
+          items: [
+            { sku: "A", qty: 1, "*": "asterisk-key" },
+            { sku: "B", qty: 4 },
+          ],
+          orders: [{ items: [{ sku: "C" }, { sku: "D" }] }],
+        }),
+        event("e-xy", "purchase", 30, "s1", "u1", {
+          items: [
+            { sku: "X", qty: 2 },
+            { sku: "Y", qty: 5 },
+          ],
+        }),
+        event("e-a-only", "purchase", 40, "s1", "u1", {
+          items: [{ sku: "A", qty: 3 }],
+        }),
+        event("e-empty", "purchase", 50, "s1", "u1", {
+          items: [],
+        }),
+      ],
+    };
+    const matchIds = (dsl: string) =>
+      [
+        ...evaluateFilterDocument(
+          parseFilterDsl(dsl, analyticsFilterRegistry),
+          dataset,
+          {
+            scope: "event",
+            candidateRange: { startMs: 0, endExclusiveMs: 100 },
+            reportingTimeZone: "UTC",
+            capturedAtMs: 90,
+          },
+        ).matchingEventIds,
+      ].sort();
+
+    expect(matchIds('event.payload("/items/*/sku") exists')).toEqual([
+      "e-a-only",
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notExists')).toEqual([
+      "e-empty",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") eq "B"')).toEqual(["e-ab"]);
+    expect(matchIds('event.payload("/items/*/qty") gte 4')).toEqual([
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/orders/*/items/*/sku") eq "D"')).toEqual([
+      "e-ab",
+    ]);
+    expect(matchIds('event.payload("/*") eq "literal-star"')).toEqual(["e-ab"]);
+    expect(matchIds('event.payload("/*") eq "A"')).toEqual([]);
+    expect(matchIds('event.payload("/items/0/*") eq "asterisk-key"')).toEqual([
+      "e-ab",
+    ]);
+    expect(matchIds('event.payload("/items/01/sku") exists')).toEqual([]);
+    expect(matchIds('event.payload("/items/*/sku") neq "A"')).toEqual([
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notIn ["A", "B"]')).toEqual([
+      "e-xy",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notIn ["A"]')).toEqual([
+      "e-ab",
+      "e-xy",
+    ]);
+    expect(matchIds('NOT (event.payload("/items/*/sku") eq "A")')).toEqual([
+      "e-empty",
+      "e-xy",
+    ]);
+  });
+
+  it("aligns JSON container and null leaf operator semantics with D1 while preserving ordinary fields", () => {
+    const dataset: FilterEvaluationDataset = {
+      pages: [page("v1", 10, "s1", "u1", "/shop")],
+      coverageRange: { startMs: 0, endExclusiveMs: 100 },
+      events: [
+        event("e-arr-empty", "cart", 15, "s1", "u1", {
+          items: [{ sku: [] }],
+        }),
+        event("e-arr-nonempty", "cart", 20, "s1", "u1", {
+          items: [{ sku: [1] }],
+        }),
+        event("e-obj-empty", "cart", 25, "s1", "u1", {
+          items: [{ sku: {} }],
+        }),
+        event("e-obj-nonempty", "cart", 30, "s1", "u1", {
+          items: [{ sku: { q: 1 } }],
+        }),
+        event("e-null", "cart", 35, "s1", "u1", {
+          items: [{ sku: null }],
+        }),
+        event("e-empty-str", "cart", 40, "s1", "u1", {
+          items: [{ sku: "" }],
+        }),
+        event("e-str-a", "cart", 45, "s1", "u1", {
+          items: [{ sku: "A" }],
+        }),
+        event("e-num", "cart", 50, "s1", "u1", {
+          items: [{ sku: 1 }],
+        }),
+        event("e-missing", "cart", 55, "s1", "u1", {
+          items: [{ other: 1 }],
+        }),
+      ],
+    };
+    const matchIds = (dsl: string) =>
+      [
+        ...evaluateFilterDocument(
+          parseFilterDsl(dsl, analyticsFilterRegistry),
+          dataset,
+          {
+            scope: "event",
+            candidateRange: { startMs: 0, endExclusiveMs: 100 },
+            reportingTimeZone: "UTC",
+            capturedAtMs: 90,
+          },
+        ).matchingEventIds,
+      ].sort();
+
+    // Terminal [], {}, {q:1}, null all exist; only missing path satisfies notExists.
+    expect(matchIds('event.payload("/items/*/sku") exists')).toEqual([
+      "e-arr-empty",
+      "e-arr-nonempty",
+      "e-empty-str",
+      "e-null",
+      "e-num",
+      "e-obj-empty",
+      "e-obj-nonempty",
+      "e-str-a",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notExists')).toEqual([
+      "e-missing",
+    ]);
+    // isEmpty matches "", [], {}; notEmpty matches all other present nodes (including null, scalars, non-empty containers).
+    expect(matchIds('event.payload("/items/*/sku") isEmpty')).toEqual([
+      "e-arr-empty",
+      "e-empty-str",
+      "e-obj-empty",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notEmpty')).toEqual([
+      "e-arr-nonempty",
+      "e-null",
+      "e-num",
+      "e-obj-nonempty",
+      "e-str-a",
+    ]);
+    // neq "A" matches only non-null scalars != "A" (including different scalar types like 1), excluding null and containers.
+    expect(matchIds('event.payload("/items/*/sku") neq "A"')).toEqual([
+      "e-empty-str",
+      "e-num",
+    ]);
+    // Typed scalar membership: null participates in in/notIn; containers are excluded from both.
+    expect(matchIds('event.payload("/items/*/sku") in [null, "A"]')).toEqual([
+      "e-null",
+      "e-str-a",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notIn ["A"]')).toEqual([
+      "e-empty-str",
+      "e-null",
+      "e-num",
+    ]);
+    expect(matchIds('event.payload("/items/*/sku") notIn [null, "A"]')).toEqual(
+      ["e-empty-str", "e-num"],
+    );
+    // Ordinary collection emptiness semantics remain unchanged.
+    const emptySelector = evaluateFilterDocument(
+      parseFilterDsl(
+        'EVENT { $.name eq "never" } exists',
+        analyticsFilterRegistry,
+      ),
+      dataset,
+      {
+        scope: "session",
+        candidateRange: { startMs: 0, endExclusiveMs: 100 },
+        reportingTimeZone: "UTC",
+        capturedAtMs: 90,
+      },
+    );
+    expect(emptySelector.matchingScopeEntityIds).toEqual(new Set());
+  });
+
+  it("normalizes elapsed-duration operands in payload comparisons without treating raw payload objects as durations", () => {
+    const dataset: FilterEvaluationDataset = {
+      pages: [
+        page("p-num", 10, "s-num", "u-num"),
+        page("p-spoof", 20, "s-spoof", "u-spoof"),
+      ],
+      events: [
+        event("e-num", "perf", 10, "s-num", "u-num", { n: 10 }),
+        event("e-spoof", "perf", 20, "s-spoof", "u-spoof", {
+          n: { kind: "duration-value", milliseconds: 10 },
+        }),
+      ],
+      coverageRange: { startMs: 0, endExclusiveMs: 100 },
+    };
+    const matchSessions = (dsl: string) =>
+      [
+        ...evaluateFilterDocument(
+          parseFilterDsl(dsl, analyticsFilterRegistry),
+          dataset,
+          {
+            scope: "session",
+            candidateRange: { startMs: 0, endExclusiveMs: 100 },
+            reportingTimeZone: "UTC",
+            capturedAtMs: 90,
+          },
+        ).matchingScopeEntityIds,
+      ].sort();
+
+    // Numeric payload n=10 matches elapsed-duration operands in gt/gte/eq/neq/between.
+    // Raw payload object { kind: "duration-value", milliseconds: 10 } must NEVER be treated as a duration.
+    expect(matchSessions('EVENT { $.payload("/n") gt 5ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(matchSessions('EVENT { $.payload("/n") gte 10ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(matchSessions('EVENT { $.payload("/n") lt 5ms } exists')).toEqual(
+      [],
+    );
+    expect(matchSessions('EVENT { $.payload("/n") eq 10ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(matchSessions('EVENT { $.payload("/n") neq 5ms } exists')).toEqual([
+      "s-num",
+    ]);
+    expect(
+      matchSessions('EVENT { $.payload("/n") between [5ms, 15ms] } exists'),
+    ).toEqual(["s-num"]);
+    expect(
+      matchSessions('EVENT { $.payload("/n") between [11ms, 15ms] } exists'),
+    ).toEqual([]);
+    // Both payloads still exist as JSON nodes.
+    expect(matchSessions('EVENT { $.payload("/n") exists } exists')).toEqual([
+      "s-num",
+      "s-spoof",
+    ]);
   });
 });

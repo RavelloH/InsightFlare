@@ -65,6 +65,8 @@ const ERROR_CODES = new Set([
   "ae_reader_upstream_failed",
   "ae_reader_invalid_response",
   "ae_reader_config_failed",
+  "integrations_unhandled_error",
+  "mcp_tool_failed",
   "unclassified_logged_error",
 ]);
 const ERROR_OPS = new Set([
@@ -84,6 +86,8 @@ const ERROR_OPS = new Set([
   "do.flush.custom_event",
   "query.application",
   "ae.reader.sql",
+  "integrations.route",
+  "mcp.tool",
 ]);
 export const NON_API_ROUTES = new Set([
   "api.other",

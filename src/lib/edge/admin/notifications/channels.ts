@@ -1,3 +1,4 @@
+import { readAccountPreferences } from "@/lib/account-preferences";
 import { type Actor, requireActor } from "@/lib/edge/admin/auth";
 import {
   bad,
@@ -13,11 +14,12 @@ import {
   deleteNotificationChannel,
   listNotificationChannels,
   type NotificationChannelOwner,
-  notificationChannelsEnabled,
   testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
-import { listChannelDeliveries } from "@/lib/notifications/edge/delivery-records";
+import { sendTestEmail } from "@/lib/notifications/edge/email-channel";
+import { withLastDeliveries } from "@/lib/notifications/edge/last-delivery";
+import { getUserNotificationPreferences } from "@/lib/notifications/edge/preferences";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -52,28 +54,18 @@ export async function handleNotificationChannelTestAdmin(
   try {
     const channelId = text((await parseJson(req)).channelId);
     if (!channelId) return bad("channelId is required", undefined, req);
-    const data = await testNotificationChannel(env, actor, channelId);
-    return jsonResponseFor(req, { ok: true, data });
-  } catch (error) {
-    return failure(error, req);
-  }
-}
-
-export async function handleNotificationDeliveriesAdmin(
-  req: Request,
-  env: Env,
-  url: URL,
-): Promise<Response> {
-  const actor = await requireActor(env, req);
-  if (actor instanceof Response) return actor;
-  if (req.method !== "GET") return na(req);
-  try {
-    const owner = channelOwner(
-      actor,
-      url.searchParams.get("owner"),
-      url.searchParams.get("teamId"),
-    );
-    const data = await listChannelDeliveries(env, actor, owner);
+    // The email channel is part of the account rather than a saved channel.
+    const data =
+      channelId === "email"
+        ? await sendTestEmail(
+            env,
+            actor.user,
+            (await getUserNotificationPreferences(env, actor.user.id))
+              .emailLocale ||
+              readAccountPreferences(actor.user.preferences_json)
+                .preferredLocale,
+          )
+        : await testNotificationChannel(env, actor, channelId);
     return jsonResponseFor(req, { ok: true, data });
   } catch (error) {
     return failure(error, req);
@@ -96,8 +88,11 @@ export async function handleNotificationChannelsAdmin(
         url.searchParams.get("teamId"),
       );
       const data = {
-        enabled: notificationChannelsEnabled(env),
-        channels: await listNotificationChannels(env, actor, owner),
+        channels: await withLastDeliveries(
+          env,
+          owner,
+          await listNotificationChannels(env, actor, owner),
+        ),
       };
       return jsonResponseFor(req, { ok: true, data });
     }

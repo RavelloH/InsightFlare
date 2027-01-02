@@ -3,7 +3,7 @@ import { api, S, settle, type Visit } from "../kernel";
 import { isPrivate, visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
 import { formOf, identify, SEARCH, type FormIdentity } from "./forms";
-import { formWatcher, now, onInput, since } from "./formTrack";
+import { formWatcher, now, onInput, pruneForms, since } from "./formTrack";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -22,8 +22,13 @@ interface Use {
   last_?: string;
 }
 const forms = new Map<HTMLFormElement, Use>();
-const watchForm = formWatcher((records) => records.length, ["role", "type"]);
+const watchForm = formWatcher(
+  (records) => records.length && (clearInput(), 1),
+  ["role", "type"],
+);
 const isOpen = (use?: Use | null) => use?.started_ != null && !use.sent_;
+const abandon = (use: Use) =>
+  isOpen(use) && send(use, "abandon", { lastField: use.last_ });
 const reset = () => {
   forms.clear();
   watchForm();
@@ -32,6 +37,16 @@ const reset = () => {
 
 function useOf(element: Element) {
   const form = formOf(element);
+  pruneForms(
+    forms,
+    (item, use) => {
+      clearInput();
+      watchForm(item, 1);
+      forms.delete(item);
+      abandon(use);
+    },
+    form,
+  );
   if (!form) return;
   let use = forms.get(form);
   if (!use)
@@ -76,6 +91,7 @@ listen("focusin", FEATURE, (event) => {
 const clearInput = onInput(
   FEATURE,
   (event, target, form) => {
+    if (form === null) return S.visit_ ?? null;
     if (!visited(event)) return;
     settle();
     let use = form && forms.get(form);
@@ -140,8 +156,7 @@ listen("invalid", FEATURE, (event) => {
 onLeave(() => {
   const left = [...forms.values()];
   reset();
-  for (const use of left)
-    if (isOpen(use)) send(use, "abandon", { lastField: use.last_ });
+  left.forEach(abandon);
 });
 S.modes_.push((mode) => mode != "active" && reset());
 

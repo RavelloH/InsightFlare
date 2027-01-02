@@ -16,7 +16,8 @@ import { PersonalChannelsCard } from "./personal-channels-card";
 vi.mock("@/lib/dashboard-api/client/admin-service", () => ({
   requestAdminService: vi.fn(),
 }));
-vi.mock("@/lib/dashboard-api/client/edge", () => ({
+vi.mock("@/lib/dashboard-api/client/edge", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   fetchAdminSites: vi.fn(),
 }));
 vi.mock("@/components/time-zone-provider", () => ({
@@ -50,37 +51,25 @@ const channel = {
   configVersion: 2,
   rules: [],
 };
-const record = {
-  id: "d1",
-  channelId: "channel-1",
-  channelName: "Ops",
-  ruleName: "Traffic drop",
-  status: "failed",
-  reason: null,
-  httpStatus: 410,
-  attempts: 1,
-  createdAt: 1_800_000_000,
-};
-
 describe("the personal channels", () => {
   let root: Root;
   let client: QueryClient;
-  let list: { enabled: boolean; channels: unknown[] };
-  let records: unknown[];
+  let list: { channels: unknown[] };
   let reply: (path: string, method: string) => unknown;
+  let preferences: Record<string, unknown>;
   const request = vi.mocked(requestAdminService);
 
   beforeEach(() => {
     vi.clearAllMocks();
-    list = { enabled: true, channels: [channel] };
-    records = [record];
+    list = { channels: [channel] };
     reply = () => ({});
+    preferences = { email: true };
     request.mockImplementation((async (
       path: string,
       options?: { method?: string },
     ) => {
       if (options?.method) return reply(path, options.method);
-      return path.endsWith("deliveries") ? records : list;
+      return path === "notifications/preferences" ? preferences : list;
     }) as never);
     vi.mocked(fetchAdminSites).mockResolvedValue([
       { id: "site-1", name: "Site", domain: "example.com", teamId: "team-1" },
@@ -109,6 +98,7 @@ describe("the personal channels", () => {
                 locale="en"
                 messages={messages}
                 userId="user-1"
+                email="me@example.test"
                 teams={[
                   { id: "team-1", name: "Mine", membershipRole: "owner" },
                   { id: "team-2", name: "Not joined" },
@@ -160,46 +150,49 @@ describe("the personal channels", () => {
   const writes = () =>
     request.mock.calls.filter(([, options]) => options?.method);
 
-  it("shows only joined teams and what became of each message", async () => {
+  it("shows only joined teams and the latest delivery of a channel", async () => {
+    list = {
+      channels: [
+        { ...channel, lastDelivery: { status: "failed", at: 1_800_000_000 } },
+      ],
+    };
     await render();
     expect(fetchAdminSites).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("1 teams");
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("Traffic drop"),
+    expect(document.body.textContent).toContain(
+      copy.lastDelivery.statuses.failed,
     );
-    expect(document.body.textContent).toContain("HTTP 410");
-    expect(document.body.textContent).toContain(copy.records.statuses.failed);
+    expect(document.body.textContent).toContain("2027");
   });
 
-  it("names a skip reason and leaves out records while there are none", async () => {
-    records = [
-      { ...record, ruleName: null, reason: "unheard_of", httpStatus: null },
-      { ...record, id: "d2", status: "accepted", httpStatus: null },
-    ];
+  it("says when a channel has not been sent to", async () => {
     await render();
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("unheard_of"),
-    );
-    records = [];
-    await act(async () => {
-      await client.invalidateQueries();
-    });
-    await vi.waitFor(() =>
-      expect(document.body.textContent).not.toContain(copy.records.title),
-    );
+    expect(document.body.textContent).toContain(copy.lastDelivery.none);
   });
 
-  it("stays away while switched off with nothing saved", async () => {
-    list = { enabled: false, channels: [] };
+  it("shows its frame while the channels are loading", async () => {
+    request.mockImplementation((() => new Promise(() => {})) as never);
     await render();
-    expect(document.body.textContent).toBe("");
+    expect(document.body.textContent).toContain(copy.title);
+    expect(document.body.textContent).toContain(messages.common.loading);
+  });
+
+  it("offers to add the first channel", async () => {
+    list = { channels: [] };
+    await render();
+    // The email channel is there without anything being added.
+    expect(document.body.textContent).not.toContain(copy.empty);
+    expect(document.body.textContent).toContain("me@example.test");
+    expect(named(`${copy.delete}: ${copy.providers.email}`)).toHaveLength(0);
+    await click(copy.add, -1);
+    expect(document.body.textContent).toContain(copy.createTitle);
   });
 
   it("says when the channels cannot be loaded", async () => {
     request.mockRejectedValue(new Error("down"));
     await render();
     await vi.waitFor(() =>
-      expect(document.body.textContent).toBe(copy.loadFailed),
+      expect(document.body.textContent).toContain(copy.loadFailed),
     );
   });
 
@@ -308,5 +301,72 @@ describe("the personal channels", () => {
     await click(copy.confirm);
     expect(toast.error).toHaveBeenLastCalledWith(copy.changedElsewhere);
     await vi.waitFor(() => expect(named(copy.confirm)).toHaveLength(0));
+  });
+
+  it("does not drop the email channel when it cannot be read", async () => {
+    request.mockImplementation((async (path: string) => {
+      if (path === "notifications/preferences") throw new Error("down");
+      return { channels: [] };
+    }) as never);
+    await render();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(copy.loadFailed),
+    );
+    expect(document.body.textContent).not.toContain(copy.empty);
+  });
+
+  it("pauses the email channel without touching its range", async () => {
+    preferences = {
+      email: true,
+      emailScope: { teamIds: ["left-team"], siteIds: null },
+      emailLastDelivery: { status: "accepted", at: 1_800_000_000 },
+    };
+    await render();
+    expect(document.body.textContent).toContain(
+      copy.lastDelivery.statuses.accepted,
+    );
+    await click(`${copy.edit}: ${copy.providers.email}`);
+    await press(copy.enabledLabel);
+    reply = () => ({ email: false });
+    await click(copy.save);
+    expect(writes().at(-1)).toEqual([
+      "notifications/preferences",
+      { method: "PATCH", body: { email: false, emailLocale: "" } },
+    ]);
+    expect(toast.success).toHaveBeenLastCalledWith(copy.saved);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(copy.disabled),
+    );
+  });
+
+  it("saves the range chosen for the email channel", async () => {
+    await render();
+    await click(`${copy.edit}: ${copy.providers.email}`);
+    await press(copy.allTeams);
+    await click(copy.save);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.teamsRequired);
+    await press("Mine");
+    await click(copy.save);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      body: { emailScope: { teamIds: ["team-1"], siteIds: null } },
+    });
+  });
+
+  it("reports what a test email came to", async () => {
+    await render();
+    const test = `${copy.test}: ${copy.providers.email}`;
+    reply = () => ({ outcome: "accepted" });
+    await click(test);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      body: { channelId: "email" },
+    });
+    expect(toast.success).toHaveBeenLastCalledWith(copy.emailChannel.testSent);
+    reply = () => {
+      throw new Error("System email is not configured");
+    };
+    await click(test);
+    expect(toast.error).toHaveBeenLastCalledWith(
+      copy.emailChannel.notConfigured,
+    );
   });
 });

@@ -146,6 +146,104 @@ function filterIssues(error: unknown) {
   return undefined;
 }
 
+export type McpHiddenClientReason = "resource_not_found" | "permission_denied";
+
+/**
+ * Internal-only error for expected missing-resource or permission results
+ * whose public MCP error code must remain the opaque `"unavailable"` to avoid
+ * leaking resource existence or authorization decisions.
+ */
+export class McpHiddenClientError extends Error {
+  constructor(readonly reason: McpHiddenClientReason) {
+    super("unavailable");
+    this.name = "McpHiddenClientError";
+  }
+}
+
+export function mcpResourceNotFoundError(): McpHiddenClientError {
+  return new McpHiddenClientError("resource_not_found");
+}
+
+export function mcpPermissionDeniedError(): McpHiddenClientError {
+  return new McpHiddenClientError("permission_denied");
+}
+
+export type McpFailureStage =
+  | "authorization"
+  | "input_validation"
+  | "tool_execution"
+  | "response_body"
+  | "protocol";
+
+export interface McpFailureEvent {
+  readonly tool?: string;
+  readonly errorCode: string;
+  readonly stage: McpFailureStage;
+  readonly severity: "error" | "warn";
+  readonly error?: unknown;
+}
+
+export type McpFailureReporter = (event: McpFailureEvent) => void;
+
+const MCP_SERVER_ERROR_CODES = new Set([
+  "unavailable",
+  "temporarily_unavailable",
+  "deadline_exceeded",
+  "data_unavailable",
+  "response_too_large",
+]);
+
+export function isMcpServerErrorCode(errorCode: string): boolean {
+  return MCP_SERVER_ERROR_CODES.has(errorCode);
+}
+
+/**
+ * Classify internal failure severity from the raw error before public
+ * normalization hides expected missing-resource or authorization denials
+ * (such as `Error("denied")` or `McpHiddenClientError`) behind the
+ * indistinguishable public `"unavailable"` code.
+ */
+export function classifyMcpFailure(
+  error: unknown,
+  publicErrorCode: string,
+): {
+  readonly errorCode: string;
+  readonly stage: McpFailureStage;
+  readonly severity: "error" | "warn";
+} {
+  if (error instanceof McpHiddenClientError) {
+    return {
+      errorCode: error.reason,
+      stage:
+        error.reason === "permission_denied"
+          ? "authorization"
+          : "tool_execution",
+      severity: "warn",
+    };
+  }
+  if (error instanceof Error) {
+    if (error.message === "denied") {
+      return {
+        errorCode: "permission_denied",
+        stage: "authorization",
+        severity: "warn",
+      };
+    }
+    if (error.message === "cancelled" || error.name === "AbortError") {
+      return {
+        errorCode: "request_cancelled",
+        stage: "tool_execution",
+        severity: "warn",
+      };
+    }
+  }
+  return {
+    errorCode: publicErrorCode,
+    stage: "tool_execution",
+    severity: isMcpServerErrorCode(publicErrorCode) ? "error" : "warn",
+  };
+}
+
 export function mcpErrorCode(error: unknown): string {
   if (filterIssues(error)) return "invalid_filter";
   if (error instanceof z.ZodError) return "invalid_params";
@@ -171,6 +269,8 @@ export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   )
     throw Error("temporarily_unavailable");
   if (isRecordNotFound(error)) throw Error("record_not_found");
+  if (error.kind === "capability-denied") throw mcpPermissionDeniedError();
+  if (error.kind === "not-found") throw mcpResourceNotFoundError();
   if (error.kind === "invalid-input") {
     const issues = error.issues.slice(0, 20).flatMap(({ code, path }) => {
       const issue = filterIssue(code, path);

@@ -353,6 +353,90 @@ function canonicalPath(targetPath: string): string {
 export const GENERATED_ARTIFACT_PROVENANCE_FILENAME =
   "insightflare-build-target.json";
 
+export const FAILED_BUILD_MARKER_FILENAME = "insightflare-build-failed.json";
+
+export type FailedBuildMarkerStatus = "in-progress" | "failed";
+
+export interface FailedBuildMarker {
+  envName: string | null;
+  failedAt: string;
+  reason: string;
+  sourceConfigPath: string;
+  status?: FailedBuildMarkerStatus;
+  target: DeployTarget;
+  version: 1;
+}
+
+export function failedBuildMarkerPath(rootDir = ROOT_DIR): string {
+  return path.join(rootDir, ".cache", FAILED_BUILD_MARKER_FILENAME);
+}
+
+export function writeFailedBuildMarker(options: {
+  envName?: string;
+  reason: string;
+  rootDir?: string;
+  sourceConfigPath: string;
+  status?: FailedBuildMarkerStatus;
+  target: DeployTarget;
+}): FailedBuildMarker {
+  const marker: FailedBuildMarker = {
+    envName: options.envName ?? null,
+    failedAt: new Date().toISOString(),
+    reason: options.reason,
+    sourceConfigPath: canonicalPath(options.sourceConfigPath),
+    status: options.status ?? "failed",
+    target: options.target,
+    version: 1,
+  };
+  const markerPath = failedBuildMarkerPath(options.rootDir);
+  fs.mkdirSync(path.dirname(markerPath), { recursive: true });
+  fs.writeFileSync(markerPath, `${JSON.stringify(marker, null, 2)}\n`);
+  return marker;
+}
+
+export function clearFailedBuildMarker(rootDir = ROOT_DIR): void {
+  fs.rmSync(failedBuildMarkerPath(rootDir), { force: true });
+}
+
+export function assertNoFailedBuildMarker(rootDir = ROOT_DIR): void {
+  const markerPath = failedBuildMarkerPath(rootDir);
+  if (!fs.existsSync(markerPath)) {
+    return;
+  }
+  let details = "";
+  let status: FailedBuildMarkerStatus = "failed";
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(markerPath, "utf8"),
+    ) as Partial<FailedBuildMarker>;
+    if (parsed.status === "in-progress" || parsed.status === "failed") {
+      status = parsed.status;
+    }
+    const parts: string[] = [];
+    if (typeof parsed.target === "string" && parsed.target.trim()) {
+      parts.push(`target "${parsed.target.trim()}"`);
+    }
+    if (typeof parsed.envName === "string" && parsed.envName.trim()) {
+      parts.push(`env "${parsed.envName.trim()}"`);
+    }
+    if (typeof parsed.reason === "string" && parsed.reason.trim()) {
+      parts.push(`reason: ${parsed.reason.trim()}`);
+    }
+    if (parts.length > 0) {
+      details = ` (${parts.join(", ")})`;
+    }
+  } catch {
+    // Malformed or unreadable marker still fails closed.
+  }
+  const summary =
+    status === "in-progress"
+      ? "the last build did not complete"
+      : "the last build failed";
+  throw new Error(
+    `Refusing default deploy because ${summary}${details} (marker: ${markerPath}). Run a successful \`pnpm run build\` (or \`pnpm run publish\`) before deploying, or pass \`--config\` explicitly.`,
+  );
+}
+
 export interface GeneratedArtifactProvenance {
   artifactPath: string;
   artifactSha256: string;

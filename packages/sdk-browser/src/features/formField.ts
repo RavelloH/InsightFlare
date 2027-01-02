@@ -6,7 +6,7 @@ import { S, settle, type Visit } from "../kernel";
 import { visited } from "./elementsCore";
 import { nameOf } from "./elementsName";
 import { formOf, identify, type FormIdentity } from "./forms";
-import { formWatcher, now, onInput, since } from "./formTrack";
+import { formWatcher, now, onInput, pruneForms, since } from "./formTrack";
 import { onLeave } from "./leave";
 import { listen } from "./listen";
 import { record } from "./record";
@@ -93,24 +93,25 @@ function begin(use?: FieldUse) {
   start = now();
 }
 
-function touched(event: Event): FieldUse | undefined {
+function touched(event: Event): FieldUse | null | undefined {
   if (!visited(event)) return;
   settle();
   const field = event.target as HTMLInputElement;
   const form = field.matches("input,select,textarea") && formOf(field);
+  pruneForms(filled, finish, form);
   if (!form) return;
   if (!watchForm(form)) markPasswords(form);
   if (field.type == PW) addPassword(field);
   const type = typeOf(field);
-  if (!type || passwords.has(field) || isSensitiveField(describes(field)))
-    return;
+  if (!type || passwords.has(field)) return null;
+  if (isSensitiveField(describes(field))) return;
   // The options of one question share a name.
   const name =
     (/^(?:radio|checkbox)$/.test(type) &&
       !("insightflareName" in field.dataset) &&
       cleanIdentifier(field.name)) ||
     nameOf(field);
-  if (!name || cfg.formField!.excludeFields.includes(name)) return;
+  if (!name || cfg.formField!.excludeFields.includes(name)) return null;
   let fields = filled.get(form);
   if (!fields) filled.set(form, (fields = new Map()));
   let use = fields.get(name);
@@ -131,7 +132,7 @@ function touched(event: Event): FieldUse | undefined {
 }
 
 listen("focusin", FEATURE, (event) => {
-  const use = touched(event);
+  const use = touched(event) || undefined;
   if (use && use != last && use.focusMs_) use.refocused_++;
   last = use;
   begin(use);
@@ -144,10 +145,10 @@ listen("visibilitychange", FEATURE, () => {
   } else if (paused) begin(paused);
 });
 
-const clearInput = onInput(FEATURE, (event, field) => {
-  if (passwords.has(field)) return;
+const clearInput = onInput(FEATURE, (event, field, form) => {
+  if (form === null || passwords.has(field)) return S.visit_ ?? null;
   const use = touched(event);
-  if (!use) return;
+  if (!use) return use === null ? (S.visit_ ?? null) : undefined;
   if (!use.changed_) {
     use.changed_ = true;
     use.hesitation_ = since(use.first_);
@@ -156,13 +157,14 @@ const clearInput = onInput(FEATURE, (event, field) => {
 });
 
 function finish(form: HTMLFormElement) {
-  stop();
-  paused = undefined;
   clearInput();
   watchForm(form, 1);
   const fields = filled.get(form);
   filled.delete(form);
-  fields?.forEach((use, field) =>
+  fields?.forEach((use, field) => {
+    if (use == active) stop();
+    if (use == last) last = undefined;
+    if (use == paused) paused = undefined;
     record(
       FEATURE,
       "#form_field",
@@ -176,15 +178,15 @@ function finish(form: HTMLFormElement) {
         refocusCount: Math.min(1000, use.refocused_),
       },
       use.visit_,
-    ),
-  );
+    );
+  });
 }
 
 listen("submit", FEATURE, (event) => {
   if (event.isTrusted) finish(event.target as HTMLFormElement);
 });
 onLeave(() => {
-  [...filled.keys()].forEach(finish);
+  filled.forEach((_, form) => finish(form));
   watchForm();
 });
 S.modes_.push((mode) => {

@@ -51,7 +51,7 @@ function makeSettings(overrides: Record<string, unknown> = {}) {
 function makeRequest(input: {
   url?: string;
   method?: string;
-  isEUCountry?: boolean;
+  cf?: Record<string, unknown> | null;
   ip?: string;
 }): Request {
   const headers = new Headers();
@@ -60,12 +60,10 @@ function makeRequest(input: {
     input.url ?? "https://example.com/script.js?siteId=site-1",
     { method: input.method ?? "GET", headers },
   );
-  if (input.isEUCountry !== undefined) {
-    Object.defineProperty(request, "cf", {
-      value: { isEUCountry: input.isEUCountry },
-      configurable: true,
-    });
-  }
+  Object.defineProperty(request, "cf", {
+    value: input.cf === undefined ? { country: "US" } : input.cf,
+    configurable: true,
+  });
   return request;
 }
 
@@ -163,7 +161,7 @@ describe("edge script endpoint", () => {
     const response = await handleTrackerScriptRequest(
       makeRequest({
         url: "https://example.com/script.js?siteId=%20site-1%20",
-        isEUCountry: true,
+        cf: { country: "DE", isEUCountry: "1" },
         ip: "203.0.113.9",
       }),
       makeEnv({
@@ -256,7 +254,7 @@ describe("edge script endpoint", () => {
     );
 
     const response = await handleTrackerScriptRequest(
-      makeRequest({ isEUCountry: false }),
+      makeRequest({ cf: { country: "US", isEUCountry: false } }),
       makeEnv({
         TRACKER_SDK: "v6",
         MAIN_SECRET: "main-secret",
@@ -284,7 +282,7 @@ describe("edge script endpoint", () => {
     );
 
     const response = await handleTrackerScriptRequest(
-      makeRequest({ isEUCountry: true }),
+      makeRequest({ cf: { country: "DE", isEUCountry: "1" } }),
       makeEnv({
         TRACKER_SDK: "v6",
         MAIN_SECRET: "main-secret",
@@ -444,11 +442,43 @@ describe("edge script endpoint", () => {
     });
 
     it("does not ship visitor storage in EU mode", async () => {
-      const { response, script } = await serve({}, { isEUCountry: true });
+      const { response, script } = await serve(
+        {},
+        { cf: { country: "DE", isEUCountry: "1" } },
+      );
       expect(response.headers.get("x-insightflare-sdk")).not.toContain(
         "visitor",
       );
       expect(script).not.toContain("localStorage");
+    });
+
+    it("follows a visitor between known and unknown places", async () => {
+      const stored = new Map<string, Response>();
+      vi.stubGlobal(
+        "caches",
+        cacheStorageWith({
+          match: async (key) => stored.get((key as Request).url)?.clone(),
+          put: async (key, response) =>
+            void stored.set((key as Request).url, response),
+        }),
+      );
+      const eu = { country: "FR", isEUCountry: "1" };
+      const keepsId = async (cf: Record<string, unknown> | null) => {
+        const { response, script } = await serve({}, { cf });
+        expect(response.headers.get("cache-control")).toBe(
+          "private, max-age=300",
+        );
+        return script.includes("localStorage");
+      };
+      // The second round comes from the cache.
+      for (let round = 0; round < 2; round += 1) {
+        expect(await keepsId(eu)).toBe(false);
+        expect(await keepsId(null)).toBe(false);
+        expect(await keepsId({ country: "US" })).toBe(true);
+        expect(await keepsId({ country: "XX" })).toBe(false);
+        expect(await keepsId(eu)).toBe(false);
+      }
+      expect(stored.size).toBe(2);
     });
 
     it("serves the same plugins with and without rules that block pages", async () => {

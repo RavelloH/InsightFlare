@@ -39,6 +39,7 @@ import {
   type RevenueRefundState,
   type RevenueReport,
   type RevenueReporting,
+  type RevenueSort,
   withRevenueVisitors,
 } from "@/lib/revenue/report";
 
@@ -543,6 +544,8 @@ async function queryRevenueValueGroups(
     bucket: number;
     facts: number;
     amount: string;
+    buyers: number;
+    conversionBuyers: number;
   }>(
     env,
     siteId,
@@ -550,11 +553,14 @@ async function queryRevenueValueGroups(
     filters,
     conversion,
     `SELECT o.fact, o.currency, ${dimensionSql(dimension)} AS value,
-  ${bucket.sql} AS bucket, count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount
+  ${bucket.sql} AS bucket, count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount,
+  count(DISTINCT o.buyer) AS buyers,
+  count(DISTINCT CASE WHEN o.kind IS NOT 'renewal' THEN o.buyer END) AS conversionBuyers
 FROM (
   SELECT f.fact, f.currency, f.amount, f.occurred_at, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
     v.visit_id IS NOT NULL AS has_visit, v.country, v.device_type,
-    v.pathname, v.hostname, ${property("ce", "kind")} AS kind
+    v.pathname, v.hostname, ${property("ce", "kind")} AS kind,
+    CASE WHEN f.fact = 'purchase' THEN NULLIF(${EVENT_VISITOR_ID_SQL}, '') END AS buyer
   FROM revenue_facts f
   LEFT JOIN events ce ON ce.event_pk = f.order_pk
   ${ORDER_VISIT_SQL}
@@ -563,7 +569,13 @@ FROM (
 GROUP BY 1, 2, 3, 4`,
     [...bucket.bindings, ...(currency ? [currency] : [])],
   );
-  return rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
+  // A value over several buckets would count its buyers more than once.
+  const whole = bucket.sql === "0";
+  return rows.map(({ buyers, conversionBuyers, amount, ...row }) => ({
+    ...row,
+    amount: BigInt(amount),
+    ...(whole ? { buyers, conversionBuyers } : {}),
+  }));
 }
 
 /** Add the visitors of each value, if they can be compared with the orders. */
@@ -605,6 +617,7 @@ export async function queryRevenueBreakdownFromD1(
   conversion: RevenueConversion | null,
   limit: number,
   interval?: Interval,
+  sort?: RevenueSort,
 ): Promise<RevenueBreakdown | RevenueBreakdownTrend> {
   const buckets = interval ? buildTimeBuckets(window, interval) : null;
   const groups = await queryRevenueValueGroups(
@@ -625,13 +638,29 @@ export async function queryRevenueBreakdownFromD1(
       limit,
       buckets.map((item) => item.timestampMs),
     );
+  // These keys need the visitors of every value before the limit applies.
+  const visitors =
+    sort &&
+    ["visitors", "rpv", "cvr"].includes(sort.key) &&
+    dimension !== "kind" &&
+    countsVisitors(filters)
+      ? await visitorsByValue(env, siteId, window, filters, dimension, [
+          ...new Set(groups.flatMap(({ value }) => value ?? [])),
+        ])
+      : undefined;
   const [breakdown] = await addVisitors(
     env,
     siteId,
     window,
     filters,
     dimension,
-    [buildRevenueBreakdown(groups, limit)],
+    [
+      buildRevenueBreakdown(
+        groups,
+        limit,
+        sort ? { sort, visitors } : undefined,
+      ),
+    ],
   );
   return breakdown!;
 }

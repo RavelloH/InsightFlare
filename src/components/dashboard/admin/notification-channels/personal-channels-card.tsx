@@ -1,67 +1,75 @@
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
+import { accountPreferencesQueryOptions } from "@/lib/dashboard/management-query-options";
 import { fetchAdminSites } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { NotificationChannelsCard } from "./channels-card";
-import { DeliveryRecordsCard } from "./delivery-records-card";
+import { EmailChannelRow } from "./email-channel";
 import { useNotificationChannels } from "./use-channels";
 
-/** The person's own channels; absent while there is nothing to offer. */
+/** The person's own channels. */
 export function PersonalChannelsCard({
   locale,
   messages,
   userId,
+  email,
   teams: visibleTeams,
   className,
 }: {
   locale: Locale;
   messages: AppMessages;
   userId: string;
+  /** The address of the account. */
+  email: string;
   teams: Array<{ id: string; name: string; membershipRole?: string }>;
   className?: string;
 }) {
   // System admins also see teams they are not in, which cannot be chosen.
   const teams = visibleTeams.filter((team) => team.membershipRole);
   const channels = useNotificationChannels(userId);
-  const shown = channels.enabled || channels.channels.length > 0;
   const siteQueries = useQueries({
     queries: teams.map((team) => ({
       queryKey: ["dashboard", "notification-channel-sites", userId, team.id],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         fetchAdminSites(team.id, { signal }),
-      enabled: shown,
     })),
   });
   const sites = siteQueries.flatMap((query) => query.data ?? []);
+  const sitesReady = siteQueries.every((query) => query.isSuccess);
+  const preferences = useQuery({
+    ...accountPreferencesQueryOptions(userId),
+    enabled: typeof window !== "undefined",
+  });
 
-  if (channels.failed) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {messages.notificationChannels.loadFailed}
-      </p>
-    );
-  }
-  return shown ? (
-    <>
-      <NotificationChannelsCard
-        className={className}
-        locale={locale}
-        messages={messages}
-        teams={teams}
-        sites={sites}
-        sitesReady={siteQueries.every((query) => query.isSuccess)}
-        channels={channels.channels}
-        enabled={channels.enabled}
-        reload={channels.reload}
-      />
-      <DeliveryRecordsCard
-        className={className}
-        locale={locale}
-        messages={messages}
-        userId={userId}
-      />
-    </>
-  ) : null;
+  return (
+    <NotificationChannelsCard
+      className={className}
+      locale={locale}
+      messages={messages}
+      teams={teams}
+      sites={sites}
+      sitesReady={sitesReady}
+      pinned={
+        preferences.data ? (
+          <EmailChannelRow
+            locale={locale}
+            messages={messages}
+            userId={userId}
+            email={email}
+            preferences={preferences.data}
+            teams={teams}
+            sites={sites}
+            sitesReady={sitesReady}
+          />
+        ) : null
+      }
+      channels={channels.channels}
+      loading={channels.loading || preferences.isPending}
+      // Without the preferences the email channel would just be missing.
+      failed={channels.failed || (preferences.isError && !preferences.data)}
+      reload={() => Promise.all([channels.reload(), preferences.refetch()])}
+    />
+  );
 }

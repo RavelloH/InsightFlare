@@ -1155,4 +1155,86 @@ describe("planned site list analytics adapters", () => {
       expect.objectContaining({ eventId: "event-1" }),
     );
   });
+
+  it("returns HTTP 422 too_many_buckets for performance and events time series over 2000 buckets", async () => {
+    const performanceTimeseries = vi
+      .fn<SitePerformanceTimeseriesReader>()
+      .mockResolvedValue({
+        interval: "minute",
+        series: { ttfb: [], fcp: [], lcp: [], cls: [], inp: [] },
+      });
+    const eventsTimeseries = vi
+      .fn<SiteEventsTimeseriesReader>()
+      .mockResolvedValue({
+        interval: "minute",
+        series: [],
+        points: [],
+      });
+    const wideRange = {
+      kind: "absolute" as const,
+      from: "2026-08-01T00:00:00.000Z",
+      to: "2026-08-03T00:00:00.000Z",
+      timeZone: "UTC",
+    };
+
+    const perfResponse = await handlePlannedSitePerformanceTimeseries(
+      request("performance/timeseries", {
+        timeRange: wideRange,
+        interval: "minute",
+      }),
+      principal,
+      "site-1",
+      createTestProviderRegistry(performanceTimeseries),
+    );
+    expect(perfResponse.status).toBe(422);
+    const perfBody = await perfResponse.json();
+    expect(ApiV1ErrorEnvelopeSchema.safeParse(perfBody).success).toBe(true);
+    expect(perfBody).toMatchObject({
+      error: { code: "too_many_buckets", retryable: false },
+    });
+    expect(performanceTimeseries).not.toHaveBeenCalled();
+
+    const eventsResponse = await handlePlannedSiteEventsTimeseries(
+      request("events/timeseries", {
+        timeRange: wideRange,
+        interval: "minute",
+      }),
+      principal,
+      "site-1",
+      createTestProviderRegistry(eventsTimeseries),
+    );
+    expect(eventsResponse.status).toBe(422);
+    const eventsBody = await eventsResponse.json();
+    expect(ApiV1ErrorEnvelopeSchema.safeParse(eventsBody).success).toBe(true);
+    expect(eventsBody).toMatchObject({
+      error: { code: "too_many_buckets", retryable: false },
+    });
+    expect(eventsTimeseries).not.toHaveBeenCalled();
+  });
+
+  it("preserves HTTP 422 unsupported_query for event-types/detail over 2000 buckets", async () => {
+    const eventTypeDetail = vi.fn<SiteEventTypeDetailReader>();
+    const response = await handlePlannedSiteEventTypeDetail(
+      request("event-types/detail", {
+        eventName: "signup",
+        interval: "minute",
+        timeRange: {
+          kind: "absolute",
+          from: "2026-08-01T00:00:00.000Z",
+          to: "2026-08-03T00:00:00.000Z",
+          timeZone: "UTC",
+        },
+      }),
+      principal,
+      "site-1",
+      createTestProviderRegistry(eventTypeDetail),
+    );
+    expect(response.status).toBe(422);
+    const body = await response.json();
+    expect(ApiV1ErrorEnvelopeSchema.safeParse(body).success).toBe(true);
+    expect(body).toMatchObject({
+      error: { code: "unsupported_query", retryable: false },
+    });
+    expect(eventTypeDetail).not.toHaveBeenCalled();
+  });
 });
