@@ -4,9 +4,10 @@ import {
   postNotification,
 } from "@/lib/notifications/edge/outbound";
 import { safeParseRecord } from "@/lib/notifications/json";
+import type { NotificationRuleType } from "@/lib/notifications/message-types";
 
 export interface NotificationChannelMessage {
-  type: "test";
+  type: "test" | NotificationRuleType;
   /** Stays the same when a message is sent again. */
   id: string;
   sentAt: string;

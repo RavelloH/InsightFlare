@@ -36,7 +36,12 @@ async function channelDrafts(
   { message, insights }: TriggeredEvaluation,
   channels: readonly SendingChannel[],
 ): Promise<
-  { channel: SendingChannel; draft: NotificationMessageDraft | null }[]
+  {
+    channel: SendingChannel;
+    draft: NotificationMessageDraft | null;
+    /** The sites the draft is about. */
+    siteIds: string[];
+  }[]
 > {
   if (!insights) {
     return channels.map((channel) => ({
@@ -47,6 +52,7 @@ async function channelDrafts(
         (rule.siteId !== null && channel.siteIds.includes(rule.siteId))
           ? message
           : null,
+      siteIds: rule.siteId ? [rule.siteId] : [],
     }));
   }
   const unheard = await readUnheardInsights(env, rule, insights, "channel");
@@ -54,17 +60,17 @@ async function channelDrafts(
     "liveUpTo" in insights
       ? { liveUpTo: insights.liveUpTo }
       : { upTo: insights.upTo };
-  return channels.map((channel) => ({
-    channel,
-    draft: insightMessageDraft(
-      rule,
-      unheard(channel.id).filter(
-        ({ siteId }) =>
-          channel.siteIds === null || channel.siteIds.includes(siteId),
-      ),
-      heard,
-    ),
-  }));
+  return channels.map((channel) => {
+    const items = unheard(channel.id).filter(
+      ({ siteId }) =>
+        channel.siteIds === null || channel.siteIds.includes(siteId),
+    );
+    return {
+      channel,
+      draft: insightMessageDraft(rule, items, heard),
+      siteIds: [...new Set(items.map(({ siteId }) => siteId))],
+    };
+  });
 }
 
 /**
@@ -97,7 +103,7 @@ export async function queueChannelDeliveries(
   const now = Math.floor(appNow() / 1000);
   const client = createD1DatabaseClient(env.DB);
   let queued = 0;
-  for (const { channel, draft: shared } of drafts) {
+  for (const { channel, draft: shared, siteIds } of drafts) {
     if (!shared) continue;
     const locale = resolveNotificationLocale(channel.locale);
     const draft = {
@@ -134,6 +140,7 @@ export async function queueChannelDeliveries(
             bodyText,
             locale,
             timeZone: channel.timeZone,
+            siteIds,
           }),
           data_json: safeJsonStringify({
             ...draft.data,
