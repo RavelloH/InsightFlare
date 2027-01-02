@@ -37,6 +37,10 @@ privateAdminRoutes.all(
   adminServiceRoute("notification-channels"),
 );
 privateAdminRoutes.all(
+  "/notification-channels/test",
+  adminServiceRoute("notification-channels/test"),
+);
+privateAdminRoutes.all(
   "/notification-email",
   adminServiceRoute("notification-email"),
 );

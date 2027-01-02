@@ -39,9 +39,15 @@ import {
   notificationChannelTarget,
   parseNotificationChannelConfig,
 } from "@/lib/notifications/channel-config";
+import { sendToNotificationChannel } from "@/lib/notifications/edge/channel-senders";
+import type { NotificationSendResult } from "@/lib/notifications/edge/outbound";
+import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
 import { safeJsonStringify, safeParseRecord } from "@/lib/notifications/json";
+import { resolveNotificationLocale } from "@/lib/notifications/locale";
 
 const CHANNELS_PER_OWNER = 100;
+// The shortest expiry KV accepts.
+const TEST_INTERVAL_SECONDS = 60;
 
 export type NotificationChannelOwner = { teamId: string } | { userId: string };
 
@@ -512,6 +518,38 @@ export async function updateNotificationChannel(
   );
   if (!result.meta.changes) throw new Error(conflict);
   return readChannel(env, channelId);
+}
+
+/** Sends made up content, so that nothing about a site reaches a new target. */
+export async function testNotificationChannel(
+  env: Env,
+  actor: Actor,
+  channelId: string,
+): Promise<NotificationSendResult> {
+  requireNotificationChannelsEnabled(env);
+  const row = await requireManageable(env, actor, channelId);
+  const config = await savedConfig(env, row);
+  if (!config) {
+    throw new Error("Notification channel settings can no longer be read");
+  }
+  // Best effort: KV may let two near simultaneous tests through.
+  const key = `notification-channel-test:${channelId}`;
+  if (await env.SITE_SETTINGS_KV?.get(key)) {
+    throw new Error("Wait a minute before testing this channel again");
+  }
+  await env.SITE_SETTINGS_KV?.put(key, "1", {
+    expirationTtl: TEST_INTERVAL_SECONDS,
+  });
+  const { title, text } =
+    NOTIFICATION_EMAIL_MESSAGES[resolveNotificationLocale(row.locale)]
+      .channelTest;
+  return sendToNotificationChannel(config, {
+    type: "test",
+    id: crypto.randomUUID(),
+    sentAt: new Date(appNow()).toISOString(),
+    title,
+    text,
+  });
 }
 
 function inUse(rules: NotificationChannel["rules"] | undefined): Error {

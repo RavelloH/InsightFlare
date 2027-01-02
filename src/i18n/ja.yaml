@@ -3460,6 +3460,9 @@ notificationCenter:
   preferencesSaveFailed: 通知設定を保存できません。
   detailFields: {}
 notificationEmail:
+  channelTest:
+    title: InsightFlare テストメッセージ
+    text: このチャンネルは通知を受信できます。サイトのデータは含まれていません。
   common:
     brand: InsightFlare
     date: 日付
