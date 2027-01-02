@@ -15,6 +15,7 @@ import type {
   RevenueOrdersPage,
   RevenueRefundState,
   RevenueReport,
+  RevenueSort,
 } from "@/lib/revenue/report";
 
 async function read<T>(
@@ -103,16 +104,22 @@ export function fetchRevenueBreakdown(
   filters: FilterDocument,
   options: RevenueCurrencySource & {
     readonly dimension: RevenueDimension;
+    readonly sort?: RevenueSort;
     readonly signal?: AbortSignal;
   },
 ): Promise<RevenueBreakdown> {
-  const { dimension, signal } = options;
+  const { dimension, sort, signal } = options;
   return read(
     "revenue-breakdown",
     siteId,
     window,
     filters,
-    { ...currencyParams(options), dimension, limit: 200 },
+    {
+      ...currencyParams(options),
+      dimension,
+      limit: 200,
+      ...(sort ? { sort: sort.key, direction: sort.direction } : {}),
+    },
     signal,
   );
 }

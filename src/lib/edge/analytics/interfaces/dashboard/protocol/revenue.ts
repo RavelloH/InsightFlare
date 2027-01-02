@@ -24,6 +24,7 @@ import {
   REVENUE_DIMENSIONS,
   REVENUE_IDENTITIES,
   REVENUE_REFUND_STATES,
+  REVENUE_SORT_KEYS,
 } from "@/lib/revenue/report";
 
 /** Private dashboard revenue: totals and trend, a breakdown, or the orders. */
@@ -85,11 +86,18 @@ export async function handleRevenueContract(
       (item) => item === url.searchParams.get("dimension"),
     );
     if (!dimension) return badRequest("Invalid dimension");
+    const key = url.searchParams.get("sort");
+    const sortKey = REVENUE_SORT_KEYS.find((item) => item === key);
+    if (key !== null && !sortKey) return badRequest("Invalid sort");
     const result = await runtime.execute(operation, {
       ...base,
       currency,
       convert,
       dimension,
+      sort: sortKey && {
+        key: sortKey,
+        direction: url.searchParams.get("direction") === "asc" ? "asc" : "desc",
+      },
       limit: parseLimit(url, 50, 200),
       interval: url.searchParams.has("interval")
         ? parseInterval(url)

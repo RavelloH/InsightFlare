@@ -992,7 +992,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueBreakdown": {
     summary: "Break down revenue by a dimension",
     description:
-      "Returns the values with the highest gross revenue for each currency. channel, referrer, campaign, utmSource, utmMedium, utmContent, utmTerm and entryPage are those of the session that ordered (entryPage is its first path), purchasePage, hostname, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+      "Returns the values with the highest gross revenue for each currency. channel, referrer, campaign, utmSource, utmMedium, utmContent, utmTerm and entryPage are those of the session that ordered (entryPage is its first path), purchasePage, hostname, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. `buyers` of a value are the visitors who ordered, and `conversionBuyers` those of them whose order was not a renewal. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
     fields: {
       limit: "Values to list for each currency, 1–200.",
       currency:
@@ -1019,6 +1019,8 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
                 netMinor: "590100",
                 orders: 71,
                 visitors: 1672,
+                buyers: 68,
+                conversionBuyers: 61,
               },
               {
                 value: "direct",
@@ -1027,6 +1029,8 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
                 netMinor: "427000",
                 orders: 52,
                 visitors: 1075,
+                buyers: 49,
+                conversionBuyers: 45,
               },
             ],
             other: {

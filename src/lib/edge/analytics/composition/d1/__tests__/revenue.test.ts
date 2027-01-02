@@ -416,6 +416,8 @@ describe("the other revenue endpoints of API v1", () => {
               netMinor: "1000",
               orders: 1,
               visitors: 2,
+              buyers: 1,
+              conversionBuyers: 1,
             },
             {
               value: "US",
@@ -424,6 +426,8 @@ describe("the other revenue endpoints of API v1", () => {
               ...none,
               orders: 1,
               visitors: 2,
+              buyers: 1,
+              conversionBuyers: 0,
             },
           ],
           other: null,

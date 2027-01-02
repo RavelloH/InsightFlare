@@ -1171,6 +1171,8 @@ export const AnalyticsRevenueBreakdownDataSchema = z
                 value: z.string(),
                 ...revenueAmountFields,
                 visitors: z.number().int().nonnegative().nullable(),
+                buyers: z.number().int().nonnegative(),
+                conversionBuyers: z.number().int().nonnegative(),
               })
               .strict(),
           ),

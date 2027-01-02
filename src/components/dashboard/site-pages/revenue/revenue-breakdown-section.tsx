@@ -1,5 +1,10 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { sortLocalTableRows } from "@insightflare/product-ui/tabbed-table";
+import {
+  type AnalyticsTableColumnDefinition,
+  AnalyticsTableColumnSettings,
+  useAnalyticsTableColumns,
+} from "@insightflare/product-ui/tables";
 
 import { filterRowAction } from "@/components/dashboard/common/row-actions";
 import {
@@ -18,7 +23,7 @@ import {
 import { CategoryLabel } from "@/components/dashboard/custom-dashboards/category-labels";
 import { fetchRevenueBreakdown } from "@/lib/dashboard/client/data/revenue";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
-import { numberFormat } from "@/lib/dashboard/format";
+import { numberFormat, percentFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import {
   formatMinorAmount,
@@ -41,24 +46,65 @@ import {
   useRevenueValuePresentation,
 } from "./revenue-labels";
 
-type MeasureKey = "gross" | "refunds" | "orders" | "perVisitor";
+type MeasureKey =
+  | "gross"
+  | "net"
+  | "orders"
+  | "aov"
+  | "rpv"
+  | "refunds"
+  | "visitors"
+  | "buyers"
+  | "cvr"
+  | "share";
 type SortKey = MeasureKey | ComparisonTableSortKey;
+
+/** The measures about visitors, which an order type has none of. */
+const OF_VISITORS: ReadonlySet<MeasureKey> = new Set([
+  "rpv",
+  "visitors",
+  "cvr",
+]);
 
 interface BreakdownRow
   extends RevenueBreakdownRow, ComparableRow<BreakdownRow> {
   readonly key: string;
   readonly value: string | null;
+  /** Of the gross revenue of every row. */
+  readonly share: number | null;
 }
 
 function breakdownRows({ items, other }: RevenueBreakdown): BreakdownRow[] {
+  const total = [...items, ...(other ? [other] : [])].reduce(
+    (sum, row) => sum + Number(row.grossMinor),
+    0,
+  );
+  const share = (row: RevenueBreakdownRow) =>
+    total ? Number(row.grossMinor) / total : null;
   return [
     ...items.map((row) => ({
       ...row,
+      share: share(row),
       key: row.value === null ? "unattributed" : `value:${row.value}`,
     })),
-    ...(other ? [{ ...other, key: "other", otherValues: other.values }] : []),
+    ...(other
+      ? [
+          {
+            ...other,
+            share: share(other),
+            key: "other",
+            otherValues: other.values,
+          },
+        ]
+      : []),
   ];
 }
+
+const SIDE_KEYS: Readonly<Record<string, true>> = {
+  current: true,
+  reference: true,
+  change: true,
+};
 
 const withoutOrders = ({ key, value }: BreakdownRow): BreakdownRow => ({
   key,
@@ -67,6 +113,9 @@ const withoutOrders = ({ key, value }: BreakdownRow): BreakdownRow => ({
   refundsMinor: "0",
   netMinor: "0",
   orders: 0,
+  buyers: 0,
+  conversionBuyers: 0,
+  share: 0,
 });
 
 type DimensionTabs = readonly [
@@ -136,12 +185,40 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
           ),
     [labels, locale, messages, presentValue],
   );
+  const definitions = useMemo(
+    (): readonly AnalyticsTableColumnDefinition<MeasureKey>[] => [
+      { id: "gross", label: labels.gross, required: true },
+      { id: "net", label: labels.net },
+      { id: "orders", label: labels.orders },
+      { id: "aov", label: labels.averageOrderValue },
+      { id: "rpv", label: labels.revenuePerVisitorShort },
+      { id: "refunds", label: labels.refunds, defaultVisible: false },
+      {
+        id: "visitors",
+        label: messages.common.visitors,
+        defaultVisible: false,
+      },
+      { id: "buyers", label: labels.buyers, defaultVisible: false },
+      { id: "cvr", label: labels.conversionRate, defaultVisible: false },
+      { id: "share", label: labels.grossShare, defaultVisible: false },
+    ],
+    [labels, messages],
+  );
+  const chosenColumns = useAnalyticsTableColumns({
+    storageKey: `insightflare:analytics-table-columns:revenue-${tabs[0].value}`,
+    columns: definitions,
+  });
   const measures = useMemo(() => {
-    const amount = (
+    type Column = TabbedDataTableColumn<
+      BreakdownRow,
+      MeasureKey,
+      RevenueDimension
+    >;
+    const money = (
       key: MeasureKey,
       label: string,
       read: (row: BreakdownRow) => string,
-    ): TabbedDataTableColumn<BreakdownRow, MeasureKey, RevenueDimension> => ({
+    ): Column => ({
       key,
       label,
       // Only orders the rows; the shown amount stays exact.
@@ -149,42 +226,73 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       format: (_value, row) => formatMinorAmount(read(row), exponent, locale),
       exportValue: (row) => formatMinorAmount(read(row), exponent, "en-US"),
     });
-    return [
-      amount("gross", labels.gross, (row) => row.grossMinor),
-      amount("refunds", labels.refunds, (row) => row.refundsMinor),
-      {
-        key: "orders" as const,
-        label: labels.orders,
-        getValue: (row: BreakdownRow) => row.orders,
-        format: (value: number) => numberFormat(locale, value),
+    const average = (
+      key: MeasureKey,
+      label: string,
+      count: (row: BreakdownRow) => number | undefined,
+    ): Column => ({
+      key,
+      label,
+      // Rows without the number come last.
+      getValue: (row) =>
+        count(row) ? Number(row.grossMinor) / count(row)! : -1,
+      format: (_value, row) =>
+        formatMinorAverage(row.grossMinor, count(row), exponent, locale),
+      exportValue: (row) =>
+        formatMinorAverage(row.grossMinor, count(row), exponent, "en-US"),
+    });
+    const number = (
+      key: MeasureKey,
+      label: string,
+      read: (row: BreakdownRow) => number | null | undefined,
+      format: (value: number) => string,
+    ): Column => ({
+      key,
+      label,
+      getValue: (row) => read(row) ?? -1,
+      format: (_value, row) => {
+        const value = read(row);
+        return value === null || value === undefined ? "—" : format(value);
       },
-      ...(showsVisitors
-        ? [
-            {
-              key: "perVisitor" as const,
-              label: labels.revenuePerVisitorShort,
-              // Rows without a visitor count come last.
-              getValue: (row: BreakdownRow) =>
-                row.visitors ? Number(row.grossMinor) / row.visitors : -1,
-              format: (_value: number, row: BreakdownRow) =>
-                formatMinorAverage(
-                  row.grossMinor,
-                  row.visitors,
-                  exponent,
-                  locale,
-                ),
-              exportValue: (row: BreakdownRow) =>
-                formatMinorAverage(
-                  row.grossMinor,
-                  row.visitors,
-                  exponent,
-                  "en-US",
-                ),
-            },
-          ]
-        : []),
-    ];
-  }, [exponent, labels, locale, showsVisitors]);
+    });
+    const count = (value: number) => numberFormat(locale, value);
+    const rate = (value: number) => percentFormat(locale, value);
+    const columns: Record<MeasureKey, Column> = {
+      gross: money("gross", labels.gross, (row) => row.grossMinor),
+      net: money("net", labels.net, (row) => row.netMinor),
+      orders: number("orders", labels.orders, (row) => row.orders, count),
+      aov: average("aov", labels.averageOrderValue, (row) => row.orders),
+      rpv: average("rpv", labels.revenuePerVisitorShort, (row) => row.visitors),
+      refunds: money("refunds", labels.refunds, (row) => row.refundsMinor),
+      visitors: number(
+        "visitors",
+        messages.common.visitors,
+        (row) => row.visitors,
+        count,
+      ),
+      buyers: number("buyers", labels.buyers, (row) => row.buyers, count),
+      cvr: number(
+        "cvr",
+        labels.conversionRate,
+        (row) =>
+          row.visitors && row.conversionBuyers !== undefined
+            ? row.conversionBuyers / row.visitors
+            : null,
+        rate,
+      ),
+      share: number("share", labels.grossShare, (row) => row.share, rate),
+    };
+    return definitions
+      .filter(({ id }) => showsVisitors || !OF_VISITORS.has(id))
+      .map(({ id }) => columns[id]);
+  }, [definitions, exponent, labels, locale, messages, showsVisitors]);
+  const visible = useMemo(
+    () =>
+      chosenColumns.visibleIds.flatMap(
+        (id) => measures.find(({ key }) => key === id) ?? [],
+      ),
+    [chosenColumns.visibleIds, measures],
+  );
   // Two periods of every measure are too many columns, so one is chosen.
   const measure = measures.find(({ key }) => key === chosen) ?? measures[0]!;
   const comparisonLabel = comparison?.label;
@@ -195,35 +303,49 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       RevenueDimension
     >[] =>
       comparisonLabel === undefined
-        ? measures
+        ? visible
         : createSideColumns<BreakdownRow, RevenueDimension>({
             column: measure,
             tab: dimension,
             comparisonLabel,
             messages,
             lowerIsBetter: measure.key === "refunds",
-            isKnown: (row) =>
-              measure.key !== "perVisitor" || Boolean(row.visitors),
+            isKnown: (row) => measure.getValue(row, dimension) !== -1,
+            // A percentage says little about a net amount that changed sign.
+            formatCrossing:
+              measure.key === "net"
+                ? (change) =>
+                    `${change > 0 ? "+" : ""}${formatMinorAmount(String(change), exponent, locale)}`
+                : undefined,
           }),
-    [comparisonLabel, dimension, measure, measures, messages],
+    [comparisonLabel, dimension, exponent, locale, measure, messages, visible],
   );
 
   const loader = useCallback<
     TabbedDataTableLoader<RevenueDimension, BreakdownRow, SortKey>
   >(
     async ({ tab, search, sort, signal }) => {
+      // The server decides by the sorted column which values are listed.
+      const key =
+        sort.key in SIDE_KEYS ? measure.key : (sort.key as MeasureKey);
+      const order = {
+        key: key === "share" ? "gross" : key,
+        direction: sort.key in SIDE_KEYS ? "desc" : sort.direction,
+      } as const;
+      let truncated = false;
       const load = async (period: {
         readonly window: TimeWindow;
         readonly filters: FilterDocument;
-      }) =>
-        breakdownRows(
-          await fetchRevenueBreakdown(siteId, period.window, period.filters, {
-            currency,
-            converted,
-            dimension: tab,
-            signal,
-          }),
+      }) => {
+        const breakdown = await fetchRevenueBreakdown(
+          siteId,
+          period.window,
+          period.filters,
+          { currency, converted, dimension: tab, sort: order, signal },
         );
+        truncated ||= breakdown.other !== null;
+        return breakdownRows(breakdown);
+      };
       const [current, reference] = await Promise.all([
         load({ window, filters }),
         ...(comparison ? [load(comparison)] : []),
@@ -249,7 +371,9 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
               (row) => present(row).label,
             )
           : matches,
-        pagination: { hasMore: false, nextCursor: null },
+        // Says that another order may list other values. There is no cursor,
+        // so nothing more is read.
+        pagination: { hasMore: truncated, nextCursor: null },
       };
     },
     [
@@ -258,6 +382,7 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       converted,
       currency,
       filters,
+      measure.key,
       present,
       siteId,
       window,
@@ -288,16 +413,26 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       ])}
       defaultSort={{ key: comparison ? "current" : "gross", direction: "desc" }}
       headerRight={
-        <MeasureSelect
-          label={messages.attribution.compareBy}
-          value={measure.key}
-          options={
-            comparison
-              ? measures.map(({ key, label }) => [key, label] as const)
-              : null
-          }
-          onChange={setChosen}
-        />
+        comparison ? (
+          <MeasureSelect
+            label={messages.attribution.compareBy}
+            value={measure.key}
+            options={measures.map(({ key, label }) => [key, label] as const)}
+            onChange={setChosen}
+          />
+        ) : (
+          <AnalyticsTableColumnSettings
+            columns={definitions.filter(
+              ({ id }) => showsVisitors || !OF_VISITORS.has(id),
+            )}
+            orderedIds={chosenColumns.orderedIds}
+            visibleIds={chosenColumns.visibleIds}
+            onOrderChange={chosenColumns.setOrder}
+            onVisibilityChange={chosenColumns.setVisible}
+            onReset={chosenColumns.reset}
+            labels={messages.common.tableColumns}
+          />
+        )
       }
       rowAdapter={{
         renderLabel: (row) => <CategoryLabel presentation={present(row)} />,
@@ -384,13 +519,9 @@ export const RevenueBreakdownSection = memo(function RevenueBreakdownSection(
     };
   }, [messages]);
   return (
-    <div className="grid gap-4 xl:grid-cols-2">
-      <div className="min-w-0">
-        <RevenueBreakdownCard {...props} tabs={sources} />
-      </div>
-      <div className="min-w-0">
-        <RevenueBreakdownCard {...props} tabs={orders} />
-      </div>
+    <div className="space-y-4">
+      <RevenueBreakdownCard {...props} tabs={sources} />
+      <RevenueBreakdownCard {...props} tabs={orders} />
     </div>
   );
 });
