@@ -37,6 +37,10 @@ import type {
 import { demoOperatingSystemLabel } from "@/lib/demo/realtime/visit-helpers";
 import type { FilterExpression } from "@/lib/filter-contract";
 import {
+  buildRevenueOrderDistribution,
+  revenueAmountGroups,
+} from "@/lib/revenue/distribution";
+import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
   buildRevenueCurrencyBreakdown,
@@ -565,6 +569,30 @@ export function generateDemoRevenueCurrencyBreakdown(
         parseDemoLimit(params.limit, 20, 1, 100),
       ),
     },
+  };
+}
+
+export function generateDemoRevenueDistribution(
+  siteId: string,
+  params: Params,
+) {
+  const source = demoRevenueFacts(siteId, params);
+  if (!source) return demoBadRequest("Invalid time window");
+  const selected = demoCurrencyFacts(source.facts, params);
+  if (!selected) return demoBadRequest("Invalid currency");
+  const amounts = selected.facts
+    .filter(
+      (item) =>
+        item.fact === "purchase" &&
+        (!selected.converted || item.converted !== null),
+    )
+    .map((item) => item.converted ?? item.amount);
+  return {
+    ok: true,
+    data: buildRevenueOrderDistribution(
+      revenueAmountGroups(amounts),
+      selected.currency,
+    ),
   };
 }
 

@@ -6,6 +6,7 @@ import {
   queryRevenueBreakdownFromD1,
   queryRevenueCurrencyBreakdownFromD1,
   queryRevenueCurrencyDaysFromD1,
+  queryRevenueDistributionFromD1,
   queryRevenueOrdersFromD1,
   queryRevenueReportFromD1,
   type RevenueConversion,
@@ -215,6 +216,29 @@ export function registerRevenueProviders(
             input.limit,
           ),
         }));
+      }),
+    ),
+  );
+  registry.register(
+    "revenue-distribution",
+    typedQueryProviderFor("revenue-distribution", (input) =>
+      measured("revenue-distribution", async () => {
+        const window = timeWindow(input.time);
+        const { conversion } = await requireConversion(
+          options,
+          window,
+          input.convert ? input.currency : null,
+        );
+        return exact(() =>
+          queryRevenueDistributionFromD1(
+            options.env,
+            options.siteId,
+            window,
+            input.filters ?? EMPTY_FILTER_DOCUMENT,
+            input.currency,
+            conversion,
+          ),
+        );
       }),
     ),
   );

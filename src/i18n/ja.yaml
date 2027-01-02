@@ -2116,6 +2116,10 @@ revenue:
   viewComposition: "内訳"
   compositionMeasure: '内訳の金額'
   cumulativeNet: '累計純収益'
+  distribution: "注文金額の分布"
+  distributionP50: "P50：注文の半数がこの金額以下"
+  distributionP90: "P90：注文の90%がこの金額以下"
+  distributionNote: "各注文の支払額（{currency}、返金前）を集計します。パーセンタイルは期間内の全注文に対する最近順位法です。"
   compositionBy: "内訳の基準"
   otherSeries: "その他"
   cumulativeGross: "累計購入総額"

@@ -2125,6 +2125,10 @@ revenue:
   viewComposition: "Composition"
   compositionMeasure: 'Amount shown'
   cumulativeNet: 'Cumulative net'
+  distribution: "Order amounts"
+  distributionP50: "P50: half of the orders are at most"
+  distributionP90: "P90: 90% of the orders are at most"
+  distributionNote: "What was paid for each order in {currency}, before refunds. Percentiles use the nearest rank over every order of the range."
   compositionBy: "Compose by"
   otherSeries: "Other"
   cumulativeGross: "Total gross"

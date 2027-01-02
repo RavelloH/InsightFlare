@@ -21,6 +21,10 @@ import {
 } from "@/lib/pagination";
 import type { CurrencyDay } from "@/lib/revenue/conversion";
 import {
+  buildRevenueOrderDistribution,
+  type RevenueOrderDistribution,
+} from "@/lib/revenue/distribution";
+import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
   buildRevenueCurrencyBreakdown,
@@ -215,6 +219,8 @@ async function queryRevenueFacts<Row extends object>(
   conversion: RevenueConversion | null,
   select: string,
   bindings: readonly Binding[],
+  /** Skips the pass for refunds of orders from before the window. */
+  purchasesOnly = false,
 ): Promise<Row[]> {
   const range = [window.startMs, window.endExclusiveMs];
   const facts = conversion ? "revenue_source" : "revenue_facts";
@@ -240,7 +246,9 @@ ${query}`,
     );
   }
   const inside = matchingOrders(siteId, window, filters);
-  const outsideWindow = await refundedOutsideWindow(env, siteId, window);
+  const outsideWindow = purchasesOnly
+    ? null
+    : await refundedOutsideWindow(env, siteId, window);
   const outside = outsideWindow
     ? matchingOrders(
         siteId,
@@ -629,6 +637,54 @@ export async function queryRevenueCurrencyBreakdownFromD1(
     filters,
     dimension,
     buildRevenueCurrencyBreakdown(groups, limit),
+  );
+}
+
+/** Every order of the window in `currency`, not only a page of them. */
+export async function queryRevenueDistributionFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  currency: string,
+  conversion: RevenueConversion | null,
+): Promise<RevenueOrderDistribution> {
+  const rows = await queryRevenueFacts<{
+    digits: number;
+    step: number;
+    orders: number;
+    minimumMinor: number;
+    maximumMinor: number;
+    p50Minor: number | null;
+    p90Minor: number | null;
+  }>(
+    env,
+    siteId,
+    window,
+    filters,
+    conversion,
+    `SELECT CASE WHEN o.amount < 1 THEN 0 ELSE length(CAST(o.amount AS TEXT)) END AS digits,
+  CASE WHEN substr(CAST(o.amount AS TEXT), 1, 1) >= '5' THEN 5
+    WHEN substr(CAST(o.amount AS TEXT), 1, 1) >= '2' THEN 2 ELSE 1 END AS step,
+  count(*) AS orders, min(o.amount) AS minimumMinor, max(o.amount) AS maximumMinor,
+  min(CASE WHEN o.position * 100 >= o.total * 50 THEN o.amount END) AS p50Minor,
+  min(CASE WHEN o.position * 100 >= o.total * 90 THEN o.amount END) AS p90Minor
+FROM (
+  SELECT CAST(f.amount AS INTEGER) AS amount,
+    row_number() OVER (ORDER BY f.amount) AS position, count(*) OVER () AS total
+  FROM revenue_facts f
+  WHERE f.fact = 'purchase' AND f.currency = ?
+) o
+GROUP BY 1, 2`,
+    [currency],
+    true,
+  );
+  return buildRevenueOrderDistribution(
+    rows.map(({ digits, step, ...row }) => ({
+      ...row,
+      fromMinor: digits === 0 ? 0 : step * 10 ** (digits - 1),
+    })),
+    currency,
   );
 }
 

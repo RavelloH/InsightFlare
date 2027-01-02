@@ -2115,6 +2115,10 @@ revenue:
   viewComposition: "構成"
   compositionMeasure: '組成金額'
   cumulativeNet: '累計淨收入'
+  distribution: "訂單金額分布"
+  distributionP50: "P50：一半訂單不超過"
+  distributionP90: "P90：90% 訂單不超過"
+  distributionNote: "按每筆訂單的實付金額（{currency}，未扣退款）統計。分位數取範圍內全部訂單的最近秩。"
   compositionBy: "構成維度"
   otherSeries: "其他"
   cumulativeGross: "累計購買總額"
