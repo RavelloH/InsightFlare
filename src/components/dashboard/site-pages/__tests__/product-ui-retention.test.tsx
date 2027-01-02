@@ -402,7 +402,7 @@ describe("RetentionChart", () => {
     };
     await render(<RetentionChart {...props} />);
     expect(container.textContent).toContain(ready.labels.curveTitle);
-    const clear = [...container.querySelectorAll("button")].find(
+    const clear = Array.from(container.querySelectorAll("button")).find(
       (button) => button.textContent === ready.labels.clearSelection,
     );
     await act(async () => clear?.click());
