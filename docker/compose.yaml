@@ -1,0 +1,41 @@
+services:
+  insightflare:
+    image: insightflare
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    # Time for open requests to end and the database to close.
+    stop_grace_period: 20s
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+    ports:
+      # With 127.0.0.1:8787 only this machine reaches it, such as a proxy.
+      - "${INSIGHTFLARE_PORT:-8787}:8787"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Taken from the shell or from docker/.env; docker/README.md explains them.
+    # Those that are not set there stay unset.
+    environment:
+      MAIN_SECRET:
+      BOOTSTRAP_ADMIN_PASSWORD:
+      INSIGHTFLARE_TRUST_PROXY:
+      INSIGHTFLARE_CLIENT_IP_HEADER:
+      INSIGHTFLARE_ALLOW_PRIVATE_NETWORK:
+      INSIGHTFLARE_DB_READERS:
+      INSIGHTFLARE_DB_CACHE_MB:
+      INSIGHTFLARE_DB_TIMEOUT_SECONDS:
+      INSIGHTFLARE_DB_QUEUE_SECONDS:
+      INSIGHTFLARE_LOGS:
+
+volumes:
+  data:

@@ -1,0 +1,16 @@
+.git
+.cache
+.github
+.tmp
+.wrangler
+.tanstack
+**/.env*
+**/*.vars
+coverage
+dist
+docker/runtime/__tests__
+logs
+**/node_modules
+packages/*/dist
+playwright-report
+test-results

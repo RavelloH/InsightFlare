@@ -22,7 +22,8 @@
     "src/**/*.tsx",
     "scripts/**/*.ts",
     "scripts/**/*.mts",
-    "e2e/**/*.ts"
+    "e2e/**/*.ts",
+    "docker/runtime/**/*.ts"
   ],
   "exclude": ["node_modules"]
 }

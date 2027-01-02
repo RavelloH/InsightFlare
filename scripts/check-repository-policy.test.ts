@@ -105,6 +105,12 @@ describe("public repository file policy", { timeout: 20000 }, () => {
     "packages/sdk-core/build.ts",
     "packages/sdk-other/src/index.ts",
     "docs/新增 document.md",
+    "docker/notes.md",
+    "docker/compose.override.yaml",
+    "docker/runtime/notes.md",
+    "docker/runtime/secrets.json",
+    "docker/runtime/nested/start.mjs",
+    "docker/other/start.mjs",
   ])("rejects unapproved staged paths: %s", (file) => {
     stage(file);
     const result = check();
@@ -126,6 +132,12 @@ describe("public repository file policy", { timeout: 20000 }, () => {
       "src/example.ts",
       "src/i18n/zh.yaml",
       "scripts/example.mjs",
+      "docker/Dockerfile",
+      "docker/Dockerfile.dockerignore",
+      "docker/README.md",
+      "docker/compose.yaml",
+      "docker/runtime/start.mjs",
+      "docker/runtime/__tests__/backup.test.ts",
       "packages/ui/src/index.ts",
       "packages/product-ui/README.md",
       "packages/sdk-server/README.md",

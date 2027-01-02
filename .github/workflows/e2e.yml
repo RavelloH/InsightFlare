@@ -2,6 +2,11 @@ name: E2E
 
 on:
   workflow_dispatch:
+    inputs:
+      docker:
+        description: Also run the tests against the Docker image, on x64 and arm64
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -17,9 +22,15 @@ env:
 
 jobs:
   e2e:
-    name: Full E2E
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: Full E2E (${{ matrix.runtime }})
+    runs-on: ${{ matrix.runtime == 'docker-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: ${{ matrix.runtime == 'cloudflare' && 30 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Called for a release there is no such input: the experimental image
+        # neither holds up a release nor costs time there.
+        runtime: ${{ fromJSON(inputs.docker && '["cloudflare","docker","docker-arm64"]' || '["cloudflare"]') }}
 
     steps:
       - name: Checkout
@@ -69,11 +80,36 @@ jobs:
           test "$(find linux -type f -name '*.png' | wc -l)" -eq 10
           find linux -type f -name '*.png' -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/insightflare-visual-reference.sha256"
 
-      - name: Run E2E
+      - name: Build the Docker image
+        if: startsWith(matrix.runtime, 'docker')
+        run: docker build -f docker/Dockerfile -t insightflare .
+
+      - name: Restore a backup of the running container elsewhere
+        if: startsWith(matrix.runtime, 'docker')
         shell: bash
         run: |
           set -euo pipefail
-          INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e
+          healthy() { timeout 60 bash -c "until docker exec $1 node /app/runtime/health.mjs; do sleep 1; done"; }
+          docker run --detach --name first --volume first:/data insightflare
+          healthy first
+          docker exec first backup - > "$RUNNER_TEMP/backup.tar.zst"
+          docker run --rm --interactive --volume second:/data insightflare restore - < "$RUNNER_TEMP/backup.tar.zst"
+          docker run --detach --name second --volume second:/data insightflare
+          healthy second
+          docker rm --force --volumes first second
+          docker volume rm first second
+
+      - name: Run E2E
+        shell: bash
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          set -euo pipefail
+          arguments=()
+          if [[ "$RUNTIME" == docker* ]]; then
+            arguments+=(--self-hosted insightflare)
+          fi
+          INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e "${arguments[@]}"
 
       - name: Verify visual reference unchanged
         if: ${{ always() && steps.visual-reference.outcome == 'success' }}
@@ -88,8 +124,12 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-diagnostics-${{ matrix.engine }}
+          name: e2e-diagnostics-${{ matrix.runtime }}
           path: |
-            .tmp/e2e/
+            .tmp/e2e/*/artifacts/
+            .tmp/e2e/*/logs/
+            .tmp/e2e/*/manifest/
             logs/e2e.log
+          # .tmp is hidden, and would be left out.
+          include-hidden-files: true
           if-no-files-found: ignore

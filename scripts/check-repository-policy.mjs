@@ -47,6 +47,11 @@ const exact = new Set([
   "docs/openapi.yaml",
   "docs/schema.sql",
   "docs/skills.json",
+  // The self-hosted image (approved by the maintainer on 2027-01-02).
+  "docker/Dockerfile",
+  "docker/Dockerfile.dockerignore",
+  "docker/README.md",
+  "docker/compose.yaml",
   "scripts/skills-template.json",
   "public/site.webmanifest",
   "public/favicon.ico",
@@ -73,6 +78,8 @@ const allowed = [
   /^src\/.+\.(?:ts|tsx|js|jsx|mjs|cjs|css)$/,
   /^src\/i18n\/[a-z]{2}(?:-[a-z]{2})?\.yaml$/,
   /^(?:scripts|tests|e2e)\/.+\.(?:ts|tsx|js|jsx|mjs|cjs)$/,
+  // The self-hosted image (approved by the maintainer on 2027-01-02).
+  /^docker\/runtime\/(?:[a-z0-9-]+\.mjs|__tests__\/[a-z0-9.-]+\.ts)$/,
   /^migrations\/\d+_[a-z0-9_]+\.sql$/,
   /^public\/images\/.+\.(?:svg|png|webp|ico|jpg|jpeg|avif)$/,
 ];
