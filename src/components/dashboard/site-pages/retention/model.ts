@@ -235,8 +235,8 @@ export function buildRetentionViewModel(
       }
 
       const period = periodMap.get(index);
-      const visitors = period?.visitors ?? (index === 0 && size > 0 ? size : 0);
-      const rate = period?.rate ?? (index === 0 && size > 0 ? 1 : 0);
+      const visitors = period?.visitors ?? 0;
+      const rate = period?.rate ?? 0;
       // An unfinished period reads low, so no average counts it.
       const partial = index === openIndex;
       if (partial)

@@ -25,8 +25,12 @@ const MAX_BUCKETS = 2000;
 const EXACT_CHECK_THRESHOLD = MAX_BUCKETS - 64;
 
 function granularityOf(query: object): CalendarGranularity | null {
-  const record = query as { interval?: unknown; detailInterval?: unknown };
-  const value = record.interval ?? record.detailInterval;
+  const record = query as {
+    interval?: unknown;
+    detailInterval?: unknown;
+    granularity?: unknown;
+  };
+  const value = record.interval ?? record.detailInterval ?? record.granularity;
   return typeof value === "string" && GRANULARITIES.has(value)
     ? (value as CalendarGranularity)
     : null;

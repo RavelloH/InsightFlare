@@ -408,6 +408,19 @@ describe("dashboard domain model helpers", () => {
       rate: null,
     });
     expect(retentionAverageAt(current, 0).rate).toBe(1);
+    // Nobody returned within the first period, so the server sends no row.
+    const noSamePeriodReturn = buildRetentionViewModel(
+      { ...payload, cohorts: [{ ...cohort, periods: [] }] },
+      "en",
+      messages,
+      retentionLabels,
+      "day",
+      window,
+    );
+    expect(noSamePeriodReturn.cohorts[0]?.cells[0]).toMatchObject({
+      visitors: 0,
+      rate: 0,
+    });
     expect(retentionComparisonChange(0.5, 0.25)).toBe(100);
     expect(retentionComparisonChange(1, 0)).toBeNull();
     expect(retentionComparisonChange(null, 1)).toBeNull();
