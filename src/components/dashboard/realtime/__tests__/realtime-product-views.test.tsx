@@ -1460,6 +1460,88 @@ describe("observed overview views union", () => {
         },
       });
     }
+
+    // Bloom distinct path also preserves zero-visit sessions across 0 -> 1 -> 2 transitions.
+    const bloom = buildRealtimeBloomDistinct(
+      new Set([visitVisitor, eventVisitor]),
+      new Map([
+        [visitSession, 1],
+        [eventSession, 0],
+      ]),
+      1,
+      1,
+    );
+    expect(bloom).not.toBeNull();
+    const bloomReducer = createObservedOverviewViews({
+      siteId: "s",
+      fromMs: 0,
+      tailFromMs: 100,
+      endExclusiveMs: 200,
+    });
+    expect(
+      bloomReducer.installBaseline({
+        ...baseline,
+        historicalViews: 1,
+        persistedTail: [],
+        bloomDistinct: bloom!,
+      }),
+    ).toBe(true);
+    expect(bloomReducer.read()).toMatchObject({
+      views: 1,
+      distinct: { visitors: 2, sessions: 2, bounces: 1 },
+    });
+    bloomReducer.observeBatch([
+      {
+        ...view("bloom-live-1", 110),
+        visitorId: eventVisitor,
+        sessionId: eventSession,
+      },
+    ]);
+    expect(bloomReducer.read()).toMatchObject({
+      views: 2,
+      distinct: { visitors: 2, sessions: 2, bounces: 2 },
+    });
+    bloomReducer.observeBatch([
+      {
+        ...view("bloom-live-2", 120),
+        visitorId: eventVisitor,
+        sessionId: eventSession,
+      },
+    ]);
+    expect(bloomReducer.read()).toMatchObject({
+      views: 3,
+      distinct: { visitors: 2, sessions: 2, bounces: 1 },
+    });
+
+    // Invalid zeroVisitSessionIndices (out-of-bounds or overlapping singlePageSessionIndices) drop bounce tracking.
+    for (const badZeroIndices of [[99], [0]] as const) {
+      const invalidReducer = createObservedOverviewViews({
+        siteId: "s",
+        fromMs: 0,
+        tailFromMs: 100,
+        endExclusiveMs: 200,
+      });
+      invalidReducer.installBaseline({
+        ...baseline,
+        historicalViews: 1,
+        persistedTail: [],
+        distinct: {
+          visitorIds: [visitVisitor, eventVisitor],
+          sessionIds: [visitSession, eventSession],
+          singlePageSessionIndices: [0],
+          zeroVisitSessionIndices: [...badZeroIndices],
+        },
+      });
+      const snapshot = invalidReducer.read();
+      expect(snapshot.phase).toBe("observed");
+      if (snapshot.phase === "observed") {
+        expect(snapshot.distinct).toMatchObject({
+          visitors: 2,
+          sessions: 2,
+        });
+        expect(snapshot.distinct?.bounces).toBeUndefined();
+      }
+    }
   });
   it("retains exact SQL starting counts and applies bounded probabilistic session transitions only once", () => {
     const visitors = new Set(Array.from({ length: 5000 }, (_, i) => "v-" + i));

@@ -100,7 +100,7 @@ type RollupReadRow = Pick<
   visitors?: number;
   bounces?: number;
   schemaVersion?: number;
-  rowKind?: "rollup" | "event" | "event_hour" | "event_hour_overflow";
+  rowKind?: "rollup" | "event_hour" | "event_hour_overflow";
 };
 interface OverviewDetailVisitRow {
   siteId: string;
@@ -211,16 +211,11 @@ function addDetailVisit(
     }
     return;
   }
-  const isVisit = row.isVisit !== 0;
-  if (isVisit) accumulator.views += 1;
+  accumulator.views += 1;
   const visitorId = String(row.visitorId ?? "").trim();
   if (visitorId) accumulator.visitors.add(visitorId);
-  addOverviewSessionCount(
-    accumulator.sessionCounts,
-    row.sessionId,
-    isVisit ? 1 : 0,
-  );
-  if (isVisit && typeof row.durationMs === "number" && row.durationMs >= 0) {
+  addOverviewSessionCount(accumulator.sessionCounts, row.sessionId, 1);
+  if (typeof row.durationMs === "number" && row.durationMs >= 0) {
     accumulator.durationMsSum += row.durationMs;
     accumulator.durationMsCount += 1;
   }
@@ -270,16 +265,6 @@ function addStoredRollup(
     }
     return;
   }
-  if (row.rowKind === "event") {
-    const visitorId = String(row.visitorSetJson ?? "").trim();
-    if (visitorId) accumulator.visitors.add(visitorId);
-    addOverviewSessionCount(
-      accumulator.sessionCounts,
-      String(row.sessionCountsJson ?? ""),
-      0,
-    );
-    return;
-  }
   accumulator.views += Number(row.views ?? 0);
   accumulator.durationMsSum += Number(row.durationMsSum ?? 0);
   accumulator.durationMsCount += Number(row.durationMsCount ?? 0);
@@ -291,6 +276,40 @@ function addStoredRollup(
   )) {
     addOverviewSessionCount(accumulator.sessionCounts, sessionId, count);
   }
+}
+function overviewFromOverflowRollup(row: RollupReadRow): OverviewAggregateRow {
+  return {
+    views: Number(row.views ?? 0),
+    sessions: Number(row.overflowSessions ?? row.sessions ?? 0),
+    visitors: Number(row.overflowVisitors ?? row.visitors ?? 0),
+    bounces: Number(row.overflowBounces ?? row.bounces ?? 0),
+    totalDuration: Number(row.durationMsSum ?? 0),
+    durationViews: Number(row.durationMsCount ?? 0),
+  };
+}
+function mergeOverflowRollupsIntoTrendRows(
+  siteId: string,
+  baseRows: SiteTrendRow[],
+  overflowRows: readonly RollupReadRow[],
+  buckets: ReturnType<typeof buildTimeBuckets>,
+): SiteTrendRow[] {
+  const byBucket = new Map(baseRows.map((row) => [row.bucket, row]));
+  for (const row of overflowRows) {
+    const bucket = bucketIndexForTimestamp(
+      buckets,
+      row.hourBucket * ONE_HOUR_MS,
+    );
+    if (bucket === null) continue;
+    byBucket.set(bucket, {
+      siteId,
+      bucket,
+      timestampMs: timeBucketTimestamp(buckets, bucket),
+      ...overviewFromOverflowRollup(row),
+    });
+  }
+  return [...byBucket.values()].sort(
+    (left, right) => left.bucket - right.bucket,
+  );
 }
 function overviewFromAccumulator(
   accumulator: MetricAccumulator,
@@ -822,7 +841,7 @@ export async function queryOverviewForSitesFromHourlyRollupsPartial(
         overflowSites.add(rollup.siteId);
         continue;
       }
-      if (rollup.rowKind === "event_hour" || rollup.rowKind === "event") {
+      if (rollup.rowKind === "event_hour") {
         sitesWithEventFallback.add(rollup.siteId);
       } else if (
         Math.abs(Number(rollup.schemaVersion ?? 1)) >=
@@ -858,20 +877,7 @@ export async function queryOverviewForSitesFromHourlyRollupsPartial(
       if (overflowSites.has(siteId)) continue;
       const directOverflow = storedOverflowBySite.get(siteId);
       if (directOverflow) {
-        result.set(siteId, {
-          views: Number(directOverflow.views ?? 0),
-          sessions: Number(
-            directOverflow.overflowSessions ?? directOverflow.sessions ?? 0,
-          ),
-          visitors: Number(
-            directOverflow.overflowVisitors ?? directOverflow.visitors ?? 0,
-          ),
-          bounces: Number(
-            directOverflow.overflowBounces ?? directOverflow.bounces ?? 0,
-          ),
-          totalDuration: Number(directOverflow.durationMsSum ?? 0),
-          durationViews: Number(directOverflow.durationMsCount ?? 0),
-        });
+        result.set(siteId, overviewFromOverflowRollup(directOverflow));
         continue;
       }
       result.set(
@@ -970,18 +976,6 @@ function addRollupToTrend(
         hourStartMs,
       );
     }
-    return;
-  }
-  if (rollup.rowKind === "event") {
-    const visitorId = String(rollup.visitorSetJson ?? "").trim();
-    if (visitorId) bucketAccumulator.visitors.add(visitorId);
-    addSessionCount(
-      trend.sessionCounts,
-      trend.sessionFirstAt,
-      String(rollup.sessionCountsJson ?? ""),
-      0,
-      hourStartMs,
-    );
     return;
   }
   bucketAccumulator.views += Number(rollup.views ?? 0);
@@ -1144,43 +1138,6 @@ function addStoredRollupToOverviewAndTrend(
     }
     return;
   }
-  if (row.rowKind === "event") {
-    const visitorId = String(row.visitorSetJson ?? "").trim();
-    const sessionId = String(row.sessionCountsJson ?? "").trim();
-    let bucketAccumulator: BucketAccumulator | null = null;
-    if (trend) {
-      const bucket = bucketIndexForTimestamp(buckets, hourStartMs);
-      if (bucket !== null) {
-        bucketAccumulator = ensureTrendBucket(
-          trend,
-          bucket,
-          timeBucketTimestamp(buckets, bucket),
-        );
-      }
-    }
-    const hourEndMs = hourStartMs + ONE_HOUR_MS - 1;
-    if (visitorId) {
-      overview.visitors.add(visitorId);
-      bucketAccumulator?.visitors.add(visitorId);
-      if (recent?.wantsVisitors(hourEndMs))
-        recent.visitor(visitorId, hourEndMs);
-    }
-    if (sessionId) {
-      addOverviewSessionCount(overview.sessionCounts, sessionId, 0);
-      if (recent?.wantsSessions(hourEndMs))
-        recent.session(sessionId, hourEndMs);
-      if (trend) {
-        addSessionCount(
-          trend.sessionCounts,
-          trend.sessionFirstAt,
-          sessionId,
-          0,
-          hourStartMs,
-        );
-      }
-    }
-    return;
-  }
   const visitors = parseJsonStringArray(row.visitorSetJson);
   const sessions = parseSessionCountsJson(row.sessionCountsJson);
 
@@ -1253,11 +1210,10 @@ function addDetailToTrend(
     }
     return;
   }
-  const isVisit = row.isVisit !== 0;
-  if (isVisit) bucketAccumulator.views += 1;
+  bucketAccumulator.views += 1;
   const visitorId = String(row.visitorId ?? "").trim();
   if (visitorId) bucketAccumulator.visitors.add(visitorId);
-  if (isVisit && typeof row.durationMs === "number" && row.durationMs >= 0) {
+  if (typeof row.durationMs === "number" && row.durationMs >= 0) {
     bucketAccumulator.durationMsSum += row.durationMs;
     bucketAccumulator.durationMsCount += 1;
   }
@@ -1265,7 +1221,7 @@ function addDetailToTrend(
     trend.sessionCounts,
     trend.sessionFirstAt,
     row.sessionId,
-    isVisit ? 1 : 0,
+    1,
     row.startedAt,
   );
 }
@@ -1608,7 +1564,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
         overflowTrendSites.add(rollup.siteId);
         continue;
       }
-      if (rollup.rowKind === "event_hour" || rollup.rowKind === "event") {
+      if (rollup.rowKind === "event_hour") {
         sitesWithEventFallback.add(rollup.siteId);
       } else if (
         Math.abs(Number(rollup.schemaVersion ?? 1)) >=
@@ -1782,15 +1738,7 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       const canServeTrend = !overflowTrendSites.has(siteId);
       if (canServeOverview) {
         if (overflowRows && overflowRows.length === 1) {
-          const row = overflowRows[0]!;
-          overview.set(siteId, {
-            views: Number(row.views ?? 0),
-            sessions: Number(row.overflowSessions ?? row.sessions ?? 0),
-            visitors: Number(row.overflowVisitors ?? row.visitors ?? 0),
-            bounces: Number(row.overflowBounces ?? row.bounces ?? 0),
-            totalDuration: Number(row.durationMsSum ?? 0),
-            durationViews: Number(row.durationMsCount ?? 0),
-          });
+          overview.set(siteId, overviewFromOverflowRollup(overflowRows[0]!));
         } else {
           const accumulator =
             overviewBySite.get(siteId) ?? createMetricAccumulator();
@@ -1799,43 +1747,20 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       }
       let trendRows: SiteTrendRow[] | undefined;
       if (trend && canServeTrend) {
-        if (overflowRows && overflowRows.length > 0) {
-          const baseTrendRows = trendRowsFromAccumulator(
-            siteId,
-            trendBySite?.get(siteId) ?? createSiteTrendAccumulator(),
-            buckets,
-          );
-          const byBucket = new Map(
-            baseTrendRows.map((row) => [row.bucket, row]),
-          );
-          for (const row of overflowRows) {
-            const bucket = bucketIndexForTimestamp(
-              buckets,
-              row.hourBucket * ONE_HOUR_MS,
-            );
-            if (bucket === null) continue;
-            byBucket.set(bucket, {
-              siteId,
-              bucket,
-              timestampMs: timeBucketTimestamp(buckets, bucket),
-              views: Number(row.views ?? 0),
-              visitors: Number(row.overflowVisitors ?? row.visitors ?? 0),
-              sessions: Number(row.overflowSessions ?? row.sessions ?? 0),
-              bounces: Number(row.overflowBounces ?? row.bounces ?? 0),
-              totalDuration: Number(row.durationMsSum ?? 0),
-              durationViews: Number(row.durationMsCount ?? 0),
-            });
-          }
-          trendRows = [...byBucket.values()].sort(
-            (left, right) => left.bucket - right.bucket,
-          );
-        } else {
-          trendRows = trendRowsFromAccumulator(
-            siteId,
-            trendBySite?.get(siteId) ?? createSiteTrendAccumulator(),
-            buckets,
-          );
-        }
+        const baseTrendRows = trendRowsFromAccumulator(
+          siteId,
+          trendBySite?.get(siteId) ?? createSiteTrendAccumulator(),
+          buckets,
+        );
+        trendRows =
+          overflowRows && overflowRows.length > 0
+            ? mergeOverflowRollupsIntoTrendRows(
+                siteId,
+                baseTrendRows,
+                overflowRows,
+                buckets,
+              )
+            : baseTrendRows;
         trend.set(siteId, trendRows);
       }
       if (!canServeOverview || overflowRows) continue;
@@ -2389,7 +2314,7 @@ export async function queryTrendForSitesFromHourlyRollupsPartial(
         overflowSites.add(rollup.siteId);
         continue;
       }
-      if (rollup.rowKind === "event_hour" || rollup.rowKind === "event") {
+      if (rollup.rowKind === "event_hour") {
         sitesWithEventFallback.add(rollup.siteId);
       } else if (
         Math.abs(Number(rollup.schemaVersion ?? 1)) >=
@@ -2427,29 +2352,13 @@ export async function queryTrendForSitesFromHourlyRollupsPartial(
       const overflowRows = storedOverflowBySite.get(siteId);
       if (overflowRows && overflowRows.length > 0) {
         const baseRows = trendRowsFromAccumulator(siteId, trend, buckets);
-        const byBucket = new Map(baseRows.map((row) => [row.bucket, row]));
-        for (const row of overflowRows) {
-          const bucket = bucketIndexForTimestamp(
-            buckets,
-            row.hourBucket * ONE_HOUR_MS,
-          );
-          if (bucket === null) continue;
-          byBucket.set(bucket, {
-            siteId,
-            bucket,
-            timestampMs: timeBucketTimestamp(buckets, bucket),
-            views: Number(row.views ?? 0),
-            visitors: Number(row.overflowVisitors ?? row.visitors ?? 0),
-            sessions: Number(row.overflowSessions ?? row.sessions ?? 0),
-            bounces: Number(row.overflowBounces ?? row.bounces ?? 0),
-            totalDuration: Number(row.durationMsSum ?? 0),
-            durationViews: Number(row.durationMsCount ?? 0),
-          });
-        }
         result.set(
           siteId,
-          [...byBucket.values()].sort(
-            (left, right) => left.bucket - right.bucket,
+          mergeOverflowRollupsIntoTrendRows(
+            siteId,
+            baseRows,
+            overflowRows,
+            buckets,
           ),
         );
         continue;

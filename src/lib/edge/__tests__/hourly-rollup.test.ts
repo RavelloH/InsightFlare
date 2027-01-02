@@ -1599,4 +1599,69 @@ describe("hourly visit rollups", () => {
 
     d1.close();
   });
+
+  it("clears empty stale schema_version <= 0 placeholders and skips dirty or unsealed hours blocked by open visits", async () => {
+    const { d1, env } = createEnv();
+    const hourMs = 60 * 60 * 1000;
+    const baseHour = 500_000;
+    const scheduledTime = (baseHour + 15) * hourMs;
+
+    // Seed site-1 sealed through baseHour + 1 with an empty schema_version=0 placeholder at baseHour
+    // and an active open visit at baseHour + 1 that blocks dirty recomputation at baseHour + 1
+    // as well as advancing into baseHour + 2.
+    d1.db
+      .prepare(
+        `INSERT INTO visit_hourly_aggregation_state (site_id, site_pk, aggregated_until_hour, lag_hours)
+         VALUES (?, ?, ?, 1)`,
+      )
+      .run("site-1", 1, baseHour + 1);
+    d1.db
+      .prepare(
+        `INSERT INTO visit_hourly_rollups (site_id, site_pk, hour_bucket, input_cutoff_ms, schema_version)
+         VALUES (?, ?, ?, 0, 0)`,
+      )
+      .run("site-1", 1, baseHour);
+    d1.db
+      .prepare(
+        `INSERT INTO event_dirty_hours (site_pk, hour_bucket) VALUES (?, ?)`,
+      )
+      .run(1, baseHour + 1);
+    insertVisit(d1, {
+      visitId: "open-visit-blocks-dirty",
+      visitorId: "v-open",
+      sessionId: "s-open",
+      status: "open",
+      startedAt: (baseHour + 1) * hourMs + 1_000,
+      lastActivityAt: scheduledTime - 5 * 60 * 1000,
+      durationMs: null,
+    });
+    // Also insert a closed visit at baseHour + 2 so startHour <= endHour, blocked by the open visit at baseHour + 1.
+    insertVisit(d1, {
+      visitId: "closed-visit-after-open",
+      visitorId: "v-closed",
+      sessionId: "s-closed",
+      status: "complete",
+      startedAt: (baseHour + 2) * hourMs + 1_000,
+      durationMs: 1_000,
+    });
+
+    const outcome = await runHourlyAggregation(env, scheduledTime);
+    expect(outcome.status).toBe("success");
+    expect(outcome.summary?.sitesProcessed).toBe(1);
+
+    // The empty schema_version = 0 placeholder at baseHour was cleaned up (deleted).
+    const remainingPlaceholder = d1.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+      )
+      .get(baseHour) as Row;
+    expect(remainingPlaceholder.count).toBe(0);
+
+    // Now run again with only the open visit blocking baseHour + 2 (no safe dirty hours left).
+    const blockedRun = await runHourlyAggregation(env, scheduledTime);
+    expect(blockedRun.status).toBe("skipped");
+    expect(blockedRun.summary?.sitesBlockedByOpenVisit).toBe(1);
+
+    d1.close();
+  });
 });
