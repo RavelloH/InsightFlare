@@ -89,6 +89,14 @@ describe("notification preferences", () => {
     });
   });
 
+  it("takes an unreadable email range as nothing", () => {
+    for (const emailScope of ["all", false, []]) {
+      expect(
+        normalizeNotificationPreferences({ emailScope }).emailScope,
+      ).toEqual({ teamIds: [], siteIds: [] });
+    }
+  });
+
   it("checks channel and unread attention rules", () => {
     const preferences = normalizeNotificationPreferences({
       email: false,

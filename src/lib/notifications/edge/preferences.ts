@@ -77,7 +77,13 @@ function idsOrAll(value: unknown): string[] | null {
 }
 
 function emailScopeOf(value: unknown): NotificationPreferences["emailScope"] {
-  const raw = isRecord(value) ? value : {};
+  if (value === undefined || value === null) {
+    return { teamIds: null, siteIds: null };
+  }
+  if (!isRecord(value) || Array.isArray(value)) {
+    return { teamIds: [], siteIds: [] };
+  }
+  const raw = value;
   return { teamIds: idsOrAll(raw.teamIds), siteIds: idsOrAll(raw.siteIds) };
 }
 

@@ -67,8 +67,9 @@ export function PersonalChannelsCard({
       }
       channels={channels.channels}
       loading={channels.loading || preferences.isPending}
-      failed={channels.failed}
-      reload={channels.reload}
+      // Without the preferences the email channel would just be missing.
+      failed={channels.failed || (preferences.isError && !preferences.data)}
+      reload={() => Promise.all([channels.reload(), preferences.refetch()])}
     />
   );
 }

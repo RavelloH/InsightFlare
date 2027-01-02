@@ -303,6 +303,18 @@ describe("the personal channels", () => {
     await vi.waitFor(() => expect(named(copy.confirm)).toHaveLength(0));
   });
 
+  it("does not drop the email channel when it cannot be read", async () => {
+    request.mockImplementation((async (path: string) => {
+      if (path === "notifications/preferences") throw new Error("down");
+      return { channels: [] };
+    }) as never);
+    await render();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(copy.loadFailed),
+    );
+    expect(document.body.textContent).not.toContain(copy.empty);
+  });
+
   it("pauses the email channel without touching its range", async () => {
     preferences = {
       email: true,
