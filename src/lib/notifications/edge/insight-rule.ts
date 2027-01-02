@@ -22,6 +22,7 @@ import {
   readInsightGoalNames,
   readLastInsightChangeId,
 } from "@/lib/edge/insights/insight-store";
+import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import { dueInsightDay } from "@/lib/insights/calendar";
 import { causeOfSignal } from "@/lib/insights/cause";
@@ -302,25 +303,53 @@ export async function evaluateInsightRule(
       };
 }
 
+function messageRows() {
+  const messages = scan(schema.notification_messages);
+  return project(messages, {
+    receiverId: messages.columns.user_id,
+    ruleId: messages.columns.rule_id,
+    type: messages.columns.type,
+    createdAt: messages.columns.created_at,
+    dataJson: messages.columns.data_json,
+  });
+}
+
+/** Where a receiver of a rule finds what it was told before. */
+function toldRows(
+  receiver: "user" | "channel",
+): ReturnType<typeof messageRows> {
+  if (receiver === "user") return messageRows();
+  const deliveries = scan(schema.notification_deliveries);
+  // The same columns from another table.
+  return project(deliveries, {
+    receiverId: deliveries.columns.channel_id,
+    ruleId: deliveries.columns.rule_id,
+    type: deliveries.columns.type,
+    createdAt: deliveries.columns.created_at,
+    dataJson: deliveries.columns.data_json,
+  }) as unknown as ReturnType<typeof messageRows>;
+}
+
 /**
- * The last change that each person has heard about from this rule since its
+ * The last change that each receiver has heard about from this rule since its
  * last complete run. A run that broke off is done again, but nobody should get
  * the same message twice.
  */
-export async function readToldInsights(
+async function readToldInsights(
   env: DatabaseEnv,
   rule: NotificationRule,
+  receiver: "user" | "channel",
   /** For what is sent at once: the time from which on changes were sent. */
   liveSince?: number,
 ): Promise<ReadonlyMap<string, number>> {
-  const messages = scan(schema.notification_messages);
+  const rows = toldRows(receiver);
   const recent = filter(
-    messages,
+    rows,
     and(
-      eq(messages.columns.rule_id, param(rule.id)),
-      eq(messages.columns.type, param("insight")),
+      eq(rows.columns.ruleId, param(rule.id)),
+      eq(rows.columns.type, param("insight")),
       gte(
-        messages.columns.created_at,
+        rows.columns.createdAt,
         param(liveSince ?? rule.lastTriggeredAt ?? 0),
       ),
     ),
@@ -328,57 +357,55 @@ export async function readToldInsights(
   const { results } = await createD1DatabaseClient(env.DB).all(
     compileD1Query(
       aggregate(recent, {
-        groupBy: { userId: recent.columns.user_id },
+        groupBy: { receiverId: recent.columns.receiverId },
         aggregates: {
           upTo: max(
             jsonExtractText(
-              recent.columns.data_json,
+              recent.columns.dataJson,
               param(liveSince === undefined ? "$.upTo" : "$.liveUpTo"),
             ),
           ),
         },
       }),
-      { tag: "notifications.notification_messages.told_insights" },
+      { tag: "notifications.insights.told" },
     ),
   );
-  return new Map(results.map(({ userId, upTo }) => [userId, Number(upTo)]));
+  return new Map(
+    results.map(({ receiverId, upTo }) => [receiverId, Number(upTo)]),
+  );
 }
 
-/** When each person was last told about insights while they happened. */
-export async function readLiveReceipts(
+/** When each receiver was last told about insights while they happened. */
+async function readLiveReceipts(
   env: DatabaseEnv,
   rule: NotificationRule,
+  receiver: "user" | "channel",
   now: number,
 ): Promise<ReadonlyMap<string, ReadonlyMap<string, number>>> {
-  const messages = scan(schema.notification_messages);
+  const rows = toldRows(receiver);
   const recent = filter(
-    messages,
+    rows,
     and(
-      eq(messages.columns.rule_id, param(rule.id)),
-      eq(messages.columns.type, param("insight")),
-      gte(messages.columns.created_at, param(now - LIVE_RECEIPT_SECONDS)),
-      isNotNull(
-        jsonExtractText(messages.columns.data_json, param("$.liveUpTo")),
-      ),
+      eq(rows.columns.ruleId, param(rule.id)),
+      eq(rows.columns.type, param("insight")),
+      gte(rows.columns.createdAt, param(now - LIVE_RECEIPT_SECONDS)),
+      isNotNull(jsonExtractText(rows.columns.dataJson, param("$.liveUpTo"))),
     ),
   );
   const { results } = await createD1DatabaseClient(env.DB).all(
     compileD1Query(
       project(recent, {
-        userId: recent.columns.user_id,
-        createdAt: recent.columns.created_at,
-        insights: jsonExtractText(
-          recent.columns.data_json,
-          param("$.insights"),
-        ),
+        receiverId: recent.columns.receiverId,
+        createdAt: recent.columns.createdAt,
+        insights: jsonExtractText(recent.columns.dataJson, param("$.insights")),
       }),
-      { tag: "notifications.notification_messages.live_receipts" },
+      { tag: "notifications.insights.live_receipts" },
     ),
   );
   const receipts = new Map<string, Map<string, number>>();
-  for (const { userId, createdAt, insights } of results) {
-    const told = receipts.get(userId) ?? new Map<string, number>();
-    receipts.set(userId, told);
+  for (const { receiverId, createdAt, insights } of results) {
+    const told = receipts.get(receiverId) ?? new Map<string, number>();
+    receipts.set(receiverId, told);
     for (const { insightId } of JSON.parse(
       insights ?? "[]",
     ) as InsightNotificationItem[])
@@ -386,4 +413,37 @@ export async function readLiveReceipts(
         told.set(insightId, Math.max(createdAt, told.get(insightId) ?? 0));
   }
   return receipts;
+}
+
+/** What of the insights of a run a receiver has not heard of yet. */
+export async function readUnheardInsights(
+  env: DatabaseEnv,
+  rule: NotificationRule,
+  insights: NonNullable<
+    Extract<
+      NotificationRuleEvaluationResult,
+      { status: "triggered" }
+    >["insights"]
+  >,
+  receiver: "user" | "channel",
+): Promise<(receiverId: string) => InsightNotificationItem[]> {
+  const isLive = "liveUpTo" in insights;
+  const told = await readToldInsights(
+    env,
+    rule,
+    receiver,
+    isLive ? insights.since : undefined,
+  );
+  const toldLive = isLive ? null : insights.toldLive;
+  const receipts =
+    toldLive && toldLive.size > 0
+      ? await readLiveReceipts(env, rule, receiver, Math.floor(appNow() / 1000))
+      : null;
+  return (receiverId) =>
+    insights.items.filter(
+      ({ changeId, insightId = "" }) =>
+        changeId > (told.get(receiverId) ?? 0) &&
+        (receipts?.get(receiverId)?.get(insightId) ?? 0) <
+          (toldLive?.get(insightId) ?? Infinity),
+    );
 }

@@ -583,6 +583,43 @@ export async function deleteNotificationChannel(
   }
 }
 
+export interface SendingChannel {
+  id: string;
+  locale: string;
+  timeZone: string;
+  /** Null for every site of the team. */
+  siteIds: string[] | null;
+  targetVersion: number;
+}
+
+/** The channels among these that messages of the team may leave for now. */
+export async function listSendingChannels(
+  env: Env,
+  teamId: string,
+  channelIds: readonly string[],
+): Promise<SendingChannel[]> {
+  if (!notificationChannelsEnabled(env) || channelIds.length === 0) return [];
+  const rows = channelRows();
+  const matching = filter(
+    rows,
+    and(
+      eq(rows.columns.teamId, param(teamId)),
+      eq(rows.columns.enabled, param(1)),
+      inList(rows.columns.id, channelIds),
+    ),
+  );
+  const { results } = await database(env).all(
+    compileD1Query(matching, { tag: "notifications.channels.sending" }),
+  );
+  return results.map((row) => ({
+    id: String(row.id),
+    locale: row.locale,
+    timeZone: row.timeZone,
+    siteIds: readScope(row.scopeJson).siteIds,
+    targetVersion: row.targetVersion,
+  }));
+}
+
 /** Refuses channels a rule of this team and site may not send to. */
 export async function requireRuleChannels(
   env: Env,
