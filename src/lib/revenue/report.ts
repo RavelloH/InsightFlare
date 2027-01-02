@@ -228,10 +228,11 @@ export interface RevenueOrdersPage {
   readonly pagination: PaginationMeta;
 }
 
-/** Gross of one value; buckets without a purchase are left out. */
+/** Amounts of one value; buckets without a purchase or refund are left out. */
 export interface RevenueValuePoint {
   readonly bucket: number;
   readonly grossMinor: string;
+  readonly refundsMinor: string;
 }
 type WithPoints<T> = T & { readonly points: readonly RevenueValuePoint[] };
 
@@ -483,15 +484,21 @@ export function buildRevenueBreakdownTrend(
     row: Row;
     groups: readonly (RevenueFactGroup & { readonly bucket: number })[];
   }) => {
-    const buckets = new Map<number, bigint>();
-    for (const { fact, bucket, amount } of members)
-      if (fact === "purchase")
-        buckets.set(bucket, (buckets.get(bucket) ?? 0n) + amount);
+    const buckets = new Map<number, Record<"purchase" | "refund", bigint>>();
+    for (const { fact, bucket, amount } of members) {
+      const sums = buckets.get(bucket) ?? { purchase: 0n, refund: 0n };
+      sums[fact] += amount;
+      buckets.set(bucket, sums);
+    }
     return {
       ...row,
       points: [...buckets]
         .sort(([a], [b]) => a - b)
-        .map(([bucket, gross]) => ({ bucket, grossMinor: gross.toString() })),
+        .map(([bucket, { purchase, refund }]) => ({
+          bucket,
+          grossMinor: purchase.toString(),
+          refundsMinor: refund.toString(),
+        })),
     };
   };
   return {

@@ -2114,6 +2114,8 @@ revenue:
   cumulative: "累計収益"
   viewRevenue: "収益"
   viewComposition: "内訳"
+  compositionMeasure: '内訳の金額'
+  cumulativeNet: '累計純収益'
   compositionBy: "内訳の基準"
   otherSeries: "その他"
   cumulativeGross: "累計購入総額"
