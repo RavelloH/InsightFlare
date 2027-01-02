@@ -528,18 +528,19 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "settings.tracking.get": {
     summary: "Get tracking settings",
     description:
-      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, allowed domains, and excluded paths.",
+      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and normalized legacy allowedDomains and excludedPaths projections (empty when governed by versioned blocking rules, v1 or v2). For legacy allowedDomains, GET returns the normalized legacy list without adding the site's primary domain; domain restriction applies only when entries compile into executable collector allow rules, whereas an empty list or a legacy list with zero compiled rules imposes no domain allowlist restriction.",
   },
   "settings.tracking.update": {
     summary: "Update tracking settings",
     description:
-      "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load.",
+      "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned blocking rules (v1 or v2) govern that field, and `allowedDomains` is rejected with a validation error (`validation_failed`) if it contains more than 200 distinct normalized entries or if a non-empty list compiles no executable collector allow rule.",
     fields: {
       trackingStrength:
         "How visitors are identified: `strong`, `smart` (default), or `weak`. See the tracking settings guide.",
       allowedDomains:
-        "Hostnames allowed to send data. Empty allows the site's own domain.",
-      excludedPaths: "Path patterns that are never recorded.",
+        "Legacy domain allowlist (up to 200 distinct normalized hostnames). When non-empty, domain restriction applies to entries that compile into executable collector allow rules (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected with a validation error if versioned blocking rules (v1 or v2) govern domains, if the normalized list exceeds 200 distinct entries, or if a non-empty list compiles no executable collector allow rule.",
+      excludedPaths:
+        "Legacy path patterns that are never recorded. Rejected if versioned blocking rules (v1 or v2) govern paths.",
     },
     requestExample: {
       trackQuery: true,

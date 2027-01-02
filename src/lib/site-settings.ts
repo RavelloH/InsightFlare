@@ -78,7 +78,7 @@ export const DEFAULT_SITE_SETTINGS = {
 
 const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
 const FALSE_VALUES = new Set(["0", "false", "no", "off"]);
-const MAX_LIST_ITEMS = 200;
+export const MAX_LIST_ITEMS = 200;
 const MAX_LIST_ITEM_LENGTH = 255;
 
 function normalizeBoolean(input: unknown, fallback: boolean): boolean {
