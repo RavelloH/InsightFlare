@@ -36,6 +36,7 @@ import {
 import { DoDiagnosticPanel } from "./do-diagnostic-panel";
 import { ErrorsView } from "./errors-view";
 import { HotspotsView } from "./hotspots-view";
+import { LocalRuntimePanel } from "./local-runtime-panel";
 import type {
   ErrorsData,
   HotspotsData,
@@ -52,6 +53,9 @@ import {
   updatePerformanceUrl,
 } from "./performance-url-state";
 import { SamplesView } from "./samples-view";
+
+// The build for Cloudflare leaves out what is behind this.
+const LOCAL_OBSERVABILITY = import.meta.env.VITE_LOCAL_OBSERVABILITY === "1";
 
 const SAMPLE_FILTERS_CLEARED = {
   sampleQueryId: null,
@@ -343,9 +347,10 @@ export function SystemPerformanceClient({
     <div className="space-y-6">
       <PageHeading
         title={copy.title}
-        subtitle={[copy.subtitle, copy.sampledHint].join(
-          locale === "en" ? " " : "",
-        )}
+        subtitle={[
+          copy.subtitle,
+          LOCAL_OBSERVABILITY ? copy.localHint : copy.sampledHint,
+        ].join(locale === "en" ? " " : "")}
         actions={
           <>
             {tab !== "do" && !featureSetup ? (
@@ -399,6 +404,14 @@ export function SystemPerformanceClient({
       )}
       {limited && !blocking ? (
         <p className="text-xs text-muted-foreground">{copy.status.limited}</p>
+      ) : null}
+      {LOCAL_OBSERVABILITY && tab === "overview" && !featureSetup ? (
+        <LocalRuntimePanel
+          locale={locale}
+          copy={copy}
+          from={timeWindow.from}
+          to={timeWindow.to}
+        />
       ) : null}
       <AutoResizer initial={false} duration={0.2}>
         <AutoTransition

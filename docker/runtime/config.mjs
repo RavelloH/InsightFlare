@@ -15,6 +15,12 @@ import { fileURLToPath } from "node:url";
 
 import { WORKERD_CONFIG } from "./volume.mjs";
 
+/** What a binding of Analytics Engine writes here: see observability.mjs. */
+const OBSERVED = {
+  REQUEST_ANALYTICS: "requests",
+  INVOCATION_METRICS: "invocations",
+};
+
 // Settings of the application that an operator may set. Values stay in the
 // environment: the configuration only names them.
 const PASSED_ON = [
@@ -57,12 +63,13 @@ export const everyAddress = () =>
 /**
  * @param {{
  *   application: string, data: string, run: string, port: number,
- *   env: NodeJS.ProcessEnv, extend?: (context: object) => {
+ *   env: NodeJS.ProcessEnv, observabilitySocket?: string, extend?: (context: object) => {
  *     place?: object, names?: string[], services?: string[],
  *     bindings?: string[], workers?: string,
  *   },
  * }} options `extend` adds what the E2E tests need and the image does not have;
- *   the image holds no such module.
+ *   the image holds no such module. `observabilitySocket` is where the data
+ *   points go; without it there are no bindings for them.
  * @returns {string} the path of the configuration
  */
 export function writeConfig(options) {
@@ -106,6 +113,14 @@ export function writeConfig(options) {
   // For workerd's own modules, which ask for RPC.
   const builtIn = `compatibilityDate="2026-03-01"`;
   const front = fileURLToPath(new URL("front.mjs", import.meta.url));
+  const observed = options.observabilitySocket
+    ? (wrangler.analytics_engine_datasets ?? []).filter(
+        ({ binding }) => OBSERVED[binding],
+      )
+    : [];
+  const metrics = fileURLToPath(
+    new URL("observability-binding.mjs", import.meta.url),
+  );
 
   const text = `using Workerd = import "/workerd/workerd.capnp";
 
@@ -121,10 +136,20 @@ const config :Workerd.Config = (
     `(name="kv-data",disk=(path=${q(path.join(data, "kv"))},writable=true))`,
     `(name="database",external=(address=${q(`unix:${path.join(run, "sqlite.sock")}`)},http=()))`,
     `(name="internet",network=(allow=${env.INSIGHTFLARE_ALLOW_PRIVATE_NETWORK === "1" ? `["public","private"]` : `["public"]`},tlsOptions=(trustBrowserCas=true)))`,
+    ...(observed.length > 0
+      ? [
+          `(name="observability",external=(address=${q(`unix:${options.observabilitySocket}`)},http=()))`,
+        ]
+      : []),
     ...(extra.services ?? []),
   ])},
   sockets=[(name="http",address=${q(`${everyAddress()}:${port}`)},http=(),service="front")],
-  logging=(structuredLogging=true)
+  logging=(structuredLogging=true)${
+    observed.length > 0
+      ? `,
+  extensions=[(modules=[(name="insightflare:metrics",internal=true,esModule=embed ${q(metrics)})])]`
+      : ""
+  }
 );
 
 const front :Workerd.Worker = (
@@ -160,6 +185,10 @@ const app :Workerd.Worker = (
         `(name=${q(name)},kvNamespace=(name="kv",props=(json=${q(q({ namespace: name }))})))`,
     ),
     `(name="DB",wrapped=(moduleName="cloudflare-internal:d1-api",innerBindings=[(name="fetcher",service="database")]))`,
+    ...observed.map(
+      ({ binding }) =>
+        `(name=${q(binding)},wrapped=(moduleName="insightflare:metrics",innerBindings=[(name="dataset",text=${q(OBSERVED[binding])}),(name="service",service="observability")]))`,
+    ),
     ...(extra.bindings ?? []),
     ...variables,
   ])}

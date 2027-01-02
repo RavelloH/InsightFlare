@@ -5117,6 +5117,8 @@ systemSettings:
   analyticsEngineDisabledHint: Analytics Engine が有効化され Worker が再デプロイされるまで、Analytics Engine 設定はロックされます。
   analyticsEngineManagedTitle: "Analytics Engine の読み取り認証情報はデプロイ側で管理されています"
   analyticsEngineManagedDescription: "アカウント ID と API トークンは Worker 変数 INSIGHTFLARE_AE_ACCOUNT_ID と INSIGHTFLARE_AE_API_TOKEN から読み込まれます。変更する場合は InsightFlare のデプロイ元で行ってください。"
+  analyticsEngineLocalTitle: "データはこのサーバーに保存されます"
+  analyticsEngineLocalDescription: "リクエスト観測とパフォーマンスのデータはサーバー自身のディスクに保存されるため、Cloudflare アカウントは不要です。保存量は INSIGHTFLARE_OBSERVABILITY で設定します。"
   analyticsEngineOpenCloudflare: Cloudflare Analytics Engine を開く
   analyticsEngineGuideTitle: Analytics Engine 認証情報を取得
   analyticsEngineGuideDescription: Analytics Engine には Cloudflare
@@ -5215,6 +5217,25 @@ systemPerformance:
   title: "システムパフォーマンス"
   subtitle: "Worker と Durable Object の処理時間、D1 コスト、エラー。"
   sampledHint: "データは Analytics Engine のサンプリングに基づく推定値です。"
+  localHint: "すべてのリクエストをこのサーバーに記録しています。"
+  server:
+    title: "サーバー"
+    description: "InsightFlare が動作しているコンテナです。1 分ごとに記録します。"
+    highest: "最大 {value}"
+    cpu: "プロセッサ"
+    memory: "メモリ"
+    database: "メインデータベース"
+    free: "ボリュームの空き {value}"
+    writeWait: "書き込みの最長待ち時間"
+    reportWait: "レポートの最長待ち時間"
+    ended: "{count} 件がタイムアウトまたは拒否"
+    store: "このデータの使用量"
+    since: "{day} から（UTC）"
+    unavailable: "現在このデータを読み取れません。収集には影響しません。"
+    paused: "ディスクの空きが少ないか書き込めないため、記録を一時停止しています。収集には影響しません。"
+    dropped: "サービス開始以降、{count} 件の記録を破棄しました。"
+    damaged: "次の日付のファイルは破損しているため除外しています：{days}。"
+    noData: "この期間のデータはまだありません。起動の 1 分後から表示されます。"
   refresh: "更新"
   loading: "読み込み中…"
   emptyValue: "—"

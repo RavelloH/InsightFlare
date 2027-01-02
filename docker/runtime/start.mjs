@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { saveVolume } from "./backup.mjs";
 import { writeConfig } from "./config.mjs";
 import { migrate } from "./migrate.mjs";
+import { OBSERVABILITY, observabilityLevel } from "./observability-schema.mjs";
 import {
   completeRestore,
   DATABASE,
@@ -39,6 +40,9 @@ const data = path.resolve(process.env.INSIGHTFLARE_DATA_DIR || "/data");
 const port = Number(process.env.PORT || 8787);
 const run = runDirectory();
 const file = path.join(data, DATABASE);
+
+/** Of what can be done without: the pauses before it starts again. */
+const OPTIONAL_PAUSES_MS = [1_000, 5_000, 30_000, 300_000];
 
 const STOP_MS = 8_000;
 const RESTARTS = 5;
@@ -168,6 +172,36 @@ function keepRunning(name, start, ready) {
   return launchAgain();
 }
 
+/**
+ * Keeps the container going without it: unlike the other two, it may stop as
+ * often as it likes.
+ */
+function keepTrying(name, start) {
+  let failures = 0;
+  const launchAgain = () => {
+    if (stopping) return;
+    const since = Date.now();
+    const child = start();
+    let ended = false;
+    const again = (reason) => {
+      if (ended) return;
+      ended = true;
+      children.delete(name);
+      if (stopping) return;
+      if (Date.now() - since > 600_000) failures = 0;
+      const pause = OPTIONAL_PAUSES_MS[Math.min(failures, 3)];
+      failures += 1;
+      console.error(
+        `[start] ${name} stopped (${reason}); again in ${pause / 1_000} s`,
+      );
+      setTimeout(launchAgain, pause);
+    };
+    child.once("error", (error) => again(error.message));
+    child.once("exit", (code, signal) => again(signal ?? code));
+  };
+  launchAgain();
+}
+
 async function stopChild(name) {
   const child = children.get(name);
   if (!child) return;
@@ -183,7 +217,7 @@ async function stop(code) {
   stopping = true;
   // workerd first: it still writes while open requests end.
   await stopChild("workerd");
-  await stopChild("database");
+  await Promise.all([stopChild("database"), stopChild("observability")]);
   rmSync(run, { recursive: true, force: true });
   process.exit(code);
 }
@@ -232,15 +266,16 @@ try {
     },
   });
   if (applied > 0) console.log(`[start] applied ${applied} migrations`);
+  const level = observabilityLevel(env);
+  const observabilitySocket = path.join(run, "observability.sock");
+  // The application asks this setting whether there is anything to show.
+  env.INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED = level ? "0" : "1";
   let extend;
   if (env.INSIGHTFLARE_E2E_EXTENSION) {
     // A module that scripts/e2e.ts mounts; the image has none.
     const url = pathToFileURL(env.INSIGHTFLARE_E2E_EXTENSION);
     extend = (await import(url.href)).default;
     console.warn("[start] runs with the stand-ins of the E2E tests");
-  } else {
-    // There is nothing to write to, and each visit would log a warning.
-    env.INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED ??= "1";
   }
   const config = writeConfig({
     application,
@@ -249,6 +284,7 @@ try {
     port,
     env,
     extend,
+    observabilitySocket: level ? observabilitySocket : undefined,
   });
   await keepRunning(
     "database",
@@ -269,6 +305,26 @@ try {
         child.once("exit", resolve);
       }),
   );
+  if (level)
+    keepTrying("observability", () =>
+      launch(
+        "observability",
+        process.execPath,
+        [
+          "--max-old-space-size=128",
+          path.join(here, "observability.mjs"),
+          JSON.stringify({
+            data,
+            database: file,
+            databaseSocket: path.join(run, "sqlite.sock"),
+            directory: path.join(data, OBSERVABILITY),
+            level,
+            socket: observabilitySocket,
+          }),
+        ],
+        { extra: "ipc" },
+      ),
+    );
   let since = started;
   await keepRunning("workerd", () => {
     const child = launch(

@@ -6,7 +6,6 @@
 // holds none of it, so that nothing here can act outside of a test.
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 // Every visitor is here, as with `wrangler dev`.
 const PLACE = {
@@ -24,10 +23,9 @@ const PLACE = {
 };
 
 const q = JSON.stringify;
-const metrics = fileURLToPath(new URL("metrics.mjs", import.meta.url));
 
 /** See writeConfig() in docker/runtime/config.mjs. */
-export default function extend({ data, env, wrangler }) {
+export default function extend({ data, env }) {
   const archive = path.join(data, "archive");
   mkdirSync(archive, { recursive: true });
   return {
@@ -39,24 +37,15 @@ export default function extend({ data, env, wrangler }) {
       `(name="archive",worker = .archive)`,
       `(name="archive-data",disk=(path=${q(archive)},writable=true))`,
       `(name="archive-objects",bucket=(path="r2",localDisk="archive-data"))`,
-      `(name="metrics",worker = .metrics)`,
     ],
     bindings: [
       `(name="ARCHIVE_BUCKET",r2Bucket=(name="archive",props=(json=${q(q({ bucket: "archive" }))})))`,
-      ...(wrangler.analytics_engine_datasets ?? []).map(
-        ({ binding }) => `(name=${q(binding)},service="metrics")`,
-      ),
     ],
     workers: `
 const archive :Workerd.Worker = (
   compatibilityDate="2026-03-01",
   modules=[(name="r2.js",bundled="/workerd/r2.js")],
   bindings=[(name="BLOBS",service="archive-objects")]
-);
-
-const metrics :Workerd.Worker = (
-  compatibilityDate="2026-03-01",
-  modules=[(name="metrics.mjs",esModule=embed ${q(metrics)})]
 );
 `,
   };

@@ -9,6 +9,10 @@ import { queryInvocationMetrics } from "@/lib/edge/admin/observability/invocatio
 import { analyticsEngineSqlEndpoint } from "@/lib/edge/admin/observability/request-observation-model";
 import { isAnalyticsEngineDisabled } from "@/lib/edge/analytics-engine/config";
 import {
+  localQuestion,
+  localStoreFetch,
+} from "@/lib/edge/analytics-engine/local-store";
+import {
   analyticsEngineReaderToken,
   readAnalyticsEngineReaderConfig,
 } from "@/lib/edge/analytics-engine/reader-config";
@@ -239,6 +243,11 @@ export async function collectAePerformance(
     });
   const build = (view: string, limit: number) =>
     buildInvocationStatements(params(view, limit), now)?.statements ?? [];
+  const localFetch = localStoreFetch(env);
+  // The questions have the same window and no other filter.
+  const localQuery = localFetch
+    ? buildInvocationStatements(params("overview", 100), now)?.query
+    : null;
   const baseOverview = build("overview", 100).find(
     (x) => x.name === "summary",
   )!;
@@ -311,9 +320,14 @@ export async function collectAePerformance(
             apiUrl,
             accountId: config.accountId,
             token,
-            sql: job.sql,
+            sql: localQuery
+              ? localQuestion("invocations", job.key, {
+                  query: localQuery,
+                  limit: job.limit,
+                })
+              : job.sql,
             limit: job.limit,
-            fetchImpl,
+            fetchImpl: localFetch ?? fetchImpl,
             signal: deadline,
           });
           if (!result.ok) {

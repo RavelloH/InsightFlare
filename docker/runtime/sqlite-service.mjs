@@ -12,6 +12,7 @@ import { fork } from "node:child_process";
 import { rmSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
@@ -74,6 +75,23 @@ async function serve() {
     const queue = [];
     const idle = [];
     const threads = new Set();
+    const nothing = {
+      Requests: 0,
+      QueuedMax: 0,
+      WaitMaxMs: 0,
+      WaitSumMs: 0,
+      RunMaxMs: 0,
+      RunSumMs: 0,
+      TimedOut: 0,
+      Refused: 0,
+    };
+    let counted = { ...nothing };
+    const count = (what, since) => {
+      const ms = performance.now() - since;
+      counted[`${what}MaxMs`] = Math.max(counted[`${what}MaxMs`], ms);
+      counted[`${what}SumMs`] += ms;
+      return performance.now();
+    };
 
     async function add() {
       const self = fileURLToPath(import.meta.url);
@@ -129,6 +147,7 @@ async function serve() {
       thread.job = null;
       if (!job) return;
       clearTimeout(job.timer);
+      count("Run", job.since);
       job.resolve(answer);
     }
 
@@ -144,6 +163,7 @@ async function serve() {
         clearTimeout(job.timer);
         const thread = idle.pop();
         thread.job = job;
+        job.since = count("Wait", job.since);
         job.timer = setTimeout(() => giveUp(thread), timeoutMs);
         if (write) thread.worker.postMessage(job.request);
         else thread.worker.send(job.request);
@@ -154,6 +174,7 @@ async function serve() {
       console.error(
         `[database] gave up a statement after ${timeoutMs / 1_000} s`,
       );
+      counted.TimedOut += 1;
       if (write) return leave(1);
       finish(thread, failure(TIMED_OUT));
       stop(thread);
@@ -162,16 +183,24 @@ async function serve() {
     /** @param {import("node:http").ServerResponse} [client] who may hang up */
     function run(request, client) {
       if (client?.destroyed) return failure(NOBODY_WAITS);
-      if (queue.length >= maxQueued) return failure(QUEUE_FULL);
+      counted.Requests += 1;
+      if (queue.length >= maxQueued) {
+        counted.Refused += 1;
+        return failure(QUEUE_FULL);
+      }
       return new Promise((resolve) => {
-        const job = { request, resolve };
+        const job = { request, resolve, since: performance.now() };
         const unqueue = (answer) => {
           queue.splice(queue.indexOf(job), 1);
           clearTimeout(job.timer);
           resolve(answer);
         };
-        job.timer = setTimeout(() => unqueue(failure(QUEUED_TOO_LONG)), waitMs);
+        job.timer = setTimeout(() => {
+          counted.Refused += 1;
+          unqueue(failure(QUEUED_TOO_LONG));
+        }, waitMs);
         queue.push(job);
+        counted.QueuedMax = Math.max(counted.QueuedMax, queue.length);
         client?.once("close", () => {
           if (queue.includes(job)) unqueue(failure(NOBODY_WAITS));
           for (const thread of threads) if (thread.job === job) stop(thread);
@@ -184,6 +213,15 @@ async function serve() {
       run,
       start: () => Promise.all(Array.from({ length: size }, add)),
       busy: () => [...threads].some(({ job }) => job),
+      /** Of the time since this was asked before. */
+      statistics: () => {
+        const before = counted;
+        counted = { ...nothing };
+        return Object.entries(before).map(([name, value]) => [
+          `${kind}${name}`,
+          value,
+        ]);
+      },
       end: () => threads.forEach(stop),
     };
   }
@@ -227,6 +265,24 @@ async function serve() {
   await writer.start();
   await Promise.all([short.start(), report.start()]);
 
+  // For observability.mjs, which asks once a minute; nobody else may, because
+  // each answer starts the counting again.
+  const loopDelay = monitorEventLoopDelay({ resolution: 50 });
+  loopDelay.enable();
+  function statistics() {
+    const ms = (nanoseconds) =>
+      Number.isFinite(nanoseconds) ? Math.max(0, nanoseconds / 1e6 - 50) : null;
+    const values = {
+      databaseLoopDelayP99Ms: ms(loopDelay.percentile(99)),
+      databaseLoopDelayMaxMs: loopDelay.count > 0 ? ms(loopDelay.max) : null,
+      ...Object.fromEntries(
+        [writer, short, report].flatMap((each) => each.statistics()),
+      ),
+    };
+    loopDelay.reset();
+    return { text: JSON.stringify(values) };
+  }
+
   const server = createServer((request, response) => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
@@ -239,6 +295,8 @@ async function serve() {
         const checks = await Promise.all([writer.run(probe), short.run(probe)]);
         answer = checks.find(({ ok }) => !ok) ?? checks[0];
         response.statusCode = answer.ok ? 200 : 503;
+      } else if (request.method === "GET" && url.pathname === "/statistics") {
+        answer = statistics();
       } else if (
         request.method === "POST" &&
         (url.pathname === "/query" || url.pathname === "/execute")

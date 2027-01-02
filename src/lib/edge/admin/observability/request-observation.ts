@@ -6,6 +6,10 @@ import { requireActor } from "@/lib/edge/admin/auth";
 import { bad, jsonResponseFor, na } from "@/lib/edge/admin/response";
 import { analyticsEngineAvailability } from "@/lib/edge/analytics-engine/config";
 import {
+  localQuestion,
+  localStoreFetch,
+} from "@/lib/edge/analytics-engine/local-store";
+import {
   analyticsEngineReaderToken,
   readAnalyticsEngineReaderConfig,
 } from "@/lib/edge/analytics-engine/reader-config";
@@ -62,6 +66,18 @@ import {
   buildRequestAnalyticsDetailSql,
   buildSourceSummarySql,
 } from "./request-observation-sql";
+const STATEMENTS = {
+  countByBucket: buildCountByBucketSql,
+  mapPoints: buildMapPointsSql,
+  networkDimension: buildNetworkDimensionSql,
+  sourceSummary: buildSourceSummarySql,
+  dimension: buildDimensionSql,
+  reasonSummary: buildReasonSummarySql,
+  asnSummary: buildAsnSummarySql,
+  detail: buildRequestAnalyticsDetailSql,
+  list: buildRequestAnalyticsSql,
+};
+
 export async function handleRequestObservationAdmin(
   req: Request,
   env: Env,
@@ -84,7 +100,9 @@ export async function handleRequestObservationAdmin(
   if (
     configError ||
     !config.configured ||
-    (!config.apiTokenEncrypted && config.source !== "environment")
+    (!config.apiTokenEncrypted &&
+      config.source !== "environment" &&
+      config.source !== "local")
   ) {
     return jsonResponseFor(req, {
       ...emptyRequestObservationResponse(
@@ -105,6 +123,15 @@ export async function handleRequestObservationAdmin(
       req,
     );
   }
+
+  const fetchImpl = localStoreFetch(env);
+  const statement = <Name extends keyof typeof STATEMENTS>(
+    name: Name,
+    input: Parameters<(typeof STATEMENTS)[Name]>[0],
+  ): string =>
+    fetchImpl
+      ? localQuestion("requests", name, input)
+      : (STATEMENTS[name] as (value: typeof input) => string)(input);
 
   const generatedAt = Date.now();
   const analyticsApiUrl = analyticsEngineSqlEndpoint(env);
@@ -136,7 +163,7 @@ export async function handleRequestObservationAdmin(
       );
     }
 
-    const detailSql = buildRequestAnalyticsDetailSql({
+    const detailSql = statement("detail", {
       since: from,
       traceId: detailTraceId,
       rayId: detailRayId,
@@ -145,6 +172,7 @@ export async function handleRequestObservationAdmin(
       apiUrl: analyticsApiUrl,
       accountId: config.accountId,
       token,
+      fetchImpl,
       sql: detailSql,
     });
     if (!detailResult.ok) {
@@ -225,7 +253,8 @@ export async function handleRequestObservationAdmin(
       apiUrl: analyticsApiUrl,
       accountId: config.accountId,
       token,
-      sql: buildRequestAnalyticsSql({
+      fetchImpl,
+      sql: statement("list", {
         from,
         to,
         limit: pageLimit + 1,
@@ -327,6 +356,7 @@ export async function handleRequestObservationAdmin(
       apiUrl: analyticsApiUrl,
       accountId: config.accountId,
       token,
+      fetchImpl,
       sql,
     });
     if (!result.ok)
@@ -372,7 +402,7 @@ export async function handleRequestObservationAdmin(
     });
   }
 
-  const sql = buildRequestAnalyticsSql({
+  const sql = statement("list", {
     from,
     to,
     limit: limit + 1,
@@ -382,6 +412,7 @@ export async function handleRequestObservationAdmin(
     apiUrl: analyticsApiUrl,
     accountId: config.accountId,
     token,
+    fetchImpl,
     sql,
   });
   if (!result.ok) {
@@ -392,7 +423,7 @@ export async function handleRequestObservationAdmin(
     );
   }
 
-  const includedSql = buildRequestAnalyticsSql({
+  const includedSql = statement("list", {
     from,
     to,
     limit: limit + 1,
@@ -402,6 +433,7 @@ export async function handleRequestObservationAdmin(
     apiUrl: analyticsApiUrl,
     accountId: config.accountId,
     token,
+    fetchImpl,
     sql: includedSql,
   });
   if (!includedResult.ok) {
@@ -487,7 +519,8 @@ export async function handleRequestObservationAdmin(
     apiUrl: analyticsApiUrl,
     accountId: config.accountId,
     token,
-    sql: buildCountByBucketSql({
+    fetchImpl,
+    sql: statement("countByBucket", {
       from,
       to,
       bucketMs,
@@ -507,7 +540,8 @@ export async function handleRequestObservationAdmin(
     apiUrl: analyticsApiUrl,
     accountId: config.accountId,
     token,
-    sql: buildCountByBucketSql({
+    fetchImpl,
+    sql: statement("countByBucket", {
       from,
       to,
       bucketMs,
@@ -528,7 +562,8 @@ export async function handleRequestObservationAdmin(
     apiUrl: analyticsApiUrl,
     accountId: config.accountId,
     token,
-    sql: buildMapPointsSql({
+    fetchImpl,
+    sql: statement("mapPoints", {
       from,
       to,
       source: "blocked",
@@ -546,7 +581,8 @@ export async function handleRequestObservationAdmin(
     apiUrl: analyticsApiUrl,
     accountId: config.accountId,
     token,
-    sql: buildMapPointsSql({
+    fetchImpl,
+    sql: statement("mapPoints", {
       from,
       to,
       source: "included",
@@ -565,7 +601,8 @@ export async function handleRequestObservationAdmin(
     apiUrl: analyticsApiUrl,
     accountId: config.accountId,
     token,
-    sql: buildSourceSummarySql({
+    fetchImpl,
+    sql: statement("sourceSummary", {
       from,
       to,
       source: "included",
@@ -577,7 +614,8 @@ export async function handleRequestObservationAdmin(
       apiUrl: analyticsApiUrl,
       accountId: config.accountId,
       token,
-      sql: buildSourceSummarySql({
+      fetchImpl,
+      sql: statement("sourceSummary", {
         from,
         to,
         source: "blocked",
@@ -604,7 +642,8 @@ export async function handleRequestObservationAdmin(
       apiUrl: analyticsApiUrl,
       accountId: config.accountId,
       token,
-      sql: buildReasonSummarySql({
+      fetchImpl,
+      sql: statement("reasonSummary", {
         from,
         to,
       }),
@@ -613,7 +652,8 @@ export async function handleRequestObservationAdmin(
       apiUrl: analyticsApiUrl,
       accountId: config.accountId,
       token,
-      sql: buildAsnSummarySql({
+      fetchImpl,
+      sql: statement("asnSummary", {
         from,
         to,
       }),
@@ -706,7 +746,8 @@ export async function handleRequestObservationAdmin(
         apiUrl: analyticsApiUrl,
         accountId: config.accountId,
         token,
-        sql: buildNetworkDimensionSql({
+        fetchImpl,
+        sql: statement("networkDimension", {
           from,
           to,
           source: "blocked",
@@ -717,7 +758,8 @@ export async function handleRequestObservationAdmin(
         apiUrl: analyticsApiUrl,
         accountId: config.accountId,
         token,
-        sql: buildNetworkDimensionSql({
+        fetchImpl,
+        sql: statement("networkDimension", {
           from,
           to,
           source: "included",

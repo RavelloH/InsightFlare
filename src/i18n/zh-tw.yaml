@@ -5107,6 +5107,8 @@ systemSettings:
   analyticsEngineDisabledHint: 在啟用 Analytics Engine 並重新部署 Worker 前，分析引擎設定不可修改。
   analyticsEngineManagedTitle: "分析引擎讀取憑證由部署管理"
   analyticsEngineManagedDescription: "帳號 ID 與 API Token 來自 Worker 變數 INSIGHTFLARE_AE_ACCOUNT_ID 和 INSIGHTFLARE_AE_API_TOKEN。如需變更，請在部署 InsightFlare 的地方修改。"
+  analyticsEngineLocalTitle: "資料儲存在這台伺服器上"
+  analyticsEngineLocalDescription: "請求觀測與效能資料寫在伺服器自己的磁碟上，不需要 Cloudflare 帳號。保留多少由 INSIGHTFLARE_OBSERVABILITY 設定。"
   analyticsEngineOpenCloudflare: 開啟 Cloudflare Analytics Engine
   analyticsEngineGuideTitle: 取得分析引擎設定
   analyticsEngineGuideDescription: 分析引擎需要 Cloudflare 帳號資訊和一個可讀取 Analytics Engine 的 API Token。
@@ -5201,6 +5203,25 @@ systemPerformance:
   title: "系統效能"
   subtitle: "Worker 與 Durable Object 的呼叫耗時、D1 開銷與錯誤。"
   sampledHint: "資料來自 Analytics Engine 抽樣，次數與開銷皆為估算值。"
+  localHint: "每次請求都記錄在這台伺服器上，沒有抽樣。"
+  server:
+    title: "伺服器"
+    description: "執行 InsightFlare 的容器，每分鐘記錄一次。"
+    highest: "最高 {value}"
+    cpu: "處理器"
+    memory: "記憶體"
+    database: "主資料庫"
+    free: "資料卷剩餘 {value}"
+    writeWait: "寫入最長等待"
+    reportWait: "報表最長等待"
+    ended: "{count} 次逾時或被拒絕"
+    store: "觀測資料占用"
+    since: "從 {day} 開始（UTC）"
+    unavailable: "暫時讀不到這些資料，採集不受影響。"
+    paused: "磁碟快滿或無法寫入，已暫停記錄，採集不受影響。"
+    dropped: "服務啟動以來捨棄了 {count} 筆記錄。"
+    damaged: "這些日期的檔案已損毀，未計入：{days}。"
+    noData: "這段時間還沒有資料，啟動一分鐘後開始出現。"
   refresh: "重新整理"
   loading: "載入中…"
   emptyValue: "—"
