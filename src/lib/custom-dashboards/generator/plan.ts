@@ -30,7 +30,7 @@ import {
   type Wishes,
 } from "./candidates";
 import { arrangeCards } from "./layout";
-import { type EventRead, profileEvent, widthOf } from "./profile";
+import { type EventRead, hashOf, profileEvent, widthOf } from "./profile";
 import { CARD_BUDGET, chooseFigures, type Omission } from "./select";
 import { type Answers, answerTo, type Question } from "./semantics";
 import { type Display, displaysOf } from "./visuals";
@@ -124,9 +124,7 @@ function cardIds(keys: readonly string[]) {
   const ids = new Map<string, string>();
   const taken = new Set<string>();
   for (const key of [...keys].sort()) {
-    let hash = 0x811c9dc5;
-    for (const char of key)
-      hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193) >>> 0;
+    let hash = hashOf(key);
     while (taken.has(hash.toString(36))) hash = (hash + 1) >>> 0;
     taken.add(hash.toString(36));
     ids.set(key, `metric-${hash.toString(36)}`);

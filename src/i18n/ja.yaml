@@ -5257,7 +5257,7 @@ systemPerformance:
     phasesHint: "フェーズは重なる場合があるため、合計は総時間と一致しません。"
     errorDiagnostics: "エラー診断"
     diagnosticId: "診断 ID"
-    diagnosticHint: "安全性を確認した限定的な診断情報です。この ID で Workers Logs を検索できます。対応するログが期限切れ、またはサンプリングで除外されている場合があります。"
+    diagnosticHint: "安全性を確認した限定的な診断情報です。この ID で Workers Logs を検索できます。ログが無効になっている、期限切れ、またはサンプリングで除外されている場合があります。"
     errorMessageUnavailable: "元のエラーメッセージは Analytics Engine に安全に保存できません。"
     fingerprint: "エラー指紋"
     errorStack: "スタックフレーム（記録位置）"
@@ -7444,6 +7444,14 @@ customAnalyses:
     questionsHint: "答えによって数値が変わりますが、記録だけでは判断できません。スキップした内容は作成されません。"
     skip: "わからないので含めない"
     nameSuggests: "名前からの推測：{answer}"
+    memory:
+      title: "記憶した回答"
+      hint: "このイベントを次に分析するときに、この回答をそのまま使います。このサイトを管理できる全員に適用され、誰でも変更できます。"
+      kept: "このイベントの回答は記憶されています。"
+      save: "回答を記憶"
+      update: "記憶した回答を更新"
+      forget: "記憶を消去"
+      failed: "記憶した回答を変更できませんでした。もう一度お試しください。"
     plan:
       look: "見たい内容"
       lookHint: "選んだ項目ごとに、このイベントのデータで作れるカードが加わります。"

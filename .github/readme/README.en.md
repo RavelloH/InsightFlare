@@ -263,6 +263,8 @@ flowchart TD
 
 **10,000+ events per day on a free Cloudflare account**, as reported by our website's test. Actual usage depends on traffic, query frequency, data size and plan limits.
 
+**Workers Logs are off by default**, errors included, so they don't use up your account's log allowance. To turn them on, set the build variable `INSIGHTFLARE_WORKERS_LOGS=1` and redeploy; a deploy from this repository replaces the setting made in the Cloudflare dashboard. System Performance reads Analytics Engine and works without logs.
+
 [Deployment, architecture & cost](https://insightflare.net/en/self-hosting?utm_source=github&utm_medium=referral&utm_campaign=website&utm_content=readme_cost)
 
 ## Privacy & data ownership

@@ -27,6 +27,7 @@ export type AdminServiceRoute =
   | "ai-usage"
   | "request-observation"
   | "notification-email-preview"
+  | "notification-channels"
   | "notification-rules"
   | "notification-rules/preview"
   | "notification-rules/run"
@@ -63,6 +64,7 @@ const STATIC_ADMIN_SERVICE_ROUTES = new Set<AdminServiceRoute>([
   "ai-usage",
   "request-observation",
   "notification-email-preview",
+  "notification-channels",
   "notification-rules",
   "notification-rules/preview",
   "notification-rules/run",

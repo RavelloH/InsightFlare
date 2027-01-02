@@ -64,19 +64,30 @@ import {
   type NotificationScheduleConfig,
 } from "@/lib/notifications/schedule";
 
+import {
+  requireNotificationChannelsEnabled,
+  requireRuleChannels,
+} from "./channel-store";
 import { initialInsightRuleState } from "./insight-rule";
 import {
   NotificationConditionError,
   notificationConditionError,
   notificationConditionForWrite,
 } from "./metric-filter";
-export type NotificationRecipientConfig =
+export type NotificationRecipientConfig = (
   | { mode: "creator" }
   | { mode: "team_admins" }
   | { mode: "all_team_members" }
   | { mode: "users"; userIds: string[] }
+  /** No members, channels only. */
+  | { mode: "none" }
   /** Saved by a version that knows more; nobody is told. */
-  | { mode: "unsupported" };
+  | { mode: "unsupported" }
+) & {
+  /** Team channels told besides the members. */
+  channels?: string[];
+};
+const CHANNELS_PER_RULE = 20;
 export interface NotificationRule {
   id: string;
   teamId: string;
@@ -217,11 +228,9 @@ function cleanUserIds(input: unknown): string[] {
     ),
   ).slice(0, 200);
 }
-export function normalizeNotificationRecipientConfig(
-  input: unknown,
+function memberRecipient(
+  raw: Record<string, unknown>,
 ): NotificationRecipientConfig {
-  const raw = safeParseRecord(input);
-  if (raw.version !== undefined) return { mode: "unsupported" };
   if (raw.mode === undefined || raw.mode === "creator") {
     return { mode: "creator" };
   }
@@ -232,12 +241,70 @@ export function normalizeNotificationRecipientConfig(
   }
   return { mode: "unsupported" };
 }
-function recipientForWrite(input: unknown): NotificationRecipientConfig {
+/**
+ * Rules with members only are saved without a version; one that has channels
+ * is saved as `{ version: 2, members, channels: [{ channelId }] }`.
+ */
+export function normalizeNotificationRecipientConfig(
+  input: unknown,
+): NotificationRecipientConfig {
+  const raw = safeParseRecord(input);
+  if (raw.version === undefined) return memberRecipient(raw);
+  if (raw.version !== 2 || !Array.isArray(raw.channels)) {
+    return { mode: "unsupported" };
+  }
+  const channels = raw.channels.map((item) => safeParseRecord(item).channelId);
+  if (!channels.every((id): id is string => typeof id === "string" && !!id)) {
+    return { mode: "unsupported" };
+  }
+  const saved = safeParseRecord(raw.members);
+  const members: NotificationRecipientConfig =
+    raw.members === null
+      ? { mode: "none" }
+      : saved.mode === undefined
+        ? { mode: "unsupported" }
+        : memberRecipient(saved);
+  if (members.mode === "unsupported" || channels.length === 0) return members;
+  return { ...members, channels: [...new Set(channels)] };
+}
+function storedRecipient(recipient: NotificationRecipientConfig): string {
+  const { channels, ...members } = recipient;
+  if (!channels) return safeJsonStringify(members);
+  return safeJsonStringify({
+    version: 2,
+    members: members.mode === "none" ? null : members,
+    channels: channels.map((channelId) => ({ channelId })),
+  });
+}
+function recipientForWrite(
+  env: Env,
+  input: unknown,
+  savedChannels: readonly string[] = [],
+): NotificationRecipientConfig {
   const recipient = normalizeNotificationRecipientConfig(input);
-  if (recipient.mode === "unsupported") {
+  if (
+    recipient.mode === "unsupported" ||
+    (recipient.mode === "none" && !recipient.channels) ||
+    (recipient.channels?.length ?? 0) > CHANNELS_PER_RULE
+  ) {
     throw new Error("Invalid notification recipient");
   }
+  // Turning channels off still allows saving rules that already have them.
+  if (recipient.channels?.some((id) => !savedChannels.includes(id))) {
+    requireNotificationChannelsEnabled(env);
+  }
   return recipient;
+}
+function channelRefInserts(ruleId: string, channelIds: readonly string[] = []) {
+  return channelIds.map((channelId) =>
+    compileD1Mutation(
+      insert(schema.notification_rule_channel_refs, {
+        rule_id: ruleId,
+        channel_id: channelId,
+      }),
+      { tag: "notifications.channel_refs.insert" },
+    ),
+  );
 }
 function ruleTypeForWrite(
   input: unknown,
@@ -408,7 +475,15 @@ export async function createNotificationRule(
     input.condition ?? {},
     schedule,
   );
-  const recipient = recipientForWrite(input.recipient ?? { mode: "creator" });
+  const recipient = recipientForWrite(
+    env,
+    input.recipient ?? { mode: "creator" },
+  );
+  await requireRuleChannels(
+    env,
+    { teamId: input.teamId, siteId: input.siteId ?? null },
+    recipient.channels ?? [],
+  );
   if (
     recipient.mode === "users" &&
     recipient.userIds.length > 0 &&
@@ -416,7 +491,7 @@ export async function createNotificationRule(
   ) {
     throw new Error("Forbidden");
   }
-  await notificationRuleDatabase(env).run(
+  await notificationRuleDatabase(env).batch([
     compileD1Mutation(
       insert(schema.notification_rules, {
         id,
@@ -428,7 +503,7 @@ export async function createNotificationRule(
         enabled: input.enabled === false ? 0 : 1,
         schedule_json: safeJsonStringify(schedule),
         condition_json: safeJsonStringify(condition),
-        recipient_json: safeJsonStringify(recipient),
+        recipient_json: storedRecipient(recipient),
         state_json: safeJsonStringify(
           await initialRuleState(env, type, condition),
         ),
@@ -439,7 +514,8 @@ export async function createNotificationRule(
       }),
       { tag: "notifications.rules.insert" },
     ),
-  );
+    ...channelRefInserts(id, recipient.channels),
+  ]);
   const rule = await getNotificationRule(env, id);
   if (!rule) throw new Error("Notification rule was not created");
   return rule;
@@ -736,10 +812,28 @@ export async function updateNotificationRule(
         schedule,
       )
     : current.condition;
+  // An editor that does not know about channels would drop them.
+  if (
+    input.recipient !== undefined &&
+    current.recipient.channels &&
+    safeParseRecord(input.recipient).version === undefined
+  ) {
+    throw new Error("Reload the page to edit the recipients of this rule");
+  }
   const recipient =
     input.recipient !== undefined
-      ? recipientForWrite(input.recipient)
+      ? recipientForWrite(env, input.recipient, current.recipient.channels)
       : current.recipient;
+  if (
+    !disableOnlyMismatched &&
+    (input.recipient !== undefined || scopeChanged)
+  ) {
+    await requireRuleChannels(
+      env,
+      { teamId, siteId },
+      recipient.channels ?? [],
+    );
+  }
   if (
     !disableOnlyMismatched &&
     recipient.mode === "users" &&
@@ -767,7 +861,18 @@ export async function updateNotificationRule(
   const newState = stateShouldReset
     ? await initialRuleState(env, nextType, nextCondition)
     : null;
-  await notificationRuleDatabase(env).run(
+  await notificationRuleDatabase(env).batch([
+    // Old references go first: a rule cannot change teams while it has them.
+    ...(input.recipient !== undefined
+      ? [
+          compileD1Mutation(
+            deleteFrom(schema.notification_rule_channel_refs, (columns) =>
+              eq(columns.rule_id, param(input.ruleId)),
+            ),
+            { tag: "notifications.channel_refs.delete" },
+          ),
+        ]
+      : []),
     compileD1Mutation(
       update(schema.notification_rules, (columns) => ({
         set: {
@@ -795,7 +900,7 @@ export async function updateNotificationRule(
             : columns.condition_json,
           recipient_json:
             input.recipient !== undefined
-              ? safeJsonStringify(recipient)
+              ? storedRecipient(recipient)
               : columns.recipient_json,
           // A check may have written these since the rule was read.
           state_json: newState
@@ -815,7 +920,10 @@ export async function updateNotificationRule(
       })),
       { tag: "notifications.rules.update" },
     ),
-  );
+    ...(input.recipient !== undefined
+      ? channelRefInserts(input.ruleId, recipient.channels)
+      : []),
+  ]);
   const updated = await getNotificationRule(env, input.ruleId);
   if (!updated) throw new Error("Notification rule disappeared");
   return updated;
@@ -1043,7 +1151,9 @@ async function chosenRecipients(
   env: Env,
   rule: NotificationRule,
 ): Promise<NotificationRecipient[]> {
-  if (rule.recipient.mode === "unsupported") return [];
+  if (rule.recipient.mode === "unsupported" || rule.recipient.mode === "none") {
+    return [];
+  }
   const database = notificationRuleDatabase(env);
   if (rule.recipient.mode === "creator") {
     if (!rule.createdByUserId) return [];

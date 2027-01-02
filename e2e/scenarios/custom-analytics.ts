@@ -863,6 +863,12 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
               ).toBeVisible();
               await expect(page.getByText('"monthly"').first()).toBeVisible();
               await confirmCheckoutFigures(page, planned);
+              await page
+                .getByRole("button", { name: "Remember answers", exact: true })
+                .click();
+              await expect(
+                page.getByText("These answers are remembered for this event."),
+              ).toBeVisible();
               await addMetric(
                 page,
                 async ({ dialog, choose, pick }) => {
@@ -1046,6 +1052,30 @@ export function registerCustomAnalysisScenario(context: E2eContext) {
             expect(creates).toHaveLength(saved.length);
           });
         }
+        await test.step("What was remembered is answered the next time, until it is forgotten", async () => {
+          const start =
+            site +
+            "/events/analysis/new?event=" +
+            encodeURIComponent("custom:" + checkout);
+          const question = page.getByRole("radiogroup", {
+            name: /^What does amount hold\?/,
+          });
+          await page.goto(start, { waitUntil: "domcontentloaded" });
+          await expect(
+            page
+              .getByRole("region", { name: "Cards to be created", exact: true })
+              .getByRole("heading", { name: TOTAL, exact: true }),
+          ).toBeVisible();
+          await expect(question).toHaveCount(0);
+          await page
+            .getByRole("button", { name: "Forget them", exact: true })
+            .click();
+          await expect(
+            page.getByRole("button", { name: "Remember answers", exact: true }),
+          ).toBeVisible();
+          await page.goto(start, { waitUntil: "domcontentloaded" });
+          await expect(question).toBeVisible();
+        });
         await test.step("MCP and Web edit the same project analysis, then copy its card to a dashboard", () =>
           verifyAnalysisHandoff(
             page,

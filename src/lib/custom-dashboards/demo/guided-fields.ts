@@ -31,6 +31,7 @@ import type { TimeWindow } from "@/lib/dashboard/query-state";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 
 import { readDemoAnalysisCards } from "./custom-analyses";
+import { readDemoEventMeaning } from "./event-meaning";
 
 const grouped = (field: GuidedField) =>
   propertyField(field.path, field.valueType as "string" | "number");
@@ -249,6 +250,7 @@ export async function readDemoGuidedFields(
       ),
     },
     examples,
+    meaning: readDemoEventMeaning(siteId, eventKey),
     open: data.pagination.hasMore,
   };
 }

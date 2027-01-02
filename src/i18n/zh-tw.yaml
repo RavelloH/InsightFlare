@@ -5243,7 +5243,7 @@ systemPerformance:
     phasesHint: "各階段可能重疊，加總不等於總耗時。"
     errorDiagnostics: "錯誤診斷"
     diagnosticId: "診斷 ID"
-    diagnosticHint: "僅顯示受限的安全診斷資訊。可使用此 ID 搜尋 Workers Logs；對應記錄可能已過期或未被取樣保留。"
+    diagnosticHint: "僅顯示受限的安全診斷資訊。可使用此 ID 搜尋 Workers Logs；對應記錄可能未開啟、已過期或未被取樣保留。"
     errorMessageUnavailable: "原始錯誤訊息無法安全寫入 Analytics Engine。"
     fingerprint: "錯誤指紋"
     errorStack: "堆疊框架（記錄位置）"
@@ -7430,6 +7430,14 @@ customAnalyses:
     questionsHint: "這些答案會改變數字，紀錄本身看不出來。跳過的部分不會產生。"
     skip: "不確定，先不算"
     nameSuggests: "從名稱看可能是：{answer}"
+    memory:
+      title: "已記住的回答"
+      hint: "保留這些回答，下次分析該事件時直接使用。所有能管理此網站的人都會用到，也可以修改。"
+      kept: "已為該事件記住這些回答。"
+      save: "記住回答"
+      update: "更新已記住的回答"
+      forget: "不再記住"
+      failed: "未能變更已記住的回答，請再試一次。"
     plan:
       look: "想看什麼"
       lookHint: "每一項都會加入這個事件有資料支持的卡片。"

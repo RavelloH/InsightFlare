@@ -12,10 +12,13 @@ PARQUET_WASM_URL = "https://cdn.jsdelivr.net/npm/parquet-wasm@0.7.1/esm/parquet_
 [triggers]
 crons = ["*/30 * * * *"]
 
+# Workers Logs are off by default: every request writes several log events, which
+# count towards the account's log allowance. Errors are not logged either.
+# Turn them on with the build variable INSIGHTFLARE_WORKERS_LOGS=1. A deploy
+# replaces whatever was set in the Cloudflare dashboard.
 [observability]
 [observability.logs]
-enabled = true
-invocation_logs = true
+enabled = false
 
 [[durable_objects.bindings]]
 name = "INGEST_DO"
@@ -105,6 +108,10 @@ PARQUET_WASM_URL = "https://cdn.jsdelivr.net/npm/parquet-wasm@0.7.1/esm/parquet_
 
 [env.ravelloh.triggers]
 crons = ["*/30 * * * *"]
+
+[env.ravelloh.observability.logs]
+enabled = true
+invocation_logs = true
 
 [[env.ravelloh.durable_objects.bindings]]
 name = "INGEST_DO"

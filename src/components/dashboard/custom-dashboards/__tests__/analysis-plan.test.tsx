@@ -1,14 +1,24 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { WrittenMetric } from "@/components/dashboard/custom-dashboards/metric-dialog";
+import { PlanMemory } from "@/components/dashboard/custom-dashboards/plan-memory";
 import { PlanPreview } from "@/components/dashboard/custom-dashboards/plan-preview";
 import { PlanQuestions } from "@/components/dashboard/custom-dashboards/plan-questions";
 import {
   type AnalysisDesign,
   useAnalysisPlan,
 } from "@/components/dashboard/custom-dashboards/use-analysis-plan";
+import type {
+  Meaning,
+  MeaningChange,
+} from "@/lib/custom-dashboards/generator/meaning";
 import {
   BUSINESS,
   fieldsOf,
@@ -18,6 +28,10 @@ import type { Metric } from "@/lib/custom-dashboards/presets/metrics";
 import { getMessages } from "@/lib/i18n/messages";
 
 let written: WrittenMetric;
+const saveMeaning = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/custom-dashboards/client/custom-analyses", () => ({
+  saveEventMeaning: saveMeaning,
+}));
 const opened = vi.fn();
 let mounts = 0;
 vi.mock("@/components/dashboard/custom-dashboards/canvas-card", () => ({
@@ -145,6 +159,34 @@ function Page({ name, active }: { name: string; active: boolean }) {
         viewer="viewer"
         selection={{}}
         locale="en"
+        messages={messages}
+      />
+    </>
+  );
+}
+
+/** The same event as the page reads it, with what is kept about it. */
+function Remembering({ name }: { name: string }) {
+  const eventKey = "custom:" + name;
+  const { data } = useQuery({
+    queryKey: ["analysis-guided-fields", "viewer", "site-a", eventKey, 1],
+    queryFn: async () => READS[name]!,
+    initialData: READS[name],
+    staleTime: Infinity,
+  });
+  design = useAnalysisPlan({
+    siteId: "site-a",
+    eventKey,
+    read: data,
+    messages,
+  });
+  return (
+    <>
+      <PlanQuestions design={design} messages={messages} />
+      <PlanMemory
+        design={design}
+        siteId="site-a"
+        viewer="viewer"
         messages={messages}
       />
     </>
@@ -386,6 +428,81 @@ it("lists a few of the figures that are left out, and all on demand", async () =
   const more = design.plan!.omitted.filter(({ reason }) => reason !== "same");
   await press(`Show ${more.length - 5} more`);
   expect(left()).toBe(more.length);
+});
+
+it("keeps answers only when it is asked to, and can forget them", async () => {
+  let kept: Meaning = {};
+  saveMeaning.mockImplementation(
+    async (_site: string, _event: string, change?: MeaningChange) =>
+      (kept = change
+        ? (Object.fromEntries(
+            Object.entries({ ...kept, ...change }).filter(([, item]) => item),
+          ) as Meaning)
+        : {}),
+  );
+  const page = (key: number) => (
+    <QueryClientProvider key={key} client={client}>
+      <Remembering name="shipment" />
+    </QueryClientProvider>
+  );
+  const client = new QueryClient();
+  await act(async () => root.render(page(1)));
+  const open = design.plan!.questions.length;
+  expect(host.textContent).not.toContain(copy.memory.save);
+  const [asked] = design.plan!.questions;
+  const answer = [asked!.hint ?? asked!.options[0]!.value];
+  await act(async () => design.answer(asked!.id, answer));
+  expect(saveMeaning).not.toHaveBeenCalled();
+  // A read that began before the answers were kept comes back after that.
+  let late = () => {};
+  const stale = client
+    .fetchQuery({
+      queryKey: [
+        "analysis-guided-fields",
+        "viewer",
+        "site-a",
+        "custom:shipment",
+        1,
+      ],
+      queryFn: () =>
+        new Promise<GuidedFields>((done) => {
+          late = () => done(READS.shipment!);
+        }),
+    })
+    .catch(() => null);
+  await press(copy.memory.save);
+  await vi.waitFor(() => expect(design.remembers).toBe(true));
+  await act(async () => {
+    late();
+    await stale;
+  });
+  expect(design.remembers).toBe(true);
+  expect(Object.keys(kept)).toEqual([asked!.id]);
+  expect(host.textContent).toContain(copy.memory.kept);
+
+  // Somebody who comes back finds it answered.
+  await act(async () => root.render(page(2)));
+  expect(design.answers).toEqual({ [asked!.id]: answer });
+  expect(design.unsaved).toEqual({});
+  expect(design.plan!.questions.map(({ id }) => id)).not.toContain(asked!.id);
+
+  // Forgotten for the next time, it still holds for this analysis.
+  await press(copy.memory.forget);
+  await vi.waitFor(() => expect(design.remembers).toBe(false));
+  expect(kept).toEqual({});
+  expect(design.answers).toEqual({ [asked!.id]: answer });
+  await act(async () => root.render(page(3)));
+  expect(design.plan!.questions).toHaveLength(open);
+
+  saveMeaning.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => design.answer(asked!.id, answer));
+  await press(copy.memory.save);
+  await vi.waitFor(() =>
+    expect(host.querySelector("[role=alert]")?.textContent).toBe(
+      copy.memory.failed,
+    ),
+  );
+  expect(design.answers).toEqual({ [asked!.id]: answer });
 });
 
 it("says what cannot be told about something that stands", async () => {

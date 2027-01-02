@@ -263,6 +263,8 @@ flowchart TD
 
 **免費 Cloudflare 帳戶實測每日 10,000+ 事件。** 實際用量取決於流量、查詢頻率、資料規模與方案限制。
 
+**Workers 日誌預設關閉**，錯誤日誌也不記錄，以免占用帳戶的日誌額度。需要時設定建置變數 `INSIGHTFLARE_WORKERS_LOGS=1` 並重新部署；從本儲存庫部署會覆蓋在 Cloudflare 控制台改過的日誌設定。系統效能頁讀取的是 Analytics Engine，不受影響。
+
 [了解部署架構、效能與成本](https://insightflare.net/zh-tw/self-hosting?utm_source=github&utm_medium=referral&utm_campaign=website&utm_content=readme_cost)
 
 ## 隱私與資料自主

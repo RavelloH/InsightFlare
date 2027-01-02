@@ -5363,7 +5363,7 @@ systemPerformance:
     phasesHint: "Phases can overlap, so they don't add up to the total."
     errorDiagnostics: "Error diagnostics"
     diagnosticId: "Diagnostic ID"
-    diagnosticHint: "Safe, bounded diagnostics. Use this ID to search Workers Logs; the corresponding log may have expired or been sampled out."
+    diagnosticHint: "Safe, bounded diagnostics. Use this ID to search Workers Logs; logs may be off, expired or sampled out."
     errorMessageUnavailable: "The original error message cannot be safely included in Analytics Engine."
     fingerprint: "Error fingerprint"
     errorStack: "Stack frames (recorded locations)"
@@ -7550,6 +7550,14 @@ customAnalyses:
     questionsHint: "These answers change the figures, and the records do not say them. Anything you skip is left out."
     skip: "Not sure, leave it out"
     nameSuggests: "The name suggests: {answer}"
+    memory:
+      title: "Remembered answers"
+      hint: "Keep these answers for the next analysis of this event. Everyone who can manage this site will use them, and can change them."
+      kept: "These answers are remembered for this event."
+      save: "Remember answers"
+      update: "Update remembered answers"
+      forget: "Forget them"
+      failed: "The remembered answers could not be changed. Try again."
     plan:
       look: "What to look at"
       lookHint: "Each one adds the cards that this event has data for."
