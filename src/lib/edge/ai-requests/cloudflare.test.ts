@@ -1,6 +1,11 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { describe, expect, it, vi } from "vitest";
 
-import { createMigratedDatabase } from "@/../scripts/schema/database";
+import {
+  createMigratedDatabase,
+  loadMigrations,
+} from "@/../scripts/schema/database";
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { encodeGroupedRequestBlocks } from "@/lib/edge/ai-requests/blocks";
@@ -30,10 +35,11 @@ import {
   readAiRequestTopPaths,
   readPrimaryAiRequestHour,
 } from "@/lib/edge/ai-requests/read";
+import { publishServerBatch } from "@/lib/edge/ai-requests/store";
 import type { Env } from "@/lib/edge/types";
 
 const zoneId = "a".repeat(32);
-const td = Date.parse("2027-01-02T11:00:00Z");
+const td = Date.parse("2027-01-02T10:00:00Z");
 const hour = td / HOUR_MS;
 const host = "docs.example.com";
 const token = "synthetic-analytics-key";
@@ -492,6 +498,86 @@ describe("Cloudflare AI requests", () => {
     }
   });
 
+  it("upgrades populated 0075 without reselecting source hours or resetting binding progress", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      const migrations = loadMigrations();
+      for (const { file, sql } of migrations)
+        if (Number(file.slice(0, 4)) <= 75) sqlite.exec(sql);
+      sqlite.exec(`
+        PRAGMA foreign_keys=ON;
+        INSERT INTO users(id,email) VALUES ('owner','owner@example.com');
+        INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('team','Team','team','owner');
+        INSERT INTO sites(id,team_id,name,domain) VALUES ('site','team','Docs','docs.example.com');
+        INSERT INTO site_identities(site_pk,site_id) VALUES (456,'site');
+        INSERT INTO ai_cf_sites(site_pk,site_id,reset_hour) VALUES (456,'site',50);
+        INSERT INTO ai_cf_connections(id,team_id,zone_id,token_ciphertext,capability_json,updated_at_ms) VALUES ('conn','team','zone','fixture','{}',0);
+        INSERT INTO ai_cf_hosts(id,site_pk,connection_id,hostname,first_hour,primary_from_hour,end_hour,active,initial_hour,recent_backfill_hour,backfill_hour,next_run_at_ms,revision,lease_until_ms) VALUES
+          (10,456,'conn','docs.example.com',90,95,100,0,90,86,72,0,3,0),
+          (20,456,'conn','docs.example.com',100,101,NULL,1,100,93,74,1234,9,5678),
+          (30,456,'conn','other.example.com',100,110,105,0,100,96,70,0,3,0);
+        INSERT INTO ai_cf_hour_state(host_id,hour_bucket,active_revision,coverage_from_ms,coverage_until_ms,last_attempt_at_ms,last_attempt) VALUES (20,102,9,367200000,368100000,368100000,'published');
+      `);
+      for (const { file, sql } of migrations)
+        if (Number(file.slice(0, 4)) > 75) sqlite.exec(sql);
+      expect(
+        sqlite
+          .prepare(
+            "SELECT host_id,from_hour FROM ai_cf_source_changes ORDER BY host_id",
+          )
+          .all(),
+      ).toEqual([
+        { host_id: 10, from_hour: 95 },
+        { host_id: 20, from_hour: 101 },
+      ]);
+      expect(
+        sqlite
+          .prepare(
+            "SELECT next_complete_hour,recent_backfill_hour,backfill_hour,next_run_at_ms,revision,lease_until_ms FROM ai_cf_hosts WHERE id=20",
+          )
+          .get(),
+      ).toEqual({
+        next_complete_hour: null,
+        recent_backfill_hour: 93,
+        backfill_hour: 74,
+        next_run_at_ms: 1234,
+        revision: 9,
+        lease_until_ms: 5678,
+      });
+      const db = createDatabaseRuntime(createSqliteD1Database(sqlite));
+      for (const [hourBucket, source] of [
+        [94, "server"],
+        [95, "cloudflare"],
+        [99, "cloudflare"],
+        [100, "server"],
+        [101, "cloudflare"],
+      ] as const)
+        expect(
+          (
+            await readPrimaryAiRequestHour(db, {
+              sitePk: 456,
+              hostname: host,
+              hour: hourBucket,
+            })
+          )?.source,
+        ).toBe(source);
+      await expect(
+        readPrimaryAiRequestHour(db, {
+          sitePk: 456,
+          hostname: host,
+          hour: 102,
+        }),
+      ).resolves.toMatchObject({
+        effectiveSnapshotRevision: 9,
+        coverageUntil: 368100000,
+        lastAttempt: "published",
+      });
+      expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("keeps a leased binding and backfill progress across a mid-hour primary change", async () => {
     const sqlite = createMigratedDatabase();
     try {
@@ -584,6 +670,63 @@ describe("Cloudflare AI requests", () => {
           limit: 5,
         }),
       ).toEqual([{ hostname: host, path: "/history", requests: 3 }]);
+      const sitePk = Number(before.site_pk);
+      sqlite
+        .prepare(
+          "INSERT INTO ai_request_server_sites(site_pk, site_id) VALUES (?, 'site')",
+        )
+        .run(sitePk);
+      for (const bucket of [hour, hour + 1]) {
+        await expect(
+          publishServerBatch(db, {
+            sitePk,
+            generation: 1,
+            batchId: bucket,
+            hour: bucket,
+            blocks: encodeGroupedRequestBlocks([
+              {
+                ...snapshot.rows[0]!,
+                path: "/origin",
+                totals: [1, 20, 1, 0, 0],
+              },
+            ]),
+          }),
+        ).resolves.toBe("published");
+      }
+      const range = { sitePk, fromHour: hour, toHour: hour + 2, limit: 5 };
+      await expect(
+        readAiRequestTopPaths(db, { ...range, source: "server" }),
+      ).resolves.toEqual([{ hostname: host, path: "/origin", requests: 2 }]);
+      await expect(
+        readAiRequestTopPaths(db, { ...range, source: "primary" }),
+      ).resolves.toEqual([
+        { hostname: host, path: "/history", requests: 3 },
+        { hostname: host, path: "/origin", requests: 1 },
+      ]);
+      await expect(
+        readPrimaryAiRequestHour(db, {
+          sitePk,
+          hostname: host,
+          hour: hour + 1,
+        }),
+      ).resolves.toMatchObject({
+        source: "server",
+        requests: 1,
+        responseBytes: 20,
+      });
+      await cloudflareAttempt(db, lease!, hour, "failed", at + 1800);
+      await expect(
+        readPrimaryAiRequestHour(db, { sitePk, hostname: host, hour }),
+      ).resolves.toMatchObject({
+        source: "cloudflare",
+        requests: 3,
+        responseBytes: 480,
+        coverageFrom: td,
+        coverageUntil: td + HOUR_MS,
+        effectiveSnapshotRevision: expect.any(Number),
+        lastAttempt: "failed",
+        lastAttemptAt: at + 1800,
+      });
       await save(true, td + HOUR_MS + 1000);
       expect(await source(hour + 1)).toBe("server");
       expect(await source(hour + 2)).toBe("cloudflare");
