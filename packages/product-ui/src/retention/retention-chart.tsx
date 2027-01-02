@@ -16,7 +16,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@insightflare/ui/chart";
-import { Skeleton } from "@insightflare/ui/skeleton";
+import { Spinner } from "@insightflare/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@insightflare/ui/tabs";
 import { RiLineChartLine } from "@remixicon/react";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
@@ -35,6 +35,7 @@ import {
   type RetentionChartData,
   type RetentionChartRow,
   type RetentionChartView,
+  retentionLastObservedPeriod,
   type RetentionSeries,
   retentionTrendPeriods,
   type RetentionValueMode,
@@ -125,7 +126,11 @@ export const RetentionChart = memo(function RetentionChart({
         : buildRetentionTrend(
             viewModel,
             comparisonViewModel,
-            retentionTrendPeriods(granularity, selectedPeriod),
+            retentionTrendPeriods(
+              granularity,
+              selectedPeriod,
+              retentionLastObservedPeriod(viewModel),
+            ),
           ),
     [
       view,
@@ -215,112 +220,111 @@ export const RetentionChart = memo(function RetentionChart({
         </div>
       </CardHeader>
       <CardContent>
-        <AutoTransition
-          transitionKey={loading ? "loading" : view}
-          initial={false}
-          duration={0.18}
-          type="fade"
-          presenceMode="wait"
-        >
-          {loading ? (
-            <Skeleton className="h-[300px] w-full" />
-          ) : (
-            <ChartContainer
-              className="aspect-auto h-[300px] w-full"
-              config={chartConfig}
+        <div className="relative">
+          <ChartContainer
+            className="aspect-auto h-[300px] w-full"
+            config={chartConfig}
+          >
+            <LineChart
+              accessibilityLayer
+              data={chartData}
+              margin={chartPlotMargin(true, 12)}
             >
-              <LineChart
-                accessibilityLayer
-                data={chartData}
-                margin={chartPlotMargin(true, 12)}
-              >
-                <CartesianGrid {...CHART_GRID} />
-                <XAxis
-                  dataKey="x"
-                  tickFormatter={(value) => tickLabel(Number(value))}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={CHART_TICK}
-                  tickMargin={8}
-                  minTickGap={CHART_MIN_TICK_GAP}
-                />
-                <YAxis
-                  tickFormatter={(value) => formatValue(Number(value))}
-                  tickLine={false}
-                  axisLine={false}
-                  tick={CHART_TICK}
-                  width={64}
-                />
-                <ChartTooltip
-                  cursor={false}
-                  content={
-                    <ChartTooltipContent
-                      className="min-w-[16rem]"
-                      indicator="line"
-                      labelFormatter={(_, payload) => {
-                        const row = payload?.[0]?.payload?.row as
-                          RetentionChartRow | undefined;
-                        if (!row) return "";
-                        const title = tickLabel(row.x);
-                        return row.comparisonLabel
-                          ? `${title} · ${comparisonLabel}: ${row.comparisonLabel}`
-                          : title;
-                      }}
-                      formatter={(_, name, item) => {
-                        const { points } = item.payload
-                          .row as RetentionChartRow;
-                        const key = String(item.dataKey);
-                        const point = points[key];
-                        const other = points[`${key}Comparison`];
-                        const delta =
-                          point && other
-                            ? (point.rate - other.rate) * 100
-                            : null;
-                        return (
-                          <div className="flex w-full items-center justify-between gap-3">
-                            <span className="text-muted-foreground">
-                              {String(name ?? "")}
-                            </span>
-                            <span className="font-mono text-foreground tabular-nums">
-                              {point
-                                ? `${percentFormat(locale, point.rate)} · ${numberFormat(locale, point.visitors)}/${numberFormat(locale, point.base)}`
-                                : "--"}
-                              {delta === null
-                                ? ""
-                                : ` · ${delta >= 0 ? "+" : ""}${delta.toFixed(1)} ${labels.percentagePoints}`}
-                            </span>
-                          </div>
-                        );
-                      }}
-                    />
-                  }
-                />
-                <ChartLegend
-                  content={
-                    <ChartLegendContent
-                      className={`pt-4 ${CHART_LEGEND_CONTENT_CLASS}`}
-                    />
-                  }
-                />
-                {data.series.map((series) => (
-                  <Line
-                    key={series.key}
-                    type="linear"
-                    dataKey={series.key}
-                    name={seriesName(series, labels, comparisonLabel)}
-                    legendType="rect"
-                    stroke={seriesColor(series)}
-                    strokeWidth={series.key === "overall" ? 2.4 : 1.8}
-                    strokeDasharray={series.comparison ? "6 4" : undefined}
-                    dot={{ r: 2, fill: seriesColor(series) }}
-                    activeDot={{ r: 4 }}
-                    connectNulls={false}
+              <CartesianGrid {...CHART_GRID} />
+              <XAxis
+                dataKey="x"
+                tickFormatter={(value) => tickLabel(Number(value))}
+                tickLine={false}
+                axisLine={false}
+                tick={CHART_TICK}
+                tickMargin={8}
+                minTickGap={CHART_MIN_TICK_GAP}
+              />
+              <YAxis
+                tickFormatter={(value) => formatValue(Number(value))}
+                tickLine={false}
+                axisLine={false}
+                tick={CHART_TICK}
+                width={64}
+              />
+              <ChartTooltip
+                cursor={false}
+                content={
+                  <ChartTooltipContent
+                    className="min-w-[16rem]"
+                    indicator="line"
+                    labelFormatter={(_, payload) => {
+                      const row = payload?.[0]?.payload?.row as
+                        RetentionChartRow | undefined;
+                      if (!row) return "";
+                      const title = tickLabel(row.x);
+                      return row.comparisonLabel
+                        ? `${title} · ${comparisonLabel}: ${row.comparisonLabel}`
+                        : title;
+                    }}
+                    formatter={(_, name, item) => {
+                      const { points } = item.payload.row as RetentionChartRow;
+                      const key = String(item.dataKey);
+                      const point = points[key];
+                      const other = points[`${key}Comparison`];
+                      const delta =
+                        point && other ? (point.rate - other.rate) * 100 : null;
+                      return (
+                        <div className="flex w-full items-center justify-between gap-3">
+                          <span className="text-muted-foreground">
+                            {String(name ?? "")}
+                          </span>
+                          <span className="font-mono text-foreground tabular-nums">
+                            {point
+                              ? `${percentFormat(locale, point.rate)} · ${numberFormat(locale, point.visitors)}/${numberFormat(locale, point.base)}`
+                              : "--"}
+                            {delta === null
+                              ? ""
+                              : ` · ${delta >= 0 ? "+" : ""}${delta.toFixed(1)} ${labels.percentagePoints}`}
+                          </span>
+                        </div>
+                      );
+                    }}
                   />
-                ))}
-              </LineChart>
-            </ChartContainer>
-          )}
-        </AutoTransition>
+                }
+              />
+              <ChartLegend
+                content={
+                  <ChartLegendContent
+                    className={`pt-4 ${CHART_LEGEND_CONTENT_CLASS}`}
+                  />
+                }
+              />
+              {data.series.map((series) => (
+                <Line
+                  key={series.key}
+                  type="linear"
+                  dataKey={series.key}
+                  name={seriesName(series, labels, comparisonLabel)}
+                  legendType="rect"
+                  stroke={seriesColor(series)}
+                  strokeWidth={series.key === "overall" ? 2.4 : 1.8}
+                  strokeDasharray={series.comparison ? "6 4" : undefined}
+                  dot={{ r: 2, fill: seriesColor(series) }}
+                  activeDot={{ r: 4 }}
+                  connectNulls={false}
+                />
+              ))}
+            </LineChart>
+          </ChartContainer>
+          <AutoTransition
+            initial={false}
+            aria-hidden={!loading}
+            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-muted-foreground"
+            transitionKey={loading ? "loading" : "ready"}
+            duration={0.2}
+            presenceMode="sync"
+          >
+            {loading ? (
+              <Spinner key="retention-loading-indicator" className="size-5" />
+            ) : null}
+          </AutoTransition>
+        </div>
       </CardContent>
     </Card>
   );

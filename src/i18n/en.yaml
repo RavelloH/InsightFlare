@@ -2373,13 +2373,6 @@ retention:
   percentagePoints: pts
   startBehavior: Start
   returnBehavior: Return
-  granularity: Period
-  granularityAuto: Same as dashboard
-  granularityMinute: Minute
-  granularityHour: Hour
-  granularityDay: Day
-  granularityWeek: Week
-  granularityMonth: Month
   pageVisit: Page view
   anyEvent: Any event
   searchEvents: Search events

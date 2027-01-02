@@ -4,7 +4,6 @@ import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { retentionGranularityFits } from "@/components/dashboard/site-pages/retention/retention-behavior-bar";
 import { RetentionClientPage } from "@/components/dashboard/site-pages/retention/retention-client-page";
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 import { getMessages } from "@/lib/i18n/messages";
@@ -86,7 +85,7 @@ describe("RetentionClientPage", () => {
     window.history.replaceState(
       null,
       "",
-      "/retention?retentionBy=week&startEvent=custom:signup",
+      "/retention?startEvent=custom:signup",
     );
   });
 
@@ -96,14 +95,14 @@ describe("RetentionClientPage", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("requests the behaviour and period width named in the address", async () => {
+  it("requests the behaviour named in the address", async () => {
     const labels = await render("site-1");
     expect(fetchRetention).toHaveBeenLastCalledWith(
       "site-1",
       expect.anything(),
       expect.objectContaining(EMPTY_DASHBOARD_FILTER_DOCUMENT),
       expect.objectContaining({
-        granularity: "week",
+        granularity: "day",
         startEvent: "custom:signup",
         returnEvent: "",
       }),
@@ -124,12 +123,5 @@ describe("RetentionClientPage", () => {
     expect(
       container.querySelector(`[aria-label^="${labels.startBehavior}:"]`),
     ).toBeNull();
-    expect(container.textContent).toContain(labels.granularity);
-  });
-
-  it("refuses widths with more buckets than the server takes", () => {
-    const month = { from: START, to: START + 30 * DAY };
-    expect(retentionGranularityFits(month, "hour")).toBe(true);
-    expect(retentionGranularityFits(month, "minute")).toBe(false);
   });
 });

@@ -21,10 +21,7 @@ import {
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
-import {
-  fetchRetention,
-  type RetentionGranularity,
-} from "@/lib/dashboard/client/data/index";
+import { fetchRetention } from "@/lib/dashboard/client/data/index";
 import {
   replaceUrlWithoutNavigation,
   useLiveSearchParams,
@@ -45,11 +42,7 @@ import {
   buildRetentionViewModel,
   retentionLoadingShape,
 } from "./model";
-import {
-  RETENTION_GRANULARITIES,
-  RetentionBehaviorBar,
-  retentionGranularityFits,
-} from "./retention-behavior-bar";
+import { RetentionBehaviorBar } from "./retention-behavior-bar";
 interface RetentionClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -87,14 +80,7 @@ export function RetentionClientPage({
   };
   const startEvent = eventParam("startEvent");
   const returnEvent = eventParam("returnEvent");
-  const chosenGranularity =
-    RETENTION_GRANULARITIES.find(
-      (item) =>
-        item === searchParams.get("retentionBy") &&
-        retentionGranularityFits(timeWindow, item),
-    ) ?? "";
-  const granularity: RetentionGranularity =
-    chosenGranularity || timeWindow.interval;
+  const granularity = timeWindow.interval;
   const setParam = useCallback(
     (name: string, value: string) => {
       const params = new URLSearchParams(searchParams.toString());
@@ -104,10 +90,6 @@ export function RetentionClientPage({
       replaceUrlWithoutNavigation(next ? `${pathname}?${next}` : pathname);
     },
     [pathname, searchParams],
-  );
-  const annotationWindow = useMemo(
-    () => ({ ...timeWindow, interval: granularity }),
-    [timeWindow, granularity],
   );
   const { annotations, annotationStatus } = useSiteChartAnnotations(
     siteId,
@@ -242,23 +224,19 @@ export function RetentionClientPage({
       <PageHeading
         title={messages.retention.title}
         subtitle={messages.retention.subtitle}
-      />
-
-      <RetentionBehaviorBar
-        siteId={siteId}
-        window={timeWindow}
-        labels={labels}
-        granularity={chosenGranularity}
-        startEvent={startEvent}
-        returnEvent={returnEvent}
-        eventsAvailable={eventsAvailable}
-        onGranularityChange={(value) => {
-          setSelectedPeriod(null);
-          setSelectedCohorts([]);
-          setParam("retentionBy", value);
-        }}
-        onStartEventChange={(value) => setParam("startEvent", value)}
-        onReturnEventChange={(value) => setParam("returnEvent", value)}
+        actions={
+          eventsAvailable ? (
+            <RetentionBehaviorBar
+              siteId={siteId}
+              window={timeWindow}
+              labels={labels}
+              startEvent={startEvent}
+              returnEvent={returnEvent}
+              onStartEventChange={(value) => setParam("startEvent", value)}
+              onReturnEventChange={(value) => setParam("returnEvent", value)}
+            />
+          ) : undefined
+        }
       />
 
       {resolvedLoading || (!error && !isEmpty) ? (
@@ -303,7 +281,7 @@ export function RetentionClientPage({
               labels={viewLabels}
               viewModel={viewModel}
               annotations={annotations}
-              annotationWindow={annotationWindow}
+              annotationWindow={timeWindow}
               comparisonViewModel={comparisonViewModel}
               comparisonLabel={comparisonLabel}
               loading={resolvedLoading}

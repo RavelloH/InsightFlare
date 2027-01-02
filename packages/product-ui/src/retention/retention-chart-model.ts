@@ -11,9 +11,17 @@ export type RetentionValueMode = "rate" | "count";
 /** Cohorts that can be drawn over the overall curve at once. */
 export const RETENTION_MAX_SELECTED_COHORTS = 3;
 
-export function retentionKeyPeriods(
-  granularity: string,
-): readonly [number, number, number] {
+/** The farthest period that has an average, or 0. */
+export function retentionLastObservedPeriod(
+  viewModel: RetentionViewModel,
+): number {
+  return viewModel.periodAverages.reduce(
+    (last, average) => (average.rate === null ? last : average.index),
+    0,
+  );
+}
+
+function usualPeriods(granularity: string): readonly [number, number, number] {
   if (granularity === "minute") return [1, 15, 60];
   if (granularity === "hour") return [1, 6, 24];
   if (granularity === "week") return [1, 4, 8];
@@ -21,12 +29,47 @@ export function retentionKeyPeriods(
   return [1, 7, 30];
 }
 
+/**
+ * Three periods to follow. A usual one the range cannot reach gives way to the
+ * farthest observed one, then to one halfway across the widest gap.
+ */
+export function retentionKeyPeriods(
+  granularity: string,
+  lastObserved: number,
+): number[] {
+  const usual = usualPeriods(granularity);
+  if (lastObserved < 1) return [...usual];
+  const periods = new Set(usual.filter((period) => period <= lastObserved));
+  if (periods.size < usual.length) periods.add(lastObserved);
+  while (periods.size < usual.length) {
+    const sorted = [...periods].sort((left, right) => left - right);
+    let gap = 1;
+    let middle = 0;
+    for (let index = 1; index < sorted.length; index += 1) {
+      const width = sorted[index]! - sorted[index - 1]!;
+      if (width > gap) {
+        gap = width;
+        middle = sorted[index - 1]! + Math.floor(width / 2);
+      }
+    }
+    if (!middle) break;
+    periods.add(middle);
+  }
+  // A very short range has too few periods, so the usual ones stay pending.
+  for (const period of usual) {
+    if (periods.size >= usual.length) break;
+    if (period > lastObserved) periods.add(period);
+  }
+  return [...periods].sort((left, right) => left - right);
+}
+
 /** The trend shows the key periods, plus the selected one when it is another. */
 export function retentionTrendPeriods(
   granularity: string,
   selectedPeriod: number | null,
+  lastObserved: number,
 ): number[] {
-  const periods: number[] = [...retentionKeyPeriods(granularity)];
+  const periods = retentionKeyPeriods(granularity, lastObserved);
   if (selectedPeriod !== null && !periods.includes(selectedPeriod))
     periods.push(selectedPeriod);
   return periods;

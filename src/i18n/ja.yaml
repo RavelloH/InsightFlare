@@ -2358,13 +2358,6 @@ retention:
   percentagePoints: ポイント
   startBehavior: 開始行動
   returnBehavior: 再訪行動
-  granularity: 期間の単位
-  granularityAuto: ダッシュボードに合わせる
-  granularityMinute: 分
-  granularityHour: 時間
-  granularityDay: 日
-  granularityWeek: 週
-  granularityMonth: 月
   pageVisit: ページ表示
   anyEvent: 任意のイベント
   searchEvents: イベントを検索

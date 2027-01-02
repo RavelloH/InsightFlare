@@ -289,15 +289,12 @@ describe("createRetentionMetricItems", () => {
       "visitors",
       "period-1",
       "period-4",
-      "period-8",
+      "period-5",
     ]);
     expect(items[0]?.detail).toContain(labels.cohortsMetric);
     expect(items[1]?.detail).toContain(labels.eligibleVisitors);
-    // Six weekly cohorts have no eighth week yet.
-    expect(items[3]).toMatchObject({
-      value: "--",
-      detail: labels.notReached,
-    });
+    // Six weekly cohorts have no eighth week, so the farthest one stands in.
+    expect(items[3]?.value).not.toBe("--");
     expect(items.every((item) => item.change === undefined)).toBe(true);
     expect(items.every((item) => item.loading === false)).toBe(true);
   });
@@ -363,12 +360,15 @@ describe("retention chart model", () => {
   });
 
   it("picks key periods and keeps at most three cohorts", () => {
-    expect(retentionKeyPeriods("day")).toEqual([1, 7, 30]);
-    expect(retentionKeyPeriods("hour")).toEqual([1, 6, 24]);
-    expect(retentionKeyPeriods("minute")).toEqual([1, 15, 60]);
-    expect(retentionKeyPeriods("month")).toEqual([1, 3, 6]);
-    expect(retentionTrendPeriods("week", 2)).toEqual([1, 4, 8, 2]);
-    expect(retentionTrendPeriods("week", 4)).toEqual([1, 4, 8]);
+    expect(retentionKeyPeriods("day", 90)).toEqual([1, 7, 30]);
+    expect(retentionKeyPeriods("day", 29)).toEqual([1, 7, 29]);
+    expect(retentionKeyPeriods("day", 6)).toEqual([1, 3, 6]);
+    expect(retentionKeyPeriods("day", 1)).toEqual([1, 7, 30]);
+    expect(retentionKeyPeriods("hour", 22)).toEqual([1, 6, 22]);
+    expect(retentionKeyPeriods("minute", 0)).toEqual([1, 15, 60]);
+    expect(retentionKeyPeriods("month", 5)).toEqual([1, 3, 5]);
+    expect(retentionTrendPeriods("week", 2, 10)).toEqual([1, 4, 8, 2]);
+    expect(retentionTrendPeriods("week", 4, 10)).toEqual([1, 4, 8]);
     expect(toggleRetentionCohort([1, 2, 3], 4)).toEqual([2, 3, 4]);
     expect(toggleRetentionCohort([1, 2], 1)).toEqual([2]);
   });
@@ -412,5 +412,10 @@ describe("RetentionChart", () => {
     await render(<RetentionChart {...props} view="trend" />);
     expect(container.textContent).toContain(ready.labels.trendTitle);
     expect(container.textContent).not.toContain(ready.labels.clearSelection);
+
+    // Loading keeps the chart in place under a spinner.
+    await render(<RetentionChart {...props} loading />);
+    expect(container.querySelector('[data-slot="chart"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 });

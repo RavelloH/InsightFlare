@@ -2,7 +2,10 @@ import type { MetricSummaryItem } from "@insightflare/ui/metric-summary-grid";
 import { RiGroupLine, RiPercentLine } from "@remixicon/react";
 
 import { numberFormat, percentFormat } from "../charts/chart-format";
-import { retentionKeyPeriods } from "./retention-chart-model";
+import {
+  retentionKeyPeriods,
+  retentionLastObservedPeriod,
+} from "./retention-chart-model";
 import {
   formatRetentionChange,
   retentionAverageAt,
@@ -73,7 +76,10 @@ export function createRetentionMetricItems({
       viewModel.summary.totalVisitors,
       comparisonViewModel?.summary.totalVisitors,
     ),
-    ...retentionKeyPeriods(granularity).map((period) => {
+    ...retentionKeyPeriods(
+      granularity,
+      retentionLastObservedPeriod(viewModel),
+    ).map((period) => {
       const average = retentionAverageAt(viewModel, period);
       return item(
         `period-${period}`,
