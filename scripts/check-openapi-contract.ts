@@ -67,6 +67,105 @@ function dereference(value) {
     : value;
 }
 
+function dereferenceDeep(value, seen = new Set()) {
+  if (!value || typeof value !== "object" || typeof value.$ref !== "string") {
+    return value;
+  }
+  if (seen.has(value.$ref)) return value;
+  const nextSeen = new Set(seen);
+  nextSeen.add(value.$ref);
+  return dereferenceDeep(resolvePointer(value.$ref), nextSeen);
+}
+
+function findRequiredDefaultedProperties(
+  schema,
+  pathPrefix = "",
+  seen = new Set(),
+) {
+  if (!schema || typeof schema !== "object") return [];
+  if (typeof schema.$ref === "string") {
+    if (seen.has(schema.$ref)) return [];
+    const nextSeen = new Set(seen);
+    nextSeen.add(schema.$ref);
+    return findRequiredDefaultedProperties(
+      resolvePointer(schema.$ref),
+      pathPrefix,
+      nextSeen,
+    );
+  }
+  const violations = [];
+  const required = new Set(
+    Array.isArray(schema.required) ? schema.required : [],
+  );
+  if (
+    schema.properties &&
+    typeof schema.properties === "object" &&
+    !Array.isArray(schema.properties)
+  ) {
+    for (const [propName, propSchema] of Object.entries(schema.properties)) {
+      const propPath = pathPrefix ? `${pathPrefix}.${propName}` : propName;
+      const resolvedProp = dereferenceDeep(propSchema);
+      if (
+        required.has(propName) &&
+        resolvedProp &&
+        typeof resolvedProp === "object" &&
+        Object.hasOwn(resolvedProp, "default")
+      ) {
+        violations.push(propPath);
+      }
+      violations.push(
+        ...findRequiredDefaultedProperties(propSchema, propPath, seen),
+      );
+    }
+  }
+  if (schema.items && typeof schema.items === "object") {
+    violations.push(
+      ...findRequiredDefaultedProperties(schema.items, `${pathPrefix}[]`, seen),
+    );
+  }
+  if (
+    schema.additionalProperties &&
+    typeof schema.additionalProperties === "object"
+  ) {
+    violations.push(
+      ...findRequiredDefaultedProperties(
+        schema.additionalProperties,
+        `${pathPrefix}.*`,
+        seen,
+      ),
+    );
+  }
+  if (
+    schema.patternProperties &&
+    typeof schema.patternProperties === "object" &&
+    !Array.isArray(schema.patternProperties)
+  ) {
+    for (const [pattern, child] of Object.entries(schema.patternProperties)) {
+      violations.push(
+        ...findRequiredDefaultedProperties(
+          child,
+          `${pathPrefix}[${pattern}]`,
+          seen,
+        ),
+      );
+    }
+  }
+  for (const combiner of ["allOf", "oneOf", "anyOf"]) {
+    if (Array.isArray(schema[combiner])) {
+      schema[combiner].forEach((branch, index) => {
+        violations.push(
+          ...findRequiredDefaultedProperties(
+            branch,
+            `${pathPrefix}(${combiner}[${index}])`,
+            seen,
+          ),
+        );
+      });
+    }
+  }
+  return violations;
+}
+
 function refName(value) {
   if (!value || typeof value !== "object" || !("$ref" in value)) return null;
   return String(value.$ref).split("/").at(-1) ?? null;
@@ -248,6 +347,17 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
       issues.push(`${key} must require the latest analysis ETag in If-Match`);
     }
     for (const parameter of parameters) {
+      const parameterSchema = dereferenceDeep(parameter.schema);
+      if (
+        parameter.required === true &&
+        parameterSchema &&
+        typeof parameterSchema === "object" &&
+        Object.hasOwn(parameterSchema, "default")
+      ) {
+        issues.push(
+          `${key} request parameter ${parameter.in}:${parameter.name} declares a default while marked required`,
+        );
+      }
       if (parameter.name === "queryName") {
         issues.push(`${key} has forbidden queryName parameter`);
       }
@@ -294,6 +404,18 @@ for (const [path, pathItem] of Object.entries(openapi.paths ?? {})) {
       );
       if (!hasPagination) {
         issues.push(`${key} has cursor parameter but no pagination response`);
+      }
+    }
+
+    const requestBody = dereferenceDeep(operation.requestBody);
+    for (const [contentType, content] of Object.entries(
+      requestBody?.content ?? {},
+    )) {
+      if (!content?.schema) continue;
+      for (const propPath of findRequiredDefaultedProperties(content.schema)) {
+        issues.push(
+          `${key} requestBody (${contentType}) property "${propPath}" declares a default while marked required`,
+        );
       }
     }
 

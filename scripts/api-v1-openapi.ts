@@ -49,17 +49,22 @@ const httpMethods: Record<string, HttpMethod> = {
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
-function jsonSchema(schema: z.ZodType): JsonSchema {
-  const result = z.toJSONSchema(schema) as JsonSchema;
+type JsonSchemaIo = "input" | "output";
+function jsonSchema(
+  schema: z.ZodType,
+  io: JsonSchemaIo = "output",
+): JsonSchema {
+  const result = z.toJSONSchema(schema, { io }) as JsonSchema;
   delete result.$schema;
   return result;
 }
 function optionalJsonSchema(
   schema: z.ZodType | undefined,
+  io: JsonSchemaIo = "output",
 ): JsonSchema | undefined {
   if (!schema) return undefined;
   try {
-    return jsonSchema(schema);
+    return jsonSchema(schema, io);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -106,7 +111,7 @@ function pathParameters(
     const override = doc.pathParameters?.[name];
     const parameterSchema = clone(
       pathParameterSchemas?.[name]
-        ? jsonSchema(pathParameterSchemas[name])
+        ? jsonSchema(pathParameterSchemas[name], "input")
         : (properties[name] ??
             (aliasFor[name] ? properties[aliasFor[name]] : undefined) ?? {
               type: "string",
@@ -387,6 +392,7 @@ export function buildApiV1OpenApiPaths(): ApiV1OpenApiPaths {
     const method = httpMethods[route.method];
     const requestSchema = optionalJsonSchema(
       "requestSchema" in route ? route.requestSchema : undefined,
+      "input",
     );
     const operationId = "operationId" in route ? route.operationId : route.id;
     const doc = operationDoc(operationId);

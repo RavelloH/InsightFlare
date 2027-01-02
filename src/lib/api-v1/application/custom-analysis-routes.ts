@@ -123,9 +123,7 @@ export const apiV1CustomAnalysisRoutes = [
     "GET",
     "",
     readScopes,
-    listCustomAnalysesSchema.extend({
-      sort: listCustomAnalysesSchema.shape.sort.unwrap().optional(),
-    }),
+    listCustomAnalysesSchema,
     z.strictObject({
       items: z.array(summary),
       pagination: page,
