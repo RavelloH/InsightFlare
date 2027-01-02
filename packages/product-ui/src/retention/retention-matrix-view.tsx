@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useMemo } from "react";
+import { type KeyboardEvent, memo, type ReactNode, useMemo } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Card,
@@ -25,6 +25,7 @@ import { numberFormat, percentFormat } from "../charts/chart-format";
 import { startOfZonedInterval } from "../charts/time-zone";
 import type { ChartTimeWindow } from "../charts/types";
 import { cn } from "../utils/cn";
+import type { RetentionValueMode } from "./retention-chart-model";
 import {
   retentionAverageAt,
   retentionCellAt,
@@ -234,11 +235,13 @@ const RetentionCell = memo(function RetentionCell({
   labels,
   cohort,
   cell,
+  valueMode,
 }: {
   locale: string;
   labels: RetentionLabels;
   cohort: RetentionCohortView;
   cell: RetentionCellView;
+  valueMode: RetentionValueMode;
 }) {
   const tooltipItems = cell.available
     ? [
@@ -287,7 +290,9 @@ const RetentionCell = memo(function RetentionCell({
             style={retentionCellStyle(cell.rate, cell.available)}
             aria-label={tooltip}
           >
-            {percentFormat(locale, cell.rate)}
+            {valueMode === "count"
+              ? numberFormat(locale, cell.visitors)
+              : percentFormat(locale, cell.rate)}
           </button>
         ) : (
           <div
@@ -310,6 +315,7 @@ const RetentionComparisonCell = memo(function RetentionComparisonCell({
   comparisonTooltipDetail,
   comparisonLabel,
   tooltipKey,
+  valueMode,
 }: {
   locale: string;
   labels: RetentionLabels;
@@ -321,6 +327,7 @@ const RetentionComparisonCell = memo(function RetentionComparisonCell({
   comparisonTooltipDetail?: string;
   comparisonLabel: string;
   tooltipKey: string;
+  valueMode: RetentionValueMode;
 }) {
   const currentLabel = labels.compareCurrentPeriod;
   const currentTooltipValue = currentCell.available
@@ -362,7 +369,9 @@ const RetentionComparisonCell = memo(function RetentionComparisonCell({
         style={retentionCellStyle(cell.rate, true, colorVariable)}
         aria-label={`${key === "current" ? currentLabel : comparisonLabel}: ${percentFormat(locale, cell.rate)}`}
       >
-        {percentFormat(locale, cell.rate)}
+        {valueMode === "count"
+          ? numberFormat(locale, cell.visitors)
+          : percentFormat(locale, cell.rate)}
       </button>
     ) : (
       <div
@@ -422,6 +431,13 @@ export interface RetentionMatrixProps {
    * title (e.g. custom dashboard cards). The analysis page is unchanged.
    */
   readonly embedded?: boolean;
+  readonly valueMode?: RetentionValueMode;
+  readonly selectedPeriod?: number | null;
+  /** Makes period headers selectable. */
+  readonly onSelectPeriod?: (index: number) => void;
+  readonly selectedCohorts?: readonly number[];
+  /** Makes cohort rows selectable. */
+  readonly onToggleCohort?: (bucket: number) => void;
 }
 export const RetentionMatrix = memo(function RetentionMatrix({
   locale,
@@ -434,6 +450,11 @@ export const RetentionMatrix = memo(function RetentionMatrix({
   embedded = false,
   annotations,
   annotationWindow,
+  valueMode = "rate",
+  selectedPeriod = null,
+  onSelectPeriod,
+  selectedCohorts,
+  onToggleCohort,
 }: RetentionMatrixProps) {
   const columns = comparisonViewModel?.columns ?? viewModel.columns;
   const hasComparison = Boolean(comparisonViewModel);
@@ -550,15 +571,31 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                         "border-b px-1 py-2 text-center font-medium text-muted-foreground",
                       )}
                     >
-                      <span
-                        className={cn(
-                          "block truncate",
-                          embedded && "text-[11px] tracking-tight",
-                        )}
-                        title={retentionPeriodLabel(labels, index)}
-                      >
-                        {retentionPeriodLabel(labels, index)}
-                      </span>
+                      {onSelectPeriod && index > 0 ? (
+                        <button
+                          type="button"
+                          className={cn(
+                            "block w-full cursor-pointer truncate outline-none hover:text-foreground focus-visible:underline",
+                            selectedPeriod === index &&
+                              "text-foreground underline underline-offset-4",
+                          )}
+                          title={retentionPeriodLabel(labels, index)}
+                          aria-pressed={selectedPeriod === index}
+                          onClick={() => onSelectPeriod(index)}
+                        >
+                          {retentionPeriodLabel(labels, index)}
+                        </button>
+                      ) : (
+                        <span
+                          className={cn(
+                            "block truncate",
+                            embedded && "text-[11px] tracking-tight",
+                          )}
+                          title={retentionPeriodLabel(labels, index)}
+                        >
+                          {retentionPeriodLabel(labels, index)}
+                        </span>
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -598,6 +635,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                         return (
                           <RetentionComparisonCell
                             key={index}
+                            valueMode={valueMode}
                             locale={locale}
                             labels={labels}
                             current={null}
@@ -661,6 +699,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                         {columns.map((index) => (
                           <RetentionComparisonCell
                             key={`${row.key}-${index}`}
+                            valueMode={valueMode}
                             locale={locale}
                             labels={labels}
                             current={row.current}
@@ -759,7 +798,9 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                               >
                                 {average.rate === null
                                   ? "--"
-                                  : percentFormat(locale, average.rate)}
+                                  : valueMode === "count"
+                                    ? numberFormat(locale, average.visitors)
+                                    : percentFormat(locale, average.rate)}
                               </button>
                             </DetailsTooltipTarget>
                           </td>
@@ -768,6 +809,9 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                     </tr>
                     {viewModel.cohorts.map((cohort) => {
                       const marks = annotationGroups.get(cohort.bucket);
+                      const selected = Boolean(
+                        selectedCohorts?.includes(cohort.bucket),
+                      );
                       return (
                         <tr
                           key={cohort.bucket}
@@ -794,6 +838,23 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                               >
                                 <span
                                   tabIndex={0}
+                                  {...(onToggleCohort
+                                    ? {
+                                        role: "button",
+                                        "aria-pressed": selected,
+                                        onClick: () =>
+                                          onToggleCohort(cohort.bucket),
+                                        onKeyDown: (event: KeyboardEvent) => {
+                                          if (
+                                            event.key !== "Enter" &&
+                                            event.key !== " "
+                                          )
+                                            return;
+                                          event.preventDefault();
+                                          onToggleCohort(cohort.bucket);
+                                        },
+                                      }
+                                    : {})}
                                   aria-label={annotationAccessibleLabel(
                                     marks,
                                     formatAnnotationTime,
@@ -812,6 +873,18 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                                   </span>
                                 </span>
                               </AnnotationTooltip>
+                            ) : onToggleCohort ? (
+                              <button
+                                type="button"
+                                className={cn(
+                                  "block w-full cursor-pointer truncate text-left outline-none focus-visible:underline",
+                                  selected && "underline underline-offset-4",
+                                )}
+                                aria-pressed={selected}
+                                onClick={() => onToggleCohort(cohort.bucket)}
+                              >
+                                {cohort.label}
+                              </button>
                             ) : (
                               cohort.label
                             )}
@@ -831,6 +904,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                               labels={labels}
                               cohort={cohort}
                               cell={cell}
+                              valueMode={valueMode}
                             />
                           ))}
                         </tr>

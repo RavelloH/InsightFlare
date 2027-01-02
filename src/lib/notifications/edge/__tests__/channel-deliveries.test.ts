@@ -38,6 +38,7 @@ const INSIGHTS = {
 let db: DatabaseSync;
 let env: Env;
 let context: ScheduledTaskContext;
+let posted: ReturnType<typeof vi.fn<typeof fetch>>;
 
 const at = (seconds: number) => vi.setSystemTime(seconds * 1000);
 
@@ -75,8 +76,11 @@ beforeEach(() => {
     externalFetch: vi.fn(),
     retention: DEFAULT_RETENTION_CONFIG,
   } as unknown as ScheduledTaskContext;
+  posted = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", posted);
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   db.close();
 });
@@ -188,7 +192,7 @@ describe("what is queued for the channels of a rule", () => {
     expect(deliveries()).toEqual([
       {
         channel: ops.id,
-        status: "pending",
+        status: "accepted",
         title: "one.example · Visitors: clearly up",
         sites: ["one.example"],
       },
@@ -292,5 +296,111 @@ describe("what is queued for the channels of a rule", () => {
     db.exec("UPDATE notification_deliveries SET expires_at = 1");
     await runDatabaseMaintenance(context);
     expect(deliveries()).toEqual([]);
+  });
+});
+
+describe("sending what is queued", () => {
+  const rows = () =>
+    db
+      .prepare(
+        `SELECT status, attempts, next_attempt_at AS next
+         FROM notification_deliveries ORDER BY rowid`,
+      )
+      .all()
+      .map((row) => ({ ...row }));
+  /** Queues one delivery without sending it. */
+  const queued = async () => {
+    const ops = await channel("Ops");
+    const created = await rule([ops.id]);
+    found("a");
+    context.shouldStop = () => (rows().length > 0 ? "time_limit" : null);
+    await tick();
+    context.shouldStop = undefined;
+    expect(rows()).toMatchObject([{ status: "pending", attempts: 0 }]);
+    return { ops, created };
+  };
+
+  it("posts the summary once, under the id of the delivery", async () => {
+    await queued();
+    await tick(NOW + 60);
+    await tick(NOW + 120);
+    expect(posted).toHaveBeenCalledTimes(1);
+    const [, init] = posted.mock.calls[0]!;
+    const body = JSON.parse(String(init!.body)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      type: "insight",
+      id: db.prepare("SELECT id FROM notification_deliveries").get()!.id,
+    });
+    expect(rows()).toMatchObject([{ status: "accepted", attempts: 1 }]);
+  });
+
+  it("tries again later, four times in all", async () => {
+    await queued();
+    posted.mockImplementation(
+      async () =>
+        new Response(null, { status: 429, headers: { "retry-after": "7200" } }),
+    );
+    await tick(NOW + 60);
+    expect(rows()).toEqual([
+      { status: "pending", attempts: 1, next: NOW + 60 + 7200 },
+    ]);
+    await tick(NOW + 600);
+    expect(posted).toHaveBeenCalledTimes(1);
+    for (const hours of [3, 6, 9, 12]) await tick(NOW + hours * HOUR);
+    expect(posted).toHaveBeenCalledTimes(4);
+    expect(rows()).toMatchObject([{ status: "failed", attempts: 4 }]);
+  });
+
+  it("keeps what could not be checked for another attempt", async () => {
+    await queued();
+    const prepare = env.DB.prepare.bind(env.DB);
+    const broken = vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      if (sql.includes('FROM "sites"') || sql.includes("FROM sites"))
+        throw new Error("D1 is away");
+      return prepare(sql);
+    });
+    await tick(NOW + 60);
+    expect(rows()).toMatchObject([{ status: "pending", attempts: 1 }]);
+    broken.mockRestore();
+    await tick(NOW + 180);
+    expect(rows()).toMatchObject([{ status: "accepted", attempts: 2 }]);
+  });
+
+  it("gives up at once when it is refused", async () => {
+    await queued();
+    posted.mockImplementation(async () => new Response(null, { status: 404 }));
+    await tick(NOW + 60);
+    expect(rows()).toMatchObject([{ status: "failed", attempts: 1 }]);
+  });
+
+  it.each([
+    [
+      "the channel is off",
+      () => "UPDATE notification_channels SET enabled = 0",
+    ],
+    [
+      "the target changed",
+      () => "UPDATE notification_channels SET target_version = 9",
+    ],
+    ["the rule is off", () => "UPDATE notification_rules SET enabled = 0"],
+    ["a site left the team", () => "DELETE FROM sites WHERE id = 'site-1'"],
+    ["it is old", () => "UPDATE notification_deliveries SET created_at = 1"],
+  ])("sends nothing when %s", async (_name, change) => {
+    await queued();
+    db.exec(change());
+    await tick(NOW + 60);
+    expect(posted).not.toHaveBeenCalled();
+    expect(rows()).toMatchObject([{ status: "canceled" }]);
+  });
+
+  it("does not send again what a sender left unfinished", async () => {
+    await queued();
+    db.prepare(
+      `UPDATE notification_deliveries
+       SET status = 'sending', lease_token = 'gone', lease_until = ?`,
+    ).run(NOW);
+    await tick(NOW + 60);
+    expect(posted).not.toHaveBeenCalled();
+    expect(rows()).toMatchObject([{ status: "unknown" }]);
   });
 });

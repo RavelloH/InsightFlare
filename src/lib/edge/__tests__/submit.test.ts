@@ -177,6 +177,7 @@ async function expectPublic(response: Response, status: number, code: string) {
 }
 
 beforeEach(() => {
+  vi.useRealTimers();
   readSettings.mockReset();
   readSettings.mockResolvedValue(settings);
   fetchMock.mockReset();
@@ -812,14 +813,6 @@ describe("POST /submit success and mapping", () => {
     expect(kinds).toHaveLength(total);
     expect(kinds[0]).toBe("pageview");
     expect(kinds.at(-1)).toBe("leave");
-  });
-
-  it("never rejects the background work when the site policy cannot be read", async () => {
-    readSettings.mockRejectedValue(new Error("settings unavailable"));
-    await expect(submit(req(await batch()))).resolves.toMatchObject({
-      status: 204,
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("passes verified UA hints through the existing collector and ingest contract", async () => {
@@ -1797,17 +1790,93 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(sent()[1].body.events[0].eventId).toBe("blocked-standalone");
   });
 
-  it("does not reread a missing policy during the same batch", async () => {
+  it("repeats failed settings reads once for the whole batch", async () => {
+    vi.useFakeTimers();
+    const settled = async () => {
+      const response = submit(req(await batch()));
+      await vi.advanceTimersByTimeAsync(10_000);
+      return response;
+    };
     readSettings.mockRejectedValueOnce(new Error("unavailable"));
-    const first = await submit(req(await batch()));
-    expect(first.status).toBe(204);
-    expect(await first.text()).toBe("");
-    expect(readSettings).toHaveBeenCalledTimes(1);
-    expect(fetchMock).not.toHaveBeenCalled();
-
-    expect((await submit(req(await batch()))).status).toBe(204);
+    expect((await settled()).status).toBe(204);
     expect(readSettings).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenCalledTimes(6);
+
+    readSettings.mockReset().mockRejectedValue(new Error("unavailable"));
+    fetchMock.mockClear();
+    const outage = await settled();
+    expect(outage.status).toBe(204);
+    expect(await outage.text()).toBe("");
+    expect(readSettings).toHaveBeenCalledTimes(3);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not reread the settings of an unknown site", async () => {
+    readSettings.mockResolvedValue(null);
+    expect((await submit(req(await batch()))).status).toBe(204);
+    expect(readSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("repeats a failed delivery before it goes on with the next record", async () => {
+    vi.useFakeTimers();
+    fetchMock.mockRejectedValueOnce(new Error("Network connection lost."));
+    const response = submit(req(await batch()));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await response).status).toBe(204);
+    const kinds = sent().map(({ body }) => body.client.kind);
+    expect(kinds).toHaveLength(7);
+    expect(kinds.slice(0, 3)).toEqual(["pageview", "pageview", "custom_event"]);
+    expect(sent()[1]).toEqual(sent()[0]);
+  });
+
+  it("limits the time that a batch spends on a longer outage", async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    let last = started;
+    fetchMock.mockImplementation(async () => {
+      last = Date.now();
+      throw new Error("Network connection lost.");
+    });
+    const response = submit(req(await batch()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await response;
+    expect(last - started).toBeLessThanOrEqual(6_000);
+    // Every record is still tried.
+    expect(new Set(sent().map(({ body }) => body.client.kind)).size).toBe(6);
+  });
+
+  it("tries the other records in time if a connection is lost slowly", async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    const times: number[] = [];
+    fetchMock.mockImplementation(async (_url, init: RequestInit) => {
+      times.push(Date.now() - started);
+      const { client } = JSON.parse(String(init.body)) as {
+        client: { kind: string };
+      };
+      if (client.kind === "pageview") {
+        await new Promise((resolve) => setTimeout(resolve, 15_000));
+        throw new Error("Network connection lost.");
+      }
+      return new Response("ok", { status: 202 });
+    });
+    const response = submit(req(await batch()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await response;
+    expect(sent().map(({ body }) => body.client.kind)).toEqual([
+      "pageview",
+      "pageview",
+      "custom_event",
+      "visibility",
+      "performance",
+      "identify",
+      "leave",
+    ]);
+    expect(Math.max(...times)).toBeLessThanOrEqual(20_000);
+    // The wait does not make the later records look older than they were.
+    expect(new Set(sent().map(({ body }) => body.request.receivedAt))).toEqual(
+      new Set([started]),
+    );
   });
 
   it("drops blocked paths with an identical 204", async () => {
@@ -2015,7 +2084,11 @@ describe("POST /submit private stage is invisible to the client", () => {
     async (failure) => {
       if (failure === "response")
         fetchMock.mockResolvedValue(new Response("down", { status: 503 }));
-      else fetchMock.mockRejectedValue(new Error("down"));
+      // Not repeated, unlike other errors.
+      else
+        fetchMock.mockRejectedValue(
+          Object.assign(new Error("down"), { overloaded: true }),
+        );
       const init = { origin: "https://example.com" };
       const body = await batch();
       const describeResponse = async (response: Response) => {

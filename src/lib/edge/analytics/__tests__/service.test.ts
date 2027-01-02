@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { bucketPlanDomainError } from "@/lib/edge/analytics/application/bucket-limit";
 import { OperationResultCache } from "@/lib/edge/analytics/application/cache";
 import { recordNotFound } from "@/lib/edge/analytics/application/errors";
 import {
@@ -848,6 +849,20 @@ describe("TypedQueryApplicationService", () => {
     expect(trendReader.readTrend).not.toHaveBeenCalled();
     await expect(run(2000)).resolves.toMatchObject({ ok: true });
     expect(trendReader.readTrend).toHaveBeenCalledOnce();
+
+    // Retention names its bucket width `granularity`.
+    const { range } = createQueryTime(
+      start,
+      start + 2001 * 60_000,
+      "UTC",
+      start + 2001 * 60_000,
+    );
+    expect(
+      bucketPlanDomainError({
+        time: { range, reportingTimeZone: "UTC" },
+        granularity: "minute",
+      }),
+    ).toEqual({ kind: "range-not-supported", reason: "too-many-buckets" });
   });
 
   it("rejects a weighted cost at the policy ceiling", async () => {

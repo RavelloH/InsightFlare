@@ -45,6 +45,7 @@ import { queueChannelDeliveries } from "./channel-deliveries";
 import { loadNotificationChart } from "./chart-data";
 import { notificationRecipientRows } from "./database-projections";
 import { deliverNotificationMessage } from "./delivery";
+import { sendDueDeliveries } from "./delivery-sender";
 import {
   evaluateNotificationRule,
   type NotificationRuleEvaluationResult,
@@ -87,6 +88,8 @@ export interface NotificationTaskSummary {
   messagesCreated: number;
   /** Channels that have something to be sent. */
   channelsQueued: number;
+  channelsSent: number;
+  channelsFailed: number;
   inAppCreated: number;
   emailAttempted: number;
   emailSent: number;
@@ -106,6 +109,8 @@ function emptySummary(startedAt: number): NotificationTaskSummary {
     rulesTriggered: 0,
     messagesCreated: 0,
     channelsQueued: 0,
+    channelsSent: 0,
+    channelsFailed: 0,
     inAppCreated: 0,
     emailAttempted: 0,
     emailSent: 0,
@@ -688,6 +693,16 @@ async function createAndDeliverMessages(
     ...(lastUserId ? { lastUserId } : {}),
   };
 }
+async function sendToChannels(
+  context: ScheduledTaskContext,
+  summary: NotificationTaskSummary,
+  ruleId?: string,
+): Promise<void> {
+  const { sent, failed } = await sendDueDeliveries(context, ruleId);
+  summary.channelsSent += sent;
+  summary.channelsFailed += failed;
+}
+
 interface NotificationTickCheckpoint {
   readonly activeRuleId?: string;
   readonly afterUserId?: string;
@@ -1128,6 +1143,9 @@ export async function runNotificationTick(
     }
   }
 
+  if (!stoppedReason) {
+    await sendToChannels(context, summary);
+  }
   const nextCheckpoint = stoppedReason
     ? serializeNotificationTickCheckpoint({
         activeRuleId,
@@ -1146,7 +1164,8 @@ export async function runNotificationTick(
     ...(stoppedReason ? { stopped: stoppedReason } : {}),
   });
   return {
-    status: summary.emailFailed > 0 ? "partial" : "success",
+    status:
+      summary.emailFailed + summary.channelsFailed > 0 ? "partial" : "success",
     summary: { ...summary },
     ...(stoppedReason ? { stopped: stoppedReason } : {}),
     ...(nextCheckpoint ? { checkpoint: nextCheckpoint } : {}),
@@ -1342,6 +1361,9 @@ export async function sendLiveInsightsWithProgress(
       );
     }
   }
+  if (!stoppedEarly && !context.shouldStop?.()) {
+    await sendToChannels(context, summary);
+  }
   return progressResult(failed, !stoppedEarly);
 }
 
@@ -1471,6 +1493,8 @@ export async function runNotificationRuleManually(input: {
           state: evaluation.state ?? rule.state,
         },
   );
+  // After the rule has moved on, and only for this rule: someone is waiting.
+  await sendToChannels(context, summary, rule.id);
   summary.durationMs = Date.now() - context.startedAt;
   return {
     evaluation,

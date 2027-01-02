@@ -378,12 +378,11 @@ describe("dashboard domain model helpers", () => {
     expect(current.summary).toMatchObject({
       cohortCount: 1,
       totalVisitors: 4,
-      periodOneBase: 4,
-      periodOneRate: 0.5,
-      // Period two has only just begun, so no average counts it.
-      strongestCohort: { rate: 0.5 },
     });
-    expect(empty.summary.strongestCohort).toBeNull();
+    // Period two has only just begun, so no average counts it.
+    expect(current.periodAverages[1]).toMatchObject({ base: 4, rate: 0.5 });
+    expect(current.periodAverages[2]?.rate).toBeNull();
+    expect(empty.summary.cohortCount).toBe(0);
     expect(current.cohorts[0]?.cells[2]?.available).toBe(true);
     expect(current.cohorts[0]?.cells[2]?.partial).toBe(true);
     expect(current.cohorts[0]?.cells[1]?.partial).toBeUndefined();
@@ -408,6 +407,19 @@ describe("dashboard domain model helpers", () => {
       rate: null,
     });
     expect(retentionAverageAt(current, 0).rate).toBe(1);
+    // Nobody returned within the first period, so the server sends no row.
+    const noSamePeriodReturn = buildRetentionViewModel(
+      { ...payload, cohorts: [{ ...cohort, periods: [] }] },
+      "en",
+      messages,
+      retentionLabels,
+      "day",
+      window,
+    );
+    expect(noSamePeriodReturn.cohorts[0]?.cells[0]).toMatchObject({
+      visitors: 0,
+      rate: 0,
+    });
     expect(retentionComparisonChange(0.5, 0.25)).toBe(100);
     expect(retentionComparisonChange(1, 0)).toBeNull();
     expect(retentionComparisonChange(null, 1)).toBeNull();

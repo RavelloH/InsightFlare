@@ -43,6 +43,14 @@ function outcomeOfStatus(status: number): NotificationSendOutcome {
   return "permanent";
 }
 
+/** Retry-After is either a number of seconds or a date. */
+function secondsToWait(value: string | null): number {
+  const seconds = Number(value);
+  return Number.isNaN(seconds)
+    ? Math.ceil((Date.parse(value!) - Date.now()) / 1000)
+    : seconds;
+}
+
 /**
  * The only way notifications leave for a channel. Redirects are not followed, so
  * credentials stay with the address they were saved for. Nothing is logged.
@@ -66,7 +74,7 @@ export async function postNotification(
     // The connection can break after the receiver has taken the request.
     return { outcome: "unknown", body: "" };
   }
-  const retryAfter = Number(response.headers.get("retry-after"));
+  const retryAfter = secondsToWait(response.headers.get("retry-after"));
   return {
     outcome: outcomeOfStatus(response.status),
     status: response.status,

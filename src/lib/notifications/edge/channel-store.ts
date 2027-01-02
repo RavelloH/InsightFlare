@@ -412,6 +412,20 @@ async function savedConfig(
   }
 }
 
+/** A channel as it is now, for something that is about to be sent to it. */
+export async function readChannelForSending(env: Env, channelId: string) {
+  const row = await getRow(env, channelId);
+  return (
+    row && {
+      teamId: row.teamId,
+      enabled: row.enabled === 1,
+      targetVersion: row.targetVersion,
+      siteIds: readScope(row.scopeJson).siteIds,
+      config: await savedConfig(env, row),
+    }
+  );
+}
+
 export async function updateNotificationChannel(
   env: Env,
   actor: Actor,

@@ -2326,14 +2326,6 @@ retention:
   periodLabel: "第 {n} 期"
   matrixTitle: 留存矩阵
   matrixSubtitle: "每一行是首次进入该周期的访客群组，每一列是后续周期的回访比例。"
-  cohortsMetric: 群组数
-  visitorsMetric: 群组访客
-  periodOneMetric: 首期回访
-  averageReturnMetric: 平均回访
-  strongestCohortMetric: 最佳群组
-  eligibleVisitors: 符合条件的访客
-  periodsAnalyzed: 已分析周期
-  noEligibleCohorts: 暂无符合条件的群组
   overallRetention: 整体留存
   legendLow: 低
   legendHigh: 高
@@ -2345,8 +2337,28 @@ retention:
   partialPeriod: "周期尚未结束，不计入平均"
   visitorsDetail: 访客
   rateDetail: 留存率
-  cohortDetail: 群组
   sizeDetail: 人数
+  visitorsMetric: 起始访客
+  cohortsMetric: 个群组
+  eligibleVisitors: 位有效访客
+  notReached: 尚未到达观察期
+  curveTitle: 留存曲线
+  curveSubtitle: 进入后各周期的回访比例。点选矩阵行可叠加对应群组。
+  trendTitle: 留存趋势
+  trendSubtitle: 按进入日期查看各群组的留存。点选矩阵列标题可查看对应周期。
+  viewCurve: 曲线
+  viewTrend: 趋势
+  valueRate: 比例
+  valueCount: 人数
+  clearSelection: 清空选择
+  percentagePoints: 个百分点
+  startBehavior: 起始行为
+  returnBehavior: 回访行为
+  pageVisit: 页面访问
+  anyEvent: 任意事件
+  searchEvents: 搜索事件
+  loadingEvents: 正在加载事件
+  noEvents: 没有事件
 geo:
   title: 位置分析
   subtitle: 分析各地点的访问表现

@@ -150,7 +150,7 @@ describe("admin notification handlers", () => {
     });
     createNotificationRulePreview.mockResolvedValue({ status: "checked" });
     runNotificationRuleManually.mockResolvedValue({
-      summary: { emailFailed: 0 },
+      summary: { emailFailed: 0, channelsFailed: 0 },
       messageCount: 0,
     });
     renderNotificationEmail.mockResolvedValue({
@@ -542,7 +542,7 @@ describe("admin notification handlers", () => {
     getNotificationRule.mockResolvedValue({ ...rule(), siteId: null });
     canManageTeam.mockResolvedValue(true);
     runNotificationRuleManually.mockResolvedValueOnce({
-      summary: { emailFailed: 1 },
+      summary: { emailFailed: 0, channelsFailed: 1 },
       messageCount: 1,
     });
     const taskResults: Array<{ status: string }> = [];
