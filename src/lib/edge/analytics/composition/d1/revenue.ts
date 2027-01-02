@@ -160,7 +160,7 @@ export function registerRevenueProviders(
             conversion,
             reporting,
             input.currency,
-            input.bucketVisitors,
+            input,
           ),
         );
       }),

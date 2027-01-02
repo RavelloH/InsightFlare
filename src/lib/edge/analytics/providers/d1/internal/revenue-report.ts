@@ -405,7 +405,10 @@ export async function queryRevenueReportFromD1(
   conversion: RevenueConversion | null,
   reporting: RevenueReporting,
   currency?: string,
-  countBuckets = false,
+  {
+    bucketVisitors: countBuckets = false,
+    amountsOnly = false,
+  }: { bucketVisitors?: boolean; amountsOnly?: boolean } = {},
 ): Promise<RevenueReport> {
   const buckets = interval ? buildTimeBuckets(window, interval) : [];
   const bucket = interval
@@ -458,12 +461,12 @@ FROM (
 GROUP BY 1, 2, 3, 4`,
       [...bucket.bindings, ...(currency ? [currency] : [])],
     ),
-    countsVisitors(filters)
+    !amountsOnly && countsVisitors(filters)
       ? queryOverviewAggregate(env, siteId, window, filters).then(
           ({ value }) => value.visitors,
         )
       : null,
-    isFiltered(filters) ? null : diagnostics(),
+    amountsOnly || isFiltered(filters) ? null : diagnostics(),
     countBuckets && interval && countsVisitors(filters)
       ? queryTrendAggregate(env, siteId, window, interval, filters).then(
           ({ value }) => {
