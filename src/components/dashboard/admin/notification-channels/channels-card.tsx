@@ -1,0 +1,273 @@
+import { useState } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@insightflare/ui/alert-dialog";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { Badge } from "@insightflare/ui/badge";
+import { Button } from "@insightflare/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@insightflare/ui/card";
+import { Spinner } from "@insightflare/ui/spinner";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@insightflare/ui/table";
+import { TableActionButton } from "@insightflare/ui/table-action-button";
+import {
+  RiAddLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiEditLine,
+  RiMailSendLine,
+} from "@remixicon/react";
+import { toast } from "sonner";
+
+import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
+import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
+import type { NotificationSendResult } from "@/lib/notifications/edge/outbound";
+
+import { ChannelDialog, type ChannelDialogProps } from "./channel-dialog";
+import {
+  channelProblem,
+  type NotificationChannel,
+  type NotificationChannelProvider,
+} from "./model";
+
+export function NotificationChannelsCard({
+  locale,
+  messages,
+  teamId,
+  sites,
+  channels,
+  enabled,
+  reload,
+}: {
+  locale: Locale;
+  messages: AppMessages;
+  teamId: string;
+  sites: ChannelDialogProps["sites"];
+  channels: NotificationChannel[];
+  /** While switched off, what exists can still be renamed, paused or deleted. */
+  enabled: boolean;
+  reload: () => Promise<unknown>;
+}) {
+  const copy = messages.notificationChannels;
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<NotificationChannel>();
+  const [testingId, setTestingId] = useState("");
+
+  const edit = (channel?: NotificationChannel) => {
+    setEditing(channel);
+    setOpen(true);
+  };
+
+  async function test(channel: NotificationChannel) {
+    if (testingId) return;
+    setTestingId(channel.id);
+    try {
+      const result = await requestAdminService<NotificationSendResult>(
+        "notification-channels/test",
+        { method: "POST", body: { channelId: channel.id } },
+      );
+      if (result.outcome === "accepted") toast.success(copy.testSent);
+      else if (result.outcome === "unknown") toast.warning(copy.testUnknown);
+      else {
+        toast.error(
+          formatI18nTemplate(copy.testFailed, {
+            status: result.status ?? "-",
+          }),
+        );
+      }
+    } catch (error) {
+      toast.error(
+        channelProblem(error).kind === "testWait"
+          ? copy.testWait
+          : formatI18nTemplate(copy.testFailed, { status: "-" }),
+      );
+    } finally {
+      setTestingId("");
+    }
+  }
+
+  async function remove(channel: NotificationChannel) {
+    try {
+      await requestAdminService("notification-channels", {
+        method: "DELETE",
+        params: { id: channel.id },
+      });
+      toast.success(copy.deleted);
+    } catch (error) {
+      toast.error(
+        channelProblem(error).kind === "inUse" ? copy.inUse : copy.deleteFailed,
+      );
+    }
+    await reload();
+  }
+
+  const scope = ({ scope: { siteIds } }: NotificationChannel) =>
+    siteIds === null
+      ? copy.allSites
+      : formatI18nTemplate(copy.siteCount, { count: siteIds.length });
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-start justify-between gap-3">
+        <div className="space-y-1">
+          <CardTitle>{copy.title}</CardTitle>
+          <CardDescription>{copy.subtitle}</CardDescription>
+        </div>
+        {enabled ? (
+          <Button variant="outline" onClick={() => edit()}>
+            <RiAddLine data-icon="inline-start" />
+            {copy.add}
+          </Button>
+        ) : null}
+      </CardHeader>
+      <CardContent>
+        <AutoResizer initial duration={0.2}>
+          {channels.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{copy.empty}</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{copy.columns.name}</TableHead>
+                  <TableHead>{copy.columns.platform}</TableHead>
+                  <TableHead>{copy.columns.scope}</TableHead>
+                  <TableHead>{copy.columns.rules}</TableHead>
+                  <TableHead>{copy.columns.status}</TableHead>
+                  <TableHead className="text-right">
+                    {copy.columns.action}
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {channels.map((channel) => (
+                  <TableRow key={channel.id}>
+                    <TableCell>
+                      <div className="font-medium">{channel.name}</div>
+                      <div className="font-mono text-muted-foreground">
+                        {channel.hint}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {copy.providers[
+                        channel.provider as NotificationChannelProvider
+                      ] ?? channel.provider}
+                    </TableCell>
+                    <TableCell>{scope(channel)}</TableCell>
+                    <TableCell
+                      className="max-w-56 truncate"
+                      title={channel.rules.map(({ name }) => name).join(", ")}
+                    >
+                      {channel.rules.length}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={channel.enabled ? "secondary" : "outline"}
+                      >
+                        {channel.enabled ? copy.enabled : copy.disabled}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-2">
+                        <TableActionButton
+                          label={`${copy.test}: ${channel.name}`}
+                          disabled={!enabled || Boolean(testingId)}
+                          transitionKey={
+                            testingId === channel.id ? "testing" : "test"
+                          }
+                          onClick={() => void test(channel)}
+                        >
+                          {testingId === channel.id ? (
+                            <Spinner className="size-3.5" />
+                          ) : (
+                            <RiMailSendLine className="size-4" />
+                          )}
+                        </TableActionButton>
+                        <TableActionButton
+                          label={`${copy.edit}: ${channel.name}`}
+                          onClick={() => edit(channel)}
+                        >
+                          <RiEditLine className="size-4" />
+                        </TableActionButton>
+                        <AlertDialog>
+                          <AlertDialogTrigger asChild>
+                            <TableActionButton
+                              label={`${copy.delete}: ${channel.name}`}
+                              tone="destructive"
+                              disabled={channel.rules.length > 0}
+                            >
+                              <RiDeleteBinLine className="size-4" />
+                            </TableActionButton>
+                          </AlertDialogTrigger>
+                          <AlertDialogContent>
+                            <AlertDialogHeader>
+                              <AlertDialogTitle icon={RiDeleteBinLine}>
+                                {copy.delete}
+                              </AlertDialogTitle>
+                              <AlertDialogDescription>
+                                {formatI18nTemplate(copy.deleteConfirm, {
+                                  name: channel.name,
+                                })}
+                              </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                              <AlertDialogCancel>
+                                <RiCloseLine className="size-4" />
+                                <span>{messages.teamSelect.cancel}</span>
+                              </AlertDialogCancel>
+                              <AlertDialogAction
+                                variant="destructive"
+                                onClick={() => void remove(channel)}
+                              >
+                                <RiDeleteBinLine className="size-4" />
+                                <span>{copy.delete}</span>
+                              </AlertDialogAction>
+                            </AlertDialogFooter>
+                          </AlertDialogContent>
+                        </AlertDialog>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </AutoResizer>
+      </CardContent>
+      <ChannelDialog
+        open={open}
+        onOpenChange={setOpen}
+        locale={locale}
+        messages={messages}
+        teamId={teamId}
+        sites={sites}
+        channel={editing}
+        onSaved={async () => {
+          await reload();
+        }}
+        onStale={reload}
+      />
+    </Card>
+  );
+}

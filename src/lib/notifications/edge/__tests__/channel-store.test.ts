@@ -448,8 +448,13 @@ describe("notification channel admin route", () => {
     expect(created.status).toBe(200);
     const { id } = created.data as { id: string };
 
-    expect((await call("u", "GET", "?teamId=t")).data).toHaveLength(1);
-    expect((await call("u", "GET", "?owner=personal")).data).toEqual([]);
+    expect((await call("u", "GET", "?teamId=t")).data).toMatchObject({
+      enabled: true,
+      channels: [{ id }],
+    });
+    expect((await call("u", "GET", "?owner=personal")).data).toMatchObject({
+      channels: [],
+    });
     expect((await call("u", "GET")).status).toBe(400);
     expect((await call("o", "GET", "?teamId=t")).status).toBe(403);
     expect(
