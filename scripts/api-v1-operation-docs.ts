@@ -1640,7 +1640,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.goalTimeseries": {
     summary: "Get goal time series",
     description:
-      "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket. Send either goalId or expression.",
+      "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket (maximum 512 buckets). Send either goalId or expression.",
     fields: goalTargetFields,
     requestExample: {
       timeRange: last7Days,

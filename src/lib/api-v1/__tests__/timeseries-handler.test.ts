@@ -290,4 +290,35 @@ describe("planned site timeseries HTTP adapter", () => {
     );
     expect(response.status).toBe(504);
   });
+
+  it("returns HTTP 422 too_many_buckets without raw reason issues when buckets exceed 2000", async () => {
+    const provider = reader();
+    const response = await handlePlannedSiteTimeseries(
+      new Request("https://app.test/api/v1/sites/site-1/analytics/timeseries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timeRange: {
+            kind: "absolute",
+            from: "2026-08-01T00:00:00.000Z",
+            to: "2026-08-03T00:00:00.000Z",
+            timeZone: "UTC",
+          },
+          interval: "minute",
+        }),
+      }),
+      principal,
+      "site-1",
+      createTestProviderRegistry(provider),
+      {},
+    );
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as {
+      error: { code: string; retryable: boolean; issues?: unknown };
+    };
+    expect(body.error.code).toBe("too_many_buckets");
+    expect(body.error.retryable).toBe(false);
+    expect(body.error.issues).toBeUndefined();
+    expect(provider.readTrend).not.toHaveBeenCalled();
+  });
 });
