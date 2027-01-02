@@ -449,9 +449,14 @@ describe.runIf(canRun)(
         success: false,
         error: "The database reader ended.",
       });
+      // The other one was killed too, but its end may be known later: until
+      // then, a request could still go to it.
+      await until(
+        () => errors().split("a reader ended (SIGKILL)").length > 2,
+        "both readers ended",
+      );
       expect(await rows("SELECT name FROM teams")).toEqual([]);
       expect(await rows("SELECT count(*) FROM visits")).toEqual([[2]]);
-      expect(errors()).toContain("a reader ended (SIGKILL)");
     });
 
     it("leaves no reader behind when it is killed", async () => {

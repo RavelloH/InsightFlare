@@ -490,7 +490,13 @@ const INVOCATIONS = {
   summary: (input) => aggregated(input, { one: true }),
   trend: (input) =>
     aggregated(input, {
-      bucket: ["bucket", input.query.interval, input.query.timeZone, 1_000],
+      bucket: [
+        "bucket",
+        input.query.interval,
+        input.query.timeZone,
+        1_000,
+        true,
+      ],
       order: ["bucket"],
       limit: count(input.limit),
     }),
@@ -647,8 +653,12 @@ export function percentile(sorted, level) {
 }
 
 const formats = new Map();
-/** The start of a minute, hour, day or week (from Monday) in a time zone. */
-export function bucketStart(at, interval, timeZone) {
+/**
+ * The start of a minute, hour, day or week (from Monday) in a time zone, as
+ * src/lib/analytics/time-zone.ts has it. There, an hour that the clock shows
+ * twice is one; with `apart` it stays two.
+ */
+export function bucketStart(at, interval, timeZone, apart = false) {
   const MINUTE = 60_000;
   const offset = (time) => {
     let format = formats.get(timeZone);
@@ -677,16 +687,19 @@ export function bucketStart(at, interval, timeZone) {
   const local = at + offset(at);
   const DAY = 1_440 * MINUTE;
   let start;
-  if (interval === "hour")
-    // The hour that the clock shows twice stays two hours.
-    return Math.floor(local / (60 * MINUTE)) * 60 * MINUTE - offset(at);
-  if (interval === "day") start = Math.floor(local / DAY) * DAY;
+  if (interval === "hour") {
+    start = Math.floor(local / (60 * MINUTE)) * 60 * MINUTE;
+    if (apart) return start - offset(at);
+  } else if (interval === "day") start = Math.floor(local / DAY) * DAY;
   // 1970-01-01 was a Thursday.
   else if (interval === "week")
     start = (Math.floor((Math.floor(local / DAY) + 3) / 7) * 7 - 3) * DAY;
   else throw new Invalid("The interval is not valid.");
-  // The clock may have changed between that midnight and now.
-  return start - offset(start - offset(at));
+  // See zonedTimeToUtcMs(): the clock may skip this time or show it twice.
+  const first = start - offset(start);
+  const second = start - offset(first);
+  if (first === second || offset(second) === offset(first)) return second;
+  return Math.max(first, second);
 }
 
 function collectValues(db) {
@@ -821,11 +834,11 @@ function groupsOf(plan, files, where, values, damaged) {
     // All at once: a damaged file must not leave a part of its rows behind.
     for (const row of db.prepare(sql).all(...values)) {
       if (plan.bucket) {
-        const [name, interval, timeZone, unit] = plan.bucket;
+        const [name, interval, timeZone, unit, apart] = plan.bucket;
         if (!starts.has(row.slot))
           starts.set(
             row.slot,
-            bucketStart(row.slot * slot, interval, timeZone) / unit,
+            bucketStart(row.slot * slot, interval, timeZone, apart) / unit,
           );
         row[name] = starts.get(row.slot);
       }

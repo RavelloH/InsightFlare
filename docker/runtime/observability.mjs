@@ -194,6 +194,7 @@ export function openStore({
     const kind = queue.errors.length > 0 ? "errors" : "ordinary";
     if (queue[kind].length === 0) return false;
     if (now() < state.pausedUntil) return false;
+    state.pause = null;
     try {
       const { bavail, bsize } = statfsSync(directory);
       if (bavail * bsize < minFree) {
@@ -222,7 +223,6 @@ export function openStore({
         entry.measure();
         state.stored += rows.length;
         state.lastStoredAt = now();
-        state.pause = null;
         state.error = null;
       } catch (error) {
         dropped[kind] += rows.length;
@@ -247,6 +247,12 @@ export function openStore({
   /** Deletes what is too old, then the oldest until the rest fits. */
   function tidy() {
     const today = dayOf(now());
+    // Data points of yesterday can still arrive for a moment after midnight.
+    // Closing takes the log of SQLite away, so it comes before the sizes.
+    for (const [key, { name }] of open) {
+      const { day } = parseFileName(name);
+      if (day < today && now() % DAY_MS > 600_000) close(key);
+    }
     const all = [];
     for (const file of readdirSync(directory)) {
       const found = parseFileName(
@@ -262,11 +268,6 @@ export function openStore({
       all.push({ ...found, file, size });
     }
     const isOpen = (name) => [...open.values()].some((e) => e.name === name);
-    // Data points of yesterday can still arrive for a moment after midnight.
-    for (const [key, { name }] of open) {
-      const { day } = parseFileName(name);
-      if (day < today && now() % DAY_MS > 600_000) close(key);
-    }
     let bytes = all.reduce((sum, { size }) => sum + size, 0);
     const groups = [...Map.groupBy(all, ({ name }) => name).values()].sort(
       ([a], [b]) =>

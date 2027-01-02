@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   truncateSync,
@@ -287,29 +288,34 @@ describe("percentiles and times", () => {
       "America/New_York",
       "Europe/Berlin",
       "Australia/Lord_Howe",
+      "America/Havana",
     ])
       for (const interval of ["hour", "day", "week"] as const)
         for (const start of [
           Date.UTC(2026, 2, 7),
           Date.UTC(2026, 2, 28),
+          Date.UTC(2026, 9, 3),
           Date.UTC(2026, 9, 24),
           Date.UTC(2026, 9, 31),
         ])
-          for (let at = start; at < start + 3 * DAY; at += 2_700_000) {
-            const found = bucketStart(at, interval, zone);
-            const expected = startOfZonedInterval(at, interval, zone);
-            // The hour that a clock shows twice stays two hours here.
-            const same =
-              interval === "hour"
-                ? startOfZonedInterval(found, interval, zone)
-                : found;
-            expect([zone, interval, at, same]).toEqual([
+          for (let at = start; at < start + 3 * DAY; at += 2_700_000)
+            expect([
               zone,
               interval,
               at,
-              expected,
+              bucketStart(at, interval, zone),
+            ]).toEqual([
+              zone,
+              interval,
+              at,
+              startOfZonedInterval(at, interval, zone),
             ]);
-          }
+    // The hour that the clock shows twice is one there, and two with "apart".
+    const twice = [5, 6].map((hour) => Date.UTC(2026, 10, 1, hour, 15));
+    const starts = (apart: boolean) =>
+      twice.map((at) => bucketStart(at, "hour", "America/New_York", apart));
+    expect(new Set(starts(false)).size).toBe(1);
+    expect(starts(true)).toEqual(twice.map((at) => at - 900_000));
   });
 });
 
@@ -752,6 +758,35 @@ describe.runIf(canRun)("files", () => {
     const input = { query, limit: statements[0]!.limit };
     const { rows } = await ask("invocations", "summary", input);
     expect(rows[0]!.retainedSamples).toBe(240);
+  });
+
+  it("measure yesterday without the log that is about to go", async () => {
+    const { store, clock, add } = await open({
+      level: { ...LEVEL, bytes: 2 * MB },
+    });
+    for (let i = 0; i < 500; i += 1) {
+      add("invocations", clock.now, invocation());
+      store.commit();
+    }
+    clock.now += DAY;
+    store.tidy();
+    expect(store.files()).toHaveLength(1);
+    expect(store.state.bytes).toBeLessThan(MB);
+  });
+
+  it("say that they are paused when only a part could be written", async () => {
+    const { store, clock, add, directory } = await open();
+    // A directory in the place of the file for the first table.
+    mkdirSync(path.join(directory, "requests-2027-01-03-1.sqlite"));
+    add("requests", NOW, request());
+    add("invocations", NOW, invocation());
+    store.commit();
+    expect(store.state).toMatchObject({ stored: 1, pause: "write_failed" });
+    add("invocations", NOW, invocation());
+    expect(store.commit()).toBe(false);
+    clock.now += 61_000;
+    store.commit();
+    expect(store.state).toMatchObject({ stored: 2, pause: null });
   });
 
   it("keep each table for its own time", async () => {
