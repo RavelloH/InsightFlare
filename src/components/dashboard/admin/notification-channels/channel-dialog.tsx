@@ -58,8 +58,13 @@ export interface ChannelDialogProps {
   onOpenChange: (open: boolean) => void;
   locale: Locale;
   messages: AppMessages;
-  teamId: string;
-  sites: Array<{ id: string; name: string; domain: string }>;
+  /** The team the channel belongs to; left out for a personal one. */
+  teamId?: string;
+  /** Given for a personal channel, to choose which teams it hears of. */
+  teams?: Array<{ id: string; name: string }>;
+  sites: Array<{ id: string; name: string; domain: string; teamId?: string }>;
+  /** Whether every site the person can read has been loaded. */
+  sitesReady?: boolean;
   /** The channel being edited; a new one when left out. */
   channel?: NotificationChannel;
   onSaved: (channel: NotificationChannel) => void | Promise<void>;
@@ -93,15 +98,44 @@ function ChannelForm({
   locale,
   messages,
   teamId,
+  teams,
   sites,
+  sitesReady,
   channel,
   onSaved,
   onStale,
 }: ChannelDialogProps) {
   const copy = messages.notificationChannels;
-  const [form, setForm] = useState<ChannelFormState>(() =>
-    channelForm(locale, channel),
-  );
+  const [form, setForm] = useState<ChannelFormState>(() => {
+    const initial = channelForm(locale, channel);
+    // A team that was left cannot be saved again.
+    return teams
+      ? {
+          ...initial,
+          teamIds: initial.teamIds.filter((id) =>
+            teams.some((team) => team.id === id),
+          ),
+        }
+      : initial;
+  });
+  // Chosen sites stay listed, so that none is kept out of sight.
+  const offeredSites =
+    teams && !form.allTeams
+      ? sites.filter(
+          (site) =>
+            form.teamIds.includes(site.teamId ?? "") ||
+            form.siteIds.includes(site.id),
+        )
+      : sites;
+  // Lost or deleted sites are shown too, so that they can be taken out.
+  const unavailableSites = sitesReady
+    ? form.siteIds
+        .filter((id) => !sites.some((site) => site.id === id))
+        .map((id) => ({
+          id,
+          name: `${copy.unavailableSite} (${id.slice(0, 8)})`,
+        }))
+    : [];
   const [saving, setSaving] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState(false);
   const change = (patch: Partial<ChannelFormState>) => {
@@ -121,6 +155,10 @@ function ChannelForm({
       );
       return;
     }
+    if (teams && form.scopeChanged && !form.allTeams && !form.teamIds.length) {
+      toast.error(copy.teamsRequired);
+      return;
+    }
     setSaving(true);
     try {
       const saved = await requestAdminService<NotificationChannel>(
@@ -129,7 +167,11 @@ function ChannelForm({
           method: channel ? "PATCH" : "POST",
           body: channel
             ? updateChannelPayload(channel, form, confirmTarget)
-            : createChannelPayload(teamId, form, browserDefaultTimeZone()),
+            : createChannelPayload(
+                teams ? { owner: "personal" } : { teamId: teamId ?? "" },
+                form,
+                browserDefaultTimeZone(),
+              ),
         },
       );
       await onSaved(saved);
@@ -190,7 +232,10 @@ function ChannelForm({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {NOTIFICATION_CHANNEL_PROVIDERS.map((provider) => (
+                  {NOTIFICATION_CHANNEL_PROVIDERS.filter(
+                    // People already get emails at their own address.
+                    (provider) => !teams || provider !== "email",
+                  ).map((provider) => (
                     <SelectItem key={provider} value={provider}>
                       {copy.providers[provider]}
                     </SelectItem>
@@ -248,6 +293,43 @@ function ChannelForm({
             );
           })}
 
+          {teams ? (
+            <Field>
+              <FieldLabel>{copy.teamsLabel}</FieldLabel>
+              <FieldDescription>{copy.teamsDescription}</FieldDescription>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={form.allTeams}
+                  onCheckedChange={(checked) =>
+                    change({ allTeams: !!checked, scopeChanged: true })
+                  }
+                />
+                {copy.allTeams}
+              </label>
+              {form.allTeams
+                ? null
+                : teams.map((team) => (
+                    <label
+                      key={team.id}
+                      className="flex items-center gap-2 pl-6 text-sm"
+                    >
+                      <Checkbox
+                        checked={form.teamIds.includes(team.id)}
+                        onCheckedChange={(checked) =>
+                          change({
+                            teamIds: checked
+                              ? [...form.teamIds, team.id]
+                              : form.teamIds.filter((id) => id !== team.id),
+                            scopeChanged: true,
+                          })
+                        }
+                      />
+                      <span className="min-w-0 truncate">{team.name}</span>
+                    </label>
+                  ))}
+            </Field>
+          ) : null}
+
           <Field>
             <FieldLabel>{copy.scopeLabel}</FieldLabel>
             <FieldDescription>{copy.scopeDescription}</FieldDescription>
@@ -255,8 +337,8 @@ function ChannelForm({
               ariaLabel={copy.scopeLabel}
               allSitesLabel={copy.allSites}
               selectedSiteIds={form.siteIds}
-              sites={sites}
-              onChange={(siteIds) => change({ siteIds, siteIdsChanged: true })}
+              sites={[...offeredSites, ...unavailableSites]}
+              onChange={(siteIds) => change({ siteIds, scopeChanged: true })}
             />
           </Field>
 

@@ -77,8 +77,11 @@ export interface ChannelFormState {
   cleared: Partial<Record<ChannelField["key"], boolean>>;
   /** Empty means all sites. */
   siteIds: string[];
+  /** Personal channels only; reaching every team has to be said. */
+  allTeams: boolean;
+  teamIds: string[];
   /** An edit leaves the scope alone unless it was chosen anew. */
-  siteIdsChanged: boolean;
+  scopeChanged: boolean;
   locale: string;
   disclosure: NotificationChannelDisclosure;
   enabled: boolean;
@@ -96,7 +99,9 @@ export function channelForm(
     config: {},
     cleared: {},
     siteIds: channel?.scope.siteIds ?? [],
-    siteIdsChanged: false,
+    allTeams: !channel?.scope.teamIds,
+    teamIds: channel?.scope.teamIds ?? [],
+    scopeChanged: false,
     locale: channel?.locale || locale,
     disclosure: channel?.disclosure ?? "summary",
     enabled: channel?.enabled ?? true,
@@ -125,21 +130,25 @@ function configPayload(form: ChannelFormState) {
   return config;
 }
 
-const scopePayload = (form: ChannelFormState) => ({
+/** Whose channel it is: one team's, or the signed in person's own. */
+export type ChannelOwnerRef = { teamId: string } | { owner: "personal" };
+
+const scopePayload = (form: ChannelFormState, personal: boolean) => ({
+  ...(personal ? { teamIds: form.allTeams ? null : form.teamIds } : {}),
   siteIds: form.siteIds.length > 0 ? form.siteIds : null,
 });
 
 export function createChannelPayload(
-  teamId: string,
+  owner: ChannelOwnerRef,
   form: ChannelFormState,
   timeZone: string,
 ) {
   return {
-    teamId,
+    ...owner,
     provider: form.provider,
     name: form.name.trim(),
     config: configPayload(form),
-    scope: scopePayload(form),
+    scope: scopePayload(form, "owner" in owner),
     locale: form.locale,
     timeZone,
     disclosure: form.disclosure,
@@ -158,7 +167,9 @@ export function updateChannelPayload(
     configVersion: channel.configVersion,
     name: form.name.trim(),
     ...(Object.keys(config).length > 0 ? { config } : {}),
-    ...(form.siteIdsChanged ? { scope: scopePayload(form) } : {}),
+    ...(form.scopeChanged
+      ? { scope: scopePayload(form, "userId" in channel.owner) }
+      : {}),
     locale: form.locale,
     disclosure: form.disclosure,
     enabled: form.enabled,

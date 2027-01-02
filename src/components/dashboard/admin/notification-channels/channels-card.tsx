@@ -56,15 +56,22 @@ export function NotificationChannelsCard({
   locale,
   messages,
   teamId,
+  teams,
   sites,
+  sitesReady,
   channels,
   enabled,
   reload,
+  className,
 }: {
   locale: Locale;
   messages: AppMessages;
-  teamId: string;
+  teamId?: string;
+  /** Given for the person's own channels, which no rule refers to. */
+  teams?: ChannelDialogProps["teams"];
   sites: ChannelDialogProps["sites"];
+  sitesReady?: boolean;
+  className?: string;
   channels: NotificationChannel[];
   /** While switched off, what exists can still be renamed, paused or deleted. */
   enabled: boolean;
@@ -123,17 +130,27 @@ export function NotificationChannelsCard({
     await reload();
   }
 
-  const scope = ({ scope: { siteIds } }: NotificationChannel) =>
-    siteIds === null
-      ? copy.allSites
-      : formatI18nTemplate(copy.siteCount, { count: siteIds.length });
+  const scope = ({ scope: { teamIds, siteIds } }: NotificationChannel) => {
+    const inSites =
+      siteIds === null
+        ? copy.allSites
+        : formatI18nTemplate(copy.siteCount, { count: siteIds.length });
+    if (!teams) return inSites;
+    const inTeams =
+      teamIds === null
+        ? copy.allTeams
+        : formatI18nTemplate(copy.teamCount, { count: teamIds.length });
+    return `${inTeams} · ${inSites}`;
+  };
 
   return (
-    <Card>
+    <Card className={className}>
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <div className="space-y-1">
           <CardTitle>{copy.title}</CardTitle>
-          <CardDescription>{copy.subtitle}</CardDescription>
+          <CardDescription>
+            {teams ? copy.personalSubtitle : copy.subtitle}
+          </CardDescription>
         </div>
         {enabled ? (
           <Button variant="outline" onClick={() => edit()}>
@@ -152,8 +169,10 @@ export function NotificationChannelsCard({
                 <TableRow>
                   <TableHead>{copy.columns.name}</TableHead>
                   <TableHead>{copy.columns.platform}</TableHead>
-                  <TableHead>{copy.columns.scope}</TableHead>
-                  <TableHead>{copy.columns.rules}</TableHead>
+                  <TableHead>
+                    {teams ? copy.columns.range : copy.columns.scope}
+                  </TableHead>
+                  {teams ? null : <TableHead>{copy.columns.rules}</TableHead>}
                   <TableHead>{copy.columns.status}</TableHead>
                   <TableHead className="text-right">
                     {copy.columns.action}
@@ -175,12 +194,14 @@ export function NotificationChannelsCard({
                       ] ?? channel.provider}
                     </TableCell>
                     <TableCell>{scope(channel)}</TableCell>
-                    <TableCell
-                      className="max-w-56 truncate"
-                      title={channel.rules.map(({ name }) => name).join(", ")}
-                    >
-                      {channel.rules.length}
-                    </TableCell>
+                    {teams ? null : (
+                      <TableCell
+                        className="max-w-56 truncate"
+                        title={channel.rules.map(({ name }) => name).join(", ")}
+                      >
+                        {channel.rules.length}
+                      </TableCell>
+                    )}
                     <TableCell>
                       <Badge
                         variant={channel.enabled ? "secondary" : "outline"}
@@ -261,7 +282,9 @@ export function NotificationChannelsCard({
         locale={locale}
         messages={messages}
         teamId={teamId}
+        teams={teams}
         sites={sites}
+        sitesReady={sitesReady}
         channel={editing}
         onSaved={async () => {
           await reload();
