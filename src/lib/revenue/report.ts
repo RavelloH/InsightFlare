@@ -76,6 +76,10 @@ export interface RevenuePoint {
   readonly grossMinor: string;
   readonly refundsMinor: string;
   readonly orders: number;
+  /** Distinct visitors with an order in this bucket. */
+  readonly buyers: number;
+  /** Those with an order that is not a renewal. */
+  readonly conversionBuyers: number;
 }
 
 export interface RevenueCurrencyReport {
@@ -140,6 +144,8 @@ export interface RevenueReport {
    * events, because then only visitors with such an event are left.
    */
   readonly visitors: number | null;
+  /** Visitors of each trend bucket, comparable like `visitors`. */
+  readonly bucketVisitors: readonly number[] | null;
   /**
    * Most orders first. After a conversion, any other currency holds the orders
    * without a rate, in their own currency.
@@ -300,10 +306,14 @@ export function buildRevenueReport(
       readonly buyers: number;
       readonly conversionBuyers: number;
       readonly ordersWithoutVisitor: number;
+      /** As the two above, counted once in each bucket. */
+      readonly bucketBuyers: number;
+      readonly bucketConversionBuyers: number;
     }
   >,
   timestamps: readonly number[],
   visitors: number | null,
+  bucketVisitors: readonly number[] | null,
   diagnostics: RevenueDiagnosticCounts | null,
   reporting: RevenueReporting,
 ): RevenueReport {
@@ -312,6 +322,7 @@ export function buildRevenueReport(
     {
       total: Totals;
       buckets: Map<number, Totals>;
+      bucketBuyers: Map<number, { buyers: number; conversionBuyers: number }>;
       identity: Record<RevenueIdentity, number>;
       buyers: number;
       conversionBuyers: number;
@@ -324,6 +335,7 @@ export function buildRevenueReport(
       entry = {
         total: new Totals(),
         buckets: new Map(),
+        bucketBuyers: new Map(),
         identity: { visit: 0, direct: 0, missing: 0, none: 0 },
         buyers: 0,
         conversionBuyers: 0,
@@ -336,6 +348,12 @@ export function buildRevenueReport(
     entry.conversionBuyers += group.conversionBuyers;
     entry.ordersWithoutVisitor += group.ordersWithoutVisitor;
     totalsFor(entry.buckets, group.bucket).add(group);
+    const people = entry.bucketBuyers.get(group.bucket);
+    entry.bucketBuyers.set(group.bucket, {
+      buyers: (people?.buyers ?? 0) + group.bucketBuyers,
+      conversionBuyers:
+        (people?.conversionBuyers ?? 0) + group.bucketConversionBuyers,
+    });
     if (group.fact === "purchase" && group.identity)
       entry.identity[group.identity] += group.facts;
   }
@@ -343,30 +361,35 @@ export function buildRevenueReport(
     reporting,
     timestamps,
     visitors,
+    bucketVisitors,
     currencies: [...currencies]
       .sort(
         ([a, left], [b, right]) =>
           right.total.orders - left.total.orders || byText(a, b),
       )
-      .map(([currency, { total, buckets, identity, ...people }]) => ({
-        currency,
-        exponent: currencyExponent(currency),
-        ...total.row(),
-        refunds: total.refunds,
-        averageOrderValueMinor: total.orders
-          ? divideHalfUp(total.gross, BigInt(total.orders))
-          : null,
-        ...people,
-        identity,
-        points: [...buckets]
-          .sort(([a], [b]) => a - b)
-          .map(([bucket, totals]) => ({
-            bucket,
-            grossMinor: totals.gross.toString(),
-            refundsMinor: totals.refunded.toString(),
-            orders: totals.orders,
-          })),
-      })),
+      .map(([currency, entry]) => {
+        const { total, buckets, bucketBuyers, identity, ...people } = entry;
+        return {
+          currency,
+          exponent: currencyExponent(currency),
+          ...total.row(),
+          refunds: total.refunds,
+          averageOrderValueMinor: total.orders
+            ? divideHalfUp(total.gross, BigInt(total.orders))
+            : null,
+          ...people,
+          identity,
+          points: [...buckets]
+            .sort(([a], [b]) => a - b)
+            .map(([bucket, totals]) => ({
+              bucket,
+              grossMinor: totals.gross.toString(),
+              refundsMinor: totals.refunded.toString(),
+              orders: totals.orders,
+              ...bucketBuyers.get(bucket)!,
+            })),
+        };
+      }),
     diagnostics,
   };
 }

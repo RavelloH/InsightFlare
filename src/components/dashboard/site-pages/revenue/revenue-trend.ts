@@ -10,6 +10,57 @@ import type {
   RevenueCurrencyReport,
 } from "@/lib/revenue/report";
 
+/** Figures of each bucket that are not a sum of money. */
+export const TREND_METRICS = [
+  "aov",
+  "buyers",
+  "conversion",
+  "rpv",
+  "netRpv",
+  "refundRate",
+] as const;
+export type TrendMetric = (typeof TREND_METRICS)[number];
+
+/** What the trend card can show, as named in the address. */
+export const TREND_VIEWS = ["revenue", "composition", "orders"] as const;
+export type RevenueTrend = (typeof TREND_VIEWS)[number] | TrendMetric;
+
+export const isTrendMetric = (trend: string): trend is TrendMetric =>
+  (TREND_METRICS as readonly string[]).includes(trend);
+
+export const parseRevenueTrend = (value: string | null): RevenueTrend =>
+  value !== null &&
+  (isTrendMetric(value) || (TREND_VIEWS as readonly string[]).includes(value))
+    ? (value as RevenueTrend)
+    : "revenue";
+
+/** Null where the bucket has nothing to divide by. Amounts are minor units. */
+export function createMetricTrend(
+  metric: TrendMetric,
+  timestamps: readonly number[],
+  report: RevenueCurrencyReport | undefined,
+  visitors: readonly number[] | null,
+): { timestampMs: number; value: number | null }[] {
+  const points = new Map(report?.points.map((point) => [point.bucket, point]));
+  const ratio = (value: number, count: number) =>
+    count ? value / count : null;
+  return timestamps.map((timestampMs, bucket) => {
+    const point = points.get(bucket);
+    const gross = Number(point?.grossMinor ?? 0);
+    const refunds = Number(point?.refundsMinor ?? 0);
+    const seen = visitors?.[bucket] ?? 0;
+    const value = {
+      aov: () => ratio(gross, point?.orders ?? 0),
+      buyers: () => point?.buyers ?? 0,
+      conversion: () => ratio(point?.conversionBuyers ?? 0, seen),
+      rpv: () => ratio(gross, seen),
+      netRpv: () => ratio(gross - refunds, seen),
+      refundRate: () => ratio(refunds, gross),
+    }[metric]();
+    return { timestampMs, value };
+  });
+}
+
 /** One point per bucket; the report leaves out those without orders. */
 export function createRevenueTrend(
   timestamps: readonly number[],

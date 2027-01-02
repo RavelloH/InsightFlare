@@ -401,6 +401,25 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
     seenNew.add(key);
     return 1;
   };
+  const seenInBucket = new Set<string>();
+  /** As `firstOrder` and `firstNewOrder`, once in each bucket. */
+  const firstInBucket = (item: DemoRevenueFact, renewals: boolean) => {
+    if (
+      item.fact !== "purchase" ||
+      item.identity !== "visit" ||
+      (!renewals && item.kind === "renewal")
+    )
+      return 0;
+    const key = [
+      renewals,
+      currencyOf(item),
+      bucketOf(item.event.occurredAt),
+      item.event.visit.visitorId,
+    ].join(":");
+    if (seenInBucket.has(key)) return 0;
+    seenInBucket.add(key);
+    return 1;
+  };
   const refunds = source.filtered ? [] : demoRefundIssues(source.facts);
   // One order reported again with another amount, as a retry might.
   const retried = source.filtered
@@ -442,11 +461,21 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
         identity: item.identity,
         buyers: firstOrder(item),
         conversionBuyers: firstNewOrder(item),
+        bucketBuyers: firstInBucket(item, true),
+        bucketConversionBuyers: firstInBucket(item, false),
         ordersWithoutVisitor:
           item.fact === "purchase" && item.identity !== "visit" ? 1 : 0,
       })),
       timestamps,
       source.visits && distinctVisitors(source.visits),
+      source.visits &&
+        timestamps.map((_, bucket) =>
+          distinctVisitors(
+            source.visits!.filter(
+              (visit) => bucketOf(visit.startedAt) === bucket,
+            ),
+          ),
+        ),
       source.filtered
         ? null
         : {

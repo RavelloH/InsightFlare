@@ -57,9 +57,21 @@ import { RevenueGuide } from "./revenue-guide";
 import { REVENUE_KINDS, revenueKindLabel } from "./revenue-kinds";
 import { createRevenueMetricItems } from "./revenue-metrics";
 import { RevenueOrdersSection } from "./revenue-orders-section";
+import { parseRevenueTrend, type RevenueTrend } from "./revenue-trend";
 import { RevenueTrendCard } from "./revenue-trend-card";
 
 const ALL_KINDS = "all";
+/** The trend that each summary card opens. */
+const CARD_TRENDS: Readonly<Record<string, RevenueTrend>> = {
+  gross: "revenue",
+  refunds: "revenue",
+  net: "revenue",
+  orders: "orders",
+  averageOrderValue: "aov",
+  conversionRate: "conversion",
+  revenuePerVisitor: "rpv",
+};
+
 /** The select needs a value for orders without a type. */
 const UNCLASSIFIED = "unclassified";
 
@@ -236,6 +248,16 @@ export function RevenueClientPage({
       ),
     [filters, replaceSearch, searchParams],
   );
+  const trend = parseRevenueTrend(searchParams.get("trend"));
+  const showTrend = useCallback(
+    (next: RevenueTrend) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (next === "revenue") params.delete("trend");
+      else params.set("trend", next);
+      replaceSearch(params);
+    },
+    [replaceSearch, searchParams],
+  );
   const kind = REVENUE_KINDS.find((item) =>
     revenueRowActive(filters, "kind", item),
   );
@@ -332,6 +354,16 @@ export function RevenueClientPage({
           visitors: report?.visitors ?? null,
           previousVisitors: previousReport?.visitors ?? null,
           comparisonLabel,
+        }).map((item) => {
+          const opens = CARD_TRENDS[item.id];
+          return opens
+            ? {
+                ...item,
+                onClick: () => showTrend(opens),
+                // The amounts share one chart, so none of them stands out.
+                pressed: opens !== "revenue" && opens === trend,
+              }
+            : item;
         })}
       />
       <div>
@@ -353,6 +385,8 @@ export function RevenueClientPage({
           previous={previous ?? undefined}
           enabled={queryReady && Boolean(currency)}
           loading={loading}
+          trend={trend}
+          onTrendChange={showTrend}
           onSelect={selectRow}
           annotations={annotations}
           annotationRange={window}
