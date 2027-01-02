@@ -19,6 +19,10 @@ import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site
 import { PageNotes } from "@/components/dashboard/common/page-notes";
 import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
 import {
+  useSiteVisitorIdentity,
+  VisitorIdentityNotice,
+} from "@/components/dashboard/common/visitor-identity-notice";
+import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
@@ -549,6 +553,7 @@ export function AttributionClientPage({
   );
 
   const failed = query.isError && !report;
+  const identity = useSiteVisitorIdentity(siteId, report?.visitorIdentity);
   const tables = {
     locale,
     messages,
@@ -561,6 +566,14 @@ export function AttributionClientPage({
     <div className="space-y-6">
       <div>
         {heading}
+        <VisitorIdentityNotice
+          identity={identity}
+          daily={labels.identityDaily}
+          dailyEu={labels.identityDailyEu}
+          excludeLabel={messages.common.excludeEuVisitors}
+          filters={filters}
+          pathname={pathname}
+        />
         <PageNotes
           notes={attributionNotes(
             labels,

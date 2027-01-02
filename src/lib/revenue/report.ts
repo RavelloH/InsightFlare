@@ -1,5 +1,6 @@
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 
+import type { VisitorIdentity } from "@/lib/dashboard/visitor-identity";
 import type { PaginationMeta } from "@/lib/pagination";
 
 /**
@@ -122,6 +123,8 @@ export interface RevenueReporting {
 }
 
 export interface RevenueReport {
+  /** Added by the dashboard. */
+  readonly visitorIdentity?: VisitorIdentity;
   readonly reporting: RevenueReporting;
   /**
    * Start of each trend bucket; `points` refer to them by index. Without an

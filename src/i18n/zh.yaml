@@ -172,6 +172,8 @@ common:
   sitesFiltered: "已筛选 {active} / {total} 个站点"
   cumulativeTraffic: 全部周期累计流量
   cumulativeEvents: 全部周期累计事件
+  excludeEuVisitors: '排除'
+
 ranges:
   last30m: 30分钟
   last1h: 1小时
@@ -1711,6 +1713,9 @@ attribution:
     baidu: "百度推广"
     yandex: "Yandex Direct"
     none: "非广告点击"
+  identityDaily: '本站访客标识每天轮换（跟踪强度“弱”），转化只能归因到当天的访问。'
+  identityDailyEu: '欧盟访客的标识每天轮换（跟踪强度“智能”），他们的转化只能归因到当天的访问。'
+
 sessionPaths:
   title: "路径"
   subtitle: "查看访客在一次会话中先后访问的页面和触发的事件。"
@@ -2146,6 +2151,9 @@ revenue:
       title: "上报退款"
       description: "退款完成后发送 @refund，支持部分退款。"
       usage: "orderId 和币种需与原购买一致，每笔退款使用不同的 refundId。无需提供访问 ID，来源取自原购买。"
+  identityDaily: '本站访客标识每天轮换（跟踪强度“弱”），隔天再来会算作新访客，买家数、转化率和访客均收入会有偏差。'
+  identityDailyEu: '欧盟访客的标识每天轮换（跟踪强度“智能”），他们隔天再来会算作新访客，买家数、转化率和访客均收入会有偏差。'
+
 goals:
   title: 目标分析
   subtitle: 使用一个可复用的事件或页面条件衡量转化。
@@ -2391,7 +2399,6 @@ retention:
   emptyUserHint: '只统计带 user ID 的记录，可通过 identify() 上报。'
   identityDaily: '本站访客标识每天轮换（跟踪强度“弱”），无法识别跨天回访。按登录用户统计不受影响。'
   identityDailyEu: '欧盟访客的标识每天轮换（跟踪强度“智能”），他们的跨天回访无法识别，会拉低留存率。'
-  identityExclude: '排除'
   dailyIdMark: '（按天标识）'
 geo:
   title: 位置分析

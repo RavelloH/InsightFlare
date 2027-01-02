@@ -18,6 +18,7 @@ import {
   queryErrorResponse,
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
+import { visitorIdentityField } from "@/lib/edge/analytics/interfaces/dashboard/protocol/visitor-identity";
 import type { Env } from "@/lib/edge/types";
 import {
   REVENUE_DIMENSIONS,
@@ -58,7 +59,10 @@ export async function handleRevenueContract(
       convert: target ?? (original === null ? undefined : null),
     });
     if (!result.ok) return queryErrorResponse(result.error);
-    return jsonResponseWith(ctx!, { ok: true, data: result.data });
+    return jsonResponseWith(ctx!, {
+      ok: true,
+      data: { ...result.data, ...(await visitorIdentityField(env, siteId)) },
+    });
   }
   if (currency === null) return badRequest("Invalid currency");
   const convert = target !== null;

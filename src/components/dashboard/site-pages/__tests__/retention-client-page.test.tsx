@@ -170,7 +170,7 @@ describe("RetentionClientPage", () => {
     }
     expect(container.textContent).toContain(labels.identityDailyEu);
     const exclude = Array.from(container.querySelectorAll("p *")).find(
-      (node) => node.textContent === labels.identityExclude,
+      (node) => node.textContent === getMessages("en").common.excludeEuVisitors,
     );
     await act(async () => {
       (exclude as HTMLElement).click();

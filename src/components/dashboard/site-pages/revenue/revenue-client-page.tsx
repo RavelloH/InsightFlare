@@ -17,6 +17,10 @@ import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site
 import { PageNotes } from "@/components/dashboard/common/page-notes";
 import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
 import {
+  useSiteVisitorIdentity,
+  VisitorIdentityNotice,
+} from "@/components/dashboard/common/visitor-identity-notice";
+import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
@@ -185,6 +189,7 @@ export function RevenueClientPage({
   const report = query.data?.report;
   const previousReport = query.data?.previous ?? null;
   const loading = query.isPending || query.isFetching;
+  const identity = useSiteVisitorIdentity(siteId, report?.visitorIdentity);
 
   const { currency, converted } = useReportCurrency(
     request,
@@ -300,6 +305,14 @@ export function RevenueClientPage({
     <div className="space-y-6">
       <div>
         {heading}
+        <VisitorIdentityNotice
+          identity={identity}
+          daily={labels.identityDaily}
+          dailyEu={labels.identityDailyEu}
+          excludeLabel={messages.common.excludeEuVisitors}
+          filters={filters}
+          pathname={pathname}
+        />
         <Notices
           labels={labels}
           locale={locale}
