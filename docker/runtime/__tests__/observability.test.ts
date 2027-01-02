@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -30,7 +31,7 @@ import {
   removeTemporaryDirectories,
   runtimeFile,
   temporaryDirectory,
-  until,
+  until as untilOr,
 } from "./support";
 
 const MB = 2 ** 20;
@@ -42,6 +43,9 @@ const LEVEL = {
   bytes: 64 * MB,
   days: { requests: 7, invocations: 14, runtime: 30 },
 };
+
+const until = (check: () => boolean | Promise<boolean>) =>
+  untilOr(check, "the service is ready");
 
 type Row = Record<string, any>;
 type Point = { indexes?: string[]; blobs: string[]; doubles: number[] };
@@ -207,6 +211,22 @@ describe("names shared with the application", () => {
   });
 });
 
+describe("details of an invocation", () => {
+  it("are packed and come back as they were", async () => {
+    const { pack, unpack } = await schema();
+    const long = JSON.stringify({
+      v: 2,
+      phases: [{ id: "route.handler", count: 1, wallMs: 4, text: "统计" }],
+      resources: { externalFetches: 0, kvOps: 0, doSqlRowsWritten: null },
+      more: "x".repeat(300),
+    });
+    expect(pack(long).length).toBeLessThan(long.length / 2);
+    expect(unpack(pack(long))).toBe(long);
+    expect(unpack(pack("{}"))).toBe("{}");
+    expect(unpack(null)).toBe("");
+  });
+});
+
 describe("settings", () => {
   it("keep little unless something else is set, and off always wins", async () => {
     const { observabilityLevel } = await schema();
@@ -336,7 +356,7 @@ describe.runIf(canRun)("answers", () => {
         results[name] = (await ask("invocations", name, { query, limit })).rows;
       views[view] = normalizeInvocationView(view as "overview", results);
     }
-    const sorted = walls.toSorted((a, b) => a - b);
+    const sorted = [...walls].sort((a, b) => a - b);
     expect(views.overview.status).toBe("ready");
     expect(views.overview.data.summary).toMatchObject({
       retainedSamples: 300,
@@ -512,7 +532,8 @@ describe.runIf(canRun)("files", () => {
   it("begin another part when one is full, and delete the oldest first", async () => {
     const level = { ...LEVEL, bytes: 2 * MB };
     const { store, clock, add, ask } = await open({ level });
-    const long = { safeDetailsJson: "x".repeat(4_000) };
+    // Random, because anything else would be packed into almost nothing.
+    const long = { safeDetailsJson: randomBytes(2_000).toString("hex") };
     for (let day = 3; day >= 0; day -= 1) {
       clock.now = NOW - day * DAY;
       for (let round = 0; round < 3; round += 1) {
@@ -577,7 +598,7 @@ describe.runIf(canRun)("files", () => {
       limit: 1,
     };
     const first = await ask("invocations", "summary", input);
-    expect(first.damaged.toSorted()).toEqual([
+    expect([...first.damaged].sort()).toEqual([
       path.basename(old),
       path.basename(now),
     ]);

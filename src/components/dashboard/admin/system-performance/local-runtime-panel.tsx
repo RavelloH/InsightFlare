@@ -96,9 +96,9 @@ export function LocalRuntimePanel({
   });
   const memory = numbers(series, (point) =>
     total(
-      point.workerdRssBytes,
-      point.databaseRssBytes,
-      point.observabilityRssBytes,
+      point.workerdMemoryBytes,
+      point.databaseMemoryBytes,
+      point.observabilityMemoryBytes,
     ),
   );
   const database = numbers(series, (point) => point.mainDatabaseBytes);

@@ -52,7 +52,8 @@ const MIN_FREE = 512 * MB;
 const PAUSE_MS = 60_000;
 const QUERY_MS = 30_000;
 const MAX_QUESTIONS = 60;
-const READER_IDLE_MS = 60_000;
+/** It takes about 150 MB while it is there. */
+const READER_IDLE_MS = 15_000;
 const DAMAGED = "damaged-";
 
 /**

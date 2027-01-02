@@ -422,7 +422,10 @@ describe.runIf(canRun)("start", { timeout: 30_000 }, () => {
     // A file where its directory should be.
     writeFileSync(path.join(data, "observability"), "");
     const { words, child, stop } = await launch(env);
-    await until(() => words().split("observability stopped").length > 2);
+    await until(
+      () => words().split("observability stopped").length > 2,
+      "the service has stopped twice",
+    );
     expect(words()).toContain("again in 5 s");
     expect(child.exitCode).toBeNull();
     expect(await stop()).toBe(0);

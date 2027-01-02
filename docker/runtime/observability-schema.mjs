@@ -3,6 +3,7 @@
 //
 // Names and order of the columns are those of the data points in
 // src/lib/edge/analytics-engine/. A unit test compares the two.
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 export const DATASETS = ["requests", "invocations", "runtime"];
 
@@ -109,11 +110,11 @@ export const RUNTIME_COLUMNS = {
   processors: "REAL",
   // Of the programs in it, each with the processes that it started.
   workerdCpuMs: "INTEGER",
-  workerdRssBytes: "INTEGER",
+  workerdMemoryBytes: "INTEGER",
   databaseCpuMs: "INTEGER",
-  databaseRssBytes: "INTEGER",
+  databaseMemoryBytes: "INTEGER",
   observabilityCpuMs: "INTEGER",
-  observabilityRssBytes: "INTEGER",
+  observabilityMemoryBytes: "INTEGER",
   // How late timers of the database service ran.
   databaseLoopDelayP99Ms: "REAL",
   databaseLoopDelayMaxMs: "REAL",
@@ -202,6 +203,28 @@ export function insertInto(dataset) {
   return `INSERT INTO ${dataset} (${names.map(quoted).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`;
 }
 
+// The details of an invocation say mostly the same, and without this they would
+// take two thirds of the space. Files that are on a volume were written with
+// this text: never change it, but add another one with a number of its own.
+const DICTIONARY = Buffer.from(
+  `"truncation":{"queriesDropped":0,"phasesDropped":0,"signalsDropped":0,"detailsTruncated":false}}{"id":"do.schema_ready","count":1,"wallMs":{"id":"d1.total","count":1,"wallMs":{"v":2,"hotBasis":"api_wall","rankingCoverage":"complete","partial"{"v":2,"hotBasis":"unavailable","rankingCoverage":"unavailable","phases":[{"id":"do.fetch.handler","count":1,"wallMs":0},{"id":"background.drain","count":1,"wallMs":0},{"id":"do.fetch","count":1,"wallMs":0},{"id":"route.handler","count":1,"wallMs":0}],"queries":[],"resources":{"externalFetches":0,"kvOps":0,"r2Ops":0,"doSqlStatements":0,"doSqlRowsWritten":null,"doSqlRowsWrittenCoverage":"unavailable","wsLifetimeMs":null,"d1Finished":0,"d1Unobserved":0,"d1Settled":0,"d1Attempts":null,"errorEvents":0},"coverage":{"query":"complete","queryGranularity":"none","templateStatements":0,"familyStatements":0,"unknownStatements":0,"rowsReadObservedStatements":0,"rowsWrittenObservedStatements":0,"queryDetails":"complete","filter":"unavailable"},"signals":[],"truncation":{"queriesDropped":0,"phasesDropped":0`,
+);
+const packing = { dictionary: DICTIONARY, level: 1, memLevel: 5 };
+
+/** Long texts become a blob: the number of the dictionary, then the rest. */
+export function pack(value) {
+  if (!value || value.length < 200) return value;
+  return Buffer.concat([
+    Buffer.of(1),
+    deflateRawSync(Buffer.from(value), packing),
+  ]);
+}
+export function unpack(value) {
+  if (!(value instanceof Uint8Array)) return value ?? "";
+  if (value[0] !== 1) return "";
+  return inflateRawSync(value.subarray(1), packing).toString("utf8");
+}
+
 const MAX_TEXT = 8_192;
 const text = (value) =>
   typeof value === "string" && value ? value.slice(0, MAX_TEXT) : null;
@@ -215,6 +238,8 @@ export function plainUrl(value) {
   if (typeof value !== "string" || !value) return "";
   try {
     const url = new URL(value);
+    // An origin alone has no slash, and no other text should get one.
+    if (url.pathname === "/" && !/\/(?:$|[?#])/.test(value)) return url.origin;
     return url.origin === "null"
       ? `${url.protocol}${url.pathname}`
       : `${url.origin}${url.pathname}`;
@@ -273,6 +298,7 @@ export function rowOf(dataset, point) {
   const row = shape.columns.map(({ name, index, type }) => {
     if (type !== "TEXT") return number(doubles[index], type);
     if (name === "metadataJson") return metadata(blobs[index]);
+    if (name === "safeDetailsJson") return pack(text(blobs[index]));
     if (name === "origin") return text(plainUrl(blobs[index]));
     return text(blobs[index]);
   });

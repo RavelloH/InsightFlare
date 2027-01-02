@@ -50,9 +50,15 @@ export function programs(proc = "/proc") {
     if (!program || !stat) continue;
     // The name in parentheses may hold anything.
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    const entry = (found[program] ??= { cpu: new Map(), rss: 0 });
+    const entry = (found[program] ??= { cpu: new Map(), memory: 0 });
     entry.cpu.set(id, (Number(fields[11]) + Number(fields[12])) * TICK_MS);
-    entry.rss += Number(fields[21]) * PAGE;
+    // Node is there several times: what they share must count once.
+    const shared = /^Pss:\s+(\d+) kB/m.exec(
+      read(path.join(proc, id, "smaps_rollup")) ?? "",
+    );
+    entry.memory += shared
+      ? Number(shared[1]) * 1_024
+      : Number(fields[21]) * PAGE;
   }
   return found;
 }
@@ -102,7 +108,7 @@ export function sampler({ data, database, databaseSocket }) {
       for (const [id, used] of now[name].cpu)
         cpu += Math.max(0, used - (before[name]?.cpu.get(id) ?? 0));
       row[`${name}CpuMs`] = cpu;
-      row[`${name}RssBytes`] = now[name].rss;
+      row[`${name}MemoryBytes`] = now[name].memory;
     }
     before = now;
     const time = process.hrtime.bigint();

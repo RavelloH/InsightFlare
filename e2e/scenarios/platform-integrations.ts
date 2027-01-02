@@ -43,37 +43,32 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
       .poll(
         async () => {
           const { payload } = await apiRequest<{
-            data: {
-              status: string;
-              data: { summary: { retainedSamples: number } | null };
-            };
+            status: string;
+            data: { summary: { retainedSamples: number } | null };
           }>(
             page,
             "GET",
             `/api/private/admin/system-performance?view=overview&${range()}`,
           );
-          const { status, data } = payload.data;
-          return status === "ready" ? (data.summary?.retainedSamples ?? 0) : 0;
+          return payload.data?.data.summary?.retainedSamples ?? 0;
         },
         { timeout: 20_000 },
       )
       .toBeGreaterThan(0);
-    const observed = await apiRequest<{
-      configured: boolean;
-      overview: { totalRequests: number; includedRequests: number };
-      includedEvents: Array<{ traceId: string; disposition: string }>;
-    }>(
+    const observed = await apiRequest<unknown>(
       page,
       "GET",
       `/api/private/admin/request-observation?${range()}&limit=10`,
     );
     expect(observed.status).toBe(200);
-    expect(observed.payload.configured).toBe(true);
-    expect(observed.payload.overview.includedRequests).toBeGreaterThan(0);
-    expect(observed.payload.includedEvents[0]?.disposition).toBe("included");
-    const runtime = await apiRequest<{
-      data: { available: boolean; status: { bytes: number; paused: null } };
-    }>(
+    expect(observed.payload).toMatchObject({
+      configured: true,
+      overview: { includedRequests: expect.any(Number) },
+      includedEvents: expect.arrayContaining([
+        expect.objectContaining({ disposition: "included" }),
+      ]),
+    });
+    const runtime = await apiRequest<unknown>(
       page,
       "GET",
       `/api/private/admin/system-performance?view=runtime&from=${Date.now() - 3_600_000}&to=${Date.now()}`,

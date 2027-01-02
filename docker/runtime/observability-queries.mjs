@@ -11,7 +11,7 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 
-import { dayOf, quoted } from "./observability-schema.mjs";
+import { dayOf, quoted, unpack } from "./observability-schema.mjs";
 
 class Invalid extends Error {}
 
@@ -413,7 +413,7 @@ const SAMPLE_ROW = [
   ["filterShape", t("hotFilterShape")],
   ["scanQueryId", t("scanQueryId")],
   ["dominantPhase", t("dominantPhase")],
-  ["details", t("safeDetailsJson")],
+  ["details", `unpack("safeDetailsJson")`],
   ["filterFamily", t("filterFamily")],
   ["sampleInterval", "1"],
   ["invocationWallMs", `coalesce("invocationWallMs", 0)`],
@@ -519,7 +519,7 @@ const INVOCATIONS = {
     }
     if (sampleErrorCode)
       more.push([`"primaryErrorCode" = ?`, string(sampleErrorCode)]);
-    return samples(input, more, "at / 1000 DESC");
+    return samples(input, more, "at DESC");
   },
   "api-hot": hotspot("api-hot"),
   "sql-engine-fallback": hotspot("sql-engine-fallback"),
@@ -533,7 +533,7 @@ const INVOCATIONS = {
     }),
   resourceRoutes: routes("d1RowsReadObserved"),
   failureRoutes: routes("failureWeight"),
-  errorSamples: (input) => samples(input, [[FAILED]], "at / 1000 DESC"),
+  errorSamples: (input) => samples(input, [[FAILED]], "at DESC"),
   slowSamples: (input) =>
     samples(input, [], `"invocationWallMs" DESC`, "invocationWallMs"),
 };
@@ -582,9 +582,9 @@ const RUNTIME = {
           "memoryBytes",
           "memoryLimitBytes",
           "processors",
-          "workerdRssBytes",
-          "databaseRssBytes",
-          "observabilityRssBytes",
+          "workerdMemoryBytes",
+          "databaseMemoryBytes",
+          "observabilityMemoryBytes",
           "databaseLoopDelayP99Ms",
           "databaseLoopDelayMaxMs",
           "mainDatabaseBytes",
@@ -747,6 +747,7 @@ function rowsOf(plan, files, where, values, damaged) {
   const rows = [];
   const sql = `SELECT ${select(plan.rows)} FROM ${plan.dataset} WHERE ${where} ORDER BY ${plan.sort} LIMIT ${plan.limit}`;
   read([...files].reverse(), damaged, (db) => {
+    db.function("unpack", { deterministic: true }, unpack);
     rows.push(...db.prepare(sql).all(...values));
     // By time, a day before cannot have any that belong in front.
     return plan.by || rows.length < plan.limit;
