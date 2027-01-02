@@ -8,6 +8,11 @@ on:
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      runtimes:
+        description: What to run the tests against, as a JSON list of the names below
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -28,9 +33,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Called for a release there is no such input: the experimental image
-        # neither holds up a release nor costs time there.
-        runtime: ${{ fromJSON(inputs.docker && '["cloudflare","docker","docker-arm64"]' || '["cloudflare"]') }}
+        # A release does not name any: the experimental image neither holds it
+        # up nor costs time there.
+        runtime: ${{ fromJSON(inputs.runtimes || (inputs.docker && '["cloudflare","docker","docker-arm64"]') || '["cloudflare"]') }}
 
     steps:
       - name: Checkout
@@ -83,6 +88,11 @@ jobs:
       - name: Build the Docker image
         if: startsWith(matrix.runtime, 'docker')
         run: docker build -f docker/Dockerfile -t insightflare .
+
+      # The E2E tests put a test build in the place of the application.
+      - name: Check the application inside the image
+        if: startsWith(matrix.runtime, 'docker')
+        run: node scripts/docker-image-smoke.mjs insightflare
 
       - name: Restore a backup of the running container elsewhere
         if: startsWith(matrix.runtime, 'docker')
