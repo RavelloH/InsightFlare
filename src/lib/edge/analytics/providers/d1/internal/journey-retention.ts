@@ -119,6 +119,33 @@ function assembleCohorts(
     }));
 }
 
+/**
+ * Replaces each period by everyone whose last return was there or later. A
+ * period without anyone is left out, as the exact counts are.
+ */
+export function onOrAfterRetention(result: RetentionResult): RetentionResult {
+  return {
+    granularity: result.granularity,
+    cohorts: result.cohorts.map(({ bucket, size, periods }) => {
+      const last = new Map(
+        periods.map((period) => [period.index, period.lastVisitors ?? 0]),
+      );
+      const later: RetentionCohortResult["periods"][number][] = [];
+      let visitors = 0;
+      for (let index = Math.max(-1, ...last.keys()); index >= 0; index -= 1) {
+        visitors += last.get(index) ?? 0;
+        if (visitors > 0)
+          later.unshift({
+            index,
+            visitors,
+            rate: size > 0 ? visitors / size : 0,
+          });
+      }
+      return { bucket, size, periods: later };
+    }),
+  };
+}
+
 /** The rows of each value, largest first and the remainder last. */
 function assembleSegments(
   rows: readonly Record<string, unknown>[],

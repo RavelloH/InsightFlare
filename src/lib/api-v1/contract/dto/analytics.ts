@@ -1,6 +1,7 @@
 import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 import { z } from "zod";
 
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract";
 import { analyticsFilterDefinition } from "@/lib/filter-contract/filter-registry";
 import type {
@@ -627,9 +628,25 @@ export const SiteFilterValuesQueryDtoSchema =
       .default({ limit: 50 }),
   }).strict();
 
+const retentionEventKey = z
+  .string()
+  .max(512)
+  .refine((key) => parseEventKey(key) !== null, "Invalid event key");
+
 export const SiteRetentionCohortsQueryDtoSchema =
   SiteAnalyticsQueryBaseDtoSchema.extend({
     granularity: z.enum(["minute", "hour", "day", "week", "month"]),
+    startEvent: retentionEventKey.optional().meta({
+      description:
+        "Event key (`custom:<name>` or `system:<name>`) that puts a visitor in a cohort. Without startEvent and returnEvent, cohorts come from page visits; with only one of them, the other is any event.",
+    }),
+    returnEvent: retentionEventKey.optional().meta({
+      description: "Event key that counts as a return.",
+    }),
+    calculation: z.enum(["exact", "onOrAfter"]).optional().meta({
+      description:
+        "`exact` (default) counts a return in the period. `onOrAfter` counts one in the period or later, up to the end of the range, so earlier cohorts are followed longer.",
+    }),
   }).strict();
 
 /** Saved funnel analysis is a query operation; the funnel ID stays in the

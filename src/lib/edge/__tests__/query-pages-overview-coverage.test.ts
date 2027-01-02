@@ -35,6 +35,7 @@ import {
   querySessionPathDimensionPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
 import { queryVisitorListPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
+import { onOrAfterRetention } from "@/lib/edge/analytics/providers/d1/internal/journey-retention";
 import { queryRetentionFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-retention";
 import {
   queryLatestSiteActivity,
@@ -4072,6 +4073,17 @@ describe("edge overview D1 queries and handlers", () => {
       await expect(members("notReturned", 1)).resolves.toHaveLength(10);
       await expect(members("returned", 0, true)).resolves.toHaveLength(11);
       await expect(members("returned", 2, true)).resolves.toEqual([]);
+
+      expect(onOrAfterRetention(result).cohorts).toEqual([
+        {
+          bucket: baseMs,
+          size: 11,
+          periods: [
+            { index: 0, visitors: 11, rate: 1 },
+            { index: 1, visitors: 1, rate: 1 / 11 },
+          ],
+        },
+      ]);
 
       database.exec(
         "UPDATE visits SET user_id = 'u1' WHERE visitor_id IN ('a', 'b')",
