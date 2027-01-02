@@ -33,18 +33,36 @@ export async function aiRequestSitePolicy(
     matchBlockingRules(rules, { hostname: host, originHostname: host }).fields
       .domains.decision === "allow";
 
+  const allowed = (value: string) =>
+    validPath(value) &&
+    !excludedPath.test(value) &&
+    matchBlockingRules(rules, { pathname: value }).fields.paths.decision ===
+      "allow";
+
+  // Decode only for policy decisions. A decoded structural delimiter or another
+  // encoded octet has more than one plausible interpretation downstream.
+  const allowsPath = (value: string) => {
+    if (!allowed(value) || /(?:^|\/)\.{1,2}(?:\/|$)/u.test(value)) return false;
+    if (!value.includes("%")) return allowed(encodeURI(value));
+    if (/%2f/iu.test(value)) return false;
+    try {
+      const decoded = decodeURIComponent(value);
+      return (
+        !/%[\da-f]{2}/iu.test(decoded) &&
+        !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(decoded) &&
+        allowed(decoded) &&
+        allowed(encodeURI(decoded)) &&
+        allowed(normalize(decoded))
+      );
+    } catch {
+      return false;
+    }
+  };
+
   return {
     defaultHostname: candidates.size === 1 ? main : "",
     allowsHostname,
     preparePath: (path: string) =>
-      prepareIngestPath(
-        path,
-        (value) =>
-          validPath(value) &&
-          !excludedPath.test(value) &&
-          matchBlockingRules(rules, { pathname: value }).fields.paths
-            .decision === "allow",
-        normalize,
-      ),
+      prepareIngestPath(path, allowsPath, normalize),
   };
 }

@@ -24,6 +24,7 @@ import {
 } from "@/lib/edge/ai-requests/cloudflare-store";
 import { runAiCloudflareSync } from "@/lib/edge/ai-requests/cloudflare-task";
 import { AI_REQUEST_VERIFICATION } from "@/lib/edge/ai-requests/network";
+import { aiRequestSitePolicy } from "@/lib/edge/ai-requests/policy";
 import { HOUR_MS } from "@/lib/edge/ai-requests/protocol";
 import {
   readAiRequestTopPaths,
@@ -131,6 +132,32 @@ describe("Cloudflare AI requests", () => {
     expect(String(fetcher.mock.calls[3]?.[1]?.body)).toContain(
       "datetime_geq:" + JSON.stringify(JSON.stringify(midpoint)).slice(1, -1),
     );
+  });
+
+  it("uses the shared privacy policy before forming snapshot rows", async () => {
+    const env = {
+      SITE_SETTINGS_KV: {
+        get: async () =>
+          JSON.stringify({
+            pathBlacklist: ["/staff", encodeURI("/目录")],
+            ingestPathRules: {
+              pathAliases: [{ from: "/old-staff", to: "/staff" }],
+            },
+          }),
+      },
+    } as unknown as Env;
+    const policy = await aiRequestSitePolicy(env, "site", host);
+    const result = await fetchCloudflareHour({
+      ...window,
+      preparePath: policy.preparePath,
+      capability: caps,
+      fetcher: async () =>
+        graph([group("/old-staff"), group("/目录"), group("/docs/%E4%B8%AD")]),
+    });
+    expect(result.rows.map((r) => r.path)).toEqual(["/docs/%E4%B8%AD"]);
+    expect(
+      JSON.stringify(encodeGroupedRequestBlocks(result.rows)),
+    ).not.toContain("staff");
   });
 
   it("rejects partial GraphQL errors, rate limits, and malformed required dimensions", async () => {

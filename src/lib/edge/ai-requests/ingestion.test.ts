@@ -193,6 +193,47 @@ describe("server AI requests", () => {
     });
   });
 
+  it("keeps URI spelling for public paths and applies site policy before buffer submission", async () => {
+    env.SITE_SETTINGS_KV = {
+      get: async () =>
+        JSON.stringify({
+          pathBlacklist: ["/staff", encodeURI("/目录")],
+          ingestPathRules: {
+            pathAliases: [
+              { from: "/legacy", to: "/new" },
+              { from: "/old-staff", to: "/staff" },
+            ],
+          },
+        }),
+    } as unknown as KVNamespace;
+    const paths = [
+      "/docs/中文",
+      "/docs/%E4%B8%AD",
+      "/file%20name",
+      "/legacy",
+      "/old-staff",
+      "/staff",
+      "/目录",
+    ];
+    const response = await send(
+      paths.map((path, index) => ({
+        requestId: "fixture-" + index,
+        path,
+        status: 200,
+        userAgent: "GPTBot/1.2",
+      })),
+    );
+    expect(await response.json()).toMatchObject({
+      data: { accepted: 4, ignored: 3 },
+    });
+    const { candidates } = JSON.parse(
+      String(rpc.mock.calls[0]?.[1]?.body),
+    ) as BufferInput;
+    expect(
+      candidates.flatMap((c) => (c.request ? [c.request.path] : [])),
+    ).toEqual(["/docs/中文", "/docs/%E4%B8%AD", "/file%20name", "/new"]);
+  });
+
   it("only confirms durable receipt when the buffer replies with matching request IDs", async () => {
     const item = {
       requestId: "retry-me",
