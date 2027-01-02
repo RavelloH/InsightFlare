@@ -151,6 +151,16 @@ describe("RetentionClientPage", () => {
     expect(rows()).toEqual(["search.test", labels.segmentDirect]);
   });
 
+  it("warns that daily visitor IDs hide later returns", async () => {
+    fetchRetention.mockResolvedValue({
+      granularity: "day",
+      visitorIdentity: "dailyEu",
+      cohorts: [],
+    });
+    const labels = await render("site-1");
+    expect(container.textContent).toContain(labels.identityDailyEu);
+  });
+
   it("offers no behaviour choice on a shared dashboard", async () => {
     const labels = await render("public:demo");
     expect(fetchRetention).toHaveBeenLastCalledWith(

@@ -76,6 +76,17 @@ function demoSegments<T extends { readonly visitorId: string }>(
   ];
 }
 
+/** Visits of identified people, each known by their user ID alone. */
+function byUser<T extends { visitorId: string; userId?: string }>(
+  visits: readonly T[],
+  countBy: string | number | undefined,
+): T[] {
+  if (countBy !== "user") return [...visits];
+  return visits.flatMap((visit) =>
+    visit.userId?.trim() ? [{ ...visit, visitorId: visit.userId }] : [],
+  );
+}
+
 /** The visitors of one cell, as the D1 provider picks them. */
 export function demoRetentionMembers(
   siteId: string,
@@ -97,14 +108,17 @@ export function demoRetentionMembers(
   const returnEvent = demoRetentionEventKey(params.returnEvent);
   const observations =
     startEvent || returnEvent
-      ? createDemoSiteEventFacts(siteId, filtered.visits, from, to).map(
-          (event) => ({
-            visitorId: event.visit.visitorId.trim(),
-            at: event.occurredAt,
-            key: eventKey(event.eventName, !!event.system),
-          }),
-        )
-      : filtered.visits.map((visit) => ({
+      ? createDemoSiteEventFacts(
+          siteId,
+          byUser(filtered.visits, params.countBy),
+          from,
+          to,
+        ).map((event) => ({
+          visitorId: event.visit.visitorId.trim(),
+          at: event.occurredAt,
+          key: eventKey(event.eventName, !!event.system),
+        }))
+      : byUser(filtered.visits, params.countBy).map((visit) => ({
           visitorId: visit.visitorId.trim(),
           at: visit.startedAt,
           key: "",
@@ -136,10 +150,16 @@ export function demoRetentionMembers(
       .map(({ visitorId }) => visitorId),
   );
   const wanted = params.analysisOutcome !== "notReturned";
-  return new Set(
+  const people = new Set(
     [...entered]
       .filter(([id, at]) => at === cohort && returned.has(id) === wanted)
       .map(([id]) => id),
+  );
+  if (params.countBy !== "user") return people;
+  return new Set(
+    filtered.visits
+      .filter((visit) => people.has(visit.userId ?? ""))
+      .map((visit) => visit.visitorId.trim()),
   );
 }
 
@@ -155,6 +175,7 @@ export function generateDemoRetention(
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
+  const visits = byUser(filtered.visits, params.countBy);
   const startEvent = demoRetentionEventKey(params.startEvent);
   const returnEvent = demoRetentionEventKey(params.returnEvent);
   const field =
@@ -164,7 +185,7 @@ export function generateDemoRetention(
   const weight = (ids: Iterable<string>) => weightedVisitorCount(dataset, ids);
   const events =
     startEvent || returnEvent
-      ? createDemoSiteEventFacts(siteId, filtered.visits, from, to)
+      ? createDemoSiteEventFacts(siteId, visits, from, to)
       : null;
   const cohortsOf = (ids?: ReadonlySet<string>) =>
     events
@@ -179,8 +200,8 @@ export function generateDemoRetention(
         )
       : demoVisitCohorts(
           ids
-            ? filtered.visits.filter((visit) => ids.has(visit.visitorId.trim()))
-            : filtered.visits,
+            ? visits.filter((visit) => ids.has(visit.visitorId.trim()))
+            : visits,
           buckets,
           weight,
         );
@@ -199,7 +220,7 @@ export function generateDemoRetention(
             at: event.occurredAt,
             value: String(event.visit[field] ?? ""),
           }))
-      : filtered.visits.map((visit) => ({
+      : visits.map((visit) => ({
           visitorId: visit.visitorId.trim(),
           at: visit.startedAt,
           value: String(visit[field] ?? ""),

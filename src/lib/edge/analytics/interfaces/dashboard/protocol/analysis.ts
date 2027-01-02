@@ -19,7 +19,13 @@ import {
   queryErrorResponse,
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
+import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
+const VISITOR_IDENTITY = {
+  strong: "persistent",
+  smart: "dailyEu",
+  weak: "daily",
+} as const;
 export async function handleRetentionContract(
   env: Env,
   siteId: string,
@@ -57,6 +63,12 @@ export async function handleRetentionContract(
     )
       return badRequest("Invalid breakdown");
   }
+  const countBy = url.searchParams.get("countBy") || undefined;
+  if (countBy !== undefined) {
+    if (queryContext.policy.audience === "public-share")
+      return badRequest("countBy is not available on shared dashboards");
+    if (countBy !== "user") return badRequest("Invalid countBy");
+  }
   const query: RetentionQuery = {
     context: queryContext,
     time: queryWindowToTime(window),
@@ -67,13 +79,22 @@ export async function handleRetentionContract(
     startEvent,
     returnEvent,
     breakdown,
+    countBy,
   };
   const result = await createEdgeSiteAnalyticsRuntime({
     env,
     siteId,
   }).execute("retention", query);
   if (!result.ok) return queryErrorResponse(result.error);
-  return jsonResponseWith(ctx!, { ok: true, ...result.data });
+  // How long a visitor ID lasts limits what the report can see.
+  const tracking = await readSiteTrackingConfig(env, siteId).catch(() => null);
+  return jsonResponseWith(ctx!, {
+    ok: true,
+    ...result.data,
+    ...(tracking
+      ? { visitorIdentity: VISITOR_IDENTITY[tracking.trackingStrength] }
+      : {}),
+  });
 }
 export async function handlePerformanceContract(
   env: Env,

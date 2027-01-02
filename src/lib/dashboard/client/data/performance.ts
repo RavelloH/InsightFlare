@@ -79,6 +79,7 @@ export async function fetchRetention(
     startEvent?: string;
     returnEvent?: string;
     breakdown?: string;
+    countBy?: string;
     signal?: AbortSignal;
   },
 ): Promise<RetentionData> {
@@ -93,6 +94,7 @@ export async function fetchRetention(
       ...(options?.startEvent ? { startEvent: options.startEvent } : {}),
       ...(options?.returnEvent ? { returnEvent: options.returnEvent } : {}),
       ...(options?.breakdown ? { breakdown: options.breakdown } : {}),
+      ...(options?.countBy ? { countBy: options.countBy } : {}),
     },
     filters,
   );

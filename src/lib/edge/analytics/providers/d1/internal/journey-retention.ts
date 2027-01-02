@@ -38,10 +38,15 @@ export interface RetentionOptions {
   readonly returnEvent?: string;
   /** Also counts the visitors of each value they entered with. */
   readonly breakdown?: RetentionBreakdown;
+  /** Counts people by their user ID, leaving out anonymous observations. */
+  readonly countBy?: "user";
 }
 
 /** Values with their own row; the rest count together. */
 export const RETENTION_SEGMENT_LIMIT = 8;
+
+const identityColumn = (countBy: "user" | undefined) =>
+  countBy === "user" ? "user_id" : "visitor_id";
 
 const BREAKDOWN_COLUMNS: Record<RetentionBreakdown, string> = {
   referrer: "referrer_host",
@@ -165,6 +170,7 @@ export async function queryRetentionFromD1(
   const column = options.breakdown
     ? BREAKDOWN_COLUMNS[options.breakdown]
     : null;
+  const identity = identityColumn(options.countBy);
   const buckets = buildTimeBuckets(window, granularity);
   const bucket = timeBucketCase(buckets, "started_at", {
     compactUniform: true,
@@ -190,37 +196,38 @@ export async function queryRetentionFromD1(
     ? `
 all_visits AS MATERIALIZED (
   SELECT
-    ${filter?.clause ? "*" : `visitor_id, started_at, ${column}`},
+    ${filter?.clause ? "*" : `${identity}, started_at, ${column}`},
     ${bucket.sql} AS bucket
   FROM ${visitRelation}
-  WHERE visitor_id != ''
+  WHERE ${identity} != ''
 ),
 filtered_visits AS MATERIALIZED (
-  SELECT visitor_id, bucket, started_at, COALESCE(${column}, '') AS segment
+  SELECT ${identity} AS person_id, bucket, started_at,
+    COALESCE(${column}, '') AS segment
   FROM all_visits
   ${filter?.clause ?? ""}
 ),
 cohort_assign AS MATERIALIZED (
-  SELECT visitor_id, bucket AS cohort_bucket, segment,
+  SELECT person_id, bucket AS cohort_bucket, segment,
     MIN(started_at) AS entered_at
   FROM filtered_visits
   WHERE bucket IS NOT NULL
-  GROUP BY visitor_id
+  GROUP BY person_id
 ),
 ${TOP_SEGMENTS_SQL},
 visitor_buckets AS (
-  SELECT av.visitor_id, av.bucket,
-    MAX(av.bucket) OVER (PARTITION BY av.visitor_id) AS last_bucket
+  SELECT ca.person_id, av.bucket,
+    MAX(av.bucket) OVER (PARTITION BY ca.person_id) AS last_bucket
   FROM all_visits av
-  INNER JOIN cohort_assign ca ON ca.visitor_id = av.visitor_id
+  INNER JOIN cohort_assign ca ON ca.person_id = av.${identity}
   WHERE av.bucket IS NOT NULL AND av.bucket >= ca.cohort_bucket
-  GROUP BY av.visitor_id, av.bucket
+  GROUP BY ca.person_id, av.bucket
 )
 SELECT ca.cohort_bucket AS cohortBucket, vb.bucket AS visitBucket,
   ${SEGMENT_SQL} AS segment, COUNT(*) AS visitors,
   SUM(vb.bucket = vb.last_bucket) AS lastVisitors
 FROM visitor_buckets vb
-JOIN cohort_assign ca ON vb.visitor_id = ca.visitor_id
+JOIN cohort_assign ca ON vb.person_id = ca.person_id
 GROUP BY 1, 2, 3
 ORDER BY 1, 2
 `
@@ -229,9 +236,9 @@ ORDER BY 1, 2
     !filter?.clause && buckets.length <= 64
       ? `
 visit_buckets AS (
-  SELECT visitor_id, ${bucket.sql} AS bucket
+  SELECT ${identity} AS visitor_id, ${bucket.sql} AS bucket
   FROM ${visitRelation}
-  WHERE visitor_id != ''
+  WHERE ${identity} != ''
 ),
 visitor_periods AS (
   SELECT visitor_id, MIN(bucket) AS cohort_bucket, MAX(bucket) AS last_bucket,
@@ -249,9 +256,9 @@ ORDER BY cohort_bucket ASC, j.value ASC
       : !filter?.clause
         ? `
 visit_buckets AS (
-  SELECT visitor_id, ${bucket.sql} AS bucket
+  SELECT ${identity} AS visitor_id, ${bucket.sql} AS bucket
   FROM ${visitRelation}
-  WHERE visitor_id != ''
+  WHERE ${identity} != ''
 ),
 visitor_buckets AS (
   SELECT visitor_id, bucket
@@ -274,13 +281,14 @@ ORDER BY cohort_bucket ASC, bucket ASC
 all_visits AS MATERIALIZED (
   SELECT
     *,
+    ${identity} AS person_id,
     ${bucket.sql} AS bucket
   FROM ${visitRelation}
-  WHERE visitor_id != ''
+  WHERE ${identity} != ''
 ),
 filtered_visits AS MATERIALIZED (
   SELECT
-    visitor_id,
+    person_id AS visitor_id,
     bucket
   FROM all_visits
   ${filter?.clause ?? ""}
@@ -295,13 +303,13 @@ cohort_assign AS (
 ),
 visitor_buckets AS MATERIALIZED (
   SELECT
-    av.visitor_id,
+    ca.visitor_id,
     av.bucket,
-    MAX(av.bucket) OVER (PARTITION BY av.visitor_id) AS last_bucket
+    MAX(av.bucket) OVER (PARTITION BY ca.visitor_id) AS last_bucket
   FROM all_visits av
-  INNER JOIN cohort_assign ca ON ca.visitor_id = av.visitor_id
+  INNER JOIN cohort_assign ca ON ca.visitor_id = av.person_id
   WHERE av.bucket IS NOT NULL AND av.bucket >= ca.cohort_bucket
-  GROUP BY av.visitor_id, av.bucket
+  GROUP BY ca.visitor_id, av.bucket
 )
 SELECT
   cohort_bucket AS cohortBucket,
@@ -355,24 +363,32 @@ export function retentionMembershipSql(
   );
   // No such bucket has no visitors.
   const target = cohort < 0 ? -1 : cohort + cell.period;
+  const identity = identityColumn(cell.countBy);
   const ctes = `
 retention_activity AS MATERIALIZED (
-  SELECT source.site_pk, source.visitor_id, ${bucket.sql} AS bucket${
-    byEvent ? `, ${eventKeySql("source")} AS event_key` : ""
-  }
+  SELECT source.site_pk, source.visitor_id, source.${identity} AS person_id,
+    ${bucket.sql} AS bucket${
+      byEvent ? `, ${eventKeySql("source")} AS event_key` : ""
+    }
   FROM ${byEvent ? base.eventRelation : base.visitRelation} source
-  WHERE source.visitor_id != ''
+  WHERE source.${identity} != ''
 ),
-retention_members AS MATERIALIZED (
-  SELECT site_pk, visitor_id
+retention_people AS MATERIALIZED (
+  SELECT person_id
   FROM retention_activity
   WHERE bucket IS NOT NULL${cell.startEvent ? " AND event_key = ?" : ""}
-  GROUP BY site_pk, visitor_id
+  GROUP BY person_id
   HAVING MIN(bucket) = ?
-    AND visitor_id ${cell.outcome === "returned" ? "IN" : "NOT IN"} (
-      SELECT visitor_id FROM retention_activity
+    AND person_id ${cell.outcome === "returned" ? "IN" : "NOT IN"} (
+      SELECT person_id FROM retention_activity
       WHERE bucket ${cell.onOrAfter ? ">=" : "="} ?${cell.returnEvent ? " AND event_key = ?" : ""}
     )
+),
+retention_members AS MATERIALIZED (
+  SELECT DISTINCT site_pk, visitor_id
+  FROM retention_activity
+  WHERE visitor_id != ''
+    AND person_id IN (SELECT person_id FROM retention_people)
 )`;
   return {
     ctes,
@@ -406,6 +422,7 @@ async function queryEventRetentionFromD1(
   const column = options.breakdown
     ? BREAKDOWN_COLUMNS[options.breakdown]
     : null;
+  const identity = identityColumn(options.countBy);
   const buckets = buildTimeBuckets(window, granularity);
   const bucket = timeBucketCase(buckets, "e.occurred_at", {
     compactUniform: true,
@@ -413,11 +430,11 @@ async function queryEventRetentionFromD1(
   const source = buildEventFilteredSourceCte(siteId, window, filters);
   const sql = `${source.cte},
 event_buckets AS MATERIALIZED (
-  SELECT e.visitor_id, ${bucket.sql} AS bucket, ${eventKeySql("e")} AS event_key${
+  SELECT e.${identity} AS visitor_id, ${bucket.sql} AS bucket, ${eventKeySql("e")} AS event_key${
     column ? `, e.occurred_at, COALESCE(e.${column}, '') AS segment` : ""
   }
   FROM filtered_events e
-  WHERE e.visitor_id != ''
+  WHERE e.${identity} != ''
 ),
 cohort_assign AS MATERIALIZED (
   SELECT visitor_id, ${

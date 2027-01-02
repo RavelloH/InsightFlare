@@ -2389,6 +2389,13 @@ retention:
   cellReturned: "再訪問"
   cellNotReturned: "再訪問なし"
   cellNotReturnedYet: "未再訪問（期間中）"
+  countBy: '識別方法'
+  countByVisitor: '訪問者単位'
+  countByUser: 'ログインユーザー単位'
+  emptyUserHint: 'user ID を持つ記録だけを数えます。identify() で送信できます。'
+  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。'
+  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。geo.isEU を false に絞ると除外できます。'
+  dailyIdMark: '（日次 ID）'
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。

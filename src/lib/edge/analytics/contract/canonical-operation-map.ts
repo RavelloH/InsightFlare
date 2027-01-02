@@ -238,6 +238,8 @@ export interface RetentionQuery extends BaseQuery {
   readonly returnEvent?: string;
   /** Also splits the visitors by a value of their first visit or event. */
   readonly breakdown?: RetentionBreakdown;
+  /** Counts people by user ID instead of visitor ID. */
+  readonly countBy?: "user";
 }
 
 export interface RevenueReportQuery extends BaseQuery {

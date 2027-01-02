@@ -42,6 +42,7 @@ export function journeyAnalysisParams(
       retentionPeriod: String(context.period),
       analysisOutcome: context.outcome,
       ...(context.onOrAfter ? { retentionMode: "onOrAfter" } : {}),
+      ...(context.countBy ? { countBy: context.countBy } : {}),
       ...(context.startEvent ? { startEvent: context.startEvent } : {}),
       ...(context.returnEvent ? { returnEvent: context.returnEvent } : {}),
     };

@@ -142,6 +142,31 @@ export function RetentionBreakdownSelect({
   );
 }
 
+export function RetentionCountBySelect({
+  labels,
+  value,
+  onChange,
+}: {
+  readonly labels: AppMessages["retention"];
+  readonly value: "user" | "";
+  readonly onChange: (value: "user" | "") => void;
+}) {
+  return (
+    <Select
+      value={value || "visitor"}
+      onValueChange={(next) => onChange(next === "user" ? "user" : "")}
+    >
+      <SelectTrigger aria-label={labels.countBy}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="visitor">{labels.countByVisitor}</SelectItem>
+        <SelectItem value="user">{labels.countByUser}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function RetentionBehaviorBar({
   siteId,
   window,

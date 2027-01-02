@@ -2388,6 +2388,13 @@ retention:
   cellReturned: "已回訪"
   cellNotReturned: "未回訪"
   cellNotReturnedYet: "尚未回訪"
+  countBy: '身分'
+  countByVisitor: '依訪客'
+  countByUser: '依登入使用者'
+  emptyUserHint: '僅統計帶有 user ID 的記錄，可透過 identify() 回報。'
+  identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），無法辨識跨天回訪。依登入使用者統計不受影響。'
+  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的跨天回訪無法辨識，會拉低留存率。可篩選 geo.isEU 為 false 排除。'
+  dailyIdMark: '（按天識別）'
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現
