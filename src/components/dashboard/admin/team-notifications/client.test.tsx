@@ -34,6 +34,9 @@ vi.mock("@/lib/dashboard/client/request", async (original) => ({
 vi.mock("@/lib/router", () => ({
   default: ({ children }: { children: ReactNode }) => <a>{children}</a>,
 }));
+vi.mock("@/components/time-zone-provider", () => ({
+  useAccountPreferences: () => ({ timeZone: "UTC" }),
+}));
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }));

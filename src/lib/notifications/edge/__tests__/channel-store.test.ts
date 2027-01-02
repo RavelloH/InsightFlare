@@ -355,6 +355,14 @@ describe("the latest delivery of a channel", () => {
     const channels = await latest(team);
     expect(channels[0].lastDelivery).toEqual({ status: "failed", at: 2 });
     expect(JSON.stringify(channels)).not.toContain("private");
+
+    // Tried, and waiting to be tried again.
+    database.exec(
+      "UPDATE notification_deliveries SET attempts = 1 WHERE id = 'd3'",
+    );
+    await expect(latest(team)).resolves.toMatchObject([
+      { lastDelivery: { status: "failed", at: 3 } },
+    ]);
   });
 
   it("is only from teams one is still in, for one's own", async () => {

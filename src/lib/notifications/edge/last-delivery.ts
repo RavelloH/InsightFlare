@@ -72,6 +72,7 @@ export async function withLastDeliveries(
         project(newest, {
           channelId: newest.columns.left_channel_id,
           status: newest.columns.left_status,
+          attempts: newest.columns.left_attempts,
           updatedAt: newest.columns.left_updated_at,
         }),
         { tag: "notifications.deliveries.latest" },
@@ -80,12 +81,17 @@ export async function withLastDeliveries(
     // Filtered here: asked of the database, the status would pick an index
     // that walks the deliveries of every team.
     for (const row of results) {
-      if (!TRIED.has(String(row.status))) continue;
+      // Waiting to be tried again still means that the last try did not work.
+      const status =
+        row.status === "pending" && Number(row.attempts) > 0
+          ? "failed"
+          : String(row.status);
+      if (!TRIED.has(status)) continue;
       const channelId = String(row.channelId);
       const at = Number(row.updatedAt);
       if (at <= (latest.get(channelId)?.at ?? -1)) continue;
       latest.set(channelId, {
-        status: row.status as NotificationLastDelivery["status"],
+        status: status as NotificationLastDelivery["status"],
         at,
       });
     }
