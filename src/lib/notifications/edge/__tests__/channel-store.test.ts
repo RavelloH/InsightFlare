@@ -14,7 +14,7 @@ import {
   testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
-import { listChannelDeliveries } from "@/lib/notifications/edge/delivery-records";
+import { withLastDeliveries } from "@/lib/notifications/edge/last-delivery";
 import {
   createNotificationRule,
   deleteNotificationRule,
@@ -326,36 +326,46 @@ describe("notification channels", () => {
   });
 });
 
-describe("delivery records", () => {
-  function delivery(id: string, teamId: string, channelId: string, at: number) {
+describe("the latest delivery of a channel", () => {
+  function delivery(
+    id: string,
+    teamId: string,
+    channelId: string,
+    status: string,
+    at: number,
+  ) {
     database
       .prepare(
-        "INSERT INTO notification_deliveries (id, event_key, team_id, rule_id, channel_id, target_version, status, next_attempt_at, result_json, type, content_json, data_json, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'gone', ?, 1, 'canceled', 0, '{\"reason\":\"stale\"}', 'report', '{}', '{\"body\":\"private\"}', ?, ?, 9999999999)",
+        "INSERT INTO notification_deliveries (id, event_key, team_id, rule_id, channel_id, target_version, status, next_attempt_at, result_json, type, content_json, data_json, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'gone', ?, 1, ?, 0, '{}', 'report', '{}', '{\"body\":\"private\"}', ?, ?, 9999999999)",
       )
-      .run(id, id, teamId, channelId, at, at);
+      .run(id, id, teamId, channelId, status, at, at);
   }
+  const latest = async (of: Parameters<typeof withLastDeliveries>[1]) =>
+    withLastDeliveries(env, of, await listNotificationChannels(env, owner, of));
 
-  it("tells what became of messages, never what they said", async () => {
+  it("is the newest one that was tried, never what it said", async () => {
     const channel = await webhook();
-    delivery("d1", "t", channel.id, 1);
-    delivery("d2", "t", channel.id, 2);
+    await expect(latest(team)).resolves.toMatchObject([{ lastDelivery: null }]);
+    delivery("d1", "t", channel.id, "accepted", 1);
+    delivery("d2", "t", channel.id, "failed", 2);
+    // Neither has been tried.
+    delivery("d3", "t", channel.id, "pending", 3);
+    delivery("d4", "t", channel.id, "canceled", 4);
 
-    const records = await listChannelDeliveries(env, owner, team);
-    expect(records.map(({ id }) => id)).toEqual(["d2", "d1"]);
-    expect(records[0]).toMatchObject({
-      channelName: "Ops",
-      ruleName: null,
-      reason: "stale",
-      httpStatus: null,
-    });
-    expect(JSON.stringify(records)).not.toContain("private");
-    await expect(listChannelDeliveries(env, other, team)).rejects.toThrow(
-      "Forbidden",
+    const channels = await latest(team);
+    expect(channels[0].lastDelivery).toEqual({ status: "failed", at: 2 });
+    expect(JSON.stringify(channels)).not.toContain("private");
+
+    // Tried, and waiting to be tried again.
+    database.exec(
+      "UPDATE notification_deliveries SET attempts = 1 WHERE id = 'd3'",
     );
+    await expect(latest(team)).resolves.toMatchObject([
+      { lastDelivery: { status: "failed", at: 3 } },
+    ]);
   });
 
-  it("keeps one's own apart, and only from teams one is still in", async () => {
-    await webhook();
+  it("is only from teams one is still in, for one's own", async () => {
     database.exec(
       "INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES ('t', 'u', 'owner', 1)",
     );
@@ -370,12 +380,13 @@ describe("delivery records", () => {
         scope: { teamIds: null },
       },
     );
-    delivery("mine", "t", own.id, 1);
-    delivery("left", "t2", own.id, 2);
+    delivery("mine", "t", own.id, "accepted", 1);
+    delivery("left", "t2", own.id, "failed", 2);
 
-    const records = await listChannelDeliveries(env, owner, { userId: "u" });
-    expect(records.map(({ id }) => id)).toEqual(["mine"]);
-    await expect(listChannelDeliveries(env, owner, team)).resolves.toEqual([]);
+    await expect(latest({ userId: "u" })).resolves.toMatchObject([
+      { lastDelivery: { status: "accepted", at: 1 } },
+    ]);
+    await expect(latest(team)).resolves.toEqual([]);
   });
 });
 

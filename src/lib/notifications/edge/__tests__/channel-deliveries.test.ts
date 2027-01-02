@@ -414,6 +414,27 @@ describe("sending what is queued", () => {
     await tick(NOW + 60);
     expect(posted).not.toHaveBeenCalled();
     expect(rows()).toMatchObject([{ status: "canceled" }]);
+    expect(context.logger.info).toHaveBeenCalledWith(
+      "notification_delivery",
+      "Notification delivery canceled",
+      expect.objectContaining({ reason: expect.any(String) }),
+    );
+  });
+
+  it("names the channel and the rule in the task log", async () => {
+    await queued();
+    await tick(NOW + 60);
+    expect(context.logger.info).toHaveBeenCalledWith(
+      "notification_delivery",
+      "Notification delivery tried",
+      expect.objectContaining({
+        rule: "Rule",
+        channel: "Ops",
+        owner: "team",
+        provider: "webhook",
+        outcome: "accepted",
+      }),
+    );
   });
 
   it("does not send again what a sender left unfinished", async () => {
@@ -547,6 +568,17 @@ describe("the own channels of a member", () => {
       { channel: mine.id, status: "accepted", sites: ["one.example"] },
     ]);
     expect(posted).toHaveBeenCalledTimes(1);
+    // The task log does not name somebody's own channel.
+    const logged = vi
+      .mocked(context.logger.info)
+      .mock.calls.filter(([type]) => type === "notification_delivery");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]![2]).toMatchObject({
+      owner: "personal",
+      provider: "webhook",
+    });
+    expect(logged[0]![2]).not.toHaveProperty("channel");
+    expect(JSON.stringify(logged)).not.toContain("Mine");
   });
 
   it("fails without keeping anything else from being told", async () => {

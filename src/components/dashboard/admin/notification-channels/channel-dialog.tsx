@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { SiteScopeSelector } from "@insightflare/product-ui/site-scope-selector";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "@insightflare/ui/field";
@@ -249,85 +251,111 @@ function ChannelForm({
           {channel ? (
             <FieldDescription>{copy.keepHint}</FieldDescription>
           ) : null}
-          {CHANNEL_FIELDS[form.provider].map((field) => {
-            const id = `channel-${field.key}`;
-            return (
-              <Field key={`${form.provider}:${field.key}`}>
-                <FieldLabel htmlFor={id}>
-                  {copy.fields[field.key]}
-                  {field.optional ? ` (${copy.optional})` : ""}
-                </FieldLabel>
-                <Input
-                  id={id}
-                  type={field.secret ? "password" : "text"}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={form.cleared[field.key]}
-                  placeholder={field.placeholder}
-                  value={form.config[field.key] ?? ""}
-                  onChange={(event) =>
-                    change({
-                      config: {
-                        ...form.config,
-                        [field.key]: event.target.value,
-                      },
-                    })
-                  }
-                />
-                {channel && field.optional ? (
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Checkbox
-                      checked={Boolean(form.cleared[field.key])}
-                      onCheckedChange={(checked) =>
+          {/* Room for focus rings, which the resizer would cut off. */}
+          <AutoResizer duration={0.2} className="-mx-1">
+            <AutoTransition
+              className="space-y-3 px-1 py-0.5"
+              transitionKey={form.provider}
+              duration={0.18}
+              initial={false}
+            >
+              {CHANNEL_FIELDS[form.provider].map((field) => {
+                const id = `channel-${field.key}`;
+                return (
+                  <Field key={`${form.provider}:${field.key}`}>
+                    <FieldLabel htmlFor={id}>
+                      {copy.fields[field.key]}
+                      {field.optional ? ` (${copy.optional})` : ""}
+                    </FieldLabel>
+                    <Input
+                      id={id}
+                      type={field.secret ? "password" : "text"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={form.cleared[field.key]}
+                      placeholder={field.placeholder}
+                      value={form.config[field.key] ?? ""}
+                      onChange={(event) =>
                         change({
-                          cleared: {
-                            ...form.cleared,
-                            [field.key]: !!checked,
+                          config: {
+                            ...form.config,
+                            [field.key]: event.target.value,
                           },
                         })
                       }
                     />
-                    {copy.clearSaved}
-                  </label>
-                ) : null}
-              </Field>
-            );
-          })}
+                    {channel && field.optional ? (
+                      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <Checkbox
+                          checked={Boolean(form.cleared[field.key])}
+                          onCheckedChange={(checked) =>
+                            change({
+                              cleared: {
+                                ...form.cleared,
+                                [field.key]: !!checked,
+                              },
+                            })
+                          }
+                        />
+                        {copy.clearSaved}
+                      </label>
+                    ) : null}
+                  </Field>
+                );
+              })}
+            </AutoTransition>
+          </AutoResizer>
 
           {teams ? (
             <Field>
               <FieldLabel>{copy.teamsLabel}</FieldLabel>
               <FieldDescription>{copy.teamsDescription}</FieldDescription>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={form.allTeams}
-                  onCheckedChange={(checked) =>
-                    change({ allTeams: !!checked, scopeChanged: true })
-                  }
-                />
-                {copy.allTeams}
-              </label>
-              {form.allTeams
-                ? null
-                : teams.map((team) => (
-                    <label
-                      key={team.id}
-                      className="flex items-center gap-2 pl-6 text-sm"
-                    >
-                      <Checkbox
-                        checked={form.teamIds.includes(team.id)}
-                        onCheckedChange={(checked) =>
-                          change({
-                            teamIds: checked
-                              ? [...form.teamIds, team.id]
-                              : form.teamIds.filter((id) => id !== team.id),
-                            scopeChanged: true,
-                          })
-                        }
-                      />
-                      <span className="min-w-0 truncate">{team.name}</span>
-                    </label>
-                  ))}
+              <div>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={form.allTeams}
+                    onCheckedChange={(checked) =>
+                      change({ allTeams: !!checked, scopeChanged: true })
+                    }
+                  />
+                  {copy.allTeams}
+                </label>
+                <AutoResizer duration={0.2}>
+                  <AutoTransition
+                    transitionKey={form.allTeams ? "all" : "some"}
+                    duration={0.18}
+                    initial={false}
+                  >
+                    {form.allTeams ? null : (
+                      <div className="space-y-2 py-1 pt-2">
+                        {teams.map((team) => (
+                          <label
+                            key={team.id}
+                            className="flex items-center gap-2 pl-6 text-sm"
+                          >
+                            <Checkbox
+                              checked={form.teamIds.includes(team.id)}
+                              onCheckedChange={(checked) =>
+                                change({
+                                  teamIds: checked
+                                    ? [...form.teamIds, team.id]
+                                    : form.teamIds.filter(
+                                        (id) => id !== team.id,
+                                      ),
+                                  scopeChanged: true,
+                                })
+                              }
+                            />
+                            <span className="min-w-0 truncate">
+                              {team.name}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </AutoTransition>
+                </AutoResizer>
+              </div>
             </Field>
           ) : null}
 
@@ -366,7 +394,15 @@ function ChannelForm({
                 </SelectContent>
               </Select>
               <FieldDescription>
-                {copy.disclosureHints[form.disclosure]}
+                <AutoTransition
+                  as="span"
+                  className="block"
+                  transitionKey={form.disclosure}
+                  duration={0.18}
+                  initial={false}
+                >
+                  {copy.disclosureHints[form.disclosure]}
+                </AutoTransition>
               </FieldDescription>
             </Field>
             <Field>
@@ -389,21 +425,33 @@ function ChannelForm({
             </Field>
           </div>
 
-          <label className="flex items-center gap-2 text-sm">
-            <Switch
-              checked={form.enabled}
-              onCheckedChange={(enabled) => change({ enabled })}
-            />
-            {copy.enabledLabel}
-          </label>
-
-          {confirmTarget ? (
-            <p role="alert" className="text-xs leading-5 text-warning-text">
-              {formatI18nTemplate(copy.confirmTarget, {
-                count: channel?.rules.length ?? 0,
-              })}
-            </p>
-          ) : null}
+          <div>
+            <label className="flex items-center gap-2 text-sm">
+              <Switch
+                checked={form.enabled}
+                onCheckedChange={(enabled) => change({ enabled })}
+              />
+              {copy.enabledLabel}
+            </label>
+            <AutoResizer duration={0.2}>
+              <AutoTransition
+                transitionKey={confirmTarget ? "confirm" : "none"}
+                duration={0.18}
+                initial={false}
+              >
+                {confirmTarget ? (
+                  <p
+                    role="alert"
+                    className="pt-3 text-xs leading-5 text-warning-text"
+                  >
+                    {formatI18nTemplate(copy.confirmTarget, {
+                      count: channel?.rules.length ?? 0,
+                    })}
+                  </p>
+                ) : null}
+              </AutoTransition>
+            </AutoResizer>
+          </div>
         </div>
       </ResponsiveDialogBody>
       <ResponsiveDialogFooter>

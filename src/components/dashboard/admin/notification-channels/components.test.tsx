@@ -50,37 +50,23 @@ const channel = {
   configVersion: 2,
   rules: [],
 };
-const record = {
-  id: "d1",
-  channelId: "channel-1",
-  channelName: "Ops",
-  ruleName: "Traffic drop",
-  status: "failed",
-  reason: null,
-  httpStatus: 410,
-  attempts: 1,
-  createdAt: 1_800_000_000,
-};
-
 describe("the personal channels", () => {
   let root: Root;
   let client: QueryClient;
   let list: { enabled: boolean; channels: unknown[] };
-  let records: unknown[];
   let reply: (path: string, method: string) => unknown;
   const request = vi.mocked(requestAdminService);
 
   beforeEach(() => {
     vi.clearAllMocks();
     list = { enabled: true, channels: [channel] };
-    records = [record];
     reply = () => ({});
     request.mockImplementation((async (
       path: string,
       options?: { method?: string },
     ) => {
       if (options?.method) return reply(path, options.method);
-      return path.endsWith("deliveries") ? records : list;
+      return list;
     }) as never);
     vi.mocked(fetchAdminSites).mockResolvedValue([
       { id: "site-1", name: "Site", domain: "example.com", teamId: "team-1" },
@@ -160,46 +146,54 @@ describe("the personal channels", () => {
   const writes = () =>
     request.mock.calls.filter(([, options]) => options?.method);
 
-  it("shows only joined teams and what became of each message", async () => {
+  it("shows only joined teams and the latest delivery of a channel", async () => {
+    list = {
+      enabled: true,
+      channels: [
+        { ...channel, lastDelivery: { status: "failed", at: 1_800_000_000 } },
+      ],
+    };
     await render();
     expect(fetchAdminSites).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("1 teams");
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("Traffic drop"),
+    expect(document.body.textContent).toContain(
+      copy.lastDelivery.statuses.failed,
     );
-    expect(document.body.textContent).toContain("HTTP 410");
-    expect(document.body.textContent).toContain(copy.records.statuses.failed);
+    expect(document.body.textContent).toContain("2027");
   });
 
-  it("names a skip reason and leaves out records while there are none", async () => {
-    records = [
-      { ...record, ruleName: null, reason: "unheard_of", httpStatus: null },
-      { ...record, id: "d2", status: "accepted", httpStatus: null },
-    ];
+  it("says when a channel has not been sent to", async () => {
     await render();
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("unheard_of"),
-    );
-    records = [];
-    await act(async () => {
-      await client.invalidateQueries();
-    });
-    await vi.waitFor(() =>
-      expect(document.body.textContent).not.toContain(copy.records.title),
-    );
+    expect(document.body.textContent).toContain(copy.lastDelivery.none);
   });
 
-  it("stays away while switched off with nothing saved", async () => {
+  it("shows its frame while the channels are loading", async () => {
+    request.mockImplementation((() => new Promise(() => {})) as never);
+    await render();
+    expect(document.body.textContent).toContain(copy.title);
+    expect(document.body.textContent).toContain(messages.common.loading);
+    expect(named(copy.add)[0]).toHaveProperty("disabled", true);
+  });
+
+  it("offers to add the first channel", async () => {
+    list = { enabled: true, channels: [] };
+    await render();
+    expect(document.body.textContent).toContain(copy.empty);
+    await click(copy.add, -1);
+    expect(document.body.textContent).toContain(copy.createTitle);
+  });
+
+  it("goes away while switched off with nothing saved", async () => {
     list = { enabled: false, channels: [] };
     await render();
-    expect(document.body.textContent).toBe("");
+    await vi.waitFor(() => expect(document.body.textContent).toBe(""));
   });
 
   it("says when the channels cannot be loaded", async () => {
     request.mockRejectedValue(new Error("down"));
     await render();
     await vi.waitFor(() =>
-      expect(document.body.textContent).toBe(copy.loadFailed),
+      expect(document.body.textContent).toContain(copy.loadFailed),
     );
   });
 

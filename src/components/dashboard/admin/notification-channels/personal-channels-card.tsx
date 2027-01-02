@@ -5,10 +5,9 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { NotificationChannelsCard } from "./channels-card";
-import { DeliveryRecordsCard } from "./delivery-records-card";
 import { useNotificationChannels } from "./use-channels";
 
-/** The person's own channels; absent while there is nothing to offer. */
+/** The person's own channels. */
 export function PersonalChannelsCard({
   locale,
   messages,
@@ -36,32 +35,19 @@ export function PersonalChannelsCard({
   });
   const sites = siteQueries.flatMap((query) => query.data ?? []);
 
-  if (channels.failed) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {messages.notificationChannels.loadFailed}
-      </p>
-    );
-  }
-  return shown ? (
-    <>
-      <NotificationChannelsCard
-        className={className}
-        locale={locale}
-        messages={messages}
-        teams={teams}
-        sites={sites}
-        sitesReady={siteQueries.every((query) => query.isSuccess)}
-        channels={channels.channels}
-        enabled={channels.enabled}
-        reload={channels.reload}
-      />
-      <DeliveryRecordsCard
-        className={className}
-        locale={locale}
-        messages={messages}
-        userId={userId}
-      />
-    </>
-  ) : null;
+  return (
+    <NotificationChannelsCard
+      className={className}
+      locale={locale}
+      messages={messages}
+      teams={teams}
+      sites={sites}
+      sitesReady={siteQueries.every((query) => query.isSuccess)}
+      channels={channels.channels}
+      enabled={channels.enabled}
+      loading={channels.loading}
+      failed={channels.failed}
+      reload={channels.reload}
+    />
+  );
 }

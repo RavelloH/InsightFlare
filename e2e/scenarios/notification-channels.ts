@@ -55,15 +55,15 @@ export function registerNotificationChannelScenario(context: E2eContext) {
       body: expect.objectContaining({ to: ["ops@e2e.test"] }),
     });
 
-    const records = await apiRequest<unknown[]>(
+    const listed = await apiRequest<{ channels: unknown[] }>(
       page,
       "GET",
-      `${CHANNELS}/deliveries?teamId=${encodeURIComponent(teamId)}`,
+      `${CHANNELS}?teamId=${encodeURIComponent(teamId)}`,
     );
-    expect(records.payload.data).toMatchObject([
-      { channelId, status: "accepted" },
+    expect(listed.payload.data!.channels).toMatchObject([
+      { id: channelId, lastDelivery: { status: "accepted" } },
     ]);
-    expect(JSON.stringify(records.payload)).not.toContain("ops@e2e.test");
+    expect(JSON.stringify(listed.payload)).not.toContain("ops@e2e.test");
 
     const remove = `${CHANNELS}?id=${encodeURIComponent(channelId)}`;
     const refused = await apiRequest<unknown>(page, "DELETE", remove);
