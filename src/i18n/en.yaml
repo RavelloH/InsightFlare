@@ -2123,6 +2123,8 @@ revenue:
   cumulative: "Cumulative revenue"
   viewRevenue: "Revenue"
   viewComposition: "Composition"
+  compositionMeasure: 'Amount shown'
+  cumulativeNet: 'Cumulative net'
   compositionBy: "Compose by"
   otherSeries: "Other"
   cumulativeGross: "Total gross"

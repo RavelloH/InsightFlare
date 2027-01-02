@@ -43,6 +43,7 @@ import {
 } from "./revenue-labels";
 import { RevenueMetricTrend, trendMetricLabels } from "./revenue-metric-trend";
 import {
+  type CompositionMeasure,
   createOrderSeries,
   createOrderTrend,
   createRevenueComposition,
@@ -117,6 +118,7 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
   const labels = messages.revenue;
   const view: View = isTrendMetric(trend) ? "metrics" : trend;
   const [dimension, setDimension] = useState<RevenueDimension>("channel");
+  const [measure, setMeasure] = useState<CompositionMeasure>("gross");
   const present = useRevenueValuePresentation(dimension, locale, messages);
   const dimensionLabels = revenueDimensionLabels(messages);
   const viewLabels: Record<View, string> = {
@@ -206,8 +208,9 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
           value: (value) => present(value).label,
           other: labels.otherSeries,
         },
+        measure,
       ),
-    [composition.data, labels.otherSeries, present],
+    [composition.data, labels.otherSeries, measure, present],
   );
 
   const shared = {
@@ -251,21 +254,39 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
               </SelectContent>
             </Select>
           ) : view === "composition" ? (
-            <Select
-              value={dimension}
-              onValueChange={(value) => setDimension(value as RevenueDimension)}
-            >
-              <SelectTrigger aria-label={labels.compositionBy}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {REVENUE_DIMENSIONS.map((item) => (
-                  <SelectItem key={item} value={item}>
-                    {dimensionLabels[item]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <>
+              <Select
+                value={measure}
+                onValueChange={(value) =>
+                  setMeasure(value as CompositionMeasure)
+                }
+              >
+                <SelectTrigger aria-label={labels.compositionMeasure}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="gross">{labels.gross}</SelectItem>
+                  <SelectItem value="net">{labels.net}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={dimension}
+                onValueChange={(value) =>
+                  setDimension(value as RevenueDimension)
+                }
+              >
+                <SelectTrigger aria-label={labels.compositionBy}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {REVENUE_DIMENSIONS.map((item) => (
+                    <SelectItem key={item} value={item}>
+                      {dimensionLabels[item]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
           ) : null}
           <Tabs
             value={view}
@@ -340,8 +361,11 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
             emptyLabel={
               composition.isError ? labels.loadFailed : messages.common.noData
             }
-            cumulativeLabel={labels.cumulativeGross}
-            totalLabel={labels.gross}
+            signed={measure === "net"}
+            cumulativeLabel={
+              measure === "net" ? labels.cumulativeNet : labels.cumulativeGross
+            }
+            totalLabel={measure === "net" ? labels.net : labels.gross}
             formatValue={formatValue}
             formatAxisValue={formatAxisValue}
             onSelectEvent={(value) =>

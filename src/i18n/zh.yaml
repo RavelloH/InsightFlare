@@ -2110,6 +2110,8 @@ revenue:
   cumulative: "累计收入"
   viewRevenue: "收入"
   viewComposition: "构成"
+  compositionMeasure: '构成金额'
+  cumulativeNet: '累计净收入'
   compositionBy: "构成维度"
   otherSeries: "其他"
   cumulativeGross: "累计购买总额"

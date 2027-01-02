@@ -141,26 +141,35 @@ interface CompositionLabels {
   readonly other: string;
 }
 
-/** Gross per value and bucket, in minor units. */
+/** What the composition of revenue adds up. */
+export type CompositionMeasure = "gross" | "net";
+
+/** Gross or net per value and bucket, in minor units. */
 export function createRevenueComposition(
   current: RevenueBreakdownTrend | undefined,
   comparison: RevenueBreakdownTrend | undefined,
   labels: CompositionLabels,
+  measure: CompositionMeasure = "gross",
 ): Composition {
   const amounts = (
     points: RevenueBreakdownTrend["items"][number]["points"],
   ): CompositionPoint[] =>
-    points.map(({ bucket, grossMinor }) => ({
+    points.map(({ bucket, grossMinor, refundsMinor }) => ({
       bucket,
-      amount: Number(grossMinor),
+      amount:
+        Number(grossMinor) - (measure === "net" ? Number(refundsMinor) : 0),
     }));
   const read = (
     trend: RevenueBreakdownTrend | undefined,
   ): CompositionTrend | undefined =>
     trend && {
       timestamps: trend.timestamps,
-      items: trend.items.flatMap(({ value, grossMinor, points }) =>
-        grossMinor === "0" ? [] : [{ value, points: amounts(points) }],
+      // A value with refunds alone has a net amount and no gross one.
+      items: trend.items.flatMap(
+        ({ value, grossMinor, refundsMinor, points }) =>
+          grossMinor === "0" && (measure === "gross" || refundsMinor === "0")
+            ? []
+            : [{ value, points: amounts(points) }],
       ),
       other: trend.other && amounts(trend.other.points),
     };

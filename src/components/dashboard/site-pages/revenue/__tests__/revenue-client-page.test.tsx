@@ -262,6 +262,36 @@ describe("revenue numbers", () => {
     expect(parseRevenueTrend("nonsense")).toBe("revenue");
   });
 
+  it("keeps refunds below zero in the net composition", () => {
+    const item = (value: string, gross: string, refunds: string) => ({
+      value,
+      grossMinor: gross,
+      refundsMinor: refunds,
+      netMinor: String(Number(gross) - Number(refunds)),
+      orders: 1,
+      visitors: null,
+      points: [
+        { bucket: 0, grossMinor: gross, refundsMinor: refunds, orders: 1 },
+      ],
+    });
+    const trend = {
+      timestamps: [0],
+      items: [item("sold", "500", "100"), item("returned", "0", "300")],
+      other: null,
+    } as unknown as Parameters<typeof createRevenueComposition>[0];
+    const names = { value: String, other: "Other" };
+    const net = createRevenueComposition(trend, undefined, names, "net");
+    expect(net.data[0]).toMatchObject({
+      value0: 400,
+      value1: -300,
+      totalEvents: 100,
+    });
+    // Refunds alone are no part of the gross amount.
+    expect(
+      createRevenueComposition(trend, undefined, names).series,
+    ).toHaveLength(1);
+  });
+
   it("fills buckets without orders", () => {
     expect(createRevenueTrend([0, 1, 2], usd)).toEqual([
       { timestampMs: 0, grossMinor: "0", refundsMinor: "0" },
@@ -284,8 +314,8 @@ describe("revenue composition", () => {
       netMinor: String(first + second),
       orders: 1,
       points: [
-        { bucket: 0, grossMinor: String(first) },
-        { bucket: 1, grossMinor: String(second) },
+        { bucket: 0, grossMinor: String(first), refundsMinor: "0" },
+        { bucket: 1, grossMinor: String(second), refundsMinor: "0" },
       ],
     })),
     other: null,
@@ -597,7 +627,7 @@ describe("RevenueClientPage", () => {
           refundsMinor: "0",
           netMinor: "300",
           orders: 1,
-          points: [{ bucket: 1, grossMinor: "300" }],
+          points: [{ bucket: 1, grossMinor: "300", refundsMinor: "0" }],
         },
       ],
       other: null,
