@@ -11,6 +11,7 @@ import {
 
 const saved = {
   id: "c1",
+  owner: { teamId: "team" },
   provider: "ntfy",
   name: "Ops",
   enabled: true,
@@ -27,11 +28,13 @@ describe("the channel form", () => {
 
     form.config = { url: " https://hooks.example.com/in ", signingSecret: "" };
     expect(missingChannelField(form)).toBeNull();
-    expect(createChannelPayload("team", form, "UTC")).toMatchObject({
-      name: "Ops",
-      config: { url: "https://hooks.example.com/in" },
-      scope: { siteIds: null },
-    });
+    expect(createChannelPayload({ teamId: "team" }, form, "UTC")).toMatchObject(
+      {
+        name: "Ops",
+        config: { url: "https://hooks.example.com/in" },
+        scope: { siteIds: null },
+      },
+    );
   });
 
   it("keeps what an edit leaves alone, the scope included", () => {
@@ -49,11 +52,26 @@ describe("the channel form", () => {
   it("sends a removed value as null and a chosen scope", () => {
     const form = channelForm("en", saved);
     form.cleared = { token: true };
-    form.siteIdsChanged = true;
+    form.scopeChanged = true;
     expect(updateChannelPayload(saved, form, true)).toMatchObject({
       config: { token: null },
       scope: { siteIds: null },
       confirmTargetChange: true,
+    });
+  });
+
+  it("says which teams a personal channel reaches", () => {
+    const form = channelForm("en");
+    const personal = { owner: "personal" } as const;
+    expect(createChannelPayload(personal, form, "UTC")).toMatchObject({
+      owner: "personal",
+      scope: { teamIds: null, siteIds: null },
+    });
+
+    const chosen = { ...form, allTeams: false, teamIds: ["t1"] };
+    expect(createChannelPayload(personal, chosen, "UTC").scope).toEqual({
+      teamIds: ["t1"],
+      siteIds: null,
     });
   });
 

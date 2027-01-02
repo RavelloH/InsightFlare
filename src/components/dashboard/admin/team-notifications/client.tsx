@@ -51,7 +51,7 @@ import { toast } from "sonner";
 import { ChannelDialog } from "@/components/dashboard/admin/notification-channels/channel-dialog";
 import { NotificationChannelsCard } from "@/components/dashboard/admin/notification-channels/channels-card";
 import { channelSeesSite } from "@/components/dashboard/admin/notification-channels/model";
-import { useTeamChannels } from "@/components/dashboard/admin/notification-channels/use-channels";
+import { useNotificationChannels } from "@/components/dashboard/admin/notification-channels/use-channels";
 import {
   ResourceEmptyPreview,
   ResourceEmptyState,
@@ -140,7 +140,7 @@ function TeamNotificationsClientContent({
   const [filterConditionId, setFilterConditionId] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const filterOpenRef = useRef(false);
-  const channels = useTeamChannels(currentUserId, teamId);
+  const channels = useNotificationChannels(currentUserId, teamId);
   const channelNames = new Map(
     channels.channels.map(({ id, name }) => [id, name]),
   );

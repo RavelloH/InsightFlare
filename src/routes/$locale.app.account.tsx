@@ -42,6 +42,7 @@ function Page() {
       locale={locale}
       messages={messages}
       user={dashboardRoot.user}
+      teams={dashboardRoot.teams}
       key={dashboardRoot.user.id}
       deferredData={deferred}
     />
