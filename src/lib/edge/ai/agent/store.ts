@@ -19,7 +19,9 @@ import type {
 } from "@/lib/edge/ai/chat-api";
 
 import type { CliResults } from "./cli";
+import { type CallOutcome, outcomeOfText } from "./outcome";
 import type { CliResult } from "./table";
+import { callKey, isAgentTool, toolInput } from "./tool-registry";
 
 /**
  * Tokens of one answer before the user is asked whether to go on. Most take
@@ -31,6 +33,8 @@ const MAX_LISTED = 500;
 /** Turns whose questions and answers stay in the history after it was cut. */
 const MAX_BRIEF_TURNS = 20;
 /** Stands for an answer with data that was shared at that time only. */
+const NOT_READABLE_ANYMORE =
+  "(This answer is not available anymore, as what the user may read has changed.)";
 const NOT_SHARED_ANYMORE =
   "(This answer used data that is no longer shared with you.)";
 const STOPPED_RESULT = "Error: stopped by the user before it ran.";
@@ -64,6 +68,7 @@ type TurnRow = {
   cached_tokens: number;
   output_tokens: number;
   progress: string | null;
+  sites: string | null;
 };
 /** What the first commands of a call returned, before the others ran. */
 export interface CallProgress {
@@ -72,6 +77,7 @@ export interface CallProgress {
   text: string;
   failed: boolean;
   shared: boolean;
+  outcome?: CallOutcome;
 }
 type MessageRow = {
   seq: number;
@@ -81,6 +87,10 @@ type MessageRow = {
   trimmed: number;
   /** Written while event properties and places were shared. */
   shared: number;
+  /** Not for the model anymore. */
+  hidden: number;
+  /** Of a call. Null on messages from before it was kept. */
+  outcome: string | null;
 };
 
 /** How much of a turn the model still gets. */
@@ -91,13 +101,6 @@ const enum Kept {
   None = 2,
 }
 
-/** The argument of each tool that says what to do. */
-export const TOOL_INPUTS = {
-  cli: "commands",
-  run_js: "code",
-  cards: "cards",
-  propose: "proposals",
-} as const;
 /** What cannot be expected to work when it is tried again. */
 export interface Failures {
   calls: ReadonlySet<string>;
@@ -106,59 +109,10 @@ export interface Failures {
   /** Calls without any result, one after the other. */
   inRow: number;
 }
-export const callKey = ({
-  function: { name, arguments: given },
-}: ChatToolCall) => `${name} ${given}`;
-
-export const isAgentTool = (name: string): name is keyof typeof TOOL_INPUTS =>
-  Object.hasOwn(TOOL_INPUTS, name);
-
-/** The cards or proposals of a call. */
-export function listIn(input: string): unknown {
-  try {
-    const list: unknown = JSON.parse(input);
-    return list;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The cards that an answer shows, in the order of its text. */
 const cardIdsOf = (text: string) => [
   ...new Set([...text.matchAll(CARD_MARK)].map(([, id]) => id!)),
 ];
-
-/** Reads what the model wrote as arguments, which can be anything. */
-export function toolInput(call: ChatToolCall): {
-  why: string;
-  input: string;
-  valid: boolean;
-} {
-  let args: Record<string, unknown> = {};
-  let valid = false;
-  try {
-    const parsed: unknown = JSON.parse(call.function.arguments || "{}");
-    if (parsed && typeof parsed === "object") {
-      args = parsed as Record<string, unknown>;
-      valid = true;
-    }
-  } catch {
-    // Cut off, or not JSON at all.
-  }
-  const { name } = call.function;
-  const given = args[isAgentTool(name) ? TOOL_INPUTS[name] : "commands"];
-  const input =
-    (name === "cards" || name === "propose") &&
-    typeof given === "object" &&
-    given !== null
-      ? JSON.stringify(given)
-      : given;
-  return {
-    why: typeof args.why === "string" ? args.why.trim().slice(0, 200) : "",
-    input: typeof input === "string" ? input : "",
-    valid: valid && typeof input === "string",
-  };
-}
 
 /** The conversations of one user, in the storage of their Durable Object. */
 export class ConversationStore {
@@ -226,6 +180,19 @@ export class ConversationStore {
       )`,
     ])
       this.storage.sql.exec(statement);
+    // Added later. Null sites are those of a turn from before they were kept.
+    this.addColumn("turns", "sites TEXT");
+    this.addColumn("messages", "hidden INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("messages", "outcome TEXT");
+  }
+
+  private addColumn(table: string, column: string): void {
+    const name = column.split(" ")[0]!;
+    const columns = this.storage.sql
+      .exec<{ name: string }>(`SELECT name FROM pragma_table_info('${table}')`)
+      .toArray();
+    if (columns.some((x) => x.name === name)) return;
+    this.storage.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
   }
 
   /** Everything is gone afterwards, as if the object never existed. */
@@ -278,6 +245,8 @@ export class ConversationStore {
     message: string;
     /** The message has something that an administrator shares. */
     shared: boolean;
+    /** What the user could read when the message was made. */
+    siteIds: readonly string[];
     now: number;
     replaces?: number;
   }): number {
@@ -312,6 +281,7 @@ export class ConversationStore {
         { role: "user", content: input.message },
         { shared: input.shared },
       );
+      this.noteSites(row!.id, input.siteIds);
       return row!.id;
     });
   }
@@ -468,14 +438,19 @@ export class ConversationStore {
   addMessage(
     turnId: number,
     message: ChatMessage,
-    { failed = false, shared = false } = {},
+    {
+      failed = false,
+      shared = false,
+      outcome = null as CallOutcome | null,
+    } = {},
   ): void {
     this.all(
-      "INSERT INTO messages (turn_id, body, failed, shared) VALUES (?, ?, ?, ?)",
+      "INSERT INTO messages (turn_id, body, failed, shared, outcome) VALUES (?, ?, ?, ?, ?)",
       turnId,
       JSON.stringify(message),
       Number(failed),
       Number(shared),
+      outcome && JSON.stringify(outcome),
     );
   }
 
@@ -519,10 +494,10 @@ export class ConversationStore {
       inRow = 0;
       calls.clear();
     };
-    // What asks for one more try may have it.
-    const add = (to: Map<string, number>, key: string, text: string) =>
-      to.set(key, (to.get(key) ?? 0) + (/once more/i.test(text) ? 1 : 2));
-    for (const { body, failed } of this.messagesOf(turnId)) {
+    // What can work when it is tried once more may have that.
+    const add = (to: Map<string, number>, key: string, retryable: boolean) =>
+      to.set(key, (to.get(key) ?? 0) + (retryable ? 1 : 2));
+    for (const { body, failed, outcome: kept } of this.messagesOf(turnId)) {
       const message = JSON.parse(body) as ChatMessage;
       if (message.role === "assistant")
         for (const call of message.tool_calls ?? [])
@@ -534,16 +509,19 @@ export class ConversationStore {
         worked();
         continue;
       }
-      for (const [, line, text] of content.matchAll(/^\$ (.*)\n(Error: .*)/gm))
-        if (!line!.startsWith("show ")) add(lines, line!, text!);
+      const outcome = kept
+        ? (JSON.parse(kept) as CallOutcome)
+        : outcomeOfText(content);
+      for (const { line, retryable } of outcome.lines)
+        if (!line.startsWith("show ")) add(lines, line, retryable);
       // Some commands of a call can work when others do not.
-      if (/^\[r\d+\]/m.test(content)) {
+      if (outcome.partial) {
         worked();
         continue;
       }
       inRow++;
       const key = inputs.get(message.tool_call_id);
-      if (key) add(calls, key, content);
+      if (key) add(calls, key, outcome.retryable);
     }
     const twice = (of: Map<string, number>) =>
       new Set([...of].flatMap(([key, n]) => (n > 1 ? [key] : [])));
@@ -687,17 +665,86 @@ export class ConversationStore {
     this.all("DELETE FROM spent WHERE turn_id = ?", turnId);
   }
 
+  /** Adds to the sites whose data the messages of a turn may hold. */
+  noteSites(turnId: number, siteIds: readonly string[]): void {
+    const known = this.sitesOf(this.turn(turnId)?.sites) ?? [];
+    this.all(
+      "UPDATE turns SET sites = ? WHERE id = ?",
+      JSON.stringify([...new Set([...known, ...siteIds])].sort()),
+      turnId,
+    );
+  }
+
+  private sitesOf(sites: string | null | undefined): string[] | null {
+    return sites ? (JSON.parse(sites) as string[]) : null;
+  }
+
+  /** Whether the user may still read all that a turn was made from. */
+  isReadable(turnId: number, siteIds: readonly string[]): boolean {
+    const noted = this.sitesOf(this.turn(turnId)?.sites);
+    if (!noted) return false;
+    const now = new Set(siteIds);
+    return noted.every((id) => now.has(id));
+  }
+
+  /**
+   * Begins the answer again for the model, after the user lost a site that it
+   * was reading. The steps stay for the user to see.
+   */
+  restart(
+    turnId: number,
+    message: string,
+    siteIds: readonly string[],
+    shared: boolean,
+  ): void {
+    this.storage.transactionSync(() => {
+      const [first] = this.messagesOf(turnId);
+      if (!first) return;
+      this.all(
+        "UPDATE messages SET hidden = 1 WHERE turn_id = ? AND seq > ?",
+        turnId,
+        first.seq,
+      );
+      this.all(
+        "UPDATE messages SET body = ?, shared = ? WHERE seq = ?",
+        JSON.stringify({ role: "user", content: message }),
+        Number(shared),
+        first.seq,
+      );
+      this.all(
+        "UPDATE turns SET sites = ? WHERE id = ?",
+        JSON.stringify([...siteIds].sort()),
+        turnId,
+      );
+    });
+  }
+
   /**
    * What the model gets, without the instructions. What was written while more
    * was shared is left out once it is not shared anymore.
    */
-  history(conversationId: string, details: boolean): ChatMessage[] {
-    return this.all<{ id: number; kept: Kept; status: AnswerStatus }>(
-      "SELECT id, kept, status FROM turns WHERE conversation_id = ? ORDER BY id",
+  history(
+    conversationId: string,
+    details: boolean,
+    siteIds: readonly string[],
+  ): ChatMessage[] {
+    return this.all<{
+      id: number;
+      kept: Kept;
+      status: AnswerStatus;
+      question: string;
+    }>(
+      "SELECT id, kept, status, question FROM turns WHERE conversation_id = ? ORDER BY id",
       conversationId,
-    ).flatMap(({ id, kept, status }): ChatMessage[] => {
+    ).flatMap(({ id, kept, status, question }): ChatMessage[] => {
       if (kept === Kept.None) return [];
-      const all = this.messagesOf(id);
+      // Only the words of the user: the rest may tell of a site they lost.
+      if (status !== "running" && !this.isReadable(id, siteIds))
+        return [
+          { role: "user", content: question },
+          { role: "assistant", content: NOT_READABLE_ANYMORE },
+        ];
+      const all = this.messagesOf(id).filter(({ hidden }) => !hidden);
       const rows = details ? all : withoutShared(all);
       const messages = rows.map((row): ChatMessage => {
         const message = JSON.parse(row.body) as ChatMessage;

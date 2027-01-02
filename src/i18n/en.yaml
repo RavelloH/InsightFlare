@@ -4968,6 +4968,7 @@ conversations:
     result: "Result"
     resultFailed: "Could not load the result."
     proposals: "Proposals"
+    help: "Help"
   proposals:
     goal: "Goal"
     funnel: "Funnel"

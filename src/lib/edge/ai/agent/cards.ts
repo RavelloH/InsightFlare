@@ -31,7 +31,7 @@ import {
 import { drawsResults, readResults } from "./card-results";
 import type { CliPage, CliResults } from "./cli";
 import { canReuse, compareTables } from "./cli";
-import { filterHelp } from "./cli-help";
+import { filterErrorHelp } from "./cli-help";
 import { round } from "./cli-read";
 import { assertShared, usesDetails } from "./details";
 import { createLookup, withSystemEvents } from "./lookup";
@@ -227,7 +227,7 @@ export function createCards(input: CardInput) {
       }
       if (text === "none" || text === "") return "";
       if (typeof text !== "string")
-        return refuse(`A filter is a text.\n${filterHelp(details)}`);
+        return refuse(`A filter is a text.\n${filterErrorHelp(details)}`);
       assertShared(details, usesDetails(text));
       const filter = withSystemEvents(text);
       if (source.type === "site") await checkEventNames(source.siteId, filter);
@@ -552,6 +552,16 @@ export function createCards(input: CardInput) {
           notes: inMs.length
             ? [`${inMs.join(", ")}: in ms, 60000 is a minute.`]
             : [],
+          meta: {
+            version: 1 as const,
+            nature:
+              dataset.metadata.provenance === "derived"
+                ? ("derived" as const)
+                : ("observed" as const),
+            precision: dataset.metadata.precision,
+            timeZone: ranges.timeZone,
+            readAt: input.now,
+          },
         };
         return printResult(results.add(result), result, 1, MAX_CARD_ROWS);
       });

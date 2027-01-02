@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { AnswerCard } from "@/lib/ai/conversations";
 import type { AgentSite } from "@/lib/edge/ai/agent/access";
-import { cardsDescription } from "@/lib/edge/ai/agent/card-help";
+import { cardsDescription, cardSections } from "@/lib/edge/ai/agent/card-help";
 import { cardQueries } from "@/lib/edge/ai/agent/card-query";
 import { createCards, MAX_CARDS } from "@/lib/edge/ai/agent/cards";
 
@@ -796,8 +796,10 @@ describe("cards", () => {
       "rollingAvg",
       "utmCampaign",
     ])
-      expect(cardsDescription(false)).toContain(word);
-    expect(cardsDescription(true).length).toBeLessThan(9_000);
+      expect(
+        cardSections.charts() + cardSections.data(false) + cardSections.steps(),
+      ).toContain(word);
+    expect(cardsDescription(true).length).toBeLessThan(3_500);
     expect(cardQueries("nothing")).toEqual([]);
   });
 });

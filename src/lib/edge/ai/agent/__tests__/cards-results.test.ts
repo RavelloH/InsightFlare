@@ -431,3 +431,21 @@ describe("times in results", () => {
       expect(ranges.at(text)).toBeNull();
   });
 });
+
+describe("where a result comes from", () => {
+  it("is kept with what was read and what code made", async () => {
+    const { exec, runJs, results } = open();
+    await exec("traffic --by day");
+    await runJs("r1.rows.map((x) => ({ day: x.day, sessions: 1 }))");
+    expect(results.get("r1")!.meta).toMatchObject({
+      nature: "observed",
+      precision: "exact",
+      timeZone: "Asia/Shanghai",
+    });
+    expect(results.get("r2")!.meta).toMatchObject({
+      nature: "derived",
+      precision: "unknown",
+      from: ["r1"],
+    });
+  });
+});

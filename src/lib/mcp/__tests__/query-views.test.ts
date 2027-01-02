@@ -324,9 +324,12 @@ describe("the views of the query tool", () => {
       "goal.timeseries",
     ]);
     const lines = querySignatures().split("\n");
+    const named = lines.flatMap((line) =>
+      line.slice(0, line.indexOf(": ")).split(", "),
+    );
     for (const type of queryTypes.options)
       expect(
-        lines.filter((line) => line.startsWith(`${type}: `)),
+        named.filter((name) => name === type),
         type,
       ).toHaveLength(1);
     expect(lines).toContain(

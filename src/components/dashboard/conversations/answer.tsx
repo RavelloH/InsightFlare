@@ -64,7 +64,8 @@ const SaveCardsDialog = lazy(() =>
 
 /** JSON is easier to read over several lines. */
 const inputOf = ({ tool, input }: AnswerStep) => {
-  if (tool !== "cards" && tool !== "propose") return input;
+  if (tool !== "cards" && tool !== "propose" && tool !== "get_help")
+    return input;
   try {
     return JSON.stringify(JSON.parse(input), null, 2);
   } catch {
@@ -131,8 +132,9 @@ function Steps({
         run_js: copy.code,
         cards: copy.cards,
         propose: copy.proposals,
+        get_help: copy.help,
       }) as const
-    )[tool as "run_js" | "cards" | "propose"] ?? copy.query;
+    )[tool as "run_js" | "cards" | "propose" | "get_help"] ?? copy.query;
   const some = steps.length > 0;
   return (
     <AutoTransition

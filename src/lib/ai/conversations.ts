@@ -169,7 +169,7 @@ export type AnswerFailure =
 export interface AnswerStep {
   /** Of the call of the tool. */
   id: string;
-  tool: "cli" | "run_js" | "cards" | "propose" | "other";
+  tool: "cli" | "run_js" | "cards" | "propose" | "get_help" | "other";
   /** Written by the model for the user. */
   why: string;
   /** The commands, the code, or the cards or proposals as JSON. */

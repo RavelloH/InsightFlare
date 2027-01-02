@@ -31,6 +31,7 @@ import { readAgentSites } from "./access";
 import { cardQueries } from "./card-query";
 import { commandLines, queriesOf } from "./cli";
 import { hasAgentBindings, readAgentConnection } from "./connection";
+import { joinOutcomes } from "./outcome";
 import {
   agentTools,
   pageUsesDetails,
@@ -39,7 +40,8 @@ import {
 } from "./prompt";
 import { proposalQueries } from "./proposals";
 import { AGENT_SOCKET_LEASE_HEADER, AGENT_SOCKET_LEASE_MS } from "./socket";
-import { ConversationStore, listIn, toolInput } from "./store";
+import { ConversationStore } from "./store";
+import { listIn, toolInput } from "./tool-registry";
 import { runTool } from "./tools";
 
 /** An alarm may run for 15 minutes, and one step can take 9 of them. */
@@ -208,6 +210,7 @@ export class ConversationAgent extends DurableObject<Env> {
       question,
       page,
       message,
+      siteIds: sites.map(({ id }) => id),
       shared: details && pageUsesDetails(page),
       now,
       replaces,
@@ -600,12 +603,17 @@ export class ConversationAgent extends DurableObject<Env> {
       );
       if (signal.aborted) return;
       const text = before ? `${before.text}\n\n${result.text}` : result.text;
+      const outcome = joinOutcomes(before?.outcome, result.outcome);
       // Some cards are worth showing without the others.
       const failed =
         call.function.name === "cards"
           ? result.failed && (before?.failed ?? true)
           : result.failed || Boolean(before?.failed);
       const shared = details || Boolean(before?.shared);
+      this.store.noteSites(
+        turnId,
+        sites.map(({ id }) => id),
+      );
       if (result.next !== undefined) {
         const { next } = result;
         this.store.saveProgress(turnId, {
@@ -614,13 +622,14 @@ export class ConversationAgent extends DurableObject<Env> {
           text,
           failed,
           shared,
+          outcome,
         });
         return;
       }
       this.store.addMessage(
         turnId,
         { role: "tool", tool_call_id: call.id, content: text },
-        { failed, shared },
+        { failed, shared, outcome },
       );
       this.sendTurn(turnId);
       return;
@@ -636,9 +645,34 @@ export class ConversationAgent extends DurableObject<Env> {
 
     if (this.store.contextTokens(row.conversation_id) > MAX_CONTEXT_TOKENS)
       this.store.shorten(row.conversation_id, turnId);
+    const siteIds = sites.map(({ id }) => id);
+    if (!this.store.isReadable(turnId, siteIds)) {
+      // A turn from before its sites were kept began moments ago.
+      if (row.sites === null) this.store.noteSites(turnId, siteIds);
+      else {
+        const asked = JSON.parse(row.page) as ConversationPage;
+        const page = siteIds.includes(asked.siteId ?? "")
+          ? asked
+          : { ...asked, siteId: null, filter: null, place: null };
+        const message = await questionWithContext(env, {
+          question: row.question,
+          page,
+          sites,
+          details,
+          now: row.created_at,
+        });
+        if (signal.aborted) return;
+        this.store.restart(
+          turnId,
+          message,
+          siteIds,
+          details && pageUsesDetails(page),
+        );
+      }
+    }
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
-      ...this.store.history(row.conversation_id, details),
+      ...this.store.history(row.conversation_id, details, siteIds),
     ];
     let result: MeteredChatResult;
     for (let attempt = 0; ; attempt++) {

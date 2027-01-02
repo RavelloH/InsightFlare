@@ -1,4 +1,8 @@
 import {
+  type ChatSkillAdapter,
+  chatSkillAdapters,
+} from "@/lib/agent/skills/chat-adapters";
+import {
   type McpSkillAdapter,
   mcpSkillAdapters,
 } from "@/lib/agent/skills/mcp-adapters";
@@ -360,6 +364,36 @@ export function skillMatchesSearch(id: string, search: string) {
     ],
     search,
   );
+}
+
+/** What the built-in assistant can do of the shared tasks. */
+export function chatSkills(): readonly {
+  id: string;
+  intent: string;
+  result: string;
+  aliases: readonly string[];
+  related: readonly string[];
+  chat: ChatSkillAdapter;
+}[] {
+  return agentSkills.flatMap(({ id, intent, result }) => {
+    const chat = Object.hasOwn(chatSkillAdapters, id)
+      ? chatSkillAdapters[id]
+      : undefined;
+    return chat
+      ? [
+          {
+            id,
+            intent,
+            result,
+            aliases: skillAliases[id] ?? [],
+            related: (relatedSkills[id] ?? []).filter((other) =>
+              Object.hasOwn(chatSkillAdapters, other),
+            ),
+            chat,
+          },
+        ]
+      : [];
+  });
 }
 
 export function skillDirectory(transport?: "mcp") {

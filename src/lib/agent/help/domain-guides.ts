@@ -6,6 +6,11 @@ import {
 } from "@/lib/agent/help/dashboard-example";
 import { resourceDetails } from "@/lib/agent/help/resource-details";
 import {
+  COMPLETENESS_SEMANTICS,
+  METRIC_SEMANTICS,
+  SCOPE_SEMANTICS,
+} from "@/lib/agent/knowledge/semantics";
+import {
   CANVAS_FORMULA_BINARY_OPERATORS,
   CANVAS_FORMULA_FUNCTIONS,
   CANVAS_FORMULA_LIMITS,
@@ -240,7 +245,7 @@ const sharedNotes: Record<string, string[]> = {
   ],
   filter: [
     'Use process_filter to validate a DSL expression before querying. Example: geo.country eq "US". Discover filter_field for permitted fields.',
-    "Preserve returned scope when converting. Event, session and visitor scopes change the observations included; do not silently change them. Use query(type=filter_values) for candidate values.",
+    `Preserve returned scope when converting. ${SCOPE_SEMANTICS} Use query(type=filter_values) for candidate values.`,
   ],
   records: [
     "Search within at most seven days, or 366 for orders and the sessions behind session_paths (sessionPath). Use relatedTo for permitted visitor/session activity and get_record with the same resolved range.",
@@ -265,13 +270,13 @@ const sharedNotes: Record<string, string[]> = {
   ],
   pagination: [
     "Pass the returned cursor unchanged with the same subject, filters, time and parameters. Stop when continuation is absent.",
-    "Report truncation or partial traversal; a page is not necessarily the complete population.",
+    COMPLETENESS_SEMANTICS,
   ],
   metrics: [
-    "Views count page views. Distinct visitors and sessions must not be added across time buckets or dimension cells.",
-    "Team totals sum site-level counts; do not claim cross-site deduplication. Report units, filters, precision and actual range.",
-    "Ratios use combined numerators and denominators, not unweighted averages. A zero denominator is undefined. Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs with compareTo is totalDurationMs divided by sessions.",
-    "Inspect source and approximateVisitors metadata. Rollup and raw results may have different coverage; never infer data quality from one discrepancy without checking range and scope.",
+    METRIC_SEMANTICS.additivity,
+    METRIC_SEMANTICS.teamTotals,
+    `${METRIC_SEMANTICS.ratios} Compare the same query semantics: Visit Explore bounce eligibility differs from Pages entry bounce rate. avgDurationMs with compareTo is totalDurationMs divided by sessions.`,
+    `Inspect source and approximateVisitors metadata. ${METRIC_SEMANTICS.coverage}`,
   ],
   errors: [
     "invalid_input/invalid_params: consult the relevant schema and correct the invalid fields. conflict: fetch the latest version and reassess.",

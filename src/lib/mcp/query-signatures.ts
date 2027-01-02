@@ -60,15 +60,19 @@ function parameters(schema: z.ZodType, written: Set<string>) {
 
 let signatures: string | undefined;
 /**
- * One line for each query, so that a model can call the tool without reading
- * the help first. They are made from the schemas that check the parameters.
+ * The parameters of each query, so that a model can call the tool without
+ * reading the help first. Queries with the same ones share a line. They are made from the schemas that check the parameters.
  */
 export function querySignatures() {
+  return (signatures ??= writeSignatures());
+}
+
+function writeSignatures() {
   const written = new Set<string>();
-  return (signatures ??= [
-    "type.view params. ? optional. Lists take cursor. Details in get_help.",
-    ...(Object.keys(registry) as QueryType[]).map((type) => {
-      if (type === "explore") return "explore: see get_help first";
+  const lines = new Map<string, QueryType[]>();
+  for (const type of Object.keys(registry) as QueryType[]) {
+    let text = "see get_help first";
+    if (type !== "explore") {
       const own = parameters(options[type], written);
       const compared = Object.hasOwn(compareOptions, type)
         ? parameters(
@@ -78,14 +82,18 @@ export function querySignatures() {
         : {};
       // What it adds, or takes in another form.
       const more = Object.entries(compared)
-        .filter(([name, text]) => own[name] !== text)
-        .map(([, text]) => text);
-      return (
-        `${type}: ${Object.values(own).join(", ") || "none"}` +
+        .filter(([name, value]) => own[name] !== value)
+        .map(([, value]) => value);
+      text =
+        (Object.values(own).join(", ") || "none") +
         ("compare" in registry[type]
           ? `; compareTo${more.length ? ` with ${more.join(", ")}` : ""}`
-          : "")
-      );
-    }),
-  ].join("\n"));
+          : "");
+    }
+    lines.set(text, [...(lines.get(text) ?? []), type]);
+  }
+  return [
+    "type.view params. ? optional. Lists take cursor. Details in get_help.",
+    ...[...lines].map(([text, types]) => `${types.join(", ")}: ${text}`),
+  ].join("\n");
 }

@@ -8,6 +8,7 @@ import {
   type CommandName,
   DIMENSIONS,
   FILTERED,
+  filterErrorHelp,
   filterHelp,
   MAX_FILTERED_VALUES,
   SESSION_FIELDS,
@@ -32,6 +33,7 @@ import {
 } from "./details";
 import { createLookup, withSystemEvents } from "./lookup";
 import { readNotes } from "./notes";
+import type { CallOutcome } from "./outcome";
 import { isPropertyName } from "./properties";
 import { type CliRange, CliUsageError, Ranges } from "./ranges";
 import { conditionOf, readSteps } from "./steps";
@@ -136,6 +138,8 @@ function withinOf(value: string | undefined): number | null {
     );
   return hours * HOUR_MS;
 }
+
+const ESTIMATED = "Visitors are estimates.";
 
 /** The help of other tools that share an error is not there for this one. */
 const ownWords = (text: string) =>
@@ -366,6 +370,7 @@ export function createCli(input: CliInput) {
   const { env, userId, sites, details, page, now, signal, results } = input;
   const COMMANDS = commandHelp(details);
   const FILTER_HELP = filterHelp(details);
+  const FILTER_ERROR_HELP = filterErrorHelp(details);
   const ranges = new Ranges(now, input.timeZone);
   const limited = limitConcurrency(MAX_CONCURRENT_QUERIES);
   const cores = new Map<string, ReturnType<typeof toolsFor>>();
@@ -415,7 +420,7 @@ export function createCli(input: CliInput) {
           data: T;
           meta?: { approximateVisitors?: boolean };
         };
-        if (meta?.approximateVisitors) note("Visitors are estimates.");
+        if (meta?.approximateVisitors) note(ESTIMATED);
         const { pagination } = (data ?? {}) as {
           pagination?: { hasMore?: boolean };
         };
@@ -874,6 +879,13 @@ export function createCli(input: CliInput) {
       siteIds: site ? [site.id] : sites.map(({ id }) => id),
       more,
       notes: [...notes],
+      meta: {
+        version: 1,
+        nature: "observed",
+        precision: notes.has(ESTIMATED) ? "approximate" : "exact",
+        timeZone: input.timeZone,
+        readAt: now,
+      },
     };
   }
 
@@ -902,7 +914,7 @@ export function createCli(input: CliInput) {
       : "";
     const advice = recovery && recovery !== message ? ` ${recovery}` : "";
     return code === "invalid_filter" || /--filter|^goal/.test(line)
-      ? `${message}${details}\nCheck the condition.\n${FILTER_HELP}`
+      ? `${message}${details}\nCheck the condition.\n${FILTER_ERROR_HELP}`
       : `${message}${details}${advice}`;
   }
 
@@ -914,12 +926,17 @@ export function createCli(input: CliInput) {
     async exec(
       commands: string,
       { from = 0, count = MAX_COMMANDS } = {},
-    ): Promise<{ text: string; failed: number; next?: number }> {
+    ): Promise<{
+      text: string;
+      failed: number;
+      next?: number;
+      errors?: CallOutcome["lines"];
+    }> {
       const lines = commandLines(commands);
       if (lines.length === 0)
         return { text: "Error: no command. Try help.", failed: 1 };
       const to = Math.min(from + count, MAX_COMMANDS);
-      let failed = 0;
+      const errors: CallOutcome["lines"] = [];
       const outputs = await Promise.all(
         lines.slice(from, to).map(async (line) => {
           try {
@@ -934,7 +951,12 @@ export function createCli(input: CliInput) {
                 : printResult(results.add(result), result);
           } catch (error) {
             if (signal.aborted) throw error;
-            failed++;
+            errors.push({
+              line,
+              retryable:
+                !(error instanceof CliUsageError) &&
+                mcpErrorCode(error) === "temporarily_unavailable",
+            });
             const text = `$ ${line}\nError: ${explain(error, line)}`;
             return () => text;
           }
@@ -943,12 +965,17 @@ export function createCli(input: CliInput) {
       // Numbered in the order of the commands, not of the answers.
       const text = outputs.map((output) => output());
       if (to < Math.min(lines.length, MAX_COMMANDS))
-        return { text: text.join("\n\n"), failed, next: to };
+        return {
+          text: text.join("\n\n"),
+          failed: errors.length,
+          errors,
+          next: to,
+        };
       if (lines.length > MAX_COMMANDS)
         text.push(
           `Only the first ${MAX_COMMANDS} of ${lines.length} commands ran.`,
         );
-      return { text: text.join("\n\n"), failed };
+      return { text: text.join("\n\n"), failed: errors.length, errors };
     },
   };
 }

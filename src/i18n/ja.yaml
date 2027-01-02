@@ -4878,6 +4878,7 @@ conversations:
     result: "結果"
     resultFailed: "結果を読み込めませんでした。"
     proposals: "作成案"
+    help: "ヘルプ"
   proposals:
     goal: "目標"
     funnel: "ファネル"

@@ -4864,6 +4864,7 @@ conversations:
     result: "结果"
     resultFailed: "读取结果失败。"
     proposals: "待创建内容"
+    help: "帮助"
   proposals:
     goal: "目标"
     funnel: "漏斗"

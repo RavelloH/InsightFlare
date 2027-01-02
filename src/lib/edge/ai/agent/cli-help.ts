@@ -136,36 +136,63 @@ export const commandHelp = (details: boolean) =>
   details ? COMMANDS.shared : COMMANDS.usual;
 export type CommandName = keyof ReturnType<typeof commandsOf>;
 
-export const filterHelp = (
-  details: boolean,
-) => `--filter 'CONDITION'. Operators: eq, neq, in ["a","b"], notIn, contains, startsWith, endsWith, gt, gte, lt, lte, isNull. Join with and, or, not, ( ).
-  Fields: page.path, page.title, referrer.domain, traffic.channel, utm.source, utm.medium, utm.campaign, client.deviceType (desktop, mobile, tablet), client.browser, client.os, client.language, geo.country (CN, US), geo.continent${details ? `, geo.region, geo.city, event.payload("/product") for a property of an event` : ""}, event.name (an order is "@purchase").
-  Conditions on referrer, channel and utm keep the whole session; page.path keeps the views of that page. --filter none drops the filter of the page.
-  By what whole sessions or visitors did in the range: 'SESSION { ... } exists' or 'VISITOR { ... } exists', with everything they did. Inside go, joined with AND, OR, NOT:
+const comparisonFields = (details: boolean) =>
+  `page.path, page.title, referrer.domain, traffic.channel, utm.source, utm.medium, utm.campaign, client.deviceType (desktop, mobile, tablet), client.browser, client.os, client.language, geo.country (CN, US), geo.continent${details ? `, geo.region, geo.city, event.payload("/product") for a property of an event` : ""}, event.name (an order is "@purchase")`;
+
+const OPERATORS =
+  'eq, neq, in ["a","b"], notIn, contains, startsWith, endsWith, gt, gte, lt, lte, isNull. Join with and, or, not, ( )';
+
+export const filterSyntax = (details: boolean) =>
+  `--filter 'CONDITION'. Operators: ${OPERATORS}.
+  Fields: ${comparisonFields(details)}.
+  Conditions on referrer, channel and utm keep the whole session; page.path keeps the views of that page. --filter none drops the filter of the page.`;
+
+export const WHOLE_FILTER_HELP = `By what whole sessions or visitors did in the range: 'SESSION { ... } exists' or 'VISITOR { ... } exists', with everything they did. Inside go, joined with AND, OR, NOT:
   count(PAGE) gte 3; countDistinct(PAGE -> path) gte 5; PAGE { $.path startsWith "/docs" } exists; count(EVENT { $.name eq "signup" }) gte 2; NOT EVENT { $.name eq "@purchase" } exists; $.sessions gte 2 (VISITOR); $.views gte 3, $.durationMs gte 60000, $.entryPath eq "/", $.bounce eq true (SESSION); time(last(PAGE)) lt @now-7d (VISITOR: not seen for 7 days).
   Example, how many visitors read five pages or more: traffic --filter 'VISITOR { countDistinct(PAGE -> path) gte 5 } exists'
   They work for every command but goal. For one thing after another use funnel.`;
 
-/** The whole tool, as the model gets it. It is the same for every user. */
-export const cliDescription = (
-  details: boolean,
-) => `Reads statistics. One command per line; put all the commands you need into one call, they run together. There are no pipes.${
-  details
-    ? ""
-    : `
+export const filterHelp = (details: boolean) =>
+  `${filterSyntax(details)}
+  ${WHOLE_FILTER_HELP}`;
+
+/** What an error about a condition carries. */
+export const filterErrorHelp = (details: boolean) =>
+  `${filterSyntax(details)}
+  More: get_help topic filter (item whole for conditions about sessions and visitors).`;
+
+const usageOf = (details: boolean): Record<CommandName, string> => ({
+  sites: "sites — each site side by side. --site takes one site, never all.",
+  traffic: `traffic [--by X] [--and Y] — views, sessions, visitors; totals also bounce rate and average time. X: ${trafficBy(details).join(", ")}. source is the referring domain, channel groups them.`,
+  events: `events [--by day] — occurrences of all events. events NAME [--by day|${filteredBy}] — of one; @purchase is an order.${details ? " --by prop.X or --metric prop.X reads a property of the event." : ""}`,
+  props: "props EVENT — properties of an event.",
+  goal: `goal [NAME | 'CONDITION'] [--by day|${filteredBy}] — conversion; without a name lists saved goals and funnels.`,
+  funnel:
+    "funnel NAME | 'CONDITION' 'CONDITION' ... [--within 7d] — sessions reaching each step in order.",
+  revenue: `revenue [--by ${Object.keys(REVENUE_BY).join("|")}]`,
+  attribution: `attribution purchase|EVENT|GOAL [--by ${[...Object.keys(ATTRIBUTION_BY), ...JOURNEY_BY].join("|")}] — which earlier source gets the credit.`,
+  retention:
+    "retention [--by day|week] — range of some weeks, at most 90 days.",
+  speed: `speed [--by day|${filteredBy}] [--metric ${SPEED_METRICS.join("|")}] — Web Vitals p50, p75, p95 and samples.`,
+  paths: "paths [--after PAGE | --before PAGE] — frequent page sequences.",
+  notes:
+    "notes — releases, campaigns and unusual changes; read it when asked why something changed.",
+  show: "show rN [--from 41] — more rows of a result.",
+});
+
+/** What every request carries; get_help has the rest. */
+export const cliDescription = (details: boolean) =>
+  `Reads statistics. One command per line; put all the commands you need into one call, they run together. No pipes.${
+    details
+      ? ""
+      : `
 ${NOT_SHARED}`
-}
-
-${Object.values(commandHelp(details)).join("\n")}
-
-Options of every command. Without them a command reads the site, range and filter of the user's page.
---site NAME: name or domain
---range R: ${RANGE_HELP}
---compare prev|prev_month|prev_year|R: adds the values before and the change. prev is as many days just before, prev_month and prev_year the same dates a month or a year before: use prev_month to compare months.
---limit N
-${filterHelp(details)}
-
-Each result gets a number r1, r2, ... for run_js.
+  }
+${Object.values(usageOf(details)).join("\n")}
+Options; without them the site, range and filter of the user's page: --site NAME, --range R, --compare prev|prev_month|prev_year|R (prev is as many days just before; compare months with prev_month), --limit N, --filter 'CONDITION'
+R: ${RANGE_HELP}
+CONDITION: ${OPERATORS}. Fields: ${comparisonFields(details)}. For what whole sessions or visitors did (SESSION/VISITOR {...}) read get_help topic filter item whole first.
+Results are r1, r2, ... for run_js and cards. More about a command: get_help topic cli.
 Example:
 traffic --by source --compare prev
 traffic --by page --filter 'geo.country eq "US"' --limit 5`;
