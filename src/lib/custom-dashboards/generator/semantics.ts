@@ -298,8 +298,9 @@ export function carrierQuestion({
     : undefined;
 }
 
-/** One of each thing would hold a value once. Well above that, many of them
- * counted from the start again, and their highest value is not all there was. */
+/** One of each thing would hold a value once. Well above that, they either said
+ * it again or counted from the start again, and then their highest value is not
+ * all there was. The records do not tell which, so it is only a doubt. */
 const RESTARTED = 1.2;
 
 export interface Restart {
@@ -310,7 +311,7 @@ export interface Restart {
   readonly carriers: number;
 }
 
-/** A running total that its carriers count from the start more than once. */
+/** A running total that its carriers may count from the start again. */
 export function restartOf(
   profile: EventProfile,
   answers: Answers,

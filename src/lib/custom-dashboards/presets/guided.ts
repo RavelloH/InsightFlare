@@ -122,7 +122,12 @@ export function sensitiveField(
   numeric = false,
 ) {
   const name = words(path);
-  if (numeric && isExtent(name) && !parseEventKey(eventKey)?.system)
+  if (
+    numeric &&
+    isExtent(name) &&
+    !PERSONAL_TEXT.test(path) &&
+    !parseEventKey(eventKey)?.system
+  )
     return false;
   return (
     classifiedField(eventKey, path).sensitive ||
@@ -471,14 +476,15 @@ export function repeatedFields(
   };
   // Each goes to a better one, so that this comes to an end.
   const repeated = new Map<string, string>();
+  const keptOf = (path: string): string =>
+    repeated.has(path) ? keptOf(repeated.get(path)!) : path;
   for (const pair of twins) {
     if (pair.some((path) => (fieldAt(path)?.values.length ?? 0) < LEAST_PAIRED))
       continue;
-    const [kept, other] = [...pair].sort(order);
-    repeated.set(other!, kept!);
+    // All that go together are one group, whichever pairs of them were read.
+    const [kept, other] = pair.map(keptOf).sort(order);
+    if (kept !== other) repeated.set(other!, kept!);
   }
-  const keptOf = (path: string): string =>
-    repeated.has(path) ? keptOf(repeated.get(path)!) : path;
   return new Map([...repeated.keys()].map((path) => [path, keptOf(path)]));
 }
 

@@ -7427,7 +7427,7 @@ customAnalyses:
     questionsHint: "这些答案会改变数字，记录本身看不出来。跳过的部分不会生成。"
     skip: "不确定，先不算"
     nameSuggests: "从名字看可能是：{answer}"
-    restarted: "“{field}”为 {value} 的记录有 {events} 条，而这里总共只有 {count} 个。其中很多重新计过数，合计可能偏少。"
+    restarted: "“{field}”为 {value} 的记录有 {events} 条，而这里总共只有 {count} 个。如果其中有的重新计过数，合计会偏少。"
     memory:
       title: "已记住的回答"
       hint: "保留这些回答，下次分析该事件时直接使用。所有能管理此站点的人都会用到，也可以修改。"

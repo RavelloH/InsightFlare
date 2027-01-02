@@ -101,7 +101,7 @@ export interface AnalysisPlan {
     readonly problem?: MetricProblem;
   })[];
   readonly omitted: readonly Omission[];
-  /** A total that is likely too low for what it was said to belong to. */
+  /** A total that may be too low for what it was said to belong to. */
   readonly restart?: Restart;
   /** What the event has something for. */
   readonly directions: readonly Direction[];

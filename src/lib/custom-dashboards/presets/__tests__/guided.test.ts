@@ -78,7 +78,7 @@ describe("what the fields of an event hold", () => {
         path,
       ).toBe(true);
     }
-    for (const path of ["/passwordLength", "/query", "/phone"])
+    for (const path of ["/passwordLength", "/密码Length", "/query", "/phone"])
       expect(privateField(eventKey, number(path)), path).toBe(true);
   });
 
@@ -187,6 +187,24 @@ describe("fields that only rename each other", () => {
         ["/destination", "/link_name"],
         ["/link_id", "/link_name"],
       ]),
+    );
+    // Each of a group goes to the one that is kept, in any order of the pairs.
+    const group = Object.entries({ a: 8, b: 1, c: 3, d: 4, e: 5, f: 2 }).map(
+      ([name, length]) =>
+        text(
+          "/" + name,
+          ["x", "y", "z"].map((letter) => letter.repeat(length)),
+        ),
+    );
+    expect(
+      repeatedFields(
+        group,
+        ["ab", "ac", "ad", "ae", "af", "bc", "bd", "be"].map(
+          ([first, second]) => [`/${first}`, `/${second}`] as const,
+        ),
+      ),
+    ).toEqual(
+      new Map(["/a", "/c", "/d", "/e", "/f"].map((path) => [path, "/b"])),
     );
     expect(
       repeatedFields(
