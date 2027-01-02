@@ -143,6 +143,10 @@ export function handleDemoAdminRoutes(
     method === "PUT" ||
     method === "DELETE"
   ) {
+    // A pretended save would leave the channel nowhere to be found.
+    if (path.includes("/admin/notification-channels")) {
+      return demoBadRequest("The demo cannot save notification channels");
+    }
     if (path.includes("/admin/scheduled-tasks")) {
       if (
         bodyRecord.action !== undefined &&
