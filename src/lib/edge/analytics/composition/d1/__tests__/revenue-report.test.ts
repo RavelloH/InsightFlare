@@ -243,11 +243,34 @@ describe("revenue report", () => {
       ordersWithoutVisitor: 3,
       identity: { visit: 2, direct: 1, missing: 1, none: 1 },
       points: [
-        { bucket: 0, grossMinor: "2500", refundsMinor: "50", orders: 4 },
-        { bucket: 1, grossMinor: "2000", refundsMinor: "700", orders: 1 },
-        { bucket: 2, grossMinor: "0", refundsMinor: "2000", orders: 0 },
+        {
+          bucket: 0,
+          grossMinor: "2500",
+          refundsMinor: "50",
+          orders: 4,
+          buyers: 1,
+          conversionBuyers: 1,
+        },
+        // A renewal makes a buyer of the day, but not a conversion.
+        {
+          bucket: 1,
+          grossMinor: "2000",
+          refundsMinor: "700",
+          orders: 1,
+          buyers: 1,
+          conversionBuyers: 0,
+        },
+        {
+          bucket: 2,
+          grossMinor: "0",
+          refundsMinor: "2000",
+          orders: 0,
+          buyers: 0,
+          conversionBuyers: 0,
+        },
       ],
     });
+    expect(report.bucketVisitors).toEqual([1, 1, 0]);
     expect(report.diagnostics).toEqual({
       unmatchedRefunds: 1,
       currencyMismatchedRefunds: 0,

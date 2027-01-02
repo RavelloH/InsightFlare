@@ -2119,6 +2119,10 @@ revenue:
   cumulativeGross: "累計購入総額"
   cumulativeOrders: "累計注文数"
   conversionRate: "コンバージョン率"
+  viewMetrics: '指標'
+  buyers: '購入者数'
+  netRevenuePerVisitor: '訪問者あたりの純収益'
+  refundRate: '返金額の割合'
   conversionDetail: '訪問者 {visitors} 人中 {buyers} 人が購入（更新を除く）'
   ordersWithoutVisitor: '訪問者 ID のない注文 {count} 件'
   revenuePerVisitor: "訪問者あたりの収益"

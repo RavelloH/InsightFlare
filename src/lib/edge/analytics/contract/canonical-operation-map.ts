@@ -254,6 +254,10 @@ export interface RevenueReportQuery extends BaseQuery {
   readonly convert?: string | null;
   /** Only orders in this currency; not together with a conversion. */
   readonly currency?: string;
+  /** Also count the visitors of each bucket, which costs another read. */
+  readonly bucketVisitors?: boolean;
+  /** Leave out visitors and refund checks, which a single figure never uses. */
+  readonly amountsOnly?: boolean;
 }
 
 export interface RevenueBreakdownQuery extends BaseQuery {

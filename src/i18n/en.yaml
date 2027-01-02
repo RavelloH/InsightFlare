@@ -2128,6 +2128,10 @@ revenue:
   cumulativeGross: "Total gross"
   cumulativeOrders: "Total orders"
   conversionRate: "Conversion rate"
+  viewMetrics: 'Metrics'
+  buyers: 'Buyers'
+  netRevenuePerVisitor: 'Net revenue per visitor'
+  refundRate: 'Refunded share'
   conversionDetail: '{buyers} of {visitors} visitors bought, renewals aside'
   ordersWithoutVisitor: '{count} orders without a visitor ID'
   revenuePerVisitor: "Revenue per visitor"

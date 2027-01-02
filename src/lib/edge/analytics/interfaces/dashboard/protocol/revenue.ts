@@ -57,6 +57,7 @@ export async function handleRevenueContract(
       ...base,
       interval: parseInterval(url),
       convert: target ?? (original === null ? undefined : null),
+      bucketVisitors: true,
     });
     if (!result.ok) return queryErrorResponse(result.error);
     return jsonResponseWith(ctx!, {

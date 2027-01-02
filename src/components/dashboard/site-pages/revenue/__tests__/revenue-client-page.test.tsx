@@ -15,9 +15,12 @@ import { RevenueClientPage } from "@/components/dashboard/site-pages/revenue/rev
 import { createRevenueMetricItems } from "@/components/dashboard/site-pages/revenue/revenue-metrics";
 import {
   COMPOSITION_SERIES,
+  createMetricTrend,
   createOrderTrend,
   createRevenueComposition,
   createRevenueTrend,
+  parseRevenueTrend,
+  type TrendMetric,
 } from "@/components/dashboard/site-pages/revenue/revenue-trend";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
 import { fetchEventRecordDetail } from "@/lib/dashboard/client/data/index";
@@ -82,8 +85,22 @@ const usd: RevenueCurrencyReport = {
   ordersWithoutVisitor: 0,
   identity: { visit: 1, direct: 1, missing: 1, none: 1 },
   points: [
-    { bucket: 1, grossMinor: "300", refundsMinor: "250", orders: 1 },
-    { bucket: 2, grossMinor: "0", refundsMinor: "50", orders: 0 },
+    {
+      bucket: 1,
+      grossMinor: "300",
+      refundsMinor: "250",
+      orders: 1,
+      buyers: 1,
+      conversionBuyers: 1,
+    },
+    {
+      bucket: 2,
+      grossMinor: "0",
+      refundsMinor: "50",
+      orders: 0,
+      buyers: 0,
+      conversionBuyers: 0,
+    },
   ],
 };
 const jpy: RevenueCurrencyReport = {
@@ -110,6 +127,7 @@ const report = (
   },
   timestamps: [0, 86_400_000, 172_800_000],
   visitors: 80,
+  bucketVisitors: [0, 20, 60],
   currencies,
   diagnostics: {
     unmatchedRefunds,
@@ -224,6 +242,24 @@ describe("revenue numbers", () => {
       detail: labels.visitorsUnavailable,
     });
     expect(unknown.revenuePerVisitor!.value).toBe("—");
+  });
+
+  it("divides each bucket only where there is something to divide by", () => {
+    const values = (metric: TrendMetric, visitors = [0, 20, 60]) =>
+      createMetricTrend(metric, [0, 1, 2], usd, visitors).map(
+        (point) => point.value,
+      );
+    expect(values("aov")).toEqual([null, 300, null]);
+    expect(values("buyers")).toEqual([0, 1, 0]);
+    expect(values("conversion")).toEqual([null, 0.05, 0]);
+    expect(values("rpv")).toEqual([null, 15, 0]);
+    expect(values("netRpv")).toEqual([null, 2.5, -50 / 60]);
+    expect(values("refundRate")).toEqual([null, 250 / 300, null]);
+    expect(
+      createMetricTrend("conversion", [0], usd, null)[0]!.value,
+    ).toBeNull();
+    expect(parseRevenueTrend("netRpv")).toBe("netRpv");
+    expect(parseRevenueTrend("nonsense")).toBe("revenue");
   });
 
   it("fills buckets without orders", () => {

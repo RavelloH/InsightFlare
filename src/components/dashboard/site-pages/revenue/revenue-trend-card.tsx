@@ -41,14 +41,19 @@ import {
   revenueDimensionLabels,
   useRevenueValuePresentation,
 } from "./revenue-labels";
+import { RevenueMetricTrend, trendMetricLabels } from "./revenue-metric-trend";
 import {
   createOrderSeries,
   createOrderTrend,
   createRevenueComposition,
   createRevenueTrend,
+  isTrendMetric,
+  type RevenueTrend,
+  TREND_METRICS,
+  TREND_VIEWS,
 } from "./revenue-trend";
 
-const VIEWS = ["revenue", "composition", "orders"] as const;
+const VIEWS = [...TREND_VIEWS, "metrics"] as const;
 type View = (typeof VIEWS)[number];
 
 interface Period {
@@ -76,6 +81,8 @@ export interface RevenueTrendCardProps extends Pick<
   readonly previous: RevenueCurrencyReport | undefined;
   readonly enabled: boolean;
   readonly loading: boolean;
+  readonly trend: RevenueTrend;
+  readonly onTrendChange: (trend: RevenueTrend) => void;
   /** Filter by the value, or no longer with `null`. */
   readonly onSelect: (
     dimension: RevenueDimension,
@@ -101,12 +108,14 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
   previous,
   enabled,
   loading,
+  trend,
+  onTrendChange,
   onSelect,
   annotations,
   annotationRange,
 }: RevenueTrendCardProps) {
   const labels = messages.revenue;
-  const [view, setView] = useState<View>("revenue");
+  const view: View = isTrendMetric(trend) ? "metrics" : trend;
   const [dimension, setDimension] = useState<RevenueDimension>("channel");
   const present = useRevenueValuePresentation(dimension, locale, messages);
   const dimensionLabels = revenueDimensionLabels(messages);
@@ -114,7 +123,9 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
     revenue: labels.viewRevenue,
     composition: labels.viewComposition,
     orders: labels.orders,
+    metrics: labels.viewMetrics,
   };
+  const metricLabels = trendMetricLabels(labels);
 
   const periodKey = ({ window: range, filters: selected }: Period) => [
     range.from,
@@ -223,7 +234,23 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
           {labels.trendTitle}
         </CardTitle>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {view === "composition" ? (
+          {isTrendMetric(trend) ? (
+            <Select
+              value={trend}
+              onValueChange={(value) => onTrendChange(value as RevenueTrend)}
+            >
+              <SelectTrigger aria-label={labels.viewMetrics}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {TREND_METRICS.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {metricLabels[item]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : view === "composition" ? (
             <Select
               value={dimension}
               onValueChange={(value) => setDimension(value as RevenueDimension)}
@@ -240,7 +267,14 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
               </SelectContent>
             </Select>
           ) : null}
-          <Tabs value={view} onValueChange={(value) => setView(value as View)}>
+          <Tabs
+            value={view}
+            onValueChange={(value) =>
+              onTrendChange(
+                value === "metrics" ? "aov" : (value as RevenueTrend),
+              )
+            }
+          >
             <TabsList aria-label={labels.trendTitle}>
               {VIEWS.map((item) => (
                 <TabsTrigger key={item} value={item}>
@@ -252,7 +286,21 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
         </div>
       </CardHeader>
       <CardContent>
-        {view === "revenue" ? (
+        {isTrendMetric(trend) ? (
+          <RevenueMetricTrend
+            locale={locale}
+            messages={messages}
+            metric={trend}
+            window={window}
+            exponent={exponent}
+            report={report}
+            previousReport={previousReport}
+            current={current}
+            previous={previous}
+            comparisonLabel={comparisonLabel}
+            loading={loading}
+          />
+        ) : view === "revenue" ? (
           <RevenueTrendChart
             {...shared}
             {...revenue}

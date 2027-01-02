@@ -55,7 +55,7 @@ import {
   sessionEntryRollupSql,
   usesSessionEntryAttribution,
 } from "./core-dimensions";
-import { queryOverviewAggregate } from "./overview";
+import { queryOverviewAggregate, queryTrendAggregate } from "./overview";
 import { scopedDatasetFor } from "./scoped-dataset";
 
 const PURCHASE = SYSTEM_EVENT_IDS["@purchase"];
@@ -405,16 +405,22 @@ export async function queryRevenueReportFromD1(
   conversion: RevenueConversion | null,
   reporting: RevenueReporting,
   currency?: string,
+  {
+    bucketVisitors: countBuckets = false,
+    amountsOnly = false,
+  }: { bucketVisitors?: boolean; amountsOnly?: boolean } = {},
 ): Promise<RevenueReport> {
   const buckets = interval ? buildTimeBuckets(window, interval) : [];
   const bucket = interval
     ? timeBucketCase(buckets, "f.occurred_at", { compactUniform: true })
     : { sql: "0", bindings: [] };
-  const [rows, visitors, checks] = await Promise.all([
+  const [rows, visitors, checks, bucketVisitors] = await Promise.all([
     queryRevenueFacts<{
       buyers: number;
       conversionBuyers: number;
       ordersWithoutVisitor: number;
+      bucketBuyers: number;
+      bucketConversionBuyers: number;
       fact: "purchase" | "refund";
       currency: string;
       bucket: number;
@@ -428,19 +434,24 @@ export async function queryRevenueReportFromD1(
       filters,
       conversion,
       // Counting each visitor at one order lets the groups be added up.
-      `SELECT f.fact, f.currency, ${bucket.sql} AS bucket, f.identity,
+      `SELECT f.fact, f.currency, f.bucket, f.identity,
   count(*) AS facts, CAST(sum(f.amount) AS TEXT) AS amount,
   sum(f.visitor_id != '' AND f.visitor_order = 1) AS buyers,
   sum(f.visitor_id != '' AND f.renewal = 0 AND f.kind_order = 1) AS conversionBuyers,
-  sum(f.fact = 'purchase' AND f.visitor_id = '') AS ordersWithoutVisitor
+  sum(f.fact = 'purchase' AND f.visitor_id = '') AS ordersWithoutVisitor,
+  sum(f.visitor_id != '' AND f.bucket_order = 1) AS bucketBuyers,
+  sum(f.visitor_id != '' AND f.renewal = 0 AND f.bucket_kind_order = 1) AS bucketConversionBuyers
 FROM (
   SELECT o.*, row_number() OVER (PARTITION BY o.currency, o.visitor_id) AS visitor_order,
-    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.renewal) AS kind_order
+    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.renewal) AS kind_order,
+    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.bucket) AS bucket_order,
+    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.renewal, o.bucket) AS bucket_kind_order
   FROM (
     SELECT f.fact, f.currency, f.amount, f.occurred_at,
       CASE WHEN f.fact = 'purchase' THEN ${IDENTITY_SQL} END AS identity,
       COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitor_id,
-      COALESCE(${property("ce", "kind")}, '') = 'renewal' AS renewal
+      COALESCE(${property("ce", "kind")}, '') = 'renewal' AS renewal,
+      ${bucket.sql} AS bucket
     FROM revenue_facts f
     LEFT JOIN events ce ON ce.event_pk = f.order_pk AND f.fact = 'purchase'
     ${ORDER_VISIT_SQL}
@@ -450,17 +461,28 @@ FROM (
 GROUP BY 1, 2, 3, 4`,
       [...bucket.bindings, ...(currency ? [currency] : [])],
     ),
-    countsVisitors(filters)
+    !amountsOnly && countsVisitors(filters)
       ? queryOverviewAggregate(env, siteId, window, filters).then(
           ({ value }) => value.visitors,
         )
       : null,
-    isFiltered(filters) ? null : diagnostics(),
+    amountsOnly || isFiltered(filters) ? null : diagnostics(),
+    countBuckets && interval && countsVisitors(filters)
+      ? queryTrendAggregate(env, siteId, window, interval, filters).then(
+          ({ value }) => {
+            const counted = new Map(
+              value.map((row) => [row.timestampMs, row.visitors]),
+            );
+            return buckets.map((item) => counted.get(item.timestampMs) ?? 0);
+          },
+        )
+      : null,
   ]);
   return buildRevenueReport(
     rows.map((row) => ({ ...row, amount: BigInt(row.amount) })),
     buckets.map((item) => item.timestampMs),
     visitors,
+    bucketVisitors,
     checks,
     reporting,
   );

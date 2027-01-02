@@ -461,6 +461,7 @@ async function executeCanvasDomain(
             ...base,
             currency: domain.currency,
             convert: domain.convertTo ?? null,
+            amountsOnly: true,
             ...(shape === "time-series" ? { interval } : {}),
           },
           execution,
