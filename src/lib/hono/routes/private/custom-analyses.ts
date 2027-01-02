@@ -172,25 +172,56 @@ async function customAnalyses(c: Context<AppEnv>) {
       { guidedFieldsSchema },
       { resolveAnalysisCatalogTime },
       { readGuidedAnalysisFields },
+      { readEventMeaning },
     ] = await Promise.all([
       import("@/lib/custom-dashboards/contract/custom-analysis-interfaces"),
       import("@/lib/custom-dashboards/server/custom-analysis-principal"),
       import("@/lib/custom-dashboards/server/guided-fields"),
+      import("@/lib/custom-dashboards/server/event-meaning"),
     ]);
     const parsed = guidedFieldsSchema.safeParse(body?.json);
     if (!parsed.success) return fail("invalid_input", 400);
     const time = resolveAnalysisCatalogTime(parsed.data.timeRange);
     if (!time) return fail("invalid_range", 400);
-    const read = await readGuidedAnalysisFields(
-      c.env,
-      siteQueryContext(site.id, "private-dashboard"),
-      parsed.data.eventKey,
-      time,
-      c.req.raw.signal,
-    );
+    const { eventKey } = parsed.data;
+    const [read, meaning] = await Promise.all([
+      readGuidedAnalysisFields(
+        c.env,
+        siteQueryContext(site.id, "private-dashboard"),
+        eventKey,
+        time,
+        c.req.raw.signal,
+      ),
+      // Without it, the questions are only asked once more.
+      readEventMeaning(c.env, site.id, eventKey).catch(() => undefined),
+    ]);
     return read.ok
-      ? Response.json({ data: read.data }, { headers: noStore })
+      ? Response.json({ data: { ...read.data, meaning } }, { headers: noStore })
       : fail(read.code, read.code === "forbidden" ? 403 : 503);
+  }
+  if (c.req.routePath.endsWith("/meaning")) {
+    const [
+      { saveEventMeaningSchema },
+      { analysisEventKey },
+      { forgetEventMeaning, readEventMeaning, saveEventMeaning },
+    ] = await Promise.all([
+      import("@/lib/custom-dashboards/contract/event-meaning"),
+      import("@/lib/custom-dashboards/contract/custom-analysis-interfaces"),
+      import("@/lib/custom-dashboards/server/event-meaning"),
+    ]);
+    if (method === "DELETE") {
+      const key = analysisEventKey.safeParse(url.searchParams.get("eventKey"));
+      if (!key.success) return fail("invalid_input", 400);
+      await forgetEventMeaning(c.env, site.id, key.data);
+      return Response.json({ data: {} }, { headers: noStore });
+    }
+    const parsed = saveEventMeaningSchema.safeParse(body?.json);
+    if (!parsed.success) return fail("invalid_input", 400);
+    const { eventKey, change } = parsed.data;
+    if (!(await saveEventMeaning(c.env, site.id, eventKey, change)))
+      return fail("resource_limit", failureStatus.resource_limit);
+    const data = await readEventMeaning(c.env, site.id, eventKey);
+    return Response.json({ data }, { headers: noStore });
   }
   const version = c.req.header("if-match")?.match(/^"([a-f0-9]{64})"$/)?.[1];
   const identity = [
@@ -312,6 +343,8 @@ privateCustomAnalysisRoutes.post("/", customAnalyses);
 privateCustomAnalysisRoutes.post("/preview", customAnalyses);
 privateCustomAnalysisRoutes.post("/catalog", customAnalyses);
 privateCustomAnalysisRoutes.post("/fields", customAnalyses);
+privateCustomAnalysisRoutes.post("/meaning", customAnalyses);
+privateCustomAnalysisRoutes.delete("/meaning", customAnalyses);
 privateCustomAnalysisRoutes.get("/official/:officialId", customAnalyses);
 privateCustomAnalysisRoutes.get("/:analysisId", customAnalyses);
 privateCustomAnalysisRoutes.patch("/:analysisId", customAnalyses);

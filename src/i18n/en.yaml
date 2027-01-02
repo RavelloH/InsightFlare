@@ -7550,6 +7550,14 @@ customAnalyses:
     questionsHint: "These answers change the figures, and the records do not say them. Anything you skip is left out."
     skip: "Not sure, leave it out"
     nameSuggests: "The name suggests: {answer}"
+    memory:
+      title: "Remembered answers"
+      hint: "Keep these answers for the next analysis of this event. Everyone who can manage this site will use them, and can change them."
+      kept: "These answers are remembered for this event."
+      save: "Remember answers"
+      update: "Update remembered answers"
+      forget: "Forget them"
+      failed: "The remembered answers could not be changed. Try again."
     plan:
       look: "What to look at"
       lookHint: "Each one adds the cards that this event has data for."

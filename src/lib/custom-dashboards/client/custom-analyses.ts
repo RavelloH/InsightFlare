@@ -14,6 +14,11 @@ import type {
   CustomAnalysisList,
   updateCustomAnalysisSchema,
 } from "@/lib/custom-dashboards/contract/custom-analysis";
+import {
+  type Meaning,
+  MEANING_LIMITS,
+  type MeaningChange,
+} from "@/lib/custom-dashboards/generator/meaning";
 import type { GuidedFields } from "@/lib/custom-dashboards/presets/guided";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { readAnalysisGenerationCatalog } from "@/lib/custom-dashboards/server/custom-analysis-principal";
@@ -306,6 +311,36 @@ export async function readGuidedFields(
     },
   );
   return data;
+}
+
+/** Keeps what was confirmed about an event, or forgets all of it. */
+export async function saveEventMeaning(
+  siteId: string,
+  eventKey: string,
+  change?: MeaningChange,
+): Promise<Meaning> {
+  if (import.meta.env.VITE_DEMO_MODE === "1") {
+    const { saveDemoEventMeaning } =
+      await import("@/lib/custom-dashboards/demo/event-meaning");
+    return saveDemoEventMeaning(siteId, eventKey, change);
+  }
+  const url = path(siteId, "/meaning");
+  if (!change)
+    return mutation<Meaning>(
+      url + "&eventKey=" + encodeURIComponent(eventKey),
+      "DELETE",
+    );
+  // One request takes no more; the answer to each tells all that is kept.
+  const entries = Object.entries(change);
+  let meaning: Meaning = {};
+  for (let at = 0; at < entries.length; at += MEANING_LIMITS.answers)
+    meaning = await mutation<Meaning>(url, "POST", {
+      eventKey,
+      change: Object.fromEntries(
+        entries.slice(at, at + MEANING_LIMITS.answers),
+      ),
+    });
+  return meaning;
 }
 
 export async function readCustomAnalysisDraft(
