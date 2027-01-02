@@ -127,13 +127,13 @@ export function demoRetentionMembers(
     const bucket = findDemoTimeBucketIndex(buckets, item.at);
     return item.visitorId && bucket !== null ? [{ ...item, bucket }] : [];
   });
-  const entered = new Map<string, number>();
-  for (const { visitorId, bucket, key } of located) {
+  const entered = new Map<string, { bucket: number; startAt: number }>();
+  for (const { visitorId, at, bucket, key } of located) {
     if (startEvent && key !== startEvent) continue;
-    entered.set(
-      visitorId,
-      Math.min(bucket, entered.get(visitorId) ?? Infinity),
-    );
+    const current = entered.get(visitorId);
+    if (!current || at < current.startAt) {
+      entered.set(visitorId, { bucket, startAt: at });
+    }
   }
   const cohort = buckets.findIndex(
     (bucket) => bucket.timestampMs === Number(params.retentionCohort),
@@ -142,17 +142,23 @@ export function demoRetentionMembers(
   const onOrAfter = params.retentionMode === "onOrAfter";
   const returned = new Set(
     located
-      .filter(
-        ({ bucket, key }) =>
+      .filter(({ visitorId, at, bucket, key }) => {
+        const entry = entered.get(visitorId);
+        return (
+          entry !== undefined &&
+          at >= entry.startAt &&
           (onOrAfter ? bucket >= target : bucket === target) &&
-          (!returnEvent || key === returnEvent),
-      )
+          (!returnEvent || key === returnEvent)
+        );
+      })
       .map(({ visitorId }) => visitorId),
   );
   const wanted = params.analysisOutcome !== "notReturned";
   const people = new Set(
     [...entered]
-      .filter(([id, at]) => at === cohort && returned.has(id) === wanted)
+      .filter(
+        ([id, entry]) => entry.bucket === cohort && returned.has(id) === wanted,
+      )
       .map(([id]) => id),
   );
   if (params.countBy !== "user") return people;
@@ -322,36 +328,51 @@ function demoEventCohorts(
     const bucket = findDemoTimeBucketIndex(buckets, event.occurredAt);
     if (!visitorId || bucket === null) return [];
     return [
-      { visitorId, bucket, key: eventKey(event.eventName, !!event.system) },
+      {
+        visitorId,
+        bucket,
+        occurredAt: event.occurredAt,
+        key: eventKey(event.eventName, !!event.system),
+      },
     ];
   });
 
-  const cohortByVisitor = new Map<string, number>();
-  for (const { visitorId, bucket, key } of located) {
+  const cohortByVisitor = new Map<
+    string,
+    { bucket: number; startAt: number }
+  >();
+  for (const { visitorId, bucket, occurredAt, key } of located) {
     if (startEvent && key !== startEvent) continue;
     const current = cohortByVisitor.get(visitorId);
-    if (current === undefined || bucket < current)
-      cohortByVisitor.set(visitorId, bucket);
+    if (current === undefined || occurredAt < current.startAt) {
+      cohortByVisitor.set(visitorId, { bucket, startAt: occurredAt });
+    }
   }
 
   const membersByCohort = new Map<number, Set<string>>();
-  for (const [visitorId, cohortBucket] of cohortByVisitor) {
+  for (const [visitorId, { bucket: cohortBucket }] of cohortByVisitor) {
     const members = membersByCohort.get(cohortBucket) ?? new Set<string>();
     members.add(visitorId);
     membersByCohort.set(cohortBucket, members);
   }
 
   const periodsByCohort = new Map<number, Map<number, Set<string>>>();
-  for (const { visitorId, bucket, key } of located) {
+  for (const { visitorId, bucket, occurredAt, key } of located) {
     if (returnEvent && key !== returnEvent) continue;
-    const cohortBucket = cohortByVisitor.get(visitorId);
-    if (cohortBucket === undefined || bucket < cohortBucket) continue;
+    const cohort = cohortByVisitor.get(visitorId);
+    if (
+      cohort === undefined ||
+      bucket < cohort.bucket ||
+      occurredAt < cohort.startAt
+    ) {
+      continue;
+    }
     const periods =
-      periodsByCohort.get(cohortBucket) ?? new Map<number, Set<string>>();
-    const visitors = periods.get(bucket - cohortBucket) ?? new Set<string>();
+      periodsByCohort.get(cohort.bucket) ?? new Map<number, Set<string>>();
+    const visitors = periods.get(bucket - cohort.bucket) ?? new Set<string>();
     visitors.add(visitorId);
-    periods.set(bucket - cohortBucket, visitors);
-    periodsByCohort.set(cohortBucket, periods);
+    periods.set(bucket - cohort.bucket, visitors);
+    periodsByCohort.set(cohort.bucket, periods);
   }
 
   return Array.from(membersByCohort.entries())

@@ -2768,6 +2768,147 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
     }
   });
 
+  it("filters event retention returns by cohort start timestamp within the same bucket", async () => {
+    const db = sqliteFixture();
+    try {
+      const env = { DB: createSqliteD1Database(db) } as never;
+      const hourWindow = {
+        startMs: 0,
+        endExclusiveMs: 2 * 3_600_000,
+        nowMs: 2 * 3_600_000,
+        timeZone: "UTC",
+      };
+      db.exec(`
+        DELETE FROM fixture_events;
+        DELETE FROM visits;
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms,country)
+        VALUES
+          (1,'site-a','v-pre','s-pre','u-pre','/home',100,10,'US'),
+          (1,'site-a','v-post','s-post','u-post','/home',100,10,'US'),
+          (1,'site-a','v-same','s-same','u-same','/home',100,10,'US'),
+          (1,'site-a','v-ooo','s-ooo','u-ooo','/home',100,10,'CA'),
+          (1,'site-a','v-ooo-pre','s-ooo-pre','u-ooo-pre','/home',100,10,'CA');
+        INSERT INTO fixture_events(event_pk,site_pk,site_id,event_id,visit_id,event_name_id,occurred_at)
+        VALUES
+          (301,1,'site-a','e-pre-ret','v-pre',1,100),
+          (302,1,'site-a','e-pre-start','v-pre',2,200),
+          (303,1,'site-a','e-post-start','v-post',2,200),
+          (304,1,'site-a','e-post-ret','v-post',1,300),
+          (305,1,'site-a','e-same-start','v-same',2,250),
+          (306,1,'site-a','e-same-ret','v-same',1,250),
+          (307,1,'site-a','e-ooo-start-late','v-ooo',2,500),
+          (308,1,'site-a','e-ooo-ret','v-ooo',1,400),
+          (309,1,'site-a','e-ooo-start-early','v-ooo',2,300),
+          (310,1,'site-a','e-ooo-pre-start-late','v-ooo-pre',2,500),
+          (311,1,'site-a','e-ooo-pre-ret','v-ooo-pre',1,250),
+          (312,1,'site-a','e-ooo-pre-start-early','v-ooo-pre',2,300);
+      `);
+      for (let pk = 301; pk <= 312; pk += 1) {
+        setFixtureEventProperties(db, pk, {});
+      }
+
+      const retention = await queryRetentionFromD1(
+        env,
+        "site-a",
+        hourWindow,
+        EMPTY_FILTER_DOCUMENT,
+        "hour",
+        { startEvent: "custom:signup", returnEvent: "custom:purchase" },
+      );
+      expect(retention).toEqual({
+        granularity: "hour",
+        cohorts: [
+          {
+            bucket: 0,
+            size: 5,
+            periods: [{ index: 0, visitors: 3, rate: 0.6, lastVisitors: 3 }],
+          },
+        ],
+      });
+
+      const segmented = await queryRetentionFromD1(
+        env,
+        "site-a",
+        hourWindow,
+        EMPTY_FILTER_DOCUMENT,
+        "hour",
+        {
+          startEvent: "custom:signup",
+          returnEvent: "custom:purchase",
+          breakdown: "country",
+        },
+      );
+      expect(segmented.segments).toEqual([
+        {
+          value: "US",
+          cohorts: [
+            {
+              bucket: 0,
+              size: 3,
+              periods: [
+                { index: 0, visitors: 2, rate: 2 / 3, lastVisitors: 2 },
+              ],
+            },
+          ],
+        },
+        {
+          value: "CA",
+          cohorts: [
+            {
+              bucket: 0,
+              size: 2,
+              periods: [{ index: 0, visitors: 1, rate: 0.5, lastVisitors: 1 }],
+            },
+          ],
+        },
+      ]);
+
+      const readMembers = async (
+        outcome: "returned" | "notReturned",
+        onOrAfter = false,
+      ) => {
+        const page = await queryVisitorListPageFromD1(
+          env,
+          "site-a",
+          hourWindow,
+          EMPTY_FILTER_DOCUMENT,
+          {
+            limit: 10,
+            sort: { key: "lastSeenAt", direction: "desc" },
+            analysis: {
+              type: "retention",
+              granularity: "hour",
+              cohort: 0,
+              period: 0,
+              outcome,
+              onOrAfter,
+              startEvent: "custom:signup",
+              returnEvent: "custom:purchase",
+            },
+          },
+        );
+        return page.rows.map((row) => row.visitorId).sort();
+      };
+
+      await expect(readMembers("returned")).resolves.toEqual([
+        "u-ooo",
+        "u-post",
+        "u-same",
+      ]);
+      await expect(readMembers("notReturned")).resolves.toEqual([
+        "u-ooo-pre",
+        "u-pre",
+      ]);
+      await expect(readMembers("returned", true)).resolves.toEqual([
+        "u-ooo",
+        "u-post",
+        "u-same",
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("uses raw observations for every empty scope without losing Event-only identities or admitting other sites", async () => {
     const db = sqlitePayloadFixture();
     try {
