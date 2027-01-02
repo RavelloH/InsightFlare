@@ -746,4 +746,36 @@ describe("server crawler collection", () => {
     expect(onError).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["/sitemap.xml", true],
+    ["/maps/sitemap-news.2027_en.xml", true],
+    ["/sitemap_archive-en.xml", true],
+    ["/sitemap-.xml", false],
+    ["/sitemap..xml", false],
+    ["/sitemap-news.txt", false],
+  ])(
+    "recognizes sitemap requests by filename at %s",
+    async (path, expected) => {
+      const fetcher = vi.fn(async () => receipt(["sitemap"]));
+      const client = createInsightFlare({
+        host: "https://example.com",
+        siteId: "site",
+        apiKey: "key",
+        fetch: fetcher,
+      });
+      const origin = new Request(`https://docs.example.com${path}`, {
+        headers: { "user-agent": request.userAgent },
+      });
+      const response = new Response(null, {
+        headers: { "content-type": "application/octet-stream" },
+      });
+
+      expect(
+        client.collectAIRequest(origin, response, { requestId: "sitemap" }),
+      ).toBe(expected);
+      await expect(client.shutdown()).resolves.toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(Number(expected));
+    },
+  );
 });

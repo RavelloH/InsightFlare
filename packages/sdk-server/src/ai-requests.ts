@@ -15,7 +15,7 @@ const sensitivePath =
 const staticAsset =
   /\.(?:m?js|css|map|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf|otf|mp[34]|webm|wav|zip)(?:$|\/)/iu;
 const crawlerFile =
-  /(?:^|\/)(?:robots\.txt|sitemap(?:[-_.][\w-]+)*\.xml|llms(?:-full)?\.txt)$/iu;
+  /(?:^|\/)(?:robots\.txt|sitemap(?:[-_][\w-]+)?(?:\.[\w-]+)*\.xml|llms(?:-full)?\.txt)$/iu;
 const documentType =
   /^(?:text\/(?:html|markdown|plain|xml)|application\/(?:pdf|xhtml\+xml|xml))$/iu;
 
