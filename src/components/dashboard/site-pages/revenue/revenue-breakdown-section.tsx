@@ -192,20 +192,16 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       { id: "orders", label: labels.orders },
       { id: "aov", label: labels.averageOrderValue },
       { id: "rpv", label: labels.revenuePerVisitorShort },
-      { id: "refunds", label: labels.refunds, defaultVisible: false },
-      {
-        id: "visitors",
-        label: messages.common.visitors,
-        defaultVisible: false,
-      },
+      { id: "refunds", label: labels.refunds },
+      { id: "visitors", label: messages.common.visitors },
+      { id: "cvr", label: labels.conversionRate },
       { id: "buyers", label: labels.buyers, defaultVisible: false },
-      { id: "cvr", label: labels.conversionRate, defaultVisible: false },
       { id: "share", label: labels.grossShare, defaultVisible: false },
     ],
     [labels, messages],
   );
   const chosenColumns = useAnalyticsTableColumns({
-    storageKey: `insightflare:analytics-table-columns:revenue-${tabs[0].value}`,
+    storageKey: `insightflare:analytics-table-columns:revenue-breakdown-${tabs[0].value}`,
     columns: definitions,
   });
   const measures = useMemo(() => {
@@ -422,6 +418,7 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
           />
         ) : (
           <AnalyticsTableColumnSettings
+            compact
             columns={definitions.filter(
               ({ id }) => showsVisitors || !OF_VISITORS.has(id),
             )}

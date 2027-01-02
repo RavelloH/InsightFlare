@@ -1,13 +1,7 @@
 import { memo, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@insightflare/ui/card";
-import { Clickable } from "@insightflare/ui/clickable";
+import { Card, CardContent, CardTitle } from "@insightflare/ui/card";
 import { Spinner } from "@insightflare/ui/spinner";
 import { RiArrowDownSLine, RiArrowUpSLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
@@ -130,25 +124,25 @@ export const RevenueDistributionSection = memo(
       </div>
     );
 
+    // The gap of a card would stay below the title while nothing is open.
     return (
-      <Card>
-        <CardHeader>
-          <Clickable
-            className="flex w-full items-center justify-between gap-2 text-left"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-          >
-            <CardTitle>{labels.distribution}</CardTitle>
-            {open ? (
-              <RiArrowUpSLine className="size-4" />
-            ) : (
-              <RiArrowDownSLine className="size-4" />
-            )}
-          </Clickable>
-        </CardHeader>
+      <Card className="gap-0 py-0">
+        <button
+          type="button"
+          className="flex w-full cursor-pointer items-center justify-between gap-2 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <CardTitle>{labels.distribution}</CardTitle>
+          {open ? (
+            <RiArrowUpSLine className="size-4" />
+          ) : (
+            <RiArrowDownSLine className="size-4" />
+          )}
+        </button>
         <AutoResizer>
           {open ? (
-            <CardContent>
+            <CardContent className="pb-4">
               <AutoTransition>
                 <div key={data ? "data" : "loading"}>{content}</div>
               </AutoTransition>
