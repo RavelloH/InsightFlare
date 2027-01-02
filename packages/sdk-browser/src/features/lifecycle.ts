@@ -18,10 +18,14 @@ declare const cfg: RuntimeConfig;
   let hiddenAt = 0;
   const mark = (visit: Visit, at = 0) => {
     visit.hidden_ = at;
-    visitRecord(visit, {
-      kind: "visibility",
-      state: at ? "hidden" : "visible",
-    });
+    visitRecord(
+      visit,
+      {
+        kind: "visibility",
+        state: at ? "hidden" : "visible",
+      },
+      at,
+    );
   };
   hideHooks.push((unload, timestamp) => {
     const visit = S.visit_;
@@ -55,7 +59,6 @@ declare const cfg: RuntimeConfig;
     if ((event as PageTransitionEvent).persisted && S.visit_?.left_)
       startVisit("restore"); // referrer: the restored page
   });
-  S.modes_.push(() => (hiddenAt = 0));
   const next = S.onVisit_;
   S.onVisit_ = (visit) => {
     if (document.hidden && !S.hiding_ && !visit.restored_ && !off(F))

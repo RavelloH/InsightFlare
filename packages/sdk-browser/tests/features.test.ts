@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
+import {
+  type CollectBatchV1,
+  type CollectRecordV1,
+  validateCollectBatchV1,
+} from "@insightflare/sdk-core/collect-batch-v1";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { toLegacyPayload } from "@/lib/edge/collector/submit";
+import { HIDDEN_LEAVE_GRACE_MS } from "@/lib/edge/ingest/constants";
+import { normalizeIngestRecord } from "@/lib/edge/ingest/record-normalize";
+import { applyCoreLine } from "@/lib/edge/ingest/v2/reducer";
+import { createReducerState } from "@/lib/edge/ingest/v2/state";
 import { load } from "./harness";
 
 const DEFAULT: TrackerFeature[] = [
@@ -542,6 +551,146 @@ describe("visit lifecycle", () => {
       ["visibility", "visible", 2],
     ]);
     await allValid(revoked);
+  });
+
+  it("preserves actual hidden occurredAt across async DOM boot through the LogDO reducer", async () => {
+    async function reduceHiddenTimeout(t: ReturnType<typeof load>) {
+      await allValid(t);
+      const state = createReducerState();
+      let seq = 1;
+      const receivedAt = Date.now();
+      for (const entry of t.sent) {
+        const batch = entry.body as unknown as CollectBatchV1;
+        for (const record of batch.records as CollectRecordV1[]) {
+          const client = toLegacyPayload(batch, record);
+          const normalized = await normalizeIngestRecord(
+            {
+              trace: { id: "trace", source: "submit", acceptedAt: receivedAt },
+              request: {
+                method: "POST",
+                url: "https://collector.test/submit",
+                headers: { "user-agent": "Mozilla/5.0" },
+                body: "",
+                receivedAt,
+                cf: { country: "US" },
+              },
+              client,
+            },
+            {
+              env: {
+                MAIN_SECRET: "0123456789abcdef0123456789abcdef",
+                SESSION_WINDOW_MINUTES: "30",
+              },
+              getVisitContext: async () => null,
+              findRecentVisitorSession: async () => null,
+              insertBufferedCustomEvent: () => true,
+            },
+          );
+          expect(normalized.record).not.toBeNull();
+          if (normalized.record?.kind === "pageview") {
+            applyCoreLine(state, {
+              s: seq++,
+              t: receivedAt,
+              k: "pv",
+              r: normalized.record,
+              w: 30 * 60_000,
+              submitParent: true,
+            });
+          } else if (normalized.record?.kind === "visibility") {
+            applyCoreLine(state, {
+              s: seq++,
+              t: receivedAt,
+              k: "vis",
+              r: normalized.record,
+            });
+          }
+        }
+      }
+      const [visitId] = [...state.visits.keys()];
+      expect(visitId).toBeTruthy();
+      const visit = state.visits.get(visitId)!;
+      expect(visit.status).toBe("hidden_pending");
+      const fin = applyCoreLine(state, {
+        s: seq++,
+        t: receivedAt + HIDDEN_LEAVE_GRACE_MS,
+        k: "fin",
+        ids: [visitId],
+        cold: [],
+        sess: [],
+      });
+      return { visit, frozen: fin.frozen[0] };
+    }
+
+    // Case A: document already hidden at startup (T+0), DOM ready at T+20s.
+    const startA = Date.now();
+    const hiddenAtBoot = load(["visitor", "pageview", "lifecycle"], {
+      hidden: true,
+      readyState: "loading",
+    });
+    vi.advanceTimersByTime(20_000);
+    hiddenAtBoot.domReady();
+    const recordsA = await hiddenAtBoot.records();
+    expect(recordsA.map((record) => record.kind)).toEqual([
+      "pageview",
+      "visibility",
+    ]);
+    expect(recordsA[0]).toMatchObject({
+      kind: "pageview",
+      startedAt: startA,
+      occurredAt: startA,
+    });
+    expect(recordsA[1]).toMatchObject({
+      kind: "visibility",
+      state: "hidden",
+      revision: 1,
+      visitId: recordsA[0].visitId,
+      occurredAt: startA,
+    });
+    const reducedA = await reduceHiddenTimeout(hiddenAtBoot);
+    expect(reducedA.frozen).toMatchObject({
+      visitId: recordsA[0].visitId,
+      status: "complete",
+      durationSource: "hidden",
+      exitReason: "hidden_timeout",
+      durationMs: 0,
+    });
+    await hiddenAtBoot.close();
+
+    // Case B: starts visible at T+0, hides at T+2s, DOM ready at T+20s.
+    const startB = Date.now();
+    const hiddenBeforeDom = load(["visitor", "pageview", "lifecycle"], {
+      readyState: "loading",
+    });
+    vi.advanceTimersByTime(2_000);
+    hiddenBeforeDom.hide();
+    vi.advanceTimersByTime(18_000);
+    hiddenBeforeDom.domReady();
+    const recordsB = await hiddenBeforeDom.records();
+    expect(recordsB.map((record) => record.kind)).toEqual([
+      "pageview",
+      "visibility",
+    ]);
+    expect(recordsB[0]).toMatchObject({
+      kind: "pageview",
+      startedAt: startB,
+      occurredAt: startB,
+    });
+    expect(recordsB[1]).toMatchObject({
+      kind: "visibility",
+      state: "hidden",
+      revision: 1,
+      visitId: recordsB[0].visitId,
+      occurredAt: startB + 2_000,
+    });
+    const reducedB = await reduceHiddenTimeout(hiddenBeforeDom);
+    expect(reducedB.frozen).toMatchObject({
+      visitId: recordsB[0].visitId,
+      status: "complete",
+      durationSource: "hidden",
+      exitReason: "hidden_timeout",
+      durationMs: 2_000,
+    });
+    await hiddenBeforeDom.close();
   });
 });
 
