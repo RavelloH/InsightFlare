@@ -74,7 +74,7 @@ describe("notification channel senders", () => {
       [new Response("secret", { status: 302 }), "permanent"],
       [new Response("secret", { status: 404 }), "permanent"],
       [new Response("secret", { status: 503 }), "retryable"],
-      [new Error("https://hooks.example.com/in"), "retryable"],
+      [new Error("https://hooks.example.com/in"), "unknown"],
     ] as const) {
       answer(response);
       const result = await sendToNotificationChannel(webhook, message);

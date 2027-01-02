@@ -26,8 +26,9 @@ async function readStart(response: Response): Promise<string> {
     while (size < RESPONSE_LIMIT) {
       const { done, value } = await reader.read();
       if (done) break;
-      size += value.byteLength;
-      text += decoder.decode(value, { stream: true });
+      const start = value.subarray(0, RESPONSE_LIMIT - size);
+      size += start.byteLength;
+      text += decoder.decode(start, { stream: true });
     }
   } catch {
     /* The status has already been answered. */
@@ -62,7 +63,8 @@ export async function postNotification(
       signal,
     });
   } catch {
-    return { outcome: signal.aborted ? "unknown" : "retryable", body: "" };
+    // The connection can break after the receiver has taken the request.
+    return { outcome: "unknown", body: "" };
   }
   const retryAfter = Number(response.headers.get("retry-after"));
   return {
