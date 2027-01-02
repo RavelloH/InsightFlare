@@ -2378,6 +2378,12 @@ retention:
   searchEvents: Search events
   loadingEvents: Loading events
   noEvents: No events
+  exportCsv: Export CSV
+  exportRange: Range
+  exportPeriod: Period
+  exportComplete: Complete
+  exportYes: "Yes"
+  exportNo: "No"
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.

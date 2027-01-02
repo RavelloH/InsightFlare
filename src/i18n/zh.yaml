@@ -2359,6 +2359,12 @@ retention:
   searchEvents: 搜索事件
   loadingEvents: 正在加载事件
   noEvents: 没有事件
+  exportCsv: 导出 CSV
+  exportRange: 范围
+  exportPeriod: 周期序号
+  exportComplete: 周期已结束
+  exportYes: 是
+  exportNo: 否
 geo:
   title: 位置分析
   subtitle: 分析各地点的访问表现

@@ -431,6 +431,8 @@ export interface RetentionMatrixProps {
    * title (e.g. custom dashboard cards). The analysis page is unchanged.
    */
   readonly embedded?: boolean;
+  /** Controls at the end of the card header. */
+  readonly actions?: ReactNode;
   readonly valueMode?: RetentionValueMode;
   readonly selectedPeriod?: number | null;
   /** Makes period headers selectable. */
@@ -450,6 +452,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
   embedded = false,
   annotations,
   annotationWindow,
+  actions,
   valueMode = "rate",
   selectedPeriod = null,
   onSelectPeriod,
@@ -962,6 +965,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
             />
           </span>
           <span>{labels.legendHigh}</span>
+          {actions}
         </div>
       </CardHeader>
       <CardContent className="px-0">{body}</CardContent>

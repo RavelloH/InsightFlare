@@ -2362,6 +2362,12 @@ retention:
   searchEvents: 搜尋事件
   loadingEvents: 正在載入事件
   noEvents: 沒有事件
+  exportCsv: 匯出 CSV
+  exportRange: 範圍
+  exportPeriod: 週期序號
+  exportComplete: 週期已結束
+  exportYes: 是
+  exportNo: 否
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現

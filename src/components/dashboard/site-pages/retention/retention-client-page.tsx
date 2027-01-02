@@ -8,10 +8,17 @@ import {
   type RetentionValueMode,
   toggleRetentionCohort,
 } from "@insightflare/product-ui/retention";
+import { downloadCsv } from "@insightflare/product-ui/tabbed-table";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Clickable } from "@insightflare/ui/clickable";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { PageHeading } from "@insightflare/ui/page-heading";
-import { RiPulseLine, RiRepeat2Line } from "@remixicon/react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import { RiDownloadLine, RiPulseLine, RiRepeat2Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
@@ -37,6 +44,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
+import { buildRetentionCsv } from "./export";
 import {
   buildRetentionComparisonViewModel,
   buildRetentionViewModel,
@@ -211,6 +219,22 @@ export function RetentionClientPage({
     [selectedCohorts, viewModel],
   );
   const isEmpty = !resolvedLoading && !error && viewModel.cohorts.length === 0;
+  const exportCsv = () => {
+    const sides = comparisonViewModel
+      ? [
+          {
+            name: messages.dashboardHeader.compareCurrentPeriod,
+            viewModel,
+          },
+          { name: comparisonLabel, viewModel: comparisonViewModel.comparison },
+        ]
+      : [{ viewModel }];
+    const day = (value: number) => new Date(value).toISOString().slice(0, 10);
+    downloadCsv(
+      `retention-${day(timeWindow.from)}-${day(timeWindow.to)}`,
+      buildRetentionCsv(sides, labels, timeWindow.timeZone),
+    );
+  };
   const bodyState = resolvedLoading
     ? "loading"
     : error
@@ -286,6 +310,22 @@ export function RetentionClientPage({
               comparisonLabel={comparisonLabel}
               loading={resolvedLoading}
               loadingShape={loadingShape}
+              actions={
+                resolvedLoading ? null : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Clickable
+                        className="size-6 text-muted-foreground hover:text-foreground"
+                        onClick={exportCsv}
+                        aria-label={labels.exportCsv}
+                      >
+                        <RiDownloadLine className="size-4" />
+                      </Clickable>
+                    </TooltipTrigger>
+                    <TooltipContent>{labels.exportCsv}</TooltipContent>
+                  </Tooltip>
+                )
+              }
               valueMode={valueMode}
               selectedPeriod={selectedPeriod}
               onSelectPeriod={(index) => {

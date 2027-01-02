@@ -2363,6 +2363,12 @@ retention:
   searchEvents: イベントを検索
   loadingEvents: イベントを読み込み中
   noEvents: イベントがありません
+  exportCsv: CSV を書き出す
+  exportRange: 範囲
+  exportPeriod: 期間番号
+  exportComplete: 期間終了
+  exportYes: はい
+  exportNo: いいえ
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。
