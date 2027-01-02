@@ -33,6 +33,15 @@ function parseDemoRetentionGranularity(
   }
   return "week";
 }
+/** The visitors of a period who are in no later one of their cohort. */
+function lastVisitorIds(
+  periods: ReadonlyMap<number, ReadonlySet<string>>,
+  index: number,
+  visitorIds: ReadonlySet<string>,
+): string[] {
+  const later = [...periods].filter(([other]) => other > index);
+  return [...visitorIds].filter((id) => !later.some(([, ids]) => ids.has(id)));
+}
 export function generateDemoRetention(
   siteId: string,
   params: Record<string, string | number>,
@@ -104,10 +113,18 @@ export function generateDemoRetention(
               0,
               Math.round(weightedVisitorCount(dataset, visitorIds)),
             );
+            const last = lastVisitorIds(periods, index, visitorIds);
             return {
               index,
               visitors,
               rate: size > 0 ? visitors / size : 0,
+              ...(last.length
+                ? {
+                    lastVisitors: Math.round(
+                      weightedVisitorCount(dataset, last),
+                    ),
+                  }
+                : {}),
             };
           }),
       };
@@ -184,7 +201,19 @@ function demoEventRetention(
           .sort(([left], [right]) => left - right)
           .map(([index, visitorIds]) => {
             const visitors = Math.max(0, Math.round(weight(visitorIds)));
-            return { index, visitors, rate: size > 0 ? visitors / size : 0 };
+            const last = lastVisitorIds(
+              periodsByCohort.get(bucket)!,
+              index,
+              visitorIds,
+            );
+            return {
+              index,
+              visitors,
+              rate: size > 0 ? visitors / size : 0,
+              ...(last.length
+                ? { lastVisitors: Math.round(weight(last)) }
+                : {}),
+            };
           }),
       };
     })

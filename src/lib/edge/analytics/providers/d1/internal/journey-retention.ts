@@ -33,6 +33,18 @@ export interface RetentionEvents {
   readonly returnEvent?: string;
 }
 
+interface PeriodCounts {
+  readonly visitors: number;
+  readonly lastVisitors: number;
+}
+
+function periodCounts(row: Record<string, unknown>): PeriodCounts {
+  return {
+    visitors: Number(row.visitors ?? 0),
+    lastVisitors: Number(row.lastVisitors ?? 0),
+  };
+}
+
 export async function queryRetentionFromD1(
   env: Env,
   siteId: string,
@@ -79,13 +91,14 @@ visit_buckets AS (
   WHERE visitor_id != ''
 ),
 visitor_periods AS (
-  SELECT visitor_id, MIN(bucket) AS cohort_bucket,
+  SELECT visitor_id, MIN(bucket) AS cohort_bucket, MAX(bucket) AS last_bucket,
     json_group_array(DISTINCT bucket) AS periods
   FROM visit_buckets
   WHERE bucket IS NOT NULL
   GROUP BY visitor_id
 )
-SELECT cohort_bucket AS cohortBucket, j.value AS visitBucket, COUNT(*) AS visitors
+SELECT cohort_bucket AS cohortBucket, j.value AS visitBucket, COUNT(*) AS visitors,
+  SUM(j.value = last_bucket) AS lastVisitors
 FROM visitor_periods CROSS JOIN json_each(periods) j
 GROUP BY cohort_bucket, j.value
 ORDER BY cohort_bucket ASC, j.value ASC
@@ -104,10 +117,12 @@ visitor_buckets AS (
   GROUP BY visitor_id, bucket
 ),
 cohort_buckets AS (
-  SELECT bucket, MIN(bucket) OVER (PARTITION BY visitor_id) AS cohort_bucket
+  SELECT bucket, MIN(bucket) OVER (PARTITION BY visitor_id) AS cohort_bucket,
+    MAX(bucket) OVER (PARTITION BY visitor_id) AS last_bucket
   FROM visitor_buckets
 )
-SELECT cohort_bucket AS cohortBucket, bucket AS visitBucket, COUNT(*) AS visitors
+SELECT cohort_bucket AS cohortBucket, bucket AS visitBucket, COUNT(*) AS visitors,
+  SUM(bucket = last_bucket) AS lastVisitors
 FROM cohort_buckets
 GROUP BY cohort_bucket, bucket
 ORDER BY cohort_bucket ASC, bucket ASC
@@ -138,7 +153,8 @@ cohort_assign AS (
 visitor_buckets AS MATERIALIZED (
   SELECT
     av.visitor_id,
-    av.bucket
+    av.bucket,
+    MAX(av.bucket) OVER (PARTITION BY av.visitor_id) AS last_bucket
   FROM all_visits av
   INNER JOIN cohort_assign ca ON ca.visitor_id = av.visitor_id
   WHERE av.bucket IS NOT NULL AND av.bucket >= ca.cohort_bucket
@@ -147,7 +163,8 @@ visitor_buckets AS MATERIALIZED (
 SELECT
   cohort_bucket AS cohortBucket,
   vb.bucket AS visitBucket,
-  COUNT(*) AS visitors
+  COUNT(*) AS visitors,
+  SUM(vb.bucket = vb.last_bucket) AS lastVisitors
 FROM visitor_buckets vb
 JOIN cohort_assign ca ON vb.visitor_id = ca.visitor_id
 GROUP BY cohort_bucket, vb.bucket
@@ -169,7 +186,7 @@ ${cohortSql}
 
   const cohortMap = new Map<
     number,
-    { size: number; periods: Map<number, number> }
+    { size: number; periods: Map<number, PeriodCounts> }
   >();
   for (const row of rows) {
     const cb = Number(row.cohortBucket ?? 0);
@@ -180,7 +197,7 @@ ${cohortSql}
       cohortMap.set(cb, { size: 0, periods: new Map() });
     }
     const cohort = cohortMap.get(cb)!;
-    cohort.periods.set(vb, visitors);
+    cohort.periods.set(vb, periodCounts(row));
     if (vb === cb) cohort.size = visitors;
   }
 
@@ -193,10 +210,11 @@ ${cohortSql}
         size,
         periods: Array.from(periods.entries())
           .sort(([a], [b]) => a - b)
-          .map(([vb, visitors]) => ({
+          .map(([vb, { visitors, lastVisitors }]) => ({
             index: Math.max(0, vb - bucket),
             visitors,
             rate: size > 0 ? visitors / size : 0,
+            ...(lastVisitors > 0 ? { lastVisitors } : {}),
           })),
       })),
   };
@@ -235,18 +253,21 @@ cohort_assign AS MATERIALIZED (
   GROUP BY visitor_id
 ),
 activity AS (
-  SELECT eb.visitor_id, eb.bucket
+  SELECT eb.visitor_id, eb.bucket,
+    MAX(eb.bucket) OVER (PARTITION BY eb.visitor_id) AS last_bucket
   FROM event_buckets eb
   JOIN cohort_assign ca ON ca.visitor_id = eb.visitor_id
   WHERE eb.bucket IS NOT NULL AND eb.bucket >= ca.cohort_bucket${events.returnEvent ? " AND eb.event_key = ?" : ""}
   GROUP BY eb.visitor_id, eb.bucket
 )
-SELECT ca.cohort_bucket AS cohortBucket, a.bucket AS visitBucket, COUNT(*) AS visitors
+SELECT ca.cohort_bucket AS cohortBucket, a.bucket AS visitBucket, COUNT(*) AS visitors,
+  SUM(a.bucket = a.last_bucket) AS lastVisitors
 FROM activity a
 JOIN cohort_assign ca ON ca.visitor_id = a.visitor_id
 GROUP BY ca.cohort_bucket, a.bucket
 UNION ALL
-SELECT cohort_bucket AS cohortBucket, -1 AS visitBucket, COUNT(*) AS visitors
+SELECT cohort_bucket AS cohortBucket, -1 AS visitBucket, COUNT(*) AS visitors,
+  0 AS lastVisitors
 FROM cohort_assign
 GROUP BY cohort_bucket
 `;
@@ -258,7 +279,7 @@ GROUP BY cohort_bucket
   ]);
   const cohortMap = new Map<
     number,
-    { size: number; periods: Map<number, number> }
+    { size: number; periods: Map<number, PeriodCounts> }
   >();
   for (const row of rows) {
     const cb = Number(row.cohortBucket ?? 0);
@@ -267,7 +288,7 @@ GROUP BY cohort_bucket
     const cohort = cohortMap.get(cb) ?? { size: 0, periods: new Map() };
     cohortMap.set(cb, cohort);
     if (vb < 0) cohort.size = visitors;
-    else cohort.periods.set(vb, visitors);
+    else cohort.periods.set(vb, periodCounts(row));
   }
   return {
     granularity,
@@ -278,10 +299,11 @@ GROUP BY cohort_bucket
         size,
         periods: Array.from(periods.entries())
           .sort(([a], [b]) => a - b)
-          .map(([vb, visitors]) => ({
+          .map(([vb, { visitors, lastVisitors }]) => ({
             index: Math.max(0, vb - cohortBucket),
             visitors,
             rate: size > 0 ? visitors / size : 0,
+            ...(lastVisitors > 0 ? { lastVisitors } : {}),
           })),
       })),
   };

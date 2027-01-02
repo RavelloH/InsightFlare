@@ -407,6 +407,30 @@ describe("dashboard domain model helpers", () => {
       rate: null,
     });
     expect(retentionAverageAt(current, 0).rate).toBe(1);
+    // "Period or later" adds up last returns, including periods with no row.
+    const later = buildRetentionViewModel(
+      {
+        ...payload,
+        cohorts: [
+          {
+            ...cohort,
+            periods: [
+              { index: 0, visitors: 4, rate: 1, lastVisitors: 1 },
+              { index: 2, visitors: 3, rate: 0.75, lastVisitors: 3 },
+            ],
+          },
+        ],
+      },
+      "en",
+      messages,
+      retentionLabels,
+      "day",
+      window,
+      "onOrAfter",
+    );
+    expect(later.cohorts[0]?.cells.map((cell) => cell.visitors)).toEqual([
+      4, 3, 3,
+    ]);
     // Nobody returned within the first period, so the server sends no row.
     const noSamePeriodReturn = buildRetentionViewModel(
       { ...payload, cohorts: [{ ...cohort, periods: [] }] },

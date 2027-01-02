@@ -645,6 +645,8 @@ export interface RetentionResult {
       readonly index: number;
       readonly visitors: number;
       readonly rate: number;
+      /** Of those, the ones who did not return again in the range. */
+      readonly lastVisitors?: number;
     }[];
   }[];
 }

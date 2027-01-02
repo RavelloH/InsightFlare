@@ -1,7 +1,15 @@
 import { useState } from "react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
 import { useQuery } from "@tanstack/react-query";
 
 import { SearchablePicker } from "@/components/dashboard/common/searchable-picker";
+import type { RetentionCalculation } from "@/components/dashboard/site-pages/retention/model";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
@@ -76,6 +84,31 @@ function EventChoice({
       onSearch={setSearch}
       onChange={onChange}
     />
+  );
+}
+
+export function RetentionCalculationSelect({
+  labels,
+  value,
+  onChange,
+}: {
+  readonly labels: AppMessages["retention"];
+  readonly value: RetentionCalculation;
+  readonly onChange: (value: RetentionCalculation) => void;
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => onChange(next as RetentionCalculation)}
+    >
+      <SelectTrigger aria-label={labels.calculation}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="exact">{labels.calculationExact}</SelectItem>
+        <SelectItem value="onOrAfter">{labels.calculationOnOrAfter}</SelectItem>
+      </SelectContent>
+    </Select>
   );
 }
 

@@ -148,6 +148,27 @@ export function cohortOpenPeriod(
   return end > Math.min(toMs, Date.now()) + 1000 ? latest : -1;
 }
 
+/** `exact` counts a return in the period, `onOrAfter` one from it onwards. */
+export type RetentionCalculation = "exact" | "onOrAfter";
+
+/** Replaces each period by everyone whose last return was there or later. */
+function onOrAfterPeriods(
+  periods: RetentionData["cohorts"][number]["periods"],
+  size: number,
+  maxIndex: number,
+): RetentionData["cohorts"][number]["periods"] {
+  const last = new Map(
+    periods.map((period) => [period.index, period.lastVisitors ?? 0]),
+  );
+  const result: RetentionData["cohorts"][number]["periods"] = [];
+  let visitors = 0;
+  for (let index = maxIndex; index >= 0; index -= 1) {
+    visitors += last.get(index) ?? 0;
+    result.push({ index, visitors, rate: size > 0 ? visitors / size : 0 });
+  }
+  return result;
+}
+
 export function buildRetentionViewModel(
   payload: RetentionData | null,
   locale: Locale,
@@ -155,6 +176,7 @@ export function buildRetentionViewModel(
   labels: RetentionCopy,
   requestedGranularity: RetentionGranularity,
   window: TimeWindow,
+  calculation: RetentionCalculation = "exact",
 ): RetentionViewModel {
   const granularity = normalizeGranularity(
     String(payload?.granularity || requestedGranularity),
@@ -203,8 +225,12 @@ export function buildRetentionViewModel(
       granularity,
       window.timeZone,
     );
+    const periods =
+      calculation === "onOrAfter"
+        ? onOrAfterPeriods(cohort.periods, size, maxIndex)
+        : cohort.periods;
     const periodMap = new Map(
-      cohort.periods.map((period) => [
+      periods.map((period) => [
         Number(period.index ?? 0),
         {
           visitors: Math.max(0, Number(period.visitors ?? 0)),

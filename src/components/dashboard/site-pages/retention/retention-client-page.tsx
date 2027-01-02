@@ -50,7 +50,10 @@ import {
   buildRetentionViewModel,
   retentionLoadingShape,
 } from "./model";
-import { RetentionBehaviorBar } from "./retention-behavior-bar";
+import {
+  RetentionBehaviorBar,
+  RetentionCalculationSelect,
+} from "./retention-behavior-bar";
 interface RetentionClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -68,7 +71,6 @@ export function RetentionClientPage({
   pathname,
 }: RetentionClientPageProps) {
   const labels = messages.retention;
-  const viewLabels = useMemo(() => buildRetentionLabels(messages), [messages]);
   const { filters, window: timeWindow } = useDashboardQuery() as {
     filters: FilterDocument;
     window: TimeWindow;
@@ -88,6 +90,14 @@ export function RetentionClientPage({
   };
   const startEvent = eventParam("startEvent");
   const returnEvent = eventParam("returnEvent");
+  const calculation =
+    searchParams.get("retentionMode") === "onOrAfter" ? "onOrAfter" : "exact";
+  const viewLabels = useMemo(() => {
+    const base = buildRetentionLabels(messages);
+    if (calculation === "exact") return base;
+    const hint = messages.retention.onOrAfterHint;
+    return { ...base, curveSubtitle: hint, matrixSubtitle: hint };
+  }, [messages, calculation]);
   const granularity = timeWindow.interval;
   const setParam = useCallback(
     (name: string, value: string) => {
@@ -176,8 +186,17 @@ export function RetentionClientPage({
         labels,
         granularity,
         timeWindow,
+        calculation,
       ),
-    [currentData, locale, messages, labels, granularity, timeWindow],
+    [
+      currentData,
+      locale,
+      messages,
+      labels,
+      granularity,
+      timeWindow,
+      calculation,
+    ],
   );
   const comparisonViewModel = useMemo(() => {
     if (!comparisonQuery || !queryData?.comparison) return null;
@@ -188,6 +207,7 @@ export function RetentionClientPage({
       labels,
       granularity,
       comparisonQuery.window,
+      calculation,
     );
     return buildRetentionComparisonViewModel(
       viewModel,
@@ -197,6 +217,7 @@ export function RetentionClientPage({
       granularity,
     );
   }, [
+    calculation,
     comparisonQuery,
     granularity,
     labels,
@@ -249,17 +270,26 @@ export function RetentionClientPage({
         title={messages.retention.title}
         subtitle={messages.retention.subtitle}
         actions={
-          eventsAvailable ? (
-            <RetentionBehaviorBar
-              siteId={siteId}
-              window={timeWindow}
+          <>
+            {eventsAvailable ? (
+              <RetentionBehaviorBar
+                siteId={siteId}
+                window={timeWindow}
+                labels={labels}
+                startEvent={startEvent}
+                returnEvent={returnEvent}
+                onStartEventChange={(value) => setParam("startEvent", value)}
+                onReturnEventChange={(value) => setParam("returnEvent", value)}
+              />
+            ) : null}
+            <RetentionCalculationSelect
               labels={labels}
-              startEvent={startEvent}
-              returnEvent={returnEvent}
-              onStartEventChange={(value) => setParam("startEvent", value)}
-              onReturnEventChange={(value) => setParam("returnEvent", value)}
+              value={calculation}
+              onChange={(value) =>
+                setParam("retentionMode", value === "exact" ? "" : value)
+              }
             />
-          ) : undefined
+          </>
         }
       />
 

@@ -2368,6 +2368,10 @@ retention:
   exportComplete: 週期已結束
   exportYes: 是
   exportNo: 否
+  calculation: 計算方式
+  calculationExact: 當期回訪
+  calculationOnOrAfter: 當期或之後
+  onOrAfterHint: 在該週期或之後回訪過的比例，統計到所選範圍末端。越早的群組追蹤時間越長。
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現

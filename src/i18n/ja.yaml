@@ -2369,6 +2369,10 @@ retention:
   exportComplete: 期間終了
   exportYes: はい
   exportNo: いいえ
+  calculation: 計算方法
+  calculationExact: 期間内
+  calculationOnOrAfter: 期間以降
+  onOrAfterHint: その期間以降に戻った割合です（選択範囲の終わりまで）。早いコホートほど追跡期間が長くなります。
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。

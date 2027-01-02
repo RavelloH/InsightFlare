@@ -168,6 +168,8 @@ export interface RetentionData {
       index: number;
       visitors: number;
       rate: number;
+      /** Of those, the ones who did not return again in the range. */
+      lastVisitors?: number;
     }>;
   }>;
 }
