@@ -34,8 +34,9 @@ const HELP = `Usage: pnpm cost <command>
       ${RESOURCES.join(", ")}
 
 collect needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN with read access to
-Account Analytics, Workers Scripts, Workers Observability and D1. It takes a few
-minutes, because the log API limits how much it scans.
+Account Analytics, Workers Scripts, Workers Observability and D1. The Worker's logs
+must have been on for the whole window. It takes a few minutes, because the log API
+limits how much it scans.
 `;
 
 const read = (file: string | undefined) => {
