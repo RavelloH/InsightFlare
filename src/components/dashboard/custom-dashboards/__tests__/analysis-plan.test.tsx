@@ -276,12 +276,14 @@ it("lets a field be taken back after all of them were chosen", async () => {
   const list = "Records by link and target";
   expect(chosen()).toEqual(["/form", "/link", "/target"]);
   expect(titles()).toContain(list);
+  const before = titles();
   await press("target");
   expect(chosen()).toEqual(["/form", "/link"]);
   expect(titles()).not.toContain(list);
   await press("target");
   expect(chosen()).toEqual(["/form", "/link", "/target"]);
-  expect(titles()).toContain(list);
+  // Back where it was, and not with the name crossed by its own address.
+  expect(titles()).toEqual(before);
   await press("link");
   expect(chosen()).toEqual(["/form", "/target"]);
 });

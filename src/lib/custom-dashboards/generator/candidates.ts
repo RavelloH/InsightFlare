@@ -383,10 +383,15 @@ export function collectCandidates(
         }),
       );
   }
+  // What only says more about a field is no second one to cross it with.
+  const further = [...details.values()];
   const [across, ...others] = picked(
     dimensions.filter(
-      ({ path, kinds, counted }) =>
-        counted && kinds <= MOST_GROUPS && !units.has(path),
+      (entry) =>
+        entry.counted &&
+        entry.kinds <= MOST_GROUPS &&
+        !units.has(entry.path) &&
+        !further.includes(entry),
     ),
     fields,
     Infinity,
