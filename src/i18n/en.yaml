@@ -3563,6 +3563,8 @@ notificationCenter:
     skipped: skipped
     failed: failed
     created: created
+    pending: pending
+    unknown: unknown
   emailSkipReasons:
     user_preference_disabled: email disabled by user preference
     system_email_unconfigured: system email is not configured
@@ -3571,6 +3573,11 @@ notificationCenter:
     provider_failed: provider rejected the message
     network_failed: unable to reach email provider
     unknown: unknown reason
+    address_changed: the recipient address changed
+    recipient_changed: the recipient can no longer receive this
+    rule_changed: the rule changed or was turned off
+    stale: waited too long to be sent
+    not_checked: could not be checked before sending
   typeFilterLabel: Type
   severityFilterLabel: Severity
   allTypes: All types
@@ -8099,6 +8106,8 @@ notificationChannels:
       accepted: "Accepted"
       failed: "Failed"
       unknown: "Unknown"
+      pending: "Pending"
+      skipped: "Skipped"
   columns:
     name: "Name"
     platform: "Platform"

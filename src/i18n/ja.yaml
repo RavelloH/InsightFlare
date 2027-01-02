@@ -3506,6 +3506,8 @@ notificationCenter:
     skipped: スキップ
     failed: 失敗
     created: 作成済み
+    pending: 送信待ち
+    unknown: 結果不明
   emailSkipReasons:
     user_preference_disabled: ユーザー設定でメールが無効です
     system_email_unconfigured: システムメールが設定されていません
@@ -3514,6 +3516,11 @@ notificationCenter:
     provider_failed: プロバイダーがメッセージを拒否しました
     network_failed: メールプロバイダーに接続できません
     unknown: 不明な理由
+    address_changed: 宛先アドレスが変更されました
+    recipient_changed: 受信者はこの内容を受け取る権限がなくなりました
+    rule_changed: ルールが変更または無効化されました
+    stale: 送信待ちの期限を過ぎました
+    not_checked: 送信前の確認に失敗しました
   typeFilterLabel: 種別
   severityFilterLabel: 重要度
   allTypes: すべての種別
@@ -7996,6 +8003,8 @@ notificationChannels:
       accepted: "受理済み"
       failed: "失敗"
       unknown: "結果不明"
+      pending: "送信待ち"
+      skipped: "スキップ"
   columns:
     name: "名前"
     platform: "プラットフォーム"

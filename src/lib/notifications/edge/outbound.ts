@@ -59,11 +59,12 @@ export async function postNotification(
   url: string,
   headers: Record<string, string>,
   body: string,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<NotificationResponse> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetchImpl(url, {
       method: "POST",
       headers,
       body,

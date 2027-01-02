@@ -150,6 +150,41 @@ export function buildChannelContent(
   }
 }
 
+/**
+ * What a channel may see, as the mail layout takes it. Rule names stay out, as
+ * they do for every other channel.
+ */
+export function buildChannelDetail(
+  input: ChannelContentInput,
+): NotificationDetail {
+  const { disclosure, type, severity, data, locale, timeZone } = input;
+  if (disclosure === "full") {
+    try {
+      const detail = notificationDetail(
+        { type, severity, data, title: "", summary: "", bodyText: "" },
+        { locale, timeZone },
+      );
+      return { ...detail, ruleName: null };
+    } catch {
+      return buildChannelDetail({ ...input, disclosure: "alert" });
+    }
+  }
+  const { title, text } = buildChannelContent(input);
+  return {
+    content: { subject: title, title, summary: text, bodyText: text },
+    lead: text,
+    overview: [],
+    figures: [],
+    note: null,
+    picture: null,
+    conditions: [],
+    rankings: [],
+    insights: [],
+    more: null,
+    ruleName: null,
+  };
+}
+
 const lines = (...values: (string | null | undefined)[]) =>
   values.filter(Boolean).join("\n");
 

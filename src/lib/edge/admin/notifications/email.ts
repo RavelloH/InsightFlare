@@ -22,8 +22,7 @@ import type { Env } from "@/lib/edge/types";
 import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   buildResendFromAddress,
-  sanitizeProviderError,
-  sendResendEmailWithRetry,
+  sendResendOnce,
 } from "@/lib/notifications/edge/resend-client";
 import {
   cleanBaseUrl,
@@ -42,11 +41,6 @@ import { NO_NOTIFICATION_PLACES } from "@/lib/notifications/links";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import { notificationEmailPreviewMessage } from "@/lib/notifications/preview-data";
 import { requestBaseUrl } from "@/lib/request-base-url";
-type NotificationEmailTestOptions = {
-  fetchImpl?: typeof fetch;
-  deadlineMs?: number;
-  maxAttempts?: number;
-};
 function applyUpdateInput(
   current: NotificationEmailConfig,
   input: NotificationEmailConfigUpdateInput,
@@ -170,7 +164,6 @@ export async function handleNotificationEmailConfigAdmin(
 export async function handleNotificationEmailTestAdmin(
   req: Request,
   env: Env,
-  options: NotificationEmailTestOptions = {},
 ): Promise<Response> {
   const actor = await requireActor(env, req);
   if (actor instanceof Response) return actor;
@@ -237,24 +230,18 @@ export async function handleNotificationEmailTestAdmin(
     ? { ...resendBody, reply_to: config.replyTo }
     : resendBody;
 
-  const result = await sendResendEmailWithRetry({
-    apiKey,
-    apiUrl:
-      env.INSIGHTFLARE_E2E === "1"
-        ? env.INSIGHTFLARE_E2E_RESEND_API_URL
-        : undefined,
-    body: emailBody,
-    requireApiUrl: env.INSIGHTFLARE_E2E === "1",
-    ...options,
-  });
-
-  if (!result.ok && result.reason === "network_failed") {
-    return bad(result.errorMessage, "resend_request_failed", req);
-  }
-
-  if (!result.ok) {
+  const startedAt = Date.now();
+  const result = await sendResendOnce(env, apiKey, emailBody);
+  if (result.outcome === "unknown") {
     return bad(
-      `Resend request failed: ${sanitizeProviderError(result.payload)}`,
+      result.errorMessage ?? "Unable to reach Resend email API",
+      "resend_request_failed",
+      req,
+    );
+  }
+  if (result.outcome !== "accepted") {
+    return bad(
+      `Resend request failed: ${result.errorMessage}`,
       "resend_request_failed",
       req,
     );
@@ -265,9 +252,9 @@ export async function handleNotificationEmailTestAdmin(
     data: {
       provider: "resend",
       messageId: result.providerMessageId,
-      durationMs: result.durationMs,
-      attempts: result.attempts,
-      retryCount: result.retryCount,
+      durationMs: Date.now() - startedAt,
+      attempts: 1,
+      retryCount: 0,
     },
   });
 }

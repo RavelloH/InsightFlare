@@ -250,6 +250,7 @@ export interface ClaimedTaskRun {
   /** User ID of the administrator who asked for the run. */
   requestedBy?: string;
   shouldStop?: ScheduledTaskContext["shouldStop"];
+  continuation?: boolean;
   handler?: ScheduledTaskHandler;
 }
 
@@ -286,6 +287,7 @@ export async function runClaimedTask(
       run.handler ?? TASK_HANDLERS[taskKey],
       observability,
       run.shouldStop,
+      run.continuation,
     );
     result = { ok: true, outcome };
   } catch (cause) {

@@ -223,6 +223,7 @@ export class TaskRunner extends DurableObject<Env> {
         scheduledTime: job.scheduledTime,
         nextRunAt: active.nextRunAt,
         requestedBy: job.requestedBy,
+        continuation: job.continuations > 0,
         shouldStop: () => {
           if (this.stopRequested) return "requested";
           return Date.now() >= deadline ? "time_limit" : null;
@@ -231,7 +232,7 @@ export class TaskRunner extends DurableObject<Env> {
       logger,
     );
     if (!result.ok) await this.schedule(this.retryOf(job));
-    else if (result.outcome.stopped === "time_limit")
+    else if (result.outcome.stopped === "time_limit" || result.outcome.more)
       await this.schedule(this.continuationOf(job));
     else await this.schedule(undefined);
   }

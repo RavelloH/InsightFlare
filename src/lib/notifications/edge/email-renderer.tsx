@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import type { NotificationEmailProps } from "@/components/email/notification-email";
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationChart } from "@/lib/notifications/chart";
 import type { NotificationTone } from "@/lib/notifications/chart-image";
@@ -51,6 +52,47 @@ function picturesOf({
   ];
 }
 
+type Links = { readonly open?: string; readonly rules?: string };
+
+function linksTo(
+  baseUrl: string | undefined,
+  paths: ReturnType<typeof notificationLinks> | null,
+): Links {
+  return {
+    ...(baseUrl && paths?.open ? { open: `${baseUrl}${paths.open}` } : {}),
+    ...(baseUrl && paths?.rules ? { rules: `${baseUrl}${paths.rules}` } : {}),
+  };
+}
+
+async function picturesFor(
+  detail: NotificationDetail,
+  imageUrl: RenderNotificationEmailInput["imageUrl"],
+) {
+  const images = new Map<NotificationPicture, string>();
+  if (imageUrl)
+    for (const picture of picturesOf(detail)) {
+      try {
+        const url = await imageUrl(picture.chart, picture.tone);
+        if (url) images.set(picture, url);
+      } catch {
+        // A mail without a picture is better than one without its layout.
+      }
+    }
+  return images;
+}
+
+async function renderHtml(
+  props: Omit<NotificationEmailProps, "images"> & {
+    images: ReadonlyMap<NotificationPicture, string>;
+  },
+): Promise<string> {
+  const { NotificationEmail } =
+    await import("@/components/email/notification-email");
+  return `<!doctype html>${renderToStaticMarkup(
+    createElement(NotificationEmail, props),
+  )}`;
+}
+
 export async function renderNotificationEmail({
   message,
   locale,
@@ -61,18 +103,11 @@ export async function renderNotificationEmail({
 }: RenderNotificationEmailInput): Promise<RenderedNotificationEmail> {
   const detail = notificationDetail(message, { locale, timeZone });
   const { content } = detail;
-  const paths =
-    baseUrl && places ? notificationLinks(message, locale, places) : null;
-  const links = {
-    ...(paths?.open ? { open: `${baseUrl}${paths.open}` } : {}),
-    ...(paths?.rules ? { rules: `${baseUrl}${paths.rules}` } : {}),
-  };
-  const images = new Map<NotificationPicture, string>();
-  if (imageUrl)
-    for (const picture of picturesOf(detail)) {
-      const url = await imageUrl(picture.chart, picture.tone);
-      if (url) images.set(picture, url);
-    }
+  const links = linksTo(
+    baseUrl,
+    places ? notificationLinks(message, locale, places) : null,
+  );
+  const images = await picturesFor(detail, imageUrl);
   const text = renderNotificationPlainText({
     content,
     message,
@@ -80,20 +115,47 @@ export async function renderNotificationEmail({
     timeZone,
     links,
   });
-  const { NotificationEmail } =
-    await import("@/components/email/notification-email");
-  const html = `<!doctype html>${renderToStaticMarkup(
-    createElement(NotificationEmail, {
-      locale,
-      detail,
-      severity: message.severity,
-      images,
-      links,
-    }),
-  )}`;
+  const html = await renderHtml({
+    locale,
+    detail,
+    severity: message.severity,
+    images,
+    links,
+  });
   return {
     subject: content.subject,
     html,
     text,
+  };
+}
+
+/**
+ * The mail of a channel. It is made of what the channel may be told and of
+ * nothing else of the message.
+ */
+export async function renderChannelEmail({
+  detail,
+  text,
+  severity,
+  locale,
+  baseUrl,
+  paths,
+  imageUrl,
+}: {
+  detail: NotificationDetail;
+  /** The same in plain text, which every reader can show. */
+  text: string;
+  severity: NotificationEmailProps["severity"];
+  locale: Locale;
+  baseUrl?: string;
+  paths?: ReturnType<typeof notificationLinks> | null;
+  imageUrl?: RenderNotificationEmailInput["imageUrl"];
+}): Promise<RenderedNotificationEmail> {
+  const links = linksTo(baseUrl, paths ?? null);
+  const images = await picturesFor(detail, imageUrl);
+  return {
+    subject: detail.content.subject,
+    html: await renderHtml({ locale, detail, severity, images, links }),
+    text: [text, links.open, links.rules].filter(Boolean).join("\n\n"),
   };
 }

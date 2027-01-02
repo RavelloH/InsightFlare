@@ -353,7 +353,7 @@ describe("admin notification email handlers", () => {
     fetchMock.mockRestore();
   });
 
-  it("retries a temporary Resend failure for test emails", async () => {
+  it("asks Resend only once for a test email", async () => {
     const env = createEnv([]);
     const encrypted = await encryptNotificationSecret(env, "re_test_secret");
     const select = statement({
@@ -367,30 +367,19 @@ describe("admin notification email handlers", () => {
         },
       }),
     });
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: "temporary" }), {
-          status: 500,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ id: "email-retry" }), { status: 200 }),
-      );
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "temporary" }), {
+        status: 500,
+      }),
+    );
 
     const response = await handleNotificationEmailTestAdmin(
       jsonRequest({ to: "receiver@example.test" }, "POST"),
       createEnv([select]),
     );
-    const body = await jsonOf(response);
 
-    expect(response.status).toBe(200);
-    expect(body.data).toMatchObject({
-      messageId: "email-retry",
-      attempts: 2,
-      retryCount: 1,
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(response.status).toBe(400);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     fetchMock.mockRestore();
   });
 
@@ -520,7 +509,7 @@ describe("admin notification email handlers", () => {
     const env = createEnv([]);
     const encrypted = await encryptNotificationSecret(env, "re_test_secret");
     const fetchMock = vi
-      .fn<typeof fetch>()
+      .spyOn(globalThis, "fetch")
       .mockRejectedValue(new TypeError("offline"));
     const networkFailure = await handleNotificationEmailTestAdmin(
       jsonRequest({ to: "receiver@example.test" }, "POST"),
@@ -536,13 +525,13 @@ describe("admin notification email handlers", () => {
           }),
         }),
       ]),
-      { fetchImpl: fetchMock, deadlineMs: 1_000, maxAttempts: 1 },
     );
     const body = await jsonOf(networkFailure);
 
     expect(networkFailure.status).toBe(400);
     expect(body.error.code).toBe("resend_request_failed");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockRestore();
   });
 
   it("summarizes Resend errors without leaking API keys", async () => {

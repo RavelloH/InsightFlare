@@ -1,20 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { readEmailConfig } from "@/lib/notifications/edge/delivery";
 import {
   emailMessageFor,
   readLastEmailDelivery,
   sendTestEmail,
 } from "@/lib/notifications/edge/email-channel";
 import { normalizeNotificationPreferences } from "@/lib/notifications/edge/preferences";
-import { sendResendEmailWithRetry } from "@/lib/notifications/edge/resend-client";
+import { sendResendOnce } from "@/lib/notifications/edge/resend-client";
+import { readEmailConfig } from "@/lib/notifications/edge/resend-sender";
 
-vi.mock("@/lib/notifications/edge/delivery", () => ({
+vi.mock("@/lib/notifications/edge/resend-sender", () => ({
   readEmailConfig: vi.fn(),
 }));
 vi.mock("@/lib/notifications/edge/resend-client", () => ({
   buildResendFromAddress: () => "InsightFlare <from@example.test>",
-  sendResendEmailWithRetry: vi.fn(),
+  sendResendOnce: vi.fn(),
 }));
 vi.mock("@/lib/edge/auth/secret-encryption", () => ({
   decryptNotificationSecret: vi.fn(async () => "re_secret"),
@@ -98,8 +98,8 @@ describe("the test email", () => {
     vi.clearAllMocks();
     kv.clear();
     vi.mocked(readEmailConfig).mockResolvedValue(config as never);
-    vi.mocked(sendResendEmailWithRetry).mockResolvedValue({
-      ok: true,
+    vi.mocked(sendResendOnce).mockResolvedValue({
+      outcome: "accepted",
     } as never);
   });
 
@@ -107,25 +107,16 @@ describe("the test email", () => {
     await expect(sendTestEmail(env, user, "en")).resolves.toEqual({
       outcome: "accepted",
     });
-    expect(
-      vi.mocked(sendResendEmailWithRetry).mock.calls[0]?.[0].body.to,
-    ).toEqual(["me@example.test"]);
+    expect(vi.mocked(sendResendOnce).mock.calls[0]?.[2].to).toEqual([
+      "me@example.test",
+    ]);
     await expect(sendTestEmail(env, user, "en")).rejects.toThrow("Wait");
-    expect(sendResendEmailWithRetry).toHaveBeenCalledTimes(1);
+    expect(sendResendOnce).toHaveBeenCalledTimes(1);
   });
 
-  it("says what became of it", async () => {
-    vi.mocked(sendResendEmailWithRetry).mockResolvedValue({
-      ok: false,
-    } as never);
-    await expect(sendTestEmail(env, user, "en")).resolves.toEqual({
-      outcome: "permanent",
-    });
-    kv.clear();
-    vi.mocked(sendResendEmailWithRetry).mockRejectedValue(new Error("down"));
-    await expect(sendTestEmail(env, user, "en")).resolves.toEqual({
-      outcome: "unknown",
-    });
+  it.each(["permanent", "unknown"])("says that it was %s", async (outcome) => {
+    vi.mocked(sendResendOnce).mockResolvedValue({ outcome } as never);
+    await expect(sendTestEmail(env, user, "en")).resolves.toEqual({ outcome });
   });
 
   it("needs system email to be set up", async () => {
@@ -136,7 +127,7 @@ describe("the test email", () => {
     await expect(sendTestEmail(env, user, "en")).rejects.toThrow(
       "not configured",
     );
-    expect(sendResendEmailWithRetry).not.toHaveBeenCalled();
+    expect(sendResendOnce).not.toHaveBeenCalled();
   });
 });
 
@@ -149,23 +140,36 @@ describe("the last email", () => {
         }),
       },
     }) as never;
-  const row = (status: string, createdAt: number) => ({
-    results: JSON.stringify({ email: { status } }),
+  const row = (status: string, createdAt: number, reason?: string) => ({
+    results: JSON.stringify({ email: { status, reason } }),
     createdAt,
   });
+  const last = (...rows: ReturnType<typeof row>[]) =>
+    readLastEmailDelivery(envWith(rows), "user-1");
 
-  it("skips messages that were not mailed", async () => {
+  it("passes over mail the person asked not to get", async () => {
     await expect(
-      readLastEmailDelivery(
-        envWith([row("skipped", 30), row("failed", 20), row("sent", 10)]),
-        "user-1",
+      last(
+        row("skipped", 40, "user_preference_disabled"),
+        row("skipped", 30, "user_scope_excluded"),
+        row("failed", 20),
+        row("sent", 10),
       ),
     ).resolves.toEqual({ status: "failed", at: 20 });
-    await expect(
-      readLastEmailDelivery(envWith([row("sent", 10)]), "user-1"),
-    ).resolves.toEqual({ status: "accepted", at: 10 });
-    await expect(
-      readLastEmailDelivery(envWith([]), "user-1"),
-    ).resolves.toBeNull();
+  });
+
+  it("tells waiting, accepted, failed and skipped mail apart", async () => {
+    for (const [status, told] of [
+      ["pending", "pending"],
+      ["sent", "accepted"],
+      ["unknown", "unknown"],
+      ["skipped", "skipped"],
+    ]) {
+      await expect(last(row(status!, 10))).resolves.toEqual({
+        status: told,
+        at: 10,
+      });
+    }
+    await expect(last()).resolves.toBeNull();
   });
 });

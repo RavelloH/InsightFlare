@@ -61,7 +61,7 @@ export interface NotificationChannelScope {
 export type NotificationChannelDisclosure = "alert" | "summary" | "full";
 
 export interface NotificationLastDelivery {
-  status: "accepted" | "failed" | "unknown";
+  status: "accepted" | "failed" | "unknown" | "pending" | "skipped";
   /** When it was tried, in seconds. */
   at: number;
 }
