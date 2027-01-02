@@ -1,5 +1,6 @@
 #!/usr/bin/env tsx
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -90,16 +91,143 @@ export function migrationArgs(
   return args;
 }
 
+function resolveConfigOverrides(
+  configPath: string,
+  envName: string | undefined,
+): ReturnType<typeof applyWranglerEnvOverrides> | undefined {
+  if (!fs.existsSync(configPath)) {
+    return undefined;
+  }
+
+  const overrideResult = applyWranglerEnvOverrides(
+    fs.readFileSync(configPath, "utf8"),
+    process.env,
+    envName,
+  );
+  if (
+    overrideResult.applied.length > 0 &&
+    path.extname(configPath).toLowerCase() !== ".toml"
+  ) {
+    throw new Error(
+      `Cannot apply TOML Wrangler environment overrides (${overrideResult.applied.join(", ")}) to non-TOML config ${configPath}. Use a .toml source config (e.g. wrangler.toml) or unset the override environment variables.`,
+    );
+  }
+  return overrideResult;
+}
+
+export async function withAdjacentTempPrecheckConfig<T>(
+  originalConfigDir: string,
+  content: string,
+  callback: (tempConfigPath: string) => Promise<T>,
+  options?: {
+    fileName?: string;
+    fsOps?: Pick<typeof fs, "closeSync" | "openSync" | "rmSync" | "writeSync">;
+  },
+): Promise<T> {
+  const fsOps = options?.fsOps ?? fs;
+  const tempConfigPath = path.join(
+    originalConfigDir,
+    options?.fileName ??
+      `.insightflare-precheck-${process.pid}-${randomBytes(12).toString("hex")}.toml`,
+  );
+
+  // Acquire exclusive ownership before entering the cleanup scope so EEXIST
+  // (or any open failure) never removes an unrelated pre-existing file.
+  let fd: number | undefined = fsOps.openSync(tempConfigPath, "wx", 0o600);
+  let primaryFailed = false;
+  try {
+    const buffer = Buffer.from(content, "utf8");
+    let offset = 0;
+    while (offset < buffer.length) {
+      const written = fsOps.writeSync(
+        fd,
+        buffer,
+        offset,
+        buffer.length - offset,
+      );
+      if (written <= 0) {
+        throw new Error(
+          `Failed to write temporary precheck config: ${tempConfigPath}`,
+        );
+      }
+      offset += written;
+    }
+
+    const openedFd = fd;
+    fd = undefined;
+    fsOps.closeSync(openedFd);
+
+    return await callback(tempConfigPath);
+  } catch (error) {
+    primaryFailed = true;
+    throw error;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fsOps.closeSync(fd);
+      } catch {
+        // Ensure unlink still runs even if closing the failed descriptor throws.
+      }
+    }
+    if (primaryFailed) {
+      try {
+        fsOps.rmSync(tempConfigPath, { force: true });
+      } catch {
+        // Preserve the primary failure rather than masking it with cleanup failure.
+      }
+    } else {
+      fsOps.rmSync(tempConfigPath, { force: true });
+    }
+  }
+}
+
 async function runPrecheck(
   runtime: PrebuildRuntime,
   options: CommonOptions,
+  devVarsOptions?: {
+    configPath?: string;
+    envName?: string;
+    overrideResult?: ReturnType<typeof applyWranglerEnvOverrides>;
+  },
 ): Promise<void> {
   if (!shouldPrecheck(options.target)) {
     runtime.rlog.info("Precheck skipped for this target.");
     return;
   }
 
+  if (options.target !== "local" || !devVarsOptions?.configPath) {
+    await checkEnvironmentVariables({
+      runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
+      strict: true,
+    });
+    return;
+  }
+
+  const originalConfigPath = devVarsOptions.configPath;
+  const originalConfigDir = path.dirname(originalConfigPath);
+  const overrideResult = devVarsOptions.overrideResult;
+
+  if (overrideResult && overrideResult.applied.length > 0) {
+    await withAdjacentTempPrecheckConfig(
+      originalConfigDir,
+      overrideResult.content,
+      (tempConfigPath) =>
+        checkEnvironmentVariables({
+          configLabel: originalConfigPath,
+          configPath: tempConfigPath,
+          devVarsDir: originalConfigDir,
+          envName: devVarsOptions.envName,
+          runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
+          strict: true,
+        }),
+    );
+    return;
+  }
+
   await checkEnvironmentVariables({
+    configPath: originalConfigPath,
+    devVarsDir: originalConfigDir,
+    envName: devVarsOptions.envName,
     runtimeSecretsAvailable: runtimeSecretsAvailable(options.target),
     strict: true,
   });
@@ -263,12 +391,28 @@ async function main(runtime: PrebuildRuntime): Promise<void> {
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
   const initialConfigPath = resolveConfigPath(options.config);
-  validateEffectiveWranglerEnv(initialConfigPath, options.envName);
-  validateEffectiveTaskRunnerBinding(initialConfigPath, options);
+  const { effectiveEnvName } = validateEffectiveWranglerEnv(
+    initialConfigPath,
+    options.envName,
+  );
+  const initialOverrides =
+    options.target === "demo"
+      ? undefined
+      : resolveConfigOverrides(initialConfigPath, options.envName);
+  validateEffectiveTaskRunnerBinding(
+    initialConfigPath,
+    options,
+    initialOverrides,
+  );
 
   stages.push(
     await runtime.runStage(1, 4, "Checking environment", () =>
-      runPrecheck(runtime, options),
+      runPrecheck(runtime, options, {
+        configPath: options.target === "local" ? initialConfigPath : undefined,
+        envName: options.target === "local" ? effectiveEnvName : undefined,
+        overrideResult:
+          options.target === "local" ? initialOverrides : undefined,
+      }),
     ),
   );
   let configPath = "";
