@@ -12,6 +12,7 @@ import {
   eq,
   filter,
   inSubquery,
+  isNull,
   join,
   limit,
   not,
@@ -260,7 +261,10 @@ export function accountDeletionMutations(userId: string): CompiledMutation[] {
       deleteFrom(schema.account_action_tokens, (columns) =>
         or(
           eq(columns.used_by_user_id, param(userId)),
-          eq(columns.email, userEmailOf(userId)),
+          and(
+            isNull(columns.used_by_user_id),
+            eq(columns.email, userEmailOf(userId)),
+          ),
         ),
       ),
       { tag: "admin.owned_resources.account_action_tokens.delete" },

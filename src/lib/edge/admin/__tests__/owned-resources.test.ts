@@ -257,6 +257,20 @@ describe("owned resource lifecycle", () => {
       null,
       null,
     );
+    // Another user's consumed invite whose original email was later reassigned to member must stay.
+    insertToken.run(
+      "tok-other-accepted-reassigned-email",
+      "team_invite",
+      "hash-other-accepted-reassigned-email",
+      "team-a",
+      null,
+      "member@example.test",
+      "owner-b",
+      100,
+      900,
+      200,
+      "owner-a",
+    );
 
     await createD1DatabaseClient(env.DB).batch([
       ...accountDeletionMutations("member"),
@@ -268,12 +282,28 @@ describe("owned resource lifecycle", () => {
     expect(
       database
         .prepare(
-          "SELECT id, email, created_by_user_id AS createdBy FROM account_action_tokens ORDER BY id",
+          "SELECT id, email, created_by_user_id AS createdBy, used_by_user_id AS usedBy FROM account_action_tokens ORDER BY id",
         )
         .all(),
     ).toEqual([
-      { id: "tok-other-null-email", email: null, createdBy: "owner-a" },
-      { id: "tok-other-user", email: "other@example.test", createdBy: null },
+      {
+        id: "tok-other-accepted-reassigned-email",
+        email: "member@example.test",
+        createdBy: "owner-b",
+        usedBy: "owner-a",
+      },
+      {
+        id: "tok-other-null-email",
+        email: null,
+        createdBy: "owner-a",
+        usedBy: null,
+      },
+      {
+        id: "tok-other-user",
+        email: "other@example.test",
+        createdBy: null,
+        usedBy: null,
+      },
     ]);
   });
 
