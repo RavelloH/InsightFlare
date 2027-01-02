@@ -2390,7 +2390,8 @@ retention:
   countByUser: '按登录用户'
   emptyUserHint: '只统计带 user ID 的记录，可通过 identify() 上报。'
   identityDaily: '本站访客标识每天轮换（跟踪强度“弱”），无法识别跨天回访。按登录用户统计不受影响。'
-  identityDailyEu: '欧盟访客的标识每天轮换（跟踪强度“智能”），他们的跨天回访无法识别，会拉低留存率。可过滤 geo.isEU 为 false 排除。'
+  identityDailyEu: '欧盟访客的标识每天轮换（跟踪强度“智能”），他们的跨天回访无法识别，会拉低留存率。'
+  identityExclude: '排除'
   dailyIdMark: '（按天标识）'
 geo:
   title: 位置分析
