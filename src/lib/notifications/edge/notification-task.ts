@@ -33,6 +33,7 @@ import type {
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 
+import { recordAccountEmail } from "./account-emails";
 import {
   deliveryKey,
   type InsightItems,
@@ -416,8 +417,9 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
       toldBefore += 1;
       // A run that stopped before its mail was queued is made up for.
       const email = existing.deliveryResults.email as
-        { status?: unknown } | undefined;
-      if (email && email.status !== "pending") continue;
+        { status?: unknown; reason?: unknown } | undefined;
+      if (email && email.status !== "pending" && email.reason !== "not_queued")
+        continue;
     } else {
       summary.messagesCreated += 1;
       summary.inAppCreated += 1;
@@ -458,6 +460,11 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
       incomplete = true;
       summary.recipientsFailed += 1;
       if (!existing) messages.push(message);
+      // Nothing may come by again; a run that repeats the event still queues it.
+      await recordAccountEmail(env, message.id, {
+        status: "failed",
+        reason: "not_queued",
+      }).catch(() => {});
       await context.logger.error(
         "notification_delivery_failed",
         "Email delivery could not be queued",

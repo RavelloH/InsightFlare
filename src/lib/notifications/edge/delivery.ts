@@ -62,7 +62,7 @@ export async function deliverNotificationMessage(
   const log = { messageId: message.id, userId: user.id, channel: "email" };
   const record = (
     email: Record<string, unknown>,
-    status: "sent" | "failed" = "sent",
+    status: "created" | "sent" | "failed" = "sent",
     errorMessage?: string,
   ) =>
     updateNotificationDeliveryResult(env, {
@@ -110,7 +110,8 @@ export async function deliverNotificationMessage(
 
   if (context.queue) {
     // Recorded first: a mail already sent must not be shown as waiting.
-    const recorded = await record({ status: "pending" });
+    // Not "sent" yet, which would also set the time it was.
+    const recorded = await record({ status: "pending" }, "created");
     await queueAccountEmail(env, {
       message,
       content,

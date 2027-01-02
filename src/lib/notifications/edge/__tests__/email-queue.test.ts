@@ -309,6 +309,93 @@ describe("mail of rules goes through the queue", () => {
     expect(inbox().email).toEqual({ status: "skipped", reason: "stale" });
   });
 
+  const message = () => ({
+    ...db
+      .prepare(
+        `SELECT delivery_status AS status, sent_at AS sent
+         FROM notification_messages`,
+      )
+      .get(),
+  });
+
+  it("does not show a mail as sent before it is", async () => {
+    await personal();
+    await queue();
+    expect(message()).toEqual({ status: "created", sent: null });
+    await send(NOW + 60);
+    expect(message()).toEqual({ status: "sent", sent: NOW + 60 });
+  });
+
+  it("does not show a mail as sent when nobody answered", async () => {
+    await personal();
+    await queue();
+    answer = () => {
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    for (const hours of [1, 2, 3, 4]) await send(NOW + hours * HOUR);
+
+    expect(requests).toHaveLength(4);
+    expect(accounts()).toMatchObject([{ status: "unknown", attempts: 4 }]);
+    expect(message()).toEqual({ status: "failed", sent: null });
+    expect(inbox().email).toMatchObject({
+      status: "failed",
+      reason: "network_failed",
+    });
+  });
+
+  it("does not show a mail as sent when its sender stopped", async () => {
+    await personal();
+    await queue();
+    db.exec(
+      "UPDATE notification_account_emails SET status = 'sending', lease_until = 0",
+    );
+    await send(NOW + 60);
+
+    expect(accounts()).toMatchObject([{ status: "unknown" }]);
+    expect(message()).toEqual({ status: "failed", sent: null });
+    expect(inbox().email.status).toBe("failed");
+  });
+
+  it("does not call a mail skipped that may have arrived", async () => {
+    await mixed((await teamChannel()).id);
+    answer = () => {
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    await tick();
+    // What follows says for certain that nothing left, but not about before.
+    answer = () => new Response("{}", { status: 429 });
+    await send(NOW + HOUR);
+    requests = [];
+    await send(NOW + 25 * HOUR);
+
+    expect(requests).toEqual([]);
+    const result = JSON.stringify({ reason: "stale", uncertain: true });
+    expect(accounts()).toMatchObject([{ status: "unknown", result }]);
+    expect(channels()).toMatchObject([{ status: "unknown", result }]);
+    expect(message()).toEqual({ status: "failed", sent: null });
+    expect(inbox().email).toEqual({
+      status: "failed",
+      reason: "network_failed",
+    });
+  });
+
+  it("does not leave a mail waiting that could not be queued", async () => {
+    await personal();
+    db.exec(
+      `CREATE TRIGGER no_queue BEFORE INSERT ON notification_account_emails
+       BEGIN SELECT RAISE(ABORT, 'no room'); END`,
+    );
+    await tick();
+    expect(inbox().email).toEqual({ status: "failed", reason: "not_queued" });
+    expect(message()).toEqual({ status: "failed", sent: null });
+
+    // The schedule kept its time, so the next run queues it.
+    db.exec("DROP TRIGGER no_queue");
+    await tick(NOW + 60);
+    expect(accounts()).toMatchObject([{ status: "accepted" }]);
+    expect(inbox().email.status).toBe("sent");
+  });
+
   it.each([
     [
       "address_changed",

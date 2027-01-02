@@ -235,10 +235,15 @@ export async function recordAccountEmail(
     includeExpired: true,
   });
   if (!message) return;
+  // Nobody can tell whether it left, so it is not shown as sent.
+  const failed = email.status === "failed" || email.status === "unknown";
   await updateNotificationDeliveryResult(env, {
     messageId,
-    status: email.status === "failed" ? "failed" : "sent",
-    deliveryResults: { ...message.deliveryResults, email },
+    status: failed ? "failed" : "sent",
+    deliveryResults: {
+      ...message.deliveryResults,
+      email: failed ? { ...email, status: "failed" } : email,
+    },
     errorMessage: email.errorMessage,
   });
 }

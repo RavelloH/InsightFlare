@@ -163,6 +163,7 @@ async function readChannelRows(env: Env, ids: readonly string[]) {
         contentJson: taken.columns.content_json,
         dataJson: taken.columns.data_json,
         requestJson: taken.columns.request_json,
+        resultJson: taken.columns.result_json,
         createdAt: taken.columns.created_at,
         status: taken.columns.status,
         nextAttemptAt: taken.columns.next_attempt_at,
@@ -190,6 +191,7 @@ async function readAccountRows(env: Env, ids: readonly string[]) {
         attempts: taken.columns.attempts,
         contentJson: taken.columns.content_json,
         requestJson: taken.columns.request_json,
+        resultJson: taken.columns.result_json,
         createdAt: taken.columns.created_at,
         status: taken.columns.status,
         nextAttemptAt: taken.columns.next_attempt_at,
@@ -229,6 +231,10 @@ async function readDue(env: Env, now: number, ruleId?: string) {
 type Delivery = Awaited<ReturnType<typeof readDue>>["due"][number];
 type ChannelDelivery = Extract<Delivery, { kind: "channel" }>;
 type AccountDelivery = Extract<Delivery, { kind: "account" }>;
+
+/** Whether an attempt may have arrived without anybody knowing. */
+const isUncertain = (delivery: Delivery): boolean =>
+  safeParseRecord(delivery.resultJson).uncertain === true;
 
 /** A sender that stopped midway may have sent; nobody can tell. */
 async function closeAbandoned(env: Env, now: number): Promise<void> {
@@ -279,8 +285,8 @@ async function claim(
       update(tableOf(delivery), (columns) => ({
         set: {
           status: "sending",
-          // What the last attempt came to says nothing about this one.
-          result_json: "{}",
+          // Of earlier attempts only this is still of use.
+          result_json: isUncertain(delivery) ? '{"uncertain":true}' : "{}",
           attempts: delivery.attempts + 1,
           lease_token: token,
           lease_until: now + LEASE_SECONDS,
@@ -713,12 +719,13 @@ async function send(
   } catch (error) {
     // Nothing has left yet, so it can safely be tried again.
     const isLast = attempts >= ATTEMPTS;
+    const uncertain = isUncertain(delivery);
     await settle(
       env,
       delivery,
       token,
-      isLast ? "failed" : "pending",
-      { reason: "not_checked" },
+      isLast ? (uncertain ? "unknown" : "failed") : "pending",
+      { reason: "not_checked", ...(uncertain ? { uncertain } : {}) },
       isLast ? undefined : now + FIRST_RETRY_SECONDS,
       delivery.attempts === 0 || delivery.requestJson === "" ? "" : undefined,
     );
@@ -728,6 +735,25 @@ async function send(
         reason: "not_checked",
       });
     throw error;
+  }
+  if (!("send" in prepared) && isUncertain(delivery)) {
+    // It may have arrived, so it is neither skipped nor known to have failed.
+    const reason = "canceled" in prepared ? prepared.canceled : prepared.failed;
+    fail();
+    await settle(env, delivery, token, "unknown", { reason, uncertain: true });
+    await recordOutcome(context, delivery, {
+      status: "unknown",
+      reason: "network_failed",
+    });
+    await logger.info(
+      "notification_delivery",
+      "Notification delivery given up",
+      {
+        ...log,
+        reason,
+      },
+    );
+    return;
   }
   if ("canceled" in prepared) {
     const reason = prepared.canceled;
@@ -767,7 +793,13 @@ async function send(
     delivery,
     token,
     status,
-    { outcome: result.outcome, status: result.status },
+    {
+      outcome: result.outcome,
+      status: result.status,
+      ...(result.outcome === "unknown" || isUncertain(delivery)
+        ? { uncertain: true }
+        : {}),
+    },
     delay === null ? undefined : Math.floor(appNow() / 1000) + delay,
   );
   if (status !== "accepted") fail();
