@@ -7,6 +7,10 @@ services:
     restart: unless-stopped
     # Time for open requests to end and the database to close.
     stop_grace_period: 20s
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
     ports:
       - "${INSIGHTFLARE_PORT:-8787}:8787"
     volumes:

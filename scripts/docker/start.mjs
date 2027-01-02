@@ -123,7 +123,7 @@ function launch(name, command, args, options = {}) {
     env,
     stdio: [
       "ignore",
-      "inherit",
+      options.output ?? "inherit",
       "inherit",
       ...(options.extra ? [options.extra] : []),
     ],
@@ -198,6 +198,8 @@ try {
   });
   if (applied > 0) console.log(`[start] applied ${applied} migrations`);
   const e2e = env.INSIGHTFLARE_E2E === "1";
+  // There is nothing to write to. Without this, each visit would log a warning.
+  if (!e2e) env.INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED ??= "1";
   const config = writeConfig({
     application,
     data,
