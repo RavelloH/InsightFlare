@@ -93,7 +93,7 @@ describe("notification rule store", () => {
     });
     for (const unknown of [
       { mode: "channels" },
-      { version: 2, members: { mode: "team_admins" }, channels: [] },
+      { version: 3, members: { mode: "team_admins" }, channels: [] },
     ]) {
       expect(normalizeNotificationRecipientConfig(unknown)).toEqual({
         mode: "unsupported",
@@ -151,6 +151,9 @@ describe("notification rule store", () => {
     const inserted: unknown[][] = [];
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           if (/INSERT\s+INTO\s+"?notification_rules"?/i.test(sql)) {
             return {
@@ -231,6 +234,9 @@ describe("notification rule store", () => {
     let bindings: unknown[] = [];
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((nextSql: string) => {
           sql = nextSql;
           return {
@@ -259,6 +265,9 @@ describe("notification rule store", () => {
     const bind = vi.fn(() => ({ run: vi.fn(() => Promise.resolve()) }));
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn(() => ({ bind })),
       },
     };
@@ -297,6 +306,9 @@ describe("notification rule store", () => {
     const bind = vi.fn(() => ({ run: vi.fn(() => Promise.resolve()) }));
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn(() => ({ bind })),
       },
     };
@@ -396,6 +408,9 @@ describe("notification rule store", () => {
     }));
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn(() => ({ bind })),
       },
     };
@@ -422,6 +437,9 @@ describe("notification rule store", () => {
     const preparedSql: string[] = [];
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           preparedSql.push(sql);
           if (sql.includes('FROM "teams"') && sql.includes('"owner_user_id"')) {
@@ -468,6 +486,9 @@ describe("notification rule store", () => {
     const run = vi.fn(() => Promise.resolve());
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           if (/DELETE\s+FROM\s+"?notification_rules"?/i.test(sql)) {
             return { bind: vi.fn(() => ({ run })) };
@@ -527,6 +548,9 @@ describe("notification rule store", () => {
     const preparedSql: string[] = [];
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           preparedSql.push(sql);
           return {
@@ -622,6 +646,9 @@ describe("notification rule store", () => {
     }));
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return { bind: updateBind };
@@ -682,6 +709,9 @@ describe("notification rule store", () => {
     const calls: unknown[][] = [];
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
@@ -769,6 +799,9 @@ describe("notification rule store", () => {
     const calls: unknown[][] = [];
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {
@@ -844,6 +877,9 @@ describe("notification rule store", () => {
     const run = vi.fn(() => Promise.resolve());
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => ({
           bind: vi.fn(() => ({
             run,
@@ -922,6 +958,9 @@ describe("notification rule store", () => {
     const calls: unknown[][] = [];
     const env = {
       DB: {
+        batch: vi.fn((statements: Array<{ run?: () => unknown }>) =>
+          Promise.all(statements.map((statement) => statement.run?.())),
+        ),
         prepare: vi.fn((sql: string) => {
           if (/UPDATE\s+"?notification_rules"?/i.test(sql)) {
             return {

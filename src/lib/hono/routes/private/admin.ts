@@ -33,6 +33,10 @@ privateAdminRoutes.all("/site-config", adminServiceRoute("site-config"));
 privateAdminRoutes.all("/script-snippet", adminServiceRoute("script-snippet"));
 privateAdminRoutes.all("/api-keys", adminServiceRoute("api-keys"));
 privateAdminRoutes.all(
+  "/notification-channels",
+  adminServiceRoute("notification-channels"),
+);
+privateAdminRoutes.all(
   "/notification-email",
   adminServiceRoute("notification-email"),
 );

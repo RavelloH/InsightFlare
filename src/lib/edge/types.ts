@@ -28,6 +28,8 @@ export interface Env {
   DAILY_SALT_SECRET?: string;
   DEMO_MODE?: string;
   DISABLE_CRON_TASKS?: string;
+  /** Set to 1 to allow saving notification channels; delivery is not built yet. */
+  INSIGHTFLARE_NOTIFICATION_CHANNELS?: string;
   DISABLE_AUTOMATIC_ISSUE_FEEDBACK?: string;
   /** Legacy environment override, retained for existing deployments. */
   DISABLE_PERFORMANCE_REPORTING?: string;
