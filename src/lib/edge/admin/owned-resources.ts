@@ -262,7 +262,9 @@ export function accountDeletionMutations(userId: string): CompiledMutation[] {
         or(
           eq(columns.used_by_user_id, param(userId)),
           and(
+            isNull(columns.used_at),
             isNull(columns.used_by_user_id),
+            isNull(columns.user_id),
             eq(columns.email, userEmailOf(userId)),
           ),
         ),
