@@ -255,10 +255,24 @@ describe("what a link event shows", () => {
     expect(
       last.styles!.filter(({ style }) => style.valueDisplay === "country"),
     ).toEqual([expect.objectContaining({ field: last.bind.dimensions![1] })]);
+    expect(
+      JSON.stringify(
+        planOf(
+          readOf(
+            links.map(({ link_name, country }) => ({
+              link_name,
+              "国家/地区": country,
+            })),
+          ),
+        ).config,
+      ),
+    ).toContain('"valueDisplay":"country"');
     // Codes of states are none, whether by the name or by one of them.
     for (const [name, codes] of [
       ["country_state", ["CA", "DE"]],
       ["country", ["CA", "NY"]],
+      ["国家_省份", ["CA", "DE"]],
+      ["国家语言", ["CA", "DE"]],
     ] as const)
       expect(
         JSON.stringify(

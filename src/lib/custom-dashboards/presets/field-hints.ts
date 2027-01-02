@@ -96,16 +96,13 @@ export const isGrade = (path: string) =>
 /** Where something is, if its values are codes of countries as well. */
 export const isCountry = (path: string) =>
   named(path, ["country", "nation"], /国家|國家|国$|國$/) &&
-  // Codes of other things in a country look the same.
-  !named(path, [
-    "state",
-    "province",
-    "region",
-    "city",
-    "language",
-    "lang",
-    "currency",
-  ]);
+  // Codes of other things in a country look the same. In Chinese a "country or
+  // region" is a country, so that 地区 is not one of them.
+  !named(
+    path,
+    ["state", "province", "region", "city", "language", "lang", "currency"],
+    /州|省|城市|都市|语言|語言|言語|货币|貨幣|通貨/,
+  );
 /** What a thing is called, which reads better than a code for it. */
 export const isName = (path: string) =>
   ["name", "title", "label", "slug"].includes(words(path).at(-1)!) ||
