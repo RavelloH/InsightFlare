@@ -346,9 +346,8 @@ export function PlanQuestions({
       (kind === "numbers"
         ? offered.includes("numbers") || offered.includes("states")
         : offered.includes("categories")) &&
-      // With everything in use there is nothing to choose, only to take back.
-      (design.pickedFields(kind) ||
-        plan.fields[kind].some(({ chosen }) => !chosen)),
+      // A single one is there or the whole direction is not.
+      plan.fields[kind].length > 1,
   );
   return (
     <div className="space-y-6">

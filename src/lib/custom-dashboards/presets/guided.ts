@@ -50,6 +50,9 @@ export interface GuidedField {
 const ENVIRONMENT = ["device", "screen", "viewport", "context", "page"];
 const words = (path: string) =>
   path
+    // A key may hold what stands between two of them, and is written out then.
+    .replaceAll("~1", "/")
+    .replaceAll("~0", "~")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/);

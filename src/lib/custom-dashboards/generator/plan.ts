@@ -248,6 +248,7 @@ export function planAnalysis({
       split:
         candidate.split ??
         (candidate.key.startsWith("own:") ? splitOf(metric) : undefined),
+      detailed: candidate.detailed,
       name: text.figure(metric),
       days,
     });

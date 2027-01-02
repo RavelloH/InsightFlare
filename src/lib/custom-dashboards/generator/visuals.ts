@@ -82,10 +82,13 @@ export function displaysOf(
   profile: EventProfile,
   {
     split,
+    detailed = false,
     name,
     days = 0,
   }: {
     readonly split?: string;
+    /** The second field only says more about the first. */
+    readonly detailed?: boolean;
     readonly name: string;
     /** The length of the time that is looked at, as far as it is known. */
     readonly days?: number;
@@ -274,7 +277,7 @@ export function displaysOf(
   }
 
   // One column has no room for long names, which only a gap is worse than.
-  const wide = bound.length > 1 || longest > SHORT_LABEL * 2;
+  const wide = bound.length > 1 || longest > SHORT_LABEL;
   const table = display(
     "table",
     wide
@@ -290,7 +293,8 @@ export function displaysOf(
     wide ? { fills: ["bigCube"] } : {},
   );
   // Amounts in two currencies are no longer or shorter than each other.
-  if (split) return table;
+  // Nor is an address one of two things that are set against each other.
+  if (split || detailed) return table;
   const amount = recipe.bind.value ?? [];
   const [first, second] = fields;
   /** Each record is in one group, and every group is there. */
@@ -368,8 +372,10 @@ export function displaysOf(
     whole && rows >= MANY && rows <= MOST
       ? display("pareto", ["bigCube", "fat"], weighed)
       : [];
-  // Names that are whole sentences leave no room for bars at any size.
-  if (longest > SHORT_LABEL * 4) return [...table, ...bars];
+  // Names that are whole sentences leave no room for bars at any size. A table
+  // has bars of its own, and goes on where more of them do not fit.
+  if (longest > SHORT_LABEL * 4 || (!ordered && rows > HIGH))
+    return [...table, ...bars, ...pareto];
   return rows <= 2
     ? [...strips, ...bars, ...rings, ...table]
     : [...rings, ...bars, ...strips, ...pareto, ...table];

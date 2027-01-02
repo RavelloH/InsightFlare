@@ -272,11 +272,18 @@ it("lets a field be taken back after all of them were chosen", async () => {
     design
       .plan!.fields.splits.filter((choice) => choice.chosen)
       .map(({ path }) => path);
+  // The address stands beside the name that it belongs to.
+  const list = "Records by link and target";
+  expect(chosen()).toEqual(["/form", "/link", "/target"]);
+  expect(titles()).toContain(list);
+  await press("target");
   expect(chosen()).toEqual(["/form", "/link"]);
+  expect(titles()).not.toContain(list);
   await press("target");
   expect(chosen()).toEqual(["/form", "/link", "/target"]);
-  await press("target");
-  expect(chosen()).toEqual(["/form", "/link"]);
+  expect(titles()).toContain(list);
+  await press("link");
+  expect(chosen()).toEqual(["/form", "/target"]);
 });
 
 it("says where the records speak against an answer", async () => {

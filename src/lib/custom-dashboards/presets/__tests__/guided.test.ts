@@ -78,7 +78,14 @@ describe("what the fields of an event hold", () => {
         path,
       ).toBe(true);
     }
-    for (const path of ["/passwordLength", "/密码Length", "/query", "/phone"])
+    for (const path of [
+      "/passwordLength",
+      "/auth~1passwordLength",
+      "/auth~0secret_count",
+      "/密码Length",
+      "/query",
+      "/phone",
+    ])
       expect(privateField(eventKey, number(path)), path).toBe(true);
   });
 

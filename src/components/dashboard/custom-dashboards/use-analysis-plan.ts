@@ -69,8 +69,6 @@ export interface AnalysisDesign {
   /** Makes what was kept an answer of its own, before it is forgotten. */
   readonly keepAnswers: () => void;
   readonly toggleDirection: (direction: Direction) => void;
-  /** Whether the fields to look at were picked here. */
-  readonly pickedFields: (kind: "numbers" | "splits") => boolean;
   readonly toggleField: (kind: "numbers" | "splits", path: string) => void;
   readonly toggleFirst: (key: string) => void;
   readonly draw: (
@@ -168,7 +166,6 @@ export function useAnalysisPlan({
           direction,
         ),
       })),
-    pickedFields: (kind) => said[kind].length > 0,
     toggleField: (kind, path) =>
       say(() => {
         const chosen = (plan?.fields[kind] ?? [])
