@@ -18,6 +18,7 @@ import {
   assertGeneratedArtifactMatchesSourceConfig,
   createRuntime,
   generatedArtifactProvenancePath,
+  hasFlag,
   parseCommonOptions,
   readGeneratedArtifactProvenance,
   resolveD1CreateName,
@@ -131,6 +132,63 @@ describe("parseCommonOptions", () => {
     const pinned = targetEnv("cf", { envName: "canary", syncEnv: true });
     expect(pinned.CLOUDFLARE_ENV).toBe("canary");
     expect(pinned.INSIGHTFLARE_ENV).toBe("canary");
+  });
+
+  it("rejects valued boolean flags in hasFlag and parseCommonOptions while preserving bare flags and valued string options", () => {
+    expect(hasFlag(["--dry-run"], "dry-run")).toBe(true);
+    expect(hasFlag(["--target", "cf"], "dry-run")).toBe(false);
+    expect(hasFlag(["--skip-packages"], "skip-packages")).toBe(true);
+
+    for (const [flag, arg] of [
+      ["dry-run", "--dry-run=true"],
+      ["dry-run", "--dry-run=false"],
+      ["dry-run", "--dry-run="],
+      ["allow-remote", "--allow-remote=true"],
+      ["skip-prebuild", "--skip-prebuild=true"],
+      ["skip-sdk", "--skip-sdk=false"],
+      ["skip-packages", "--skip-packages=true"],
+    ] as const) {
+      expect(() => hasFlag([arg], flag)).toThrow(
+        `Use --${flag} without a value`,
+      );
+      expect(() => hasFlag([`--${flag}`, arg], flag)).toThrow(
+        `Use --${flag} without a value`,
+      );
+    }
+
+    for (const [flag, arg] of [
+      ["dry-run", "--dry-run=true"],
+      ["dry-run", "--dry-run=false"],
+      ["dry-run", "--dry-run="],
+      ["allow-remote", "--allow-remote=true"],
+      ["skip-prebuild", "--skip-prebuild=true"],
+      ["skip-sdk", "--skip-sdk=true"],
+    ] as const) {
+      expect(() => parseCommonOptions(["--target", "cf", arg])).toThrow(
+        `Use --${flag} without a value`,
+      );
+    }
+
+    const valid = parseCommonOptions([
+      "--target=cf",
+      "--config=wrangler.custom.toml",
+      "--database=custom-db",
+      "--env=staging",
+      "--dry-run",
+      "--allow-remote",
+      "--skip-prebuild",
+      "--skip-sdk",
+    ]);
+    expect(valid).toEqual({
+      allowRemote: true,
+      config: "wrangler.custom.toml",
+      database: "custom-db",
+      dryRun: true,
+      envName: "staging",
+      skipPrebuild: true,
+      skipSdk: true,
+      target: "cf",
+    });
   });
 });
 

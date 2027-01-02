@@ -18,7 +18,6 @@ import {
   createRuntime,
   type DeployTarget,
   detectExecutionEnvironment,
-  hasFlag,
   localCli,
   parseCommonOptions,
   readD1EnvOverride,
@@ -80,7 +79,19 @@ function parseAction(value: string | undefined): DbAction {
   throw new Error(`Unsupported db action: ${value}`);
 }
 
+const DB_DRY_RUN_UNSUPPORTED_ERROR =
+  "Database commands do not support dry-run; no database command was executed.";
+
+function hasDryRunFlag(argv: string[]): boolean {
+  return argv.some(
+    (arg) => arg === "--dry-run" || arg.startsWith("--dry-run="),
+  );
+}
+
 export function parseDbOptions(argv: string[]): DbOptions {
+  if (hasDryRunFlag(argv)) {
+    throw new Error(DB_DRY_RUN_UNSUPPORTED_ERROR);
+  }
   const common = parseCommonOptions(argv);
   return {
     ...common,
@@ -313,19 +324,17 @@ export function assertDbEnvironment(
   });
 }
 
-async function runDbAction(
+export async function runDbAction(
   runtime: DbRuntime,
   options: DbOptions,
   databaseTarget: string,
-  argv: string[],
+  argv: string[] = [],
 ): Promise<void> {
+  if (options.dryRun || hasDryRunFlag(argv)) {
+    throw new Error(DB_DRY_RUN_UNSUPPORTED_ERROR);
+  }
   if (options.target === "demo") {
     throw new Error("db commands do not support target=demo.");
-  }
-  if (hasFlag(argv, "dry-run")) {
-    throw new Error(
-      "Database commands do not support dry-run; no database command was executed.",
-    );
   }
   const { effectiveEnvName } = validateEffectiveWranglerEnv(
     resolveConfigPath(options.config),

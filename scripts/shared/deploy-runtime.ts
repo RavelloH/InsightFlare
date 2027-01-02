@@ -990,7 +990,12 @@ export function readOption(argv: string[], name: string): string | undefined {
 }
 
 export function hasFlag(argv: string[], name: string): boolean {
-  return argv.includes(`--${name}`);
+  const flag = `--${name}`;
+  const valuedPrefix = `${flag}=`;
+  if (argv.some((arg) => arg.startsWith(valuedPrefix))) {
+    throw new Error(`Use ${flag} without a value`);
+  }
+  return argv.includes(flag);
 }
 
 export function parseTarget(value: string | undefined): DeployTarget {
