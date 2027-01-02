@@ -937,7 +937,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueTimeseries": {
     summary: "Get revenue time series",
     description:
-      "Returns purchases, refunds and orders over time for each currency, with the totals of the range. Buckets without orders are included. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+      "Returns purchases, refunds and orders over time for each currency, with the totals of the range. Buckets without orders are included. Each point also has the buyers of the bucket, those with an order that is not a renewal (conversionBuyers) and the visitors, which is null if the filter selects single events; people are counted once per bucket, so these do not add up over buckets. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
     fields: {
       currency:
         "Only orders in this ISO 4217 currency. Not together with convertTo.",
@@ -963,6 +963,9 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
                 refundsMinor: "0",
                 netMinor: "171000",
                 orders: 20,
+                buyers: 18,
+                conversionBuyers: 17,
+                visitors: 560,
               },
               {
                 timestamp: "2026-11-16T00:00:00Z",
@@ -970,6 +973,9 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
                 refundsMinor: "12900",
                 netMinor: "181600",
                 orders: 23,
+                buyers: 22,
+                conversionBuyers: 20,
+                visitors: 610,
               },
             ],
           },

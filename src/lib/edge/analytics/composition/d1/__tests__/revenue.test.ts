@@ -358,17 +358,36 @@ describe("the other revenue endpoints of API v1", () => {
           refundsMinor: "999",
           netMinor: "2601",
           orders: 3,
-          points: [
-            ["2599", "0", "2599", 2],
-            ["1001", "0", "1001", 1],
-            ["0", "999", "-999", 0],
-          ].map(([grossMinor, refundsMinor, netMinor, count], day) => ({
-            timestamp: iso(FROM + day * DAY),
-            grossMinor,
-            refundsMinor,
-            netMinor,
-            orders: count,
-          })),
+          points: (
+            [
+              ["2599", "0", "2599", 2, 1, 1, 4],
+              // The order of this day is a renewal.
+              ["1001", "0", "1001", 1, 1, 0, 1],
+              ["0", "999", "-999", 0, 0, 0, 0],
+            ] as const
+          ).map(
+            (
+              [
+                grossMinor,
+                refundsMinor,
+                netMinor,
+                count,
+                buyers,
+                conversionBuyers,
+                visitors,
+              ],
+              day,
+            ) => ({
+              timestamp: iso(FROM + day * DAY),
+              grossMinor,
+              refundsMinor,
+              netMinor,
+              orders: count,
+              buyers,
+              conversionBuyers,
+              visitors,
+            }),
+          ),
         },
       ],
     });

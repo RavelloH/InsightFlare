@@ -1141,6 +1141,10 @@ export const AnalyticsRevenueTimeseriesDataSchema = z
               .object({
                 timestamp: z.string().datetime({ offset: true }),
                 ...revenueAmountFields,
+                /** Distinct within the bucket, so they do not add up. */
+                buyers: z.number().int().nonnegative(),
+                conversionBuyers: z.number().int().nonnegative(),
+                visitors: z.number().int().nonnegative().nullable(),
               })
               .strict(),
           ),

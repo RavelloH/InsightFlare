@@ -516,7 +516,7 @@ export const queryDetails = {
       "data.currencies[]":
         "currency, exponent and the totals grossMinor, refundsMinor, netMinor and orders.",
       "data.currencies[].points[]":
-        "timestamp (start of the bucket) and the same amounts and orders, also for buckets without any.",
+        "timestamp (start of the bucket) and the same amounts and orders, also for buckets without any, plus buyers, conversionBuyers (not counting renewals) and visitors (null if the filter selects single events). People are counted once per bucket and do not add up; conversion rate is conversionBuyers / visitors.",
       "meta.currencyConversion":
         "convertedTo, originalCurrencies and provisionalRates, as in revenue.summary.",
     },
