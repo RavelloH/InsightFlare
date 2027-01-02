@@ -172,6 +172,8 @@ common:
   sitesFiltered: "{active} / {total} サイトを絞り込み中"
   cumulativeTraffic: 期間累計トラフィック
   cumulativeEvents: 期間累計イベント
+  excludeEuVisitors: '除外する'
+
 ranges:
   last30m: 30分
   last1h: 1時間
@@ -1715,6 +1717,9 @@ attribution:
     baidu: "Baidu 広告"
     yandex: "Yandex Direct"
     none: "広告クリックなし"
+  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、コンバージョンは同じ日の訪問にしか帰属できません。'
+  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、そのコンバージョンは同じ日の訪問にしか帰属できません。'
+
 sessionPaths:
   title: "経路"
   subtitle: "1 回のセッションで訪問者がたどったページとイベントを順番に表示します。"
@@ -2150,6 +2155,9 @@ revenue:
       title: "返金の送信"
       description: "返金の完了後に @refund を送信します。一部返金にも対応しています。"
       usage: "orderId と通貨は元の購入と一致させ、返金ごとに異なる refundId を使います。流入元は元の購入から取得するため、訪問 ID は不要です。"
+  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
+  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
+
 goals:
   title: 目標
   subtitle: 再利用可能なイベントまたはページ条件でコンバージョンを測定します。
@@ -2395,7 +2403,6 @@ retention:
   emptyUserHint: 'user ID を持つ記録だけを数えます。identify() で送信できます。'
   identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。'
   identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。'
-  identityExclude: '除外する'
   dailyIdMark: '（日次 ID）'
 geo:
   title: 地域分析

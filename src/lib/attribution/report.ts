@@ -1,5 +1,6 @@
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 
+import type { VisitorIdentity } from "@/lib/dashboard/visitor-identity";
 import type { RevenueReporting } from "@/lib/revenue/report";
 
 /**
@@ -151,6 +152,8 @@ export interface AttributionGroup {
 }
 
 export interface AttributionReport {
+  /** Added by the dashboard. */
+  readonly visitorIdentity?: VisitorIdentity;
   /** Null for conversions without an amount. */
   readonly reporting: RevenueReporting | null;
   /** One per currency, most conversions first. */

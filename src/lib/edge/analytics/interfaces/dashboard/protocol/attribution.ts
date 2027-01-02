@@ -30,6 +30,7 @@ import {
   queryErrorResponse,
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
+import { visitorIdentityField } from "@/lib/edge/analytics/interfaces/dashboard/protocol/visitor-identity";
 import type { Env } from "@/lib/edge/types";
 
 /** Goals are checked when they are saved, but this condition is not saved. */
@@ -113,5 +114,13 @@ export async function handleAttributionContract(
           interval: params.has("interval") ? parseInterval(url) : undefined,
         });
   if (!result.ok) return queryErrorResponse(result.error);
-  return jsonResponseWith(ctx!, { ok: true, data: result.data });
+  // Only the page's own report, which also asks for the trend.
+  const identity =
+    operation === "attribution-report" && params.has("interval")
+      ? await visitorIdentityField(env, siteId)
+      : {};
+  return jsonResponseWith(ctx!, {
+    ok: true,
+    data: { ...result.data, ...identity },
+  });
 }
