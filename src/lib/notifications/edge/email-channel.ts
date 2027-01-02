@@ -27,7 +27,11 @@ import {
   type NotificationMessageDraft,
 } from "@/lib/notifications/message";
 
-import { draftWithin, type InsightItems } from "./channel-deliveries";
+import {
+  draftWithin,
+  type InsightItems,
+  takesInsight,
+} from "./channel-deliveries";
 import type { NotificationLastDelivery } from "./channel-store";
 import type { NotificationRuleEvaluationResult } from "./evaluator";
 import type { NotificationSendResult } from "./outbound";
@@ -87,13 +91,21 @@ export async function emailMessageFor({
   const locale = preferences.emailLocale
     ? resolveNotificationLocale(preferences.emailLocale)
     : own;
-  if (siteIds === null && locale === own) return undefined;
+  const scope = preferences.emailScope;
+  const leavesOut =
+    !!evaluation.insights &&
+    !!items?.some((item) => !takesInsight(scope, item));
+  if (siteIds === null && locale === own && !leavesOut) return undefined;
 
-  const within = draftWithin(rule, evaluation, siteIds, draft, items);
-  if (!within) return null;
-  const { type, severity } = within.draft;
+  const visible = draftWithin(rule, evaluation, siteIds, draft, items);
+  if (!visible) return null;
+  const within = draftWithin(rule, evaluation, siteIds, draft, items, scope);
   // Not worth writing out; the delivery says why it is skipped.
-  if (!passesFilters(preferences.emailScope, type, severity)) {
+  if (
+    !within ||
+    !passesFilters(scope, within.draft.type, within.draft.severity)
+  ) {
+    const { type, severity } = visible.draft;
     return { ...message, type, severity };
   }
   const data = { ...within.draft.data, ...(await overviewFor(locale)) };
@@ -105,7 +117,7 @@ export async function emailMessageFor({
   return {
     ...message,
     // Of what is left, not of everything in the inbox.
-    severity,
+    severity: within.draft.severity,
     title: localized.title,
     summary: localized.summary,
     bodyText: localized.bodyText,

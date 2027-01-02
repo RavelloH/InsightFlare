@@ -480,18 +480,23 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
 
   // After the members: a run that fails on them queues nothing that the next
   // interval would queue again.
+  let excluded = 0;
   const queued = await queueWithRetry(() =>
-    queueChannelDeliveries(env, {
-      rule,
-      eventKey: input.eventKey,
-      evaluation,
-      ...course,
-      overviewFor: overviewIn,
-      retention,
-    }),
+    queueChannelDeliveries(
+      env,
+      {
+        rule,
+        eventKey: input.eventKey,
+        evaluation,
+        ...course,
+        overviewFor: overviewIn,
+        retention,
+      },
+      (channels) => (excluded = channels),
+    ),
   );
   summary.channelsQueued += queued;
-  if (recipients.length === 0 && queued === 0) {
+  if (recipients.length === 0 && queued === 0 && excluded === 0) {
     summary.rulesSkipped += 1;
     await context.logger.warn(
       "notification_rule_skipped",
@@ -501,7 +506,8 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
   }
   return {
     messages,
-    told: messages.length > 0 || toldBefore > 0 || queued > 0,
+    // What a channel chose not to take is dealt with, not left to tell.
+    told: messages.length > 0 || toldBefore > 0 || queued > 0 || excluded > 0,
     incomplete,
   };
 }

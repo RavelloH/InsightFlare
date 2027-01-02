@@ -139,6 +139,10 @@ function ids(value: unknown): string[] | null {
 
 function readScope(json: string): NotificationChannelScope {
   const raw = safeParseRecord(json);
+  // A scope that is not one at all takes nothing.
+  if (!("siteIds" in raw)) {
+    return { teamIds: [], siteIds: [], types: [], severities: [] };
+  }
   return {
     teamIds: ids(raw.teamIds),
     siteIds: ids(raw.siteIds),

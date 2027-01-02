@@ -271,7 +271,7 @@ export function insightContent(
   };
 }
 
-function severityOf(
+export function severityOf(
   items: readonly InsightNotificationItem[],
 ): NotificationSeverity {
   if (

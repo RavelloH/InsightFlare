@@ -94,6 +94,19 @@ describe("notification preferences", () => {
     });
   });
 
+  it("keeps the filters when only the sites are given", () => {
+    const filters = { types: ["report"], severities: ["warning"] };
+    const merged = mergeNotificationPreferencesUpdate(
+      { emailScope: { teamIds: null, siteIds: null, ...filters } },
+      { emailScope: { teamIds: null, siteIds: ["site-1"] } },
+    );
+    expect(merged.emailScope).toEqual({
+      teamIds: null,
+      siteIds: ["site-1"],
+      ...filters,
+    });
+  });
+
   it("takes an unreadable email range as nothing", () => {
     for (const emailScope of ["all", false, []]) {
       expect(
