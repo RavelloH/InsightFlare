@@ -19,7 +19,7 @@ async function takeTurns(
   );
   if (limits.some(([, most], index) => used[index]! >= most)) return false;
   await Promise.all(
-    limits.map(([key], index) =>
+    limits.map(async ([key], index) =>
       env.SITE_SETTINGS_KV?.put(key, String(used[index]! + 1), {
         expirationTtl: WINDOW_SECONDS,
       }),
