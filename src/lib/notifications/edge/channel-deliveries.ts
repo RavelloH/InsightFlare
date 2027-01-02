@@ -31,10 +31,20 @@ type TriggeredEvaluation = Extract<
 export type InsightItems = Parameters<typeof insightMessageDraft>[1];
 
 /** Numbers over several sites cannot be cut down to some of them. */
-const seesAll = (rule: NotificationRule, { siteIds }: SendingChannel) =>
+const seesAll = (
+  rule: NotificationRule,
+  { siteIds }: Pick<SendingChannel, "siteIds">,
+) =>
   siteIds === null || (rule.siteId !== null && siteIds.includes(rule.siteId));
 
 type Insights = NonNullable<TriggeredEvaluation["insights"]>;
+
+/** A run done again may have more to tell than the one that broke off. */
+export const deliveryKey = (
+  eventKey: string,
+  { insights }: TriggeredEvaluation,
+) =>
+  insights && "upTo" in insights ? `${eventKey}:${insights.upTo}` : eventKey;
 
 const heardUntil = (insights: Insights) =>
   "liveUpTo" in insights
@@ -101,10 +111,7 @@ async function queue(
   { rule, eventKey, evaluation, chart, overviewFor, retention }: QueueRun,
   messages: readonly QueuedMessage[],
 ): Promise<number> {
-  const { insights } = evaluation;
-  // A run done again may have more to tell than the one that broke off.
-  const key =
-    insights && "upTo" in insights ? `${eventKey}:${insights.upTo}` : eventKey;
+  const key = deliveryKey(eventKey, evaluation);
   const now = Math.floor(appNow() / 1000);
   const client = createD1DatabaseClient(env.DB);
   for (const {
@@ -189,6 +196,29 @@ export async function queueChannelDeliveries(
   );
 }
 
+/** What a person is told by a way that only takes some sites. */
+export function draftWithin(
+  rule: NotificationRule,
+  { insights }: TriggeredEvaluation,
+  siteIds: string[] | null,
+  draft: NotificationMessageDraft,
+  /** The insights the draft was made of. */
+  items?: InsightItems,
+): { draft: NotificationMessageDraft; siteIds: string[] } | null {
+  if (insights && items) {
+    const seen = items.filter(
+      ({ siteId }) => siteIds === null || siteIds.includes(siteId),
+    );
+    const own = insightMessageDraft(rule, seen, heardUntil(insights));
+    return own
+      ? { draft: own, siteIds: [...new Set(seen.map(({ siteId }) => siteId))] }
+      : null;
+  }
+  return seesAll(rule, { siteIds })
+    ? { draft, siteIds: rule.siteId ? [rule.siteId] : [] }
+    : null;
+}
+
 /**
  * Keeps what the own channels of a member are to be told: what the message in
  * their inbox says, within what each channel takes.
@@ -204,28 +234,21 @@ export async function queuePersonalDeliveries(
   },
 ): Promise<number> {
   const { rule, user, draft, items, channels } = run;
-  const { insights } = run.evaluation;
   return queue(
     env,
     run,
     channels.flatMap((channel) => {
-      let own: NotificationMessageDraft | null = draft;
-      let siteIds = rule.siteId ? [rule.siteId] : [];
-      if (insights && items) {
-        const seen = items.filter(
-          ({ siteId }) =>
-            channel.siteIds === null || channel.siteIds.includes(siteId),
-        );
-        own = insightMessageDraft(rule, seen, heardUntil(insights));
-        siteIds = [...new Set(seen.map(({ siteId }) => siteId))];
-      } else if (!seesAll(rule, channel)) {
-        own = null;
-      }
+      const own = draftWithin(
+        rule,
+        run.evaluation,
+        channel.siteIds,
+        draft,
+        items,
+      );
       return own
         ? {
             channel,
-            draft: own,
-            siteIds,
+            ...own,
             locale: resolveNotificationLocale(
               channel.locale || user.preferredLocale,
             ),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
+import { Clickable } from "@insightflare/ui/clickable";
 import { ResponsiveDialog } from "@insightflare/ui/responsive-dialog";
 import {
   ResponsiveDialogBody,
@@ -280,6 +281,7 @@ export function AnalyticsTableColumnSettings<TId extends string = string>({
   onVisibilityChange,
   onReset,
   labels,
+  compact = false,
 }: {
   columns: readonly AnalyticsTableColumnDefinition<TId>[];
   orderedIds: readonly TId[];
@@ -288,6 +290,8 @@ export function AnalyticsTableColumnSettings<TId extends string = string>({
   onVisibilityChange: (nextVisible: readonly TId[]) => void;
   onReset: () => void;
   labels: AnalyticsTableColumnSettingsLabels;
+  /** A bare icon, as the actions in the header of a card are. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [draftOrderedIds, setDraftOrderedIds] = useState(() => [...orderedIds]);
@@ -342,14 +346,23 @@ export function AnalyticsTableColumnSettings<TId extends string = string>({
         <TooltipTrigger asChild>
           <span className="inline-flex">
             <ResponsiveDialogTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label={labels.action}
-              >
-                <RiLayoutColumnLine />
-              </Button>
+              {compact ? (
+                <Clickable
+                  className="size-6 text-muted-foreground hover:text-foreground"
+                  aria-label={labels.action}
+                >
+                  <RiLayoutColumnLine className="size-4" />
+                </Clickable>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label={labels.action}
+                >
+                  <RiLayoutColumnLine />
+                </Button>
+              )}
             </ResponsiveDialogTrigger>
           </span>
         </TooltipTrigger>

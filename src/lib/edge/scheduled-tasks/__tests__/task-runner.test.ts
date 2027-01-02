@@ -208,6 +208,19 @@ describe("TaskRunner", () => {
     expect(d1.state(HOURLY).next_run_at).toBe(SECONDS + 3600);
   });
 
+  it("comes back for what a run left over, and says so to the next one", async () => {
+    d1.seed("notification_tick", SECONDS);
+    runScheduledTask
+      .mockResolvedValueOnce({ more: true })
+      .mockResolvedValue({});
+    await start("notification_tick");
+    await runners.settle();
+    expect(runScheduledTask.mock.calls.map((call) => call[6])).toEqual([
+      false,
+      true,
+    ]);
+  });
+
   it("tells the task to stop on request or when its time is up", async () => {
     d1.seed(HOURLY, SECONDS);
     const { runner } = runners.instance(HOURLY);

@@ -27,6 +27,23 @@ export const REVENUE_DIMENSIONS = [
 ] as const;
 export type RevenueDimension = (typeof REVENUE_DIMENSIONS)[number];
 
+/** What decides which values of a breakdown fit into the limit. */
+export const REVENUE_SORT_KEYS = [
+  "gross",
+  "refunds",
+  "net",
+  "orders",
+  "aov",
+  "visitors",
+  "buyers",
+  "rpv",
+  "cvr",
+] as const;
+export interface RevenueSort {
+  readonly key: (typeof REVENUE_SORT_KEYS)[number];
+  readonly direction: "asc" | "desc";
+}
+
 export const REVENUE_REFUND_STATES = ["none", "partial", "full"] as const;
 export type RevenueRefundState = (typeof REVENUE_REFUND_STATES)[number];
 
@@ -171,6 +188,10 @@ export interface RevenueBreakdownRow {
   readonly orders: number;
   /** Visitors with this value, if they can be counted. */
   readonly visitors?: number;
+  /** Visitors who ordered, and those of them whose order was no renewal. Not
+   * on the row that adds up other values, nor on a trend. */
+  readonly buyers?: number;
+  readonly conversionBuyers?: number;
 }
 
 export interface RevenueBreakdown {
@@ -404,12 +425,63 @@ export function buildRevenueReport(
 
 export type RevenueValueGroup = RevenueFactGroup & {
   readonly value: string | null;
+  /** Of the purchases of this value; left out if the value is split up. */
+  readonly buyers?: number;
+  readonly conversionBuyers?: number;
 };
+
+const peopleOf = (groups: readonly RevenueValueGroup[]) => {
+  if (!groups.some((group) => group.buyers !== undefined)) return {};
+  const purchase = groups.find((group) => group.fact === "purchase");
+  return {
+    buyers: purchase?.buyers ?? 0,
+    conversionBuyers: purchase?.conversionBuyers ?? 0,
+  };
+};
+
+/** Null for a value without the number, which comes last either way. */
+function sortValue(
+  key: RevenueSort["key"],
+  totals: Totals,
+  groups: readonly RevenueValueGroup[],
+  visitors: number | undefined,
+): number | null {
+  const gross = Number(totals.gross);
+  const per = (amount: number | undefined, count: number | undefined) =>
+    amount === undefined || !count ? null : amount / count;
+  switch (key) {
+    case "gross":
+      return gross;
+    case "refunds":
+      return Number(totals.refunded);
+    case "net":
+      return Number(totals.gross - totals.refunded);
+    case "orders":
+      return totals.orders;
+    case "aov":
+      return per(gross, totals.orders);
+    case "visitors":
+      return visitors ?? null;
+    case "buyers":
+      return peopleOf(groups).buyers ?? null;
+    case "rpv":
+      return per(gross, visitors);
+    case "cvr":
+      return per(peopleOf(groups).conversionBuyers, visitors);
+  }
+}
+
+export interface RevenueOrdering {
+  readonly sort: RevenueSort;
+  /** Of every value, for the keys that need them. */
+  readonly visitors?: ReadonlyMap<string, number>;
+}
 
 /** The breakdown, with the groups that make up each of its rows. */
 function breakdownGroups<Group extends RevenueValueGroup>(
   groups: Iterable<Group>,
   limit: number,
+  ordering?: RevenueOrdering,
 ) {
   const values = new Map<string | null, { totals: Totals; groups: Group[] }>();
   for (const group of groups) {
@@ -422,6 +494,23 @@ function breakdownGroups<Group extends RevenueValueGroup>(
   const unknown = values.get(null);
   values.delete(null);
   const sorted = [...values].sort(([a, left], [b, right]) => {
+    if (ordering) {
+      const { sort, visitors } = ordering;
+      const read = (value: string | null, entry: typeof left) =>
+        sortValue(
+          sort.key,
+          entry.totals,
+          entry.groups,
+          visitors?.get(value ?? ""),
+        );
+      const first = read(a, left);
+      const second = read(b, right);
+      if (first !== second) {
+        if (first === null) return 1;
+        if (second === null) return -1;
+        return sort.direction === "asc" ? first - second : second - first;
+      }
+    }
     if (left.totals.gross !== right.totals.gross)
       return left.totals.gross > right.totals.gross ? -1 : 1;
     return right.totals.orders - left.totals.orders || byText(a ?? "", b ?? "");
@@ -434,7 +523,7 @@ function breakdownGroups<Group extends RevenueValueGroup>(
       ...sorted.slice(0, limit),
       ...(unknown ? [[null, unknown] as const] : []),
     ].map(([value, entry]) => ({
-      row: { value, ...entry.totals.row() },
+      row: { value, ...entry.totals.row(), ...peopleOf(entry.groups) },
       groups: entry.groups,
     })),
     other: rest.length
@@ -449,8 +538,9 @@ function breakdownGroups<Group extends RevenueValueGroup>(
 export function buildRevenueBreakdown(
   groups: Iterable<RevenueValueGroup>,
   limit: number,
+  ordering?: RevenueOrdering,
 ): RevenueBreakdown {
-  const { items, other } = breakdownGroups(groups, limit);
+  const { items, other } = breakdownGroups(groups, limit, ordering);
   return { items: items.map(({ row }) => row), other: other?.row ?? null };
 }
 

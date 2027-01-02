@@ -94,6 +94,15 @@ function row(config: Partial<NotificationEmailConfig>) {
 async function jsonOf(response: Response) {
   return (await response.json()) as Record<string, any>;
 }
+function memoryKv() {
+  const values = new Map<string, string>();
+  return {
+    get: vi.fn(async (key: string) => values.get(key) ?? null),
+    put: vi.fn(async (key: string, value: string) => {
+      values.set(key, value);
+    }),
+  } as unknown as KVNamespace;
+}
 describe("admin notification email handlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -353,7 +362,36 @@ describe("admin notification email handlers", () => {
     fetchMock.mockRestore();
   });
 
-  it("retries a temporary Resend failure for test emails", async () => {
+  it("lets only a few test emails follow each other", async () => {
+    const SITE_SETTINGS_KV = memoryKv();
+    const apiKeyEncrypted = await encryptNotificationSecret(
+      createEnv([]),
+      "re_test_secret",
+    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}", { status: 500 }));
+    const statuses: string[] = [];
+    for (let turn = 0; turn < 4; turn += 1) {
+      const select = statement({
+        first: row({
+          fromEmail: "noreply@example.test",
+          resend: { apiKeyEncrypted, apiKeyHint: "x", configured: true },
+        }),
+      });
+      const response = await handleNotificationEmailTestAdmin(
+        jsonRequest({ to: "receiver@example.test" }, "POST"),
+        createEnv([select, statement()], { SITE_SETTINGS_KV }),
+      );
+      statuses.push(JSON.stringify(await jsonOf(response)));
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(statuses[3]).toContain("notification_test_rate_limited");
+    fetchMock.mockRestore();
+  });
+
+  it("asks Resend only once for a test email", async () => {
     const env = createEnv([]);
     const encrypted = await encryptNotificationSecret(env, "re_test_secret");
     const select = statement({
@@ -367,30 +405,19 @@ describe("admin notification email handlers", () => {
         },
       }),
     });
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: "temporary" }), {
-          status: 500,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ id: "email-retry" }), { status: 200 }),
-      );
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "temporary" }), {
+        status: 500,
+      }),
+    );
 
     const response = await handleNotificationEmailTestAdmin(
       jsonRequest({ to: "receiver@example.test" }, "POST"),
       createEnv([select]),
     );
-    const body = await jsonOf(response);
 
-    expect(response.status).toBe(200);
-    expect(body.data).toMatchObject({
-      messageId: "email-retry",
-      attempts: 2,
-      retryCount: 1,
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(response.status).toBe(400);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     fetchMock.mockRestore();
   });
 
@@ -520,7 +547,7 @@ describe("admin notification email handlers", () => {
     const env = createEnv([]);
     const encrypted = await encryptNotificationSecret(env, "re_test_secret");
     const fetchMock = vi
-      .fn<typeof fetch>()
+      .spyOn(globalThis, "fetch")
       .mockRejectedValue(new TypeError("offline"));
     const networkFailure = await handleNotificationEmailTestAdmin(
       jsonRequest({ to: "receiver@example.test" }, "POST"),
@@ -536,13 +563,13 @@ describe("admin notification email handlers", () => {
           }),
         }),
       ]),
-      { fetchImpl: fetchMock, deadlineMs: 1_000, maxAttempts: 1 },
     );
     const body = await jsonOf(networkFailure);
 
     expect(networkFailure.status).toBe(400);
     expect(body.error.code).toBe("resend_request_failed");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockRestore();
   });
 
   it("summarizes Resend errors without leaking API keys", async () => {

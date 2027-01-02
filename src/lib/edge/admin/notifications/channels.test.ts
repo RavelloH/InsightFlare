@@ -7,6 +7,7 @@ import {
   listNotificationChannels,
   testNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
+import { sendTestEmail } from "@/lib/notifications/edge/email-channel";
 import { withLastDeliveries } from "@/lib/notifications/edge/last-delivery";
 
 import {
@@ -21,6 +22,12 @@ vi.mock("@/lib/notifications/edge/channel-store", () => ({
   listNotificationChannels: vi.fn(),
   testNotificationChannel: vi.fn(),
   updateNotificationChannel: vi.fn(),
+}));
+vi.mock("@/lib/notifications/edge/email-channel", () => ({
+  sendTestEmail: vi.fn(async () => ({ outcome: "accepted" })),
+}));
+vi.mock("@/lib/notifications/edge/preferences", () => ({
+  getUserNotificationPreferences: vi.fn(async () => ({ emailLocale: "" })),
 }));
 vi.mock("@/lib/notifications/edge/last-delivery", () => ({
   withLastDeliveries: vi.fn(async (_env, _owner, channels) => channels),
@@ -69,6 +76,14 @@ describe("channel test sends", () => {
       actor,
       "channel-1",
     );
+  });
+
+  it("mails the signed in person for the email channel", async () => {
+    await call(handleNotificationChannelTestAdmin, "POST", "", {
+      channelId: "email",
+    });
+    expect(sendTestEmail).toHaveBeenCalledWith(env, actor.user, "");
+    expect(testNotificationChannel).not.toHaveBeenCalled();
   });
 
   it("refuses without a channel, a POST or a permission", async () => {

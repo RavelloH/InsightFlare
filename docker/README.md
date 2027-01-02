@@ -36,6 +36,7 @@ Set them in the shell or in a file `docker/.env`, and run `up --detach` again.
 | `INSIGHTFLARE_DB_TIMEOUT_SECONDS` | `30` | Longest time for one database request. A report that takes longer is ended. |
 | `INSIGHTFLARE_DB_QUEUE_SECONDS` | `10` | Longest time a write or a short read waits for its turn. |
 | `INSIGHTFLARE_DB_REPORT_QUEUE_SECONDS` | `30` | Longest time a report waits for its turn. |
+| `INSIGHTFLARE_IMAGE` | `insightflare` | Image to run. |
 | `INSIGHTFLARE_LOGS` | `0` | `1` also logs requests without a problem. |
 
 The application calls public addresses only. Without HTTPS the session cookie is
@@ -189,8 +190,19 @@ The unit tests in `docker/runtime/__tests__/` need Linux and Node 24 or later:
 pnpm vitest run docker/runtime
 ```
 
-The E2E tests run against the image, also from the E2E workflow with its option
-`docker`. They add a place for each visitor and an Analytics Engine that drops
+This starts an image as Compose does, uses it, and starts it again with the same
+volume. Given a second image, it starts with that one, like an upgrade:
+
+```bash
+docker build -f docker/Dockerfile -t insightflare .
+node scripts/docker-image-smoke.mjs insightflare
+```
+
+CI does both for every pull request, the second with the image of `main`.
+
+The E2E tests run against the image before it is published, and from the E2E
+workflow with its option `docker`. They mount a test build of the application.
+They also add a place for each visitor and an Analytics Engine that drops
 everything, both from `e2e/self-hosted/`, which is not in the image:
 
 ```bash
@@ -201,8 +213,9 @@ pnpm test:e2e --self-hosted insightflare
 ## Missing
 
 - No country, region or network of visitors. The tracking strength "Smart" can
-  therefore not tell visitors from the EU and treats everyone as outside it:
-  choose "Weak" for a site that needs the EU rule.
+  therefore not tell who is outside the EU and treats everyone like a visitor
+  from the EU: whoever comes back on a later day counts as a new visitor.
+  Choose "Strong" to recognise them, where the law allows it.
 - No score for bots, no Workers AI and no performance figures from Analytics
   Engine.
 - Backups are not made on a schedule and not sent to other storage.

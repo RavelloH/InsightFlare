@@ -26,6 +26,7 @@ async function deleteExpiredInBatches(
     | "scheduled_task_runs"
     | "notification_messages"
     | "notification_deliveries"
+    | "notification_account_emails"
     | "account_action_tokens",
 ): Promise<number> {
   let deleted = 0;
@@ -150,6 +151,10 @@ export async function runDatabaseMaintenance(
     context,
     "notification_deliveries",
   );
+  const accountEmailsDeleted = await deleteExpiredInBatches(
+    context,
+    "notification_account_emails",
+  );
   const accountActionTokensDeleted = await deleteExpiredInBatches(
     context,
     "account_action_tokens",
@@ -160,6 +165,7 @@ export async function runDatabaseMaintenance(
     runsDeleted,
     notificationsDeleted,
     deliveriesDeleted,
+    accountEmailsDeleted,
     accountActionTokensDeleted,
   };
   let stopped = context.shouldStop?.();

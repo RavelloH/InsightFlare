@@ -61,7 +61,7 @@ export interface NotificationChannelScope {
 export type NotificationChannelDisclosure = "alert" | "summary" | "full";
 
 export interface NotificationLastDelivery {
-  status: "accepted" | "failed" | "unknown";
+  status: "accepted" | "failed" | "unknown" | "pending" | "skipped";
   /** When it was tried, in seconds. */
   at: number;
 }
@@ -250,7 +250,7 @@ function selection(value: unknown, field: string): string[] | null {
   return [...new Set(value as string[])];
 }
 
-async function scopeForWrite(
+export async function scopeForWrite(
   env: Env,
   actor: Actor,
   owner: NotificationChannelOwner,

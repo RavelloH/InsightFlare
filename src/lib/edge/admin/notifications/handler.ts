@@ -18,7 +18,9 @@ import {
 } from "@/lib/edge/admin/response";
 import { runScheduledTask } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import { scopeForWrite } from "@/lib/notifications/edge/channel-store";
 import { notificationImageUrl } from "@/lib/notifications/edge/chart-image-endpoint";
+import { readLastEmailDelivery } from "@/lib/notifications/edge/email-channel";
 import { renderNotificationEmail } from "@/lib/notifications/edge/email-renderer";
 import {
   countUnreadAttentionMessages,
@@ -39,6 +41,7 @@ import {
 import { loadNotificationPlaces } from "@/lib/notifications/edge/places";
 import {
   getUserNotificationPreferences,
+  type NotificationPreferences,
   updateUserNotificationPreferences,
 } from "@/lib/notifications/edge/preferences";
 import {
@@ -49,6 +52,7 @@ import {
   updateNotificationRule,
   type UpdateNotificationRuleInput,
 } from "@/lib/notifications/edge/rule-store";
+import { takeTestTurn } from "@/lib/notifications/edge/test-limit";
 import {
   NO_NOTIFICATION_PLACES,
   type NotificationPlaces,
@@ -238,7 +242,8 @@ export async function handleNotificationRuleRunAdmin(
         return {
           status:
             payload.current.summary.emailFailed +
-              payload.current.summary.channelsFailed >
+              payload.current.summary.channelsFailed +
+              payload.current.summary.recipientsFailed >
             0
               ? "partial"
               : "success",
@@ -403,19 +408,39 @@ export async function handleNotificationPreferences(
 ): Promise<Response> {
   const actor = await requireActor(env, req);
   if (actor instanceof Response) return actor;
+  const respond = async (preferences: NotificationPreferences) =>
+    jsonResponseFor(req, {
+      ok: true,
+      data: {
+        ...preferences,
+        emailLastDelivery: await readLastEmailDelivery(env, actor.user.id),
+      },
+    });
   if (req.method === "GET") {
-    const preferences = await getUserNotificationPreferences(
-      env,
-      actor.user.id,
-    );
-    return jsonResponseFor(req, { ok: true, data: preferences });
+    return respond(await getUserNotificationPreferences(env, actor.user.id));
   }
   if (req.method !== "PATCH") return na(req);
-  const preferences = await updateUserNotificationPreferences(env, {
-    userId: actor.user.id,
-    preferences: await parseJson(req),
-  });
-  return jsonResponseFor(req, { ok: true, data: preferences });
+  try {
+    const body = await parseJson(req);
+    // A range is only saved for teams and sites the person can read now.
+    const emailScope =
+      body.emailScope === undefined
+        ? undefined
+        : await scopeForWrite(
+            env,
+            actor,
+            { userId: actor.user.id },
+            body.emailScope,
+          );
+    return respond(
+      await updateUserNotificationPreferences(env, {
+        userId: actor.user.id,
+        preferences: { ...body, emailScope },
+      }),
+    );
+  } catch (error) {
+    return mapError(error, req);
+  }
 }
 export async function handleNotificationRead(
   req: Request,
@@ -490,6 +515,14 @@ export async function handleNotificationTestAdmin(
     ) {
       return forb("Forbidden", undefined, req);
     }
+  }
+
+  if (!(await takeTestTurn(env, `notification-manual-test:${actor.user.id}`))) {
+    return bad(
+      "Wait a minute before sending another test notification",
+      "notification_test_rate_limited",
+      req,
+    );
   }
 
   const payload: {

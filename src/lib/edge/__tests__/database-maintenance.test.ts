@@ -80,6 +80,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       );
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_account_emails (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE account_action_tokens (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
     d1.db.exec(readFileSync("migrations/0053_oauth.sql", "utf8"));
@@ -125,6 +126,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         runsDeleted: 0,
         notificationsDeleted: 1,
         deliveriesDeleted: 0,
+        accountEmailsDeleted: 0,
         accountActionTokensDeleted: 0,
         oauthDeleted: 1,
         staleRunsMarkedFailed: 1,
@@ -228,6 +230,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE scheduled_task_runs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_account_emails (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE account_action_tokens (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
     for (let index = 0; index < 105; index += 1)
@@ -248,6 +251,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         runsDeleted: 0,
         notificationsDeleted: 0,
         deliveriesDeleted: 0,
+        accountEmailsDeleted: 0,
         accountActionTokensDeleted: 0,
       },
       stopped: "requested",
@@ -274,6 +278,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       );
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_account_emails (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE account_action_tokens (
         id TEXT PRIMARY KEY,
         type TEXT NOT NULL,

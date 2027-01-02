@@ -1,3 +1,4 @@
+import { readAccountPreferences } from "@/lib/account-preferences";
 import { type Actor, requireActor } from "@/lib/edge/admin/auth";
 import {
   bad,
@@ -16,7 +17,9 @@ import {
   testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
+import { sendTestEmail } from "@/lib/notifications/edge/email-channel";
 import { withLastDeliveries } from "@/lib/notifications/edge/last-delivery";
+import { getUserNotificationPreferences } from "@/lib/notifications/edge/preferences";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -51,7 +54,18 @@ export async function handleNotificationChannelTestAdmin(
   try {
     const channelId = text((await parseJson(req)).channelId);
     if (!channelId) return bad("channelId is required", undefined, req);
-    const data = await testNotificationChannel(env, actor, channelId);
+    // The email channel is part of the account rather than a saved channel.
+    const data =
+      channelId === "email"
+        ? await sendTestEmail(
+            env,
+            actor.user,
+            (await getUserNotificationPreferences(env, actor.user.id))
+              .emailLocale ||
+              readAccountPreferences(actor.user.preferences_json)
+                .preferredLocale,
+          )
+        : await testNotificationChannel(env, actor, channelId);
     return jsonResponseFor(req, { ok: true, data });
   } catch (error) {
     return failure(error, req);

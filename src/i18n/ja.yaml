@@ -172,7 +172,7 @@ common:
   sitesFiltered: "{active} / {total} サイトを絞り込み中"
   cumulativeTraffic: 期間累計トラフィック
   cumulativeEvents: 期間累計イベント
-  excludeEuVisitors: '除外する'
+  excludeEuVisitors: "除外する"
 
 ranges:
   last30m: 30分
@@ -1717,8 +1717,8 @@ attribution:
     baidu: "Baidu 広告"
     yandex: "Yandex Direct"
     none: "広告クリックなし"
-  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、コンバージョンは同じ日の訪問にしか帰属できません。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、そのコンバージョンは同じ日の訪問にしか帰属できません。'
+  identityDaily: "このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、コンバージョンは同じ日の訪問にしか帰属できません。"
+  identityDailyEu: "EU の訪問者 ID は毎日変わるため（スマートトラッキング）、そのコンバージョンは同じ日の訪問にしか帰属できません。"
 
 sessionPaths:
   title: "経路"
@@ -2114,8 +2114,8 @@ revenue:
   cumulative: "累計収益"
   viewRevenue: "収益"
   viewComposition: "内訳"
-  compositionMeasure: '内訳の金額'
-  cumulativeNet: '累計純収益'
+  compositionMeasure: "内訳の金額"
+  cumulativeNet: "累計純収益"
   distribution: "注文金額の分布"
   distributionP50: "P50：注文の半数がこの金額以下"
   distributionP90: "P90：注文の90%がこの金額以下"
@@ -2127,17 +2127,18 @@ revenue:
   entryPage: "入口ページ"
   purchasePage: "購入ページ"
   hostname: "ホスト名"
+  grossShare: "総収益に占める割合"
   compositionBy: "内訳の基準"
   otherSeries: "その他"
   cumulativeGross: "累計購入総額"
   cumulativeOrders: "累計注文数"
   conversionRate: "コンバージョン率"
-  viewMetrics: '指標'
-  buyers: '購入者数'
-  netRevenuePerVisitor: '訪問者あたりの純収益'
-  refundRate: '返金額の割合'
-  conversionDetail: '訪問者 {visitors} 人中 {buyers} 人が購入（更新を除く）'
-  ordersWithoutVisitor: '訪問者 ID のない注文 {count} 件'
+  viewMetrics: "指標"
+  buyers: "購入者数"
+  netRevenuePerVisitor: "訪問者あたりの純収益"
+  refundRate: "返金額の割合"
+  conversionDetail: "訪問者 {visitors} 人中 {buyers} 人が購入（更新を除く）"
+  ordersWithoutVisitor: "訪問者 ID のない注文 {count} 件"
   revenuePerVisitor: "訪問者あたりの収益"
   revenuePerVisitorShort: "訪問者あたり"
   revenuePerVisitorDetail: "購入総額 ÷ 全訪問者数"
@@ -2173,8 +2174,8 @@ revenue:
       title: "返金の送信"
       description: "返金の完了後に @refund を送信します。一部返金にも対応しています。"
       usage: "orderId と通貨は元の購入と一致させ、返金ごとに異なる refundId を使います。流入元は元の購入から取得するため、訪問 ID は不要です。"
-  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
+  identityDaily: "このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。"
+  identityDailyEu: "EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。"
 
 goals:
   title: 目標
@@ -2415,13 +2416,13 @@ retention:
   cellReturned: "再訪問"
   cellNotReturned: "再訪問なし"
   cellNotReturnedYet: "未再訪問（期間中）"
-  countBy: '識別方法'
-  countByVisitor: '訪問者単位'
-  countByUser: 'ログインユーザー単位'
-  emptyUserHint: 'user ID を持つ記録だけを数えます。identify() で送信できます。'
-  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。'
-  dailyIdMark: '（日次 ID）'
+  countBy: "識別方法"
+  countByVisitor: "訪問者単位"
+  countByUser: "ログインユーザー単位"
+  emptyUserHint: "user ID を持つ記録だけを数えます。identify() で送信できます。"
+  identityDaily: "このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。"
+  identityDailyEu: "EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。"
+  dailyIdMark: "（日次 ID）"
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。
@@ -3076,7 +3077,7 @@ siteSettings:
   trackingStrengthSmart: スマート
   trackingStrengthWeak: 弱
   trackingStrengthStrongDescription: 常に高精度の訪問者トラッキングを使用します。GDPR など、一部地域のプライバシー規制に抵触する可能性があります。
-  trackingStrengthSmartDescription: 訪問者の国に基づいてトラッキング強度を自動で切り替えます。
+  trackingStrengthSmartDescription: 訪問者の国に基づいてトラッキング強度を自動で切り替えます。国が不明な場合は「弱」として扱います。
   trackingStrengthWeakDescription: 常にトラッキング精度を下げます。同じ訪問者が複数回カウントされ、リテンション分析ができなくなる場合があります。
   botProtectionEnabledLabel: 検出したボットをブロック
   botProtectionEnabledHint: 有効にすると高信頼度のボットリクエストをブロックし、無効にすると統計に含めます。
@@ -3505,6 +3506,8 @@ notificationCenter:
     skipped: スキップ
     failed: 失敗
     created: 作成済み
+    pending: 送信待ち
+    unknown: 結果不明
   emailSkipReasons:
     user_preference_disabled: ユーザー設定でメールが無効です
     system_email_unconfigured: システムメールが設定されていません
@@ -3513,14 +3516,17 @@ notificationCenter:
     provider_failed: プロバイダーがメッセージを拒否しました
     network_failed: メールプロバイダーに接続できません
     unknown: 不明な理由
+    address_changed: 宛先アドレスが変更されました
+    recipient_changed: 受信者はこの内容を受け取る権限がなくなりました
+    rule_changed: ルールが変更または無効化されました
+    stale: 送信待ちの期限を過ぎました
+    not_checked: 送信前の確認に失敗しました
   typeFilterLabel: 種別
   severityFilterLabel: 重要度
   allTypes: すべての種別
   allSeverities: すべての重要度
-  preferencesTitle: 通知設定
-  preferencesDescription: これらの設定は、メール配信と、どのメッセージを要対応として未読のままにするかを制御します。
-  emailNotificationsLabel: メール通知
-  emailNotificationsDescription: ルールが発火したときにメールを送信します。
+  preferencesTitle: "未読設定"
+  preferencesDescription: "未読のまま残すアプリ内メッセージを選びます。"
   reportsUnreadLabel: レポートを未読にする
   reportsUnreadDescription: 作成後のレポートを未読のままにします。
   milestonesUnreadLabel: マイルストーンを未読にする
@@ -7934,6 +7940,13 @@ customAnalyses:
     resultCount: "検索結果数"
 
 notificationChannels:
+  emailChannel:
+    defaultTag: "デフォルト"
+    editTitle: "メールチャンネルを編集"
+    dialogDescription: "アカウントのメールアドレスに送信します。"
+    accountLanguage: "アカウントの言語"
+    notConfigured: "システムメールが設定されていません"
+    testSent: "テストメールをメールサービスに渡しました"
   title: "通知チャンネル"
   subtitle: "ルールの結果をチャットツールや Webhook などに送信します。"
   add: "チャンネルを追加"
@@ -7990,6 +8003,8 @@ notificationChannels:
       accepted: "受理済み"
       failed: "失敗"
       unknown: "結果不明"
+      pending: "送信待ち"
+      skipped: "スキップ"
   columns:
     name: "名前"
     platform: "プラットフォーム"

@@ -105,6 +105,26 @@ describe("notification delivery", () => {
     );
   });
 
+  it("mails nothing the person left out of the email channel", async () => {
+    await deliverNotificationMessage(
+      {} as never,
+      message(),
+      { id: "user-1", email: "user@example.test", preferencesJson: "{}" },
+      { email: null },
+    );
+
+    expect(renderNotificationEmail).not.toHaveBeenCalled();
+    expect(updateNotificationDeliveryResult).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        status: "sent",
+        deliveryResults: expect.objectContaining({
+          email: { status: "skipped", reason: "user_scope_excluded" },
+        }),
+      }),
+    );
+  });
+
   it("marks delivery sent when system email is unconfigured", async () => {
     readConfig.mockResolvedValue(null);
 
@@ -488,13 +508,7 @@ describe("notification delivery", () => {
         status: 200,
       }),
     );
-    const baseMessage = message();
-    const fallbackMessage = {
-      ...baseMessage,
-      bodyText: "",
-      summary: "",
-      bodyHtml: "<p>Fallback HTML</p>",
-    };
+    const fallbackMessage = message({ bodyText: "", summary: "" });
     const logger = {
       info: vi.fn(),
       warn: vi.fn(),
@@ -522,13 +536,13 @@ describe("notification delivery", () => {
       from: "InsightFlare <from@example.test>",
       subject: "Test",
       text: "You have a new InsightFlare notification.",
-      html: "<p>Fallback HTML</p>",
     });
+    expect(body.html).toBeUndefined();
     expect(body.reply_to).toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith(
       "notification_email_render_failed",
       expect.any(String),
-      expect.objectContaining({ error: "render failed" }),
+      expect.objectContaining({ error: "Error" }),
     );
     expect(updateNotificationDeliveryResult).toHaveBeenCalledWith(
       expect.anything(),
@@ -594,33 +608,24 @@ describe("notification delivery", () => {
     decryptNotificationSecret.mockResolvedValue("re_secret");
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("offline"));
 
-    vi.useFakeTimers();
-    const delivery = deliverNotificationMessage(
+    await deliverNotificationMessage(
       {} as never,
       message(),
-      {
-        id: "user-1",
-        email: "user@example.test",
-        preferencesJson: "{}",
-      },
+      { id: "user-1", email: "user@example.test", preferencesJson: "{}" },
       {},
     );
-    await vi.runAllTimersAsync();
-    await delivery;
-    vi.useRealTimers();
 
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(updateNotificationDeliveryResult).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         status: "failed",
-        errorMessage: expect.stringContaining(
-          "Unable to reach Resend email API",
-        ),
+        errorMessage: "Unable to reach Resend email API",
+        deliveryResults: expect.objectContaining({
+          email: expect.objectContaining({ reason: "network_failed" }),
+        }),
       }),
     );
-    expect(
-      updateNotificationDeliveryResult.mock.calls[0]?.[1].errorMessage,
-    ).toContain("TypeError: offline");
   });
 
   it("prefers the public address of the instance", async () => {

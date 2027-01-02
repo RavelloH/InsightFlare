@@ -23,6 +23,7 @@ export const SHORT_TABLES = new Set([
   "event_payload_indexes",
   "ingest_streams",
   "mcp_resource_create_receipts",
+  "notification_account_emails",
   "notification_channels",
   // These two grow, but are only read by person or team, through an index.
   "notification_deliveries",

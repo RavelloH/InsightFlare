@@ -1,5 +1,3 @@
-import { decryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
-import { readConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
 import type { NotificationChannelConfig } from "@/lib/notifications/channel-config";
 import {
@@ -11,10 +9,7 @@ import {
   type NotificationSendResult,
   postNotification,
 } from "@/lib/notifications/edge/outbound";
-import {
-  normalizeNotificationEmailConfig,
-  SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
-} from "@/lib/notifications/email-config";
+import type { NotificationEmailConfig } from "@/lib/notifications/email-config";
 import { safeParseRecord } from "@/lib/notifications/json";
 import { escapeMarkdown as discordText } from "@/lib/notifications/markdown";
 import type {
@@ -31,9 +26,12 @@ import {
   sendTeams,
   sendWecom,
 } from "./push-senders";
-import { buildResendFromAddress } from "./resend-client";
-
-const RESEND_URL = "https://api.resend.com/emails";
+import {
+  buildResendFromAddress,
+  type ResendEmailPayload,
+  sendResendOnce,
+} from "./resend-client";
+import { readResendSender, type ResendSender } from "./resend-sender";
 
 /** Telegram counts this many characters at most. */
 const TELEGRAM_LIMIT = 4096;
@@ -212,57 +210,45 @@ async function sendNtfy(
   return result;
 }
 
+/** The mail of a channel without a layout: only its text. */
+export function plainEmailRequest(
+  config: NotificationEmailConfig,
+  to: string,
+  message: Pick<NotificationChannelContent, "title" | "text" | "details">,
+): ResendEmailPayload {
+  return {
+    from: buildResendFromAddress(config),
+    to: [to],
+    subject: message.title,
+    text: channelContentBlocks(message).join("\n\n"),
+    ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+  };
+}
+
 /** One request through the email settings of the instance. */
 async function sendEmail(
   env: Env,
   settings: { to: string },
   message: NotificationChannelMessage,
 ): Promise<NotificationSendResult> {
-  let saved: Record<string, unknown> | null;
+  let sender: ResendSender;
   try {
-    saved = await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
+    sender = await readResendSender(env);
   } catch {
     // Nothing has left yet.
     return { outcome: "retryable" };
   }
-  const config = normalizeNotificationEmailConfig(saved);
-  const url =
-    env.INSIGHTFLARE_E2E === "1"
-      ? env.INSIGHTFLARE_E2E_RESEND_API_URL
-      : RESEND_URL;
-  if (
-    !url ||
-    !config.enabled ||
-    config.provider !== "resend" ||
-    !config.fromEmail ||
-    !config.resend.configured
-  ) {
-    return { outcome: "permanent" };
-  }
-  let apiKey: string;
-  try {
-    apiKey = await decryptNotificationSecret(
-      env,
-      config.resend.apiKeyEncrypted,
-    );
-  } catch {
-    return { outcome: "permanent" };
-  }
-  const { body: _, ...result } = await postNotification(
-    url,
-    {
-      authorization: `Bearer ${apiKey}`,
-      "content-type": "application/json",
-      // A new key for each test, the same one for each try of a delivery.
-      "idempotency-key": message.id,
-    },
-    JSON.stringify({
-      from: buildResendFromAddress(config),
-      to: [settings.to],
-      subject: message.title,
-      text: channelContentBlocks(message).join("\n\n"),
-      ...(config.replyTo ? { reply_to: config.replyTo } : {}),
-    }),
+  if ("reason" in sender) return { outcome: "permanent" };
+  const {
+    providerMessageId: _,
+    errorMessage: __,
+    ...result
+  } = await sendResendOnce(
+    env,
+    sender.apiKey,
+    plainEmailRequest(sender.config, settings.to, message),
+    // A new key for each test, the same one for each try of a delivery.
+    message.id,
   );
   return result;
 }

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { SiteScopeSelector } from "@insightflare/product-ui/site-scope-selector";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -45,10 +44,11 @@ import {
   type NotificationChannelProvider,
   updateChannelPayload,
 } from "./model";
+import { ScopeFields } from "./scope-fields";
 
 const DISCLOSURES = ["alert", "summary", "full"] as const;
 // Each language under its own name.
-const LANGUAGE_NAMES: Record<Locale, string> = {
+export const LANGUAGE_NAMES: Record<Locale, string> = {
   en: "English",
   zh: "简体中文",
   "zh-tw": "繁體中文",
@@ -120,24 +120,6 @@ function ChannelForm({
         }
       : initial;
   });
-  // Chosen sites stay listed, so that none is kept out of sight.
-  const offeredSites =
-    teams && !form.allTeams
-      ? sites.filter(
-          (site) =>
-            form.teamIds.includes(site.teamId ?? "") ||
-            form.siteIds.includes(site.id),
-        )
-      : sites;
-  // Lost or deleted sites are shown too, so that they can be taken out.
-  const unavailableSites = sitesReady
-    ? form.siteIds
-        .filter((id) => !sites.some((site) => site.id === id))
-        .map((id) => ({
-          id,
-          name: `${copy.unavailableSite} (${id.slice(0, 8)})`,
-        }))
-    : [];
   const [saving, setSaving] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState(false);
   const change = (patch: Partial<ChannelFormState>) => {
@@ -306,70 +288,14 @@ function ChannelForm({
             </AutoTransition>
           </AutoResizer>
 
-          {teams ? (
-            <Field>
-              <FieldLabel>{copy.teamsLabel}</FieldLabel>
-              <FieldDescription>{copy.teamsDescription}</FieldDescription>
-              <div>
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={form.allTeams}
-                    onCheckedChange={(checked) =>
-                      change({ allTeams: !!checked, scopeChanged: true })
-                    }
-                  />
-                  {copy.allTeams}
-                </label>
-                <AutoResizer duration={0.2}>
-                  <AutoTransition
-                    transitionKey={form.allTeams ? "all" : "some"}
-                    duration={0.18}
-                    initial={false}
-                  >
-                    {form.allTeams ? null : (
-                      <div className="space-y-2 py-1 pt-2">
-                        {teams.map((team) => (
-                          <label
-                            key={team.id}
-                            className="flex items-center gap-2 pl-6 text-sm"
-                          >
-                            <Checkbox
-                              checked={form.teamIds.includes(team.id)}
-                              onCheckedChange={(checked) =>
-                                change({
-                                  teamIds: checked
-                                    ? [...form.teamIds, team.id]
-                                    : form.teamIds.filter(
-                                        (id) => id !== team.id,
-                                      ),
-                                  scopeChanged: true,
-                                })
-                              }
-                            />
-                            <span className="min-w-0 truncate">
-                              {team.name}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </AutoTransition>
-                </AutoResizer>
-              </div>
-            </Field>
-          ) : null}
-
-          <Field>
-            <FieldLabel>{copy.scopeLabel}</FieldLabel>
-            <FieldDescription>{copy.scopeDescription}</FieldDescription>
-            <SiteScopeSelector
-              ariaLabel={copy.scopeLabel}
-              allSitesLabel={copy.allSites}
-              selectedSiteIds={form.siteIds}
-              sites={[...offeredSites, ...unavailableSites]}
-              onChange={(siteIds) => change({ siteIds, scopeChanged: true })}
-            />
-          </Field>
+          <ScopeFields
+            messages={messages}
+            teams={teams}
+            sites={sites}
+            sitesReady={sitesReady}
+            value={form}
+            onChange={(patch) => change({ ...patch, scopeChanged: true })}
+          />
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field>
