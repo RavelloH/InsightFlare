@@ -202,6 +202,12 @@ describe("what a link event shows", () => {
       "/国家~1地区",
       "/访客国家代码",
       "/国コード",
+      "/国家或地区",
+      "/国家名称",
+      "/country_地区",
+      "/countryISOCode",
+      "/countryISO2",
+      "/country/countryCode",
     ])
       expect(isCountry(path), path).toBe(true);
     for (const path of [
@@ -214,6 +220,10 @@ describe("what a link event shows", () => {
       "/国家_省份",
       "/国家语言",
       "/county",
+      "/destination",
+      "/country_省份",
+      "/country_语言",
+      "/country/countryState",
     ])
       expect(isCountry(path), path).toBe(false);
   });
