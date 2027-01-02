@@ -214,10 +214,11 @@
       "requiredContext": [],
       "preparation": [],
       "operations": [
-        "wellKnown.health"
+        "wellKnown.health",
+        "getHealth"
       ],
       "decisionBranches": [
-        "If health is unavailable, report the observed response and do not diagnose internal causes without evidence."
+        "If health returns HTTP 503 or is otherwise unavailable, report the observed readiness status and non-secret binding flags without diagnosing internal causes without evidence."
       ],
       "result": "Report the observed service-health result and any request failure."
     },
