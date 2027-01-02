@@ -17,11 +17,11 @@ const SYSTEM_PERFORMANCE_LABELS: Record<Locale, string> = {
   ja: "システムパフォーマンス",
 };
 
-const FOUR_DATASET_PATTERNS: Record<Locale, RegExp> = {
-  en: /\bfour\b/i,
-  zh: /四个/,
-  "zh-tw": /四個/,
-  ja: /4/,
+const TWO_DATASET_PATTERNS: Record<Locale, RegExp> = {
+  en: /\btwo\b/i,
+  zh: /两个/,
+  "zh-tw": /兩個/,
+  ja: /2/,
 };
 
 function parseDefaultAnalyticsEngineBindings(toml: string): string[] {
@@ -72,13 +72,12 @@ describe("i18n copy accuracy", () => {
     }
   });
 
-  it("matches the four default Analytics Engine datasets and System Performance usage across all locales", () => {
+  it("matches the two default Analytics Engine datasets and System Performance usage across all locales", () => {
     const wranglerPath = path.resolve(process.cwd(), "wrangler.toml");
     const wranglerToml = readFileSync(wranglerPath, "utf8");
     const bindings = parseDefaultAnalyticsEngineBindings(wranglerToml);
 
-    expect(bindings).toHaveLength(4);
-    expect(bindings).toContain("INVOCATION_METRICS");
+    expect(bindings).toEqual(["REQUEST_ANALYTICS", "INVOCATION_METRICS"]);
 
     for (const locale of SUPPORTED_LOCALES) {
       const messages = getMessages(locale);
@@ -86,7 +85,7 @@ describe("i18n copy accuracy", () => {
       const datasetStep = messages.systemSettings.analyticsEngineGuideSteps[1];
 
       expect(description).toContain(SYSTEM_PERFORMANCE_LABELS[locale]);
-      expect(datasetStep).toMatch(FOUR_DATASET_PATTERNS[locale]);
+      expect(datasetStep).toMatch(TWO_DATASET_PATTERNS[locale]);
       expect(datasetStep).toMatch(/Invocation Metrics|呼叫指標/);
     }
   });
