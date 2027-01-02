@@ -25,6 +25,11 @@ interface ColdSegment {
   items: ColdItem[];
 }
 
+interface IndexedColdSegment {
+  bucket: number;
+  itemsById: Map<string, ColdItem>;
+}
+
 function deadline(visit: VisitState): number {
   if (visit.status === "open" || visit.status === "hidden_pending") {
     return visit.lastActivityAt + COLD_RETENTION_MS;
@@ -51,17 +56,23 @@ function candidate(visit: VisitState): VisitorCandidate {
   };
 }
 
-function parseSegment(payload: string): ColdSegment {
+function parseSegment(payload: string): IndexedColdSegment {
   const segment = JSON.parse(payload) as ColdSegment;
   if (!Number.isSafeInteger(segment.bucket) || !Array.isArray(segment.items)) {
     throw new Error("Invalid LogDO cold segment");
   }
-  return segment;
+  const itemsById = new Map<string, ColdItem>();
+  for (const item of segment.items) {
+    if (!itemsById.has(item.id)) {
+      itemsById.set(item.id, item);
+    }
+  }
+  return { bucket: segment.bucket, itemsById };
 }
 
 /** Invocation-scoped cache: sealed segments are immutable, even after demotion. */
 export class ColdVisitReader {
-  private readonly segments = new Map<number, ColdSegment>();
+  private readonly segments = new Map<number, IndexedColdSegment>();
   segmentsRead = 0;
   bytesRead = 0;
 
@@ -80,7 +91,7 @@ export class ColdVisitReader {
       this.segmentsRead += 1;
       this.bytesRead += encoder.encode(rows[0]!.p).byteLength;
     }
-    const item = segment.items.find((entry) => entry.id === id);
+    const item = segment.itemsById.get(id);
     if (
       !item ||
       item.dseq !== reference.dseq ||
@@ -161,15 +172,17 @@ export function writeColdDemotion(
       throw new Error("LogDO cold demotion has stale WAL head");
     let nextId = meta.nextColdSegmentId;
     const bindings: Record<string, [number, number]> = {};
-    let segment: ColdSegment | null = null;
+    let segment: { bucket: number; items: string[]; bytes: number } | null =
+      null;
     let segmentId = nextId;
     const seal = () => {
       if (!segment) return;
+      const payload = `{"bucket":${segment.bucket},"items":[${segment.items.join(",")}]}`;
       storage.sql
         .exec(
           "INSERT INTO coldv (segment_id, p) VALUES (?, ?)",
           segmentId,
-          JSON.stringify(segment),
+          payload,
         )
         .toArray();
       nextId += 1;
@@ -177,20 +190,25 @@ export function writeColdDemotion(
     };
     for (const item of items) {
       const bucket = Math.floor(deadline(item.visit) / BUCKET_MS);
+      const serialized = JSON.stringify(item);
+      const itemBytes = encoder.encode(serialized).byteLength;
       if (
         segment &&
         (segment.bucket !== bucket ||
-          encoder.encode(
-            JSON.stringify({ bucket, items: [...segment.items, item] }),
-          ).byteLength > SEGMENT_TARGET_BYTES)
+          segment.bytes + 1 + itemBytes > SEGMENT_TARGET_BYTES)
       ) {
         seal();
       }
       if (!segment) {
         segmentId = nextId;
-        segment = { bucket, items: [] };
+        segment = {
+          bucket,
+          items: [],
+          bytes: encoder.encode(`{"bucket":${bucket},"items":[]}`).byteLength,
+        };
       }
-      segment.items.push(item);
+      segment.bytes += segment.items.length === 0 ? itemBytes : 1 + itemBytes;
+      segment.items.push(serialized);
       bindings[item.id] = [segmentId, item.dseq];
     }
     seal();
