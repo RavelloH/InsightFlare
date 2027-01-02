@@ -581,6 +581,11 @@ describe.runIf(canRun)("answers", () => {
       databaseMemoryBytes: 900,
     });
     minute(NOW - 60_000, { intervalMs: 60_000 });
+    minute(NOW - 240_000, {
+      intervalMs: 60_000,
+      processors: 0.5,
+      observabilityCpuMs: 15_000,
+    });
     commitAll(store);
     const series = async (limit: number) =>
       (
@@ -592,6 +597,7 @@ describe.runIf(canRun)("answers", () => {
       ).rows.map((row) => [row.cpuShareMax, row.processesMemoryBytes]);
     expect(await series(1)).toEqual([[1, 1_000]]);
     expect(await series(60)).toEqual([
+      [0.5, null],
       [1, 1_000],
       [0, 1_000],
       [null, null],

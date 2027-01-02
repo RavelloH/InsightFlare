@@ -46,7 +46,8 @@ const ROOM = {
   ordinary: { rows: 20_000, bytes: 16 * MB },
   errors: { rows: 2_000, bytes: 4 * MB },
 };
-const MAX_BODY = 8 * MB;
+// What the binding lets wait, 5 million characters, of three bytes each.
+const MAX_BODY = 16 * MB;
 /** With less than this, the main database needs the rest. */
 const MIN_FREE = 512 * MB;
 const PAUSE_MS = 60_000;

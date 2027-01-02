@@ -589,7 +589,7 @@ const RUNTIME = {
         // minutes, and a longer step would hide a short peak.
         [
           "cpuShareMax",
-          `max(CASE WHEN ${has(cpu)} AND "intervalMs" > 0 THEN (${sum(cpu)}) * 1.0 / "intervalMs" / max(coalesce("processors", 1), 1) END)`,
+          `max(CASE WHEN ${has(cpu)} AND "intervalMs" > 0 THEN (${sum(cpu)}) * 1.0 / "intervalMs" / coalesce(nullif("processors", 0), 1) END)`,
         ],
         [
           "processesMemoryBytes",
