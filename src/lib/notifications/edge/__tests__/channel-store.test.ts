@@ -37,7 +37,6 @@ beforeEach(() => {
   env = {
     DB: createSqliteD1Database(database),
     MAIN_SECRET: "test-main-secret",
-    INSIGHTFLARE_NOTIFICATION_CHANNELS: "1",
   } as unknown as Env;
   for (const id of ["u", "o", "root"]) {
     database.exec(
@@ -108,16 +107,12 @@ describe("notification channels", () => {
     ).not.toMatch(/secret-path|sign-me/);
   });
 
-  it("is off until switched on, and needs a key to save", async () => {
-    const off = { ...env, INSIGHTFLARE_NOTIFICATION_CHANNELS: undefined };
+  it("needs a key to save", async () => {
     const input = {
       provider: "webhook",
       name: "Ops",
       config: { url: "https://hooks.example.com/" },
     };
-    await expect(
-      createNotificationChannel(off, owner, team, input),
-    ).rejects.toThrow("not enabled");
     await expect(
       createNotificationChannel(
         { ...env, MAIN_SECRET: undefined },
@@ -438,23 +433,6 @@ describe("rules that send to channels", () => {
     ).toEqual([channel.id]);
   });
 
-  it("keeps saved channels editable after the switch is turned off", async () => {
-    const channel = await webhook();
-    const second = await webhook({ name: "Second" });
-    const rule = await ruleWith([channel.id]);
-    env.INSIGHTFLARE_NOTIFICATION_CHANNELS = undefined;
-    await updateNotificationRule(env, owner, {
-      ruleId: rule.id,
-      recipient: channelRecipient([channel.id]),
-    });
-    await expect(
-      updateNotificationRule(env, owner, {
-        ruleId: rule.id,
-        recipient: channelRecipient([channel.id, second.id]),
-      }),
-    ).rejects.toThrow("not enabled");
-  });
-
   it("checks that a channel may see the site of the rule", async () => {
     const channel = await webhook({ scope: { siteIds: ["s1"] } });
     const rule = await ruleWith([channel.id], { siteId: "s1" });
@@ -514,7 +492,6 @@ describe("notification channel admin route", () => {
     const { id } = created.data as { id: string };
 
     expect((await call("u", "GET", "?teamId=t")).data).toMatchObject({
-      enabled: true,
       channels: [{ id }],
     });
     expect((await call("u", "GET", "?owner=personal")).data).toMatchObject({

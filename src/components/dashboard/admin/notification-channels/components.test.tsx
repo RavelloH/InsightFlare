@@ -53,13 +53,13 @@ const channel = {
 describe("the personal channels", () => {
   let root: Root;
   let client: QueryClient;
-  let list: { enabled: boolean; channels: unknown[] };
+  let list: { channels: unknown[] };
   let reply: (path: string, method: string) => unknown;
   const request = vi.mocked(requestAdminService);
 
   beforeEach(() => {
     vi.clearAllMocks();
-    list = { enabled: true, channels: [channel] };
+    list = { channels: [channel] };
     reply = () => ({});
     request.mockImplementation((async (
       path: string,
@@ -148,7 +148,6 @@ describe("the personal channels", () => {
 
   it("shows only joined teams and the latest delivery of a channel", async () => {
     list = {
-      enabled: true,
       channels: [
         { ...channel, lastDelivery: { status: "failed", at: 1_800_000_000 } },
       ],
@@ -172,21 +171,14 @@ describe("the personal channels", () => {
     await render();
     expect(document.body.textContent).toContain(copy.title);
     expect(document.body.textContent).toContain(messages.common.loading);
-    expect(named(copy.add)[0]).toHaveProperty("disabled", true);
   });
 
   it("offers to add the first channel", async () => {
-    list = { enabled: true, channels: [] };
+    list = { channels: [] };
     await render();
     expect(document.body.textContent).toContain(copy.empty);
     await click(copy.add, -1);
     expect(document.body.textContent).toContain(copy.createTitle);
-  });
-
-  it("goes away while switched off with nothing saved", async () => {
-    list = { enabled: false, channels: [] };
-    await render();
-    await vi.waitFor(() => expect(document.body.textContent).toBe(""));
   });
 
   it("says when the channels cannot be loaded", async () => {

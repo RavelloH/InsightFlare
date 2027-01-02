@@ -69,7 +69,6 @@ beforeEach(() => {
   env = {
     DB: createSqliteD1Database(db),
     MAIN_SECRET: "test-secret",
-    INSIGHTFLARE_NOTIFICATION_CHANNELS: "1",
   } as unknown as Env;
   const log = vi.fn(async () => {});
   context = {
@@ -280,15 +279,10 @@ describe("what is queued for the channels of a rule", () => {
     ]);
   });
 
-  it("is nothing for a disabled channel or while switched off", async () => {
+  it("is nothing for a disabled channel", async () => {
     const ops = await channel("Ops");
     await rule([ops.id]);
     found("a");
-    env.INSIGHTFLARE_NOTIFICATION_CHANNELS = undefined;
-    await tick();
-    expect(deliveries()).toEqual([]);
-
-    env.INSIGHTFLARE_NOTIFICATION_CHANNELS = "1";
     await updateNotificationChannel(env, actor, ops.id, { enabled: false });
     db.exec(`UPDATE site_insight_settings SET last_day = ${YESTERDAY + 1}`);
     found("b");

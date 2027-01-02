@@ -64,10 +64,7 @@ import {
   type NotificationScheduleConfig,
 } from "@/lib/notifications/schedule";
 
-import {
-  requireNotificationChannelsEnabled,
-  requireRuleChannels,
-} from "./channel-store";
+import { requireRuleChannels } from "./channel-store";
 import { initialInsightRuleState } from "./insight-rule";
 import {
   NotificationConditionError,
@@ -276,11 +273,7 @@ function storedRecipient(recipient: NotificationRecipientConfig): string {
     channels: channels.map((channelId) => ({ channelId })),
   });
 }
-function recipientForWrite(
-  env: Env,
-  input: unknown,
-  savedChannels: readonly string[] = [],
-): NotificationRecipientConfig {
+function recipientForWrite(input: unknown): NotificationRecipientConfig {
   const recipient = normalizeNotificationRecipientConfig(input);
   if (
     recipient.mode === "unsupported" ||
@@ -288,10 +281,6 @@ function recipientForWrite(
     (recipient.channels?.length ?? 0) > CHANNELS_PER_RULE
   ) {
     throw new Error("Invalid notification recipient");
-  }
-  // Turning channels off still allows saving rules that already have them.
-  if (recipient.channels?.some((id) => !savedChannels.includes(id))) {
-    requireNotificationChannelsEnabled(env);
   }
   return recipient;
 }
@@ -475,10 +464,7 @@ export async function createNotificationRule(
     input.condition ?? {},
     schedule,
   );
-  const recipient = recipientForWrite(
-    env,
-    input.recipient ?? { mode: "creator" },
-  );
+  const recipient = recipientForWrite(input.recipient ?? { mode: "creator" });
   await requireRuleChannels(
     env,
     { teamId: input.teamId, siteId: input.siteId ?? null },
@@ -822,7 +808,7 @@ export async function updateNotificationRule(
   }
   const recipient =
     input.recipient !== undefined
-      ? recipientForWrite(env, input.recipient, current.recipient.channels)
+      ? recipientForWrite(input.recipient)
       : current.recipient;
   if (
     !disableOnlyMismatched &&

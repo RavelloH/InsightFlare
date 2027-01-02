@@ -13,7 +13,6 @@ import {
   deleteNotificationChannel,
   listNotificationChannels,
   type NotificationChannelOwner,
-  notificationChannelsEnabled,
   testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
@@ -75,7 +74,6 @@ export async function handleNotificationChannelsAdmin(
         url.searchParams.get("teamId"),
       );
       const data = {
-        enabled: notificationChannelsEnabled(env),
         channels: await withLastDeliveries(
           env,
           owner,

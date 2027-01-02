@@ -7,7 +7,6 @@ import type {
 export type { NotificationChannel, NotificationChannelProvider };
 
 export interface NotificationChannelList {
-  enabled: boolean;
   channels: NotificationChannel[];
 }
 
