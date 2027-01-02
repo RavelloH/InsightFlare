@@ -342,6 +342,7 @@ describe("private project analysis transport over migrated SQLite", () => {
           sessions: "none",
           pages: false,
           records: 1,
+          distinct: { visitors: 0, sessions: 0 },
           twins: [],
         },
         // The record of its own site only.

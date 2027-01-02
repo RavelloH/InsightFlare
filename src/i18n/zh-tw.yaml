@@ -7430,6 +7430,7 @@ customAnalyses:
     questionsHint: "這些答案會改變數字，紀錄本身看不出來。跳過的部分不會產生。"
     skip: "不確定，先不算"
     nameSuggests: "從名稱看可能是：{answer}"
+    restarted: "「{field}」為 {value} 的記錄有 {events} 筆，而這裡總共只有 {count} 個。其中很多重新計過數，合計可能偏少。"
     memory:
       title: "已記住的回答"
       hint: "保留這些回答，下次分析該事件時直接使用。所有能管理此網站的人都會用到，也可以修改。"
@@ -7460,7 +7461,7 @@ customAnalyses:
           hint: "有多少紀錄達成了結果，數值之間有什麼關係"
       numbers: "使用哪些數值"
       splits: "依什麼分組"
-      fieldsHint: "預設使用紀錄最多的欄位。"
+      fieldsHint: "預設使用多數記錄都有的欄位，只是重複其他欄位的不會選上。"
       previewHint: "這裡用的是你的真實資料，開啟草稿時就是這些卡片。"
       first: "排到最前"
       notFirst: "不再排到最前"

@@ -174,6 +174,8 @@ LIMIT ${MAX_FIELDS + 1}`,
       `SELECT ce.source, count(*) AS events,
   count(${EVENT_VISITOR_ID_SQL}) AS visitors,
   count(${EVENT_SESSION_ID_SQL}) AS sessions,
+  count(DISTINCT ${EVENT_VISITOR_ID_SQL}) AS distinctVisitors,
+  count(DISTINCT ${EVENT_SESSION_ID_SQL}) AS distinctSessions,
   count(nullif(v.pathname, '')) AS pages
 FROM events ce
 LEFT JOIN visits v ON v.site_pk = ce.site_pk AND v.visit_id = ce.visit_id

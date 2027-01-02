@@ -26,6 +26,7 @@ import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-da
 import {
   buildCanvasViewModel,
   type CanvasBoundField,
+  formatCanvasFieldCell,
 } from "@/lib/custom-dashboards/query/canvas-view-model";
 import { durationFormat } from "@/lib/dashboard/format";
 import { getMessages } from "@/lib/i18n/messages";
@@ -127,6 +128,27 @@ describe("metric presentation helpers", () => {
       expect(
         canvasMetricText(cell(0.125), "en", calc, visual(style)),
       ).toBeNull();
+  });
+
+  it("writes long durations in hours, and decimals where they were asked for", () => {
+    const calc = field(column(null, "calculated"));
+    const style = { format: "duration" };
+    const text = (value: number, more = {}) =>
+      canvasMetricDisplay(
+        cell(value),
+        "en",
+        calc,
+        visual({ ...style, ...more }),
+      );
+    expect(text(1_124_884_000)).toBe("312h 28m");
+    expect(text(-7_200_000)).toBe("-2h");
+    expect(text(300_000)).toBe("5m");
+    expect(text(1_500)).toBe("1.5 sec");
+    expect(text(7_200_000, { decimals: 0 })).toBe("7,200 sec");
+    // An axis or a bar has no other text than this one.
+    expect(
+      formatCanvasFieldCell(cell(7_200_000), "en", calc, visual(style)),
+    ).toBe("2h");
   });
 
   it("falls back to the canvas formatter for display text", () => {

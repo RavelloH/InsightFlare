@@ -451,6 +451,59 @@ describe("changing one's mind", () => {
   });
 });
 
+describe("an event of names and places", () => {
+  const targets = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+  const links = Array.from({ length: 240 }, (_, i) => {
+    const at = Math.floor(((i * 37) % 240) ** 2 / 4800);
+    return {
+      country: ["US", "US", "DE", "FR"][i % 4],
+      destination: `https://${targets[at]}.example.net/some/longer/path`,
+      device: ["mobile", "desktop"][i % 2],
+      form: ["path", "subdomain"][(i * 7) % 3 ? 0 : 1],
+      hostname: ["example.com", "go.example.com", "x.example.com"][i % 3],
+      link_name: `link-${targets[at]}`,
+      referrer: ["direct", "google.com", "reddit.com", "t.co"][(i * 5) % 4],
+    };
+  });
+  const read = readOf(links, { twins: [["/destination", "/link_name"]] });
+  const keysOf = (fields?: readonly string[]) =>
+    planOf(read, {}, fields ? { fields } : {}).cards.map(({ key }) => key);
+
+  it("is split by what tells most first, and by each thing once", () => {
+    const keys = keysOf();
+    expect(keys).toContain("count:by:/link_name");
+    expect(keys).toContain("count:by:/referrer");
+    expect(keys).toContain("count:by:/country");
+    expect(keys.some((key) => key.includes("/destination"))).toBe(false);
+    // Two at once begin with the one that the rest is about.
+    expect(keys.find((key) => /^count:by:\/[a-z_]+:\//.test(key))).toMatch(
+      /^count:by:\/link_name:/,
+    );
+    const { splits } = planOf(read).fields;
+    expect(splits.map(({ path }) => path)).toEqual(
+      expect.arrayContaining(["/destination", "/device"]),
+    );
+    expect(splits.find(({ path }) => path === "/destination")?.chosen).toBe(
+      false,
+    );
+    expect(splits.filter(({ chosen }) => chosen)).toHaveLength(5);
+  });
+
+  it("shows a short list to its end, and addresses without their beginning", () => {
+    const named = planOf(read).cards.find(
+      ({ key }) => key === "count:by:/link_name",
+    )!;
+    expect(named.display.recipe.options).toMatchObject({ displayLimit: 16 });
+    expect(keysOf(["/destination"])).toContain("count:by:/destination");
+    const table = planOf(read, {}, { fields: ["/destination"] })
+      .cards.find(({ key }) => key === "count:by:/destination")!
+      .displays.find(({ id }) => id === "table")!;
+    expect(JSON.stringify(table.recipe.styles)).toContain(
+      '"valueDisplay":"link"',
+    );
+  });
+});
+
 it("never offers personal values", () => {
   const rows = times(20, (i) => ({
     email: `a${i % 3}@example.test`,

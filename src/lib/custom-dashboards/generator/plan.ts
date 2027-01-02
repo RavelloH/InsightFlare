@@ -32,7 +32,13 @@ import {
 import { arrangeCards } from "./layout";
 import { type EventRead, hashOf, profileEvent, widthOf } from "./profile";
 import { CARD_BUDGET, chooseFigures, type Omission } from "./select";
-import { type Answers, answerTo, type Question } from "./semantics";
+import {
+  type Answers,
+  answerTo,
+  type Question,
+  type Restart,
+  restartOf,
+} from "./semantics";
 import { type Display, displaysOf } from "./visuals";
 
 /** A figure that the reader wrote out. */
@@ -95,6 +101,8 @@ export interface AnalysisPlan {
     readonly problem?: MetricProblem;
   })[];
   readonly omitted: readonly Omission[];
+  /** A total that is likely too low for what it was said to belong to. */
+  readonly restart?: Restart;
   /** What the event has something for. */
   readonly directions: readonly Direction[];
   /** Those that are looked at until somebody picks others. */
@@ -351,6 +359,7 @@ export function planAnalysis({
     answered: [...asked.values()].filter((question) => !isOpen(question)),
     candidates,
     omitted,
+    restart: restartOf(profile, answers),
     directions: DIRECTIONS.filter((direction) =>
       possible.some((entry) => entry.direction === direction && !entry.reason),
     ),

@@ -328,7 +328,8 @@ export function presentCategory(
             mono: false,
           }
         : {
-            label: decodeUrlDisplayValue(value),
+            // Only what is usual goes without saying.
+            label: decodeUrlDisplayValue(value).replace(/^https:\/\//i, ""),
             icon: <DomainOrUrlIcon label={value} unknownLabel={unknown} />,
             mono: true,
           };

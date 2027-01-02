@@ -8,6 +8,7 @@ import {
   isGrade,
   isHeld,
   isMoney,
+  isName,
   isObject,
   isPrice,
   isRunning,
@@ -26,6 +27,7 @@ import {
   namesCurrency,
   privateField,
   redundantFields,
+  repeatedFields,
   yesValues,
 } from "@/lib/custom-dashboards/presets/guided";
 import { fieldProblem } from "@/lib/custom-dashboards/presets/metrics";
@@ -62,6 +64,8 @@ export interface EventProfile {
   readonly ways?: FieldProfile;
   /** Fields that may name what a record is about. */
   readonly objects: readonly FieldProfile[];
+  /** Splits the records exactly as another field does, mapped to that one. */
+  readonly repeats: ReadonlyMap<string, string>;
   readonly at: (path: string) => FieldProfile | undefined;
 }
 
@@ -181,7 +185,8 @@ export function profileEvent(
   const fit = (entry: FieldProfile) =>
     (asked(entry.path) ? 10 : 0) +
     entry.coverage * 4 +
-    (entry.kinds <= 8 ? 2 : entry.kinds <= MANY ? 1.5 : 0) -
+    (entry.kinds <= MANY ? 2 : 0) +
+    (isName(entry.path) ? 0.5 : 0) -
     (isGrade(entry.path) || isEarlier(entry.path) ? 1 : 0) -
     // A unit splits amounts, and a yes or no tells less than a name.
     (namesCurrency(entry.field) || named(entry.path, ["unit", "uom"]) ? 1 : 0) -
@@ -201,7 +206,15 @@ export function profileEvent(
               // One value for nearly each record names it.
               (entry.kinds <= MANY || entry.kinds * 4 <= entry.field.events)),
     )
-    .sort((a, b) => fit(b) - fit(a) || byCodePoint(a.path, b.path));
+    // What holds more different values tells more, as long as it can be read.
+    .sort(
+      (a, b) =>
+        fit(b) - fit(a) || b.kinds - a.kinds || byCodePoint(a.path, b.path),
+    );
+  const repeats = repeatedFields(
+    dimensions.map(({ field }) => field),
+    context.twins,
+  );
   const outcomes = answering
     .filter((entry) => asked(entry.path) || !isEarlier(entry.path))
     .filter(
@@ -294,6 +307,7 @@ export function profileEvent(
       choicesOf(field).every((value) => WAYS.test(value)),
     ),
     objects,
+    repeats,
     at: (path) => described.get(path),
   };
 }

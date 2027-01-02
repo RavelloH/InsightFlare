@@ -186,6 +186,29 @@ describe("steps and what is counted up on the way", () => {
     );
   });
 
+  it("doubts a total that its owner counts from the start again", () => {
+    const restartOf = (sessions: number, carrier = "session") =>
+      planOf(
+        readOf(progress, {
+          sessions: "all",
+          distinct: { visitors: sessions, sessions },
+        }),
+        { ...answers, carrier: [carrier] },
+      ).restart;
+    // The first minute was recorded 31 times.
+    expect(restartOf(12)).toEqual({
+      path: "/activeSeconds",
+      value: "60",
+      events: 31,
+      carriers: 12,
+    });
+    // One that says it twice is no reason to doubt the others.
+    expect(restartOf(30)).toBeUndefined();
+    expect(restartOf(12, "/runId")).toBeUndefined();
+    expect(restartOf(12, "/game")?.carriers).toBe(3);
+    expect(restartOf(12, NO_OBJECT)).toBeUndefined();
+  });
+
   it("counts visits where the event has them, and nothing without them", () => {
     const visited = readOf(progress, { sessions: "all" });
     const { cards } = planOf(visited, { ...answers, carrier: ["session"] });

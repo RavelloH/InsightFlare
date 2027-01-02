@@ -7550,6 +7550,7 @@ customAnalyses:
     questionsHint: "These answers change the figures, and the records do not say them. Anything you skip is left out."
     skip: "Not sure, leave it out"
     nameSuggests: "The name suggests: {answer}"
+    restarted: "“{field}” was {value} in {events} records, but there are only {count} of these. Many started counting again, so the total is likely too low."
     memory:
       title: "Remembered answers"
       hint: "Keep these answers for the next analysis of this event. Everyone who can manage this site will use them, and can change them."
@@ -7580,7 +7581,7 @@ customAnalyses:
           hint: "How many records reached a result, and how numbers go together"
       numbers: "Numbers to use"
       splits: "Split by"
-      fieldsHint: "By default, the fields that are recorded most are used."
+      fieldsHint: "By default, the fields found in most records are used. One that only repeats another is left out."
       previewHint: "Read from your own data. The draft opens with exactly these cards."
       first: "Show first"
       notFirst: "Do not show first"

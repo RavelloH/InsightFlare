@@ -93,6 +93,10 @@ export const isPrice = (path: string) => named(path, ["price"], /单价|單價/)
 /** What a record was marked as at its end, not what it is about. */
 export const isGrade = (path: string) =>
   named(path, ["grade", "level", "tier", "rank"], /等级|等級/);
+/** What a thing is called, which reads better than a code for it. */
+export const isName = (path: string) =>
+  ["name", "title", "label", "slug"].includes(words(path).at(-1)!) ||
+  /(名称|名稱|标题|標題|タイトル|名)$/.test(path);
 /** How something stood before the record, which is not how it stands. */
 export const isEarlier = (path: string) =>
   named(

@@ -476,6 +476,9 @@ export interface EventFieldSamples {
     readonly events: number;
     readonly visitors: number;
     readonly sessions: number;
+    /** How many different ones, where those above are records with any. */
+    readonly distinctVisitors: number;
+    readonly distinctSessions: number;
     readonly pages: number;
   }[];
 }

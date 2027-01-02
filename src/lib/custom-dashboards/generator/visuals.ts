@@ -30,6 +30,8 @@ const PARTS = 6;
 /** The groups that come before the many small ones. */
 const MANY = 8;
 const MOST = 60;
+/** A list of no more than these is shown to its end. */
+const ALL = MANY * 2;
 /** The names at the side of a square card, and the colours of a stack. */
 const SIDE = 20;
 const COLOURS = 6;
@@ -112,6 +114,13 @@ export function displaysOf(
     ...(recipe.bind.category ?? []),
     ...(recipe.bind.series ?? []),
   ];
+  const isAddress = (path: string) => {
+    const values = profile.at(path)?.field.values ?? [];
+    return (
+      values.length > 0 &&
+      values.every(({ value }) => /^https?:\/\//i.test(String(value)))
+    );
+  };
   /** A table heads its columns with names, not with paths. */
   const headed = [
     ...(written.styles ?? []),
@@ -123,7 +132,13 @@ export function displaysOf(
         !styles.some(({ field }) => field === bound[index])
           ? {
               field: bound[index],
-              style: { label: fieldName(group.path).slice(0, LABEL_LENGTH) },
+              style: {
+                label: fieldName(group.path).slice(0, LABEL_LENGTH),
+                // Without what they all begin with, more of each is seen.
+                ...(isAddress(group.path)
+                  ? { valueDisplay: "link" as const }
+                  : {}),
+              },
             }
           : [],
       ),
@@ -329,7 +344,7 @@ export function displaysOf(
         ...recipe.options,
         // A narrow card has no axis to read a length from.
         labels: "always",
-        displayLimit: ordered ? MANY * 2 : HIGH,
+        displayLimit: ordered || rows <= ALL ? ALL : HIGH,
       },
     },
     { fills: rows <= LOW ? ["fat"] : ["tall", "bigCube"] },

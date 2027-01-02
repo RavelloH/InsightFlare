@@ -251,6 +251,30 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("says where the records speak against an answer", async () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({
+    seconds: [60, 300][index % 2],
+  }));
+  READS.plays = {
+    ...READS.payment!,
+    fields: fieldsOf(rows),
+    context: {
+      ...READS.payment!.context,
+      sessions: "all",
+      records: 40,
+      distinct: { visitors: 0, sessions: 8 },
+    },
+  };
+  await act(async () => root.render(<Page name="plays" active />));
+  const doubt = "20 records, but there are only 8";
+  await act(async () => design.answer("role:/seconds", ["grows"]));
+  expect(host.textContent).not.toContain(doubt);
+  await act(async () => design.answer("carrier", ["session"]));
+  expect(host.textContent).toContain(doubt);
+  await act(async () => design.answer("carrier", ["none"]));
+  expect(host.textContent).not.toContain(doubt);
+});
+
 it("goes on at the answer where somebody wants to change it", async () => {
   await show("payment");
   await press("An amount that each record adds", "amount");

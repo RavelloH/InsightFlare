@@ -7427,6 +7427,7 @@ customAnalyses:
     questionsHint: "这些答案会改变数字，记录本身看不出来。跳过的部分不会生成。"
     skip: "不确定，先不算"
     nameSuggests: "从名字看可能是：{answer}"
+    restarted: "“{field}”为 {value} 的记录有 {events} 条，而这里总共只有 {count} 个。其中很多重新计过数，合计可能偏少。"
     memory:
       title: "已记住的回答"
       hint: "保留这些回答，下次分析该事件时直接使用。所有能管理此站点的人都会用到，也可以修改。"
@@ -7457,7 +7458,7 @@ customAnalyses:
           hint: "有多少记录达成了结果，数值之间有什么关系"
       numbers: "使用哪些数值"
       splits: "按什么分组"
-      fieldsHint: "默认使用记录最多的字段。"
+      fieldsHint: "默认使用多数记录都有的字段，只是重复其他字段的不会选上。"
       previewHint: "这里用的是你的真实数据，打开草稿时就是这些卡片。"
       first: "排到最前"
       notFirst: "不再排到最前"

@@ -8,8 +8,10 @@ import {
   pairCandidates,
   privateField,
   redundantFields,
+  repeatedFields,
   sensitiveField,
   unitHints,
+  withheldField,
   yesValues,
 } from "@/lib/custom-dashboards/presets/guided";
 
@@ -59,6 +61,25 @@ describe("what the fields of an event hold", () => {
     );
     expect(environmentField("/screen/width")).toBe(true);
     expect(environmentField("/plan")).toBe(false);
+    // What was sent as one value was sent to be looked at.
+    expect(environmentField("/device")).toBe(false);
+    expect(environmentField("/device/type")).toBe(true);
+  });
+
+  it("shows how long or how many something personal is, and no secret", () => {
+    const number = (path: string): GuidedField => field(path, "number", [3, 8]);
+    for (const path of ["/queryLength", "/email_count"]) {
+      expect(privateField(eventKey, number(path)), path).toBe(false);
+      expect(withheldField(eventKey, number(path)).values).toHaveLength(2);
+      // Text there is not what the name says.
+      expect(privateField(eventKey, text(path, ["a b"])), path).toBe(true);
+      expect(
+        privateField(eventKey, { ...number(path), mixed: true }),
+        path,
+      ).toBe(true);
+    }
+    for (const path of ["/passwordLength", "/query", "/phone"])
+      expect(privateField(eventKey, number(path)), path).toBe(true);
   });
 
   it("puts what was recorded with two types into one entry", () => {
@@ -151,6 +172,28 @@ describe("fields that only rename each other", () => {
       [text("/account_id", ["1", "2"]), text("/plan", ["plan1", "plan2"])],
     ] as const)
       expect(merged(first, second).size, second.path).toBe(0);
+  });
+
+  it("are the same split under another name, and the best name is kept", () => {
+    const link = text("/link_name", ["gh", "blog", "docs"]);
+    const target = text("/destination", ["https://a", "https://b", "c"]);
+    const id = text("/link_id", ["1", "2", "3"]);
+    const pairs = [
+      [id.path, target.path],
+      [link.path, target.path],
+    ] as const;
+    expect(repeatedFields([id, link, target], pairs)).toEqual(
+      new Map([
+        ["/destination", "/link_name"],
+        ["/link_id", "/link_name"],
+      ]),
+    );
+    expect(
+      repeatedFields(
+        [text("/a", ["zh", "en"]), text("/b", ["en", "zh"])],
+        [["/a", "/b"]],
+      ).size,
+    ).toBe(0);
   });
 
   it("are looked for among fields whose values come as often", () => {
