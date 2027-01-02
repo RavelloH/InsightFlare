@@ -204,7 +204,9 @@ describe("revenue summary of API v1", () => {
           averageOrderValueMinor: "1200",
           refundRate: 0.2775,
           buyers: 2,
-          conversionRate: 0.5,
+          conversionBuyers: 1,
+          conversionRate: 0.25,
+          ordersWithoutVisitor: 1,
           orderLinks: { visit: 2, direct: 0, missing: 0, none: 1 },
         },
         expect.objectContaining({

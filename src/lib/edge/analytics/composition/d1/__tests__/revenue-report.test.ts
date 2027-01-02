@@ -238,6 +238,9 @@ describe("revenue report", () => {
       averageOrderValueMinor: "900",
       // One visitor ordered twice, once with only the session ID.
       buyers: 2,
+      // The order of the other visitor is a renewal.
+      conversionBuyers: 1,
+      ordersWithoutVisitor: 3,
       identity: { visit: 2, direct: 1, missing: 1, none: 1 },
       points: [
         { bucket: 0, grossMinor: "2500", refundsMinor: "50", orders: 4 },

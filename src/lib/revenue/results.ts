@@ -67,7 +67,9 @@ export function projectRevenueSummary(report: RevenueReport) {
             ? null
             : Number(entry.refundsMinor) / Number(entry.grossMinor),
         buyers: entry.buyers,
-        conversionRate: visitors ? entry.buyers / visitors : null,
+        conversionBuyers: entry.conversionBuyers,
+        conversionRate: visitors ? entry.conversionBuyers / visitors : null,
+        ordersWithoutVisitor: entry.ordersWithoutVisitor,
         orderLinks: entry.identity,
       })),
       diagnostics: diagnostics && {

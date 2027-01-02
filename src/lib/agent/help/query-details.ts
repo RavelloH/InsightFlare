@@ -478,7 +478,7 @@ export const queryDetails = {
       "data.visitors":
         "All visitors under the filter in the range; null if the filter selects single events.",
       "data.currencies[]":
-        "currency, exponent, grossMinor, refundsMinor, netMinor, orders, refunds, averageOrderValueMinor, refundRate, buyers (visitors with an order), conversionRate (buyers / visitors) and orderLinks.",
+        "currency, exponent, grossMinor, refundsMinor, netMinor, orders, refunds, averageOrderValueMinor, refundRate, buyers (visitors with an order), conversionBuyers (those with an order that is not a renewal), conversionRate (conversionBuyers / visitors), ordersWithoutVisitor (counted as no buyer) and orderLinks.",
       "data.currencies[].orderLinks":
         "Orders by their link to a visitor: visit (a recorded visit), direct (a session, visitor or user ID), missing (a visit ID that was never recorded) or none.",
       "data.diagnostics":

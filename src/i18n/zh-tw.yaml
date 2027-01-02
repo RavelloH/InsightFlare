@@ -2118,7 +2118,8 @@ revenue:
   cumulativeGross: "累計購買總額"
   cumulativeOrders: "累計訂單數"
   conversionRate: "轉換率"
-  conversionDetail: "{visitors} 位訪客中有 {buyers} 位下單"
+  conversionDetail: '{visitors} 位訪客中有 {buyers} 位下單（不含續訂）'
+  ordersWithoutVisitor: '{count} 筆訂單沒有訪客識別碼'
   revenuePerVisitor: "每訪客收入"
   revenuePerVisitorShort: "每訪客"
   revenuePerVisitorDetail: "購買總額除以全部訪客數"

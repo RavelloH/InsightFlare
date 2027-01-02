@@ -1272,9 +1272,10 @@ export const CARD_PRESETS: readonly CardPresetDefinition[] = [
       choice("currency", "definition", revenueCurrencies(), { initial: "USD" }),
     ],
     build: (ctx) => {
+      // Orders in other currencies are converted, not left out.
       const domain = {
         kind: "revenue" as const,
-        currency: ctx.text("currency"),
+        convertTo: ctx.text("currency"),
       };
       return {
         chart: "metric",

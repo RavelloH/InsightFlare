@@ -1069,7 +1069,11 @@ export const AnalyticsRevenueSummaryDataSchema = z
           averageOrderValueMinor: MinorAmountStringSchema.nullable(),
           refundRate: z.number().nonnegative().nullable(),
           buyers: z.number().int().nonnegative(),
+          /** Buyers with an order that is not a renewal. */
+          conversionBuyers: z.number().int().nonnegative(),
           conversionRate: z.number().nonnegative().nullable(),
+          /** Orders without a visitor ID, which no buyer count includes. */
+          ordersWithoutVisitor: z.number().int().nonnegative(),
           /** Orders by their link to a visitor. */
           orderLinks: z
             .object({
