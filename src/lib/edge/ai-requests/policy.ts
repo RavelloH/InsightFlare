@@ -33,17 +33,18 @@ export async function aiRequestSitePolicy(
     matchBlockingRules(rules, { hostname: host, originHostname: host }).fields
       .domains.decision === "allow";
 
-  const allowed = (value: string) =>
-    validPath(value) &&
+  const visible = (value: string) =>
     !excludedPath.test(value) &&
     matchBlockingRules(rules, { pathname: value }).fields.paths.decision ===
       "allow";
+
+  const allowed = (value: string) => validPath(value) && visible(value);
 
   // Decode only for policy decisions. A decoded structural delimiter or another
   // encoded octet has more than one plausible interpretation downstream.
   const allowsPath = (value: string) => {
     if (!allowed(value) || /(?:^|\/)\.{1,2}(?:\/|$)/u.test(value)) return false;
-    if (!value.includes("%")) return allowed(encodeURI(value));
+    if (!value.includes("%")) return visible(encodeURI(value));
     if (/%2f/iu.test(value)) return false;
     try {
       const decoded = decodeURIComponent(value);
@@ -51,7 +52,7 @@ export async function aiRequestSitePolicy(
         !/%[\da-f]{2}/iu.test(decoded) &&
         !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(decoded) &&
         allowed(decoded) &&
-        allowed(encodeURI(decoded)) &&
+        visible(encodeURI(decoded)) &&
         allowed(normalize(decoded))
       );
     } catch {

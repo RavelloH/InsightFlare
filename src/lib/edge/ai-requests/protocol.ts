@@ -1,4 +1,5 @@
 import {
+  aiRequestOccurrence,
   AI_REQUEST_ID_PATTERN,
   AI_REQUEST_LIMITS,
   validAiRequestPath as validPath,
@@ -207,24 +208,6 @@ export function hostname(value: string): string {
   }
 }
 
-function occurrence(value: unknown): number | null | undefined {
-  if (value === undefined) return null;
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
-    return value;
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(
-      value,
-    )
-  )
-    return undefined;
-  const date = Date.parse(value);
-  if (!Number.isSafeInteger(date) || date <= 0) return undefined;
-  // Date.parse normalizes invalid days such as February 30.
-  const day = value.slice(0, 10);
-  return new Date(day).toISOString().startsWith(day) ? date : undefined;
-}
-
 function metric(value: unknown): number | null | undefined {
   if (value === undefined) return null;
   // Bound each value so a full batch can be added exactly in both JS and SQLite.
@@ -319,7 +302,7 @@ export async function normalizeAiRequest(
   const ip = item.ip === undefined ? null : parseReportedAiIp(item.ip);
   if (item.ip !== undefined && !ip) return reject("invalid_ip");
 
-  const occurredAt = occurrence(item.occurredAt);
+  const occurredAt = aiRequestOccurrence(item.occurredAt);
   if (occurredAt === undefined) return reject("invalid_occurred_at");
   const responseBytes = metric(item.responseBytes);
   const durationMs = metric(item.durationMs);

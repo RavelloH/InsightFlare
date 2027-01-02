@@ -193,3 +193,8 @@ export default {
 ```
 
 `collectAIRequest` inspects the request URL, method, user agent, response status and content type without reading either body. The defaults cover public GET and HEAD documents and common crawler files. Use `mapPath` for project-specific redaction. Pass `trustedIp` only when the application can obtain the requester’s address from a trusted connection or proxy. `responseBytes` and `durationMs` are optional observations supplied by the caller.
+
+
+AI reporting requires HTTPS for remote endpoints by default; localhost and loopback HTTP continue to work for development. An operator on a trusted private network may explicitly set `allowInsecureAiHttp: true`, accepting that network observers could read the bearer key and raw request metadata. Otherwise remote HTTP returns `false` with `insecure_transport` without sending. This option does not change the legacy event queue.
+
+To retry a crawler request across calls or restarts, reuse its stable `requestId` and the same original fields. An omitted `occurredAt` stays omitted: the server assigns the first received hour, even if a replay arrives in a later hour. Explicit occurrence times support milliseconds or zoned ISO datetimes with at most three fractional digits.

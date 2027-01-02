@@ -588,6 +588,39 @@ describe("server crawler collection", () => {
       { status: duplicate ? 200 : 202 },
     );
 
+  it.each([
+    ["http://localhost:3000", false, true],
+    ["http://127.0.0.1", false, true],
+    ["http://[::1]", false, true],
+    ["http://example.test", false, false],
+    ["http://example.test", true, true],
+    ["https://example.test", false, true],
+  ] as const)(
+    "uses explicit transport consent for %s opt-in=%s",
+    async (host, optIn, allowed) => {
+      const fetcher = vi.fn(async () => receipt(["transport"]));
+      const onAIRequestError = vi.fn();
+      const client = createInsightFlare({
+        host,
+        siteId: "site",
+        apiKey: "fixture",
+        allowInsecureAiHttp: optIn,
+        onAIRequestError,
+        fetch: fetcher,
+      });
+      expect(
+        client.trackAIRequest({ ...request, requestId: "transport" }),
+      ).toBe(allowed);
+      await client.shutdown();
+      expect(fetcher).toHaveBeenCalledTimes(Number(allowed));
+      if (!allowed)
+        expect(onAIRequestError).toHaveBeenCalledWith({
+          code: "insecure_transport",
+          requestIds: ["transport"],
+        });
+    },
+  );
+
   it("keeps event and AI delivery independent and splits 413 without changing IDs", async () => {
     const sent: Array<{
       url: string;

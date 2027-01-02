@@ -98,6 +98,33 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       "analytics-a.example.test",
     );
 
+    // These values remain in this editor only, never in browser storage.
+    const collectionTab = page.locator('a[href*="section=collection"]').first();
+    await collectionTab.click();
+    const tokenField = page.getByLabel("Cloudflare API 令牌", { exact: true });
+    const fixture = "ephemeral-ui-fixture";
+    await tokenField.fill(fixture);
+    await page.getByLabel("Zone ID", { exact: true }).fill("c".repeat(32));
+    await page.locator('a[href*="section=plugins"]').first().click();
+    await expect(tokenField).toHaveCount(0);
+    await collectionTab.click();
+    await expect(tokenField).toHaveValue(fixture);
+    await expect(page.getByLabel("Zone ID", { exact: true })).toHaveValue(
+      "c".repeat(32),
+    );
+    expect(
+      await page.evaluate(() =>
+        JSON.stringify([
+          Object.entries(localStorage),
+          Object.entries(sessionStorage),
+          location.href,
+        ]),
+      ),
+    ).not.toContain(fixture);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(tokenField).toHaveValue("");
+    await expect(page.getByLabel("Zone ID", { exact: true })).toHaveValue("");
+
     await createSiteThroughUi(page, {
       teamSlug: teamA?.slug || "",
       name: "E2E Site B",

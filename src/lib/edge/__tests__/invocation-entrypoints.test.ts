@@ -32,6 +32,12 @@ vi.mock("@/lib/hono/app", async () => {
     },
   };
 });
+vi.mock("@/lib/edge/ai-requests/lifecycle", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/lib/edge/ai-requests/lifecycle")
+  >()),
+  maintainAiRequestBuffers: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/edge/scheduled-tasks/dispatcher", () => ({
   dispatchInternalScheduledTasks: vi.fn(async () => {}),
 }));
@@ -802,6 +808,34 @@ describe("actual Worker top-level invocation entrypoints", () => {
     expect(dispatchInternalScheduledTasks).toHaveBeenCalledOnce();
   });
 
+  it("waits for buffer maintenance before emitting a failed scheduled invocation", async () => {
+    const f = setup();
+    const failure = new Error("synthetic dispatch failure");
+    vi.mocked(dispatchInternalScheduledTasks).mockRejectedValueOnce(failure);
+    let complete!: () => void;
+    const { maintainAiRequestBuffers } =
+      await import("@/lib/edge/ai-requests/lifecycle");
+    vi.mocked(maintainAiRequestBuffers).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    await server.scheduled(
+      { scheduledTime: 125 } as ScheduledController,
+      f.env,
+      f.ctx,
+    );
+    const done = Promise.allSettled(f.work);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f.points).toHaveLength(0);
+    complete();
+    expect((await done)[0]).toMatchObject({
+      status: "rejected",
+      reason: failure,
+    });
+    expect(f.points).toHaveLength(1);
+  });
   it("preserves scheduled retry rejection when its AE writer fails", async () => {
     const f = setup();
     const failure = new Error("scheduler retry original");

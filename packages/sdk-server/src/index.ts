@@ -78,6 +78,8 @@ export interface InsightFlareServerOptions {
   onError?: (error: DeliveryError) => unknown;
   /** Optional separate API key with ai_requests:write. Defaults to apiKey. */
   aiRequestApiKey?: string;
+  /** Explicitly allow remote plaintext HTTP for AI reporting on a trusted network. */
+  allowInsecureAiHttp?: boolean;
   onAIRequestError?: (error: AiRequestDeliveryError) => unknown;
   fetch?: typeof fetch;
 }

@@ -1,4 +1,5 @@
 import {
+  aiRequestOccurrence,
   AI_REQUEST_ID_PATTERN,
   validAiRequestPath,
 } from "@insightflare/sdk-core/ai-request-protocol";
@@ -7,7 +8,6 @@ import type { AiRequestInput, CollectAiRequestOptions } from "./index";
 import { field, type PreparedItem, type Rejection } from "./transport";
 
 const encoder = new TextEncoder();
-const zonedTime = /^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/u;
 const crawlerCandidate =
   /bot|crawler|spider|anthropic|claude|perplexity|[-_]user|[-_]agent|[-_]search/iu;
 const sensitivePath =
@@ -47,17 +47,10 @@ export function prepareAIRequest(input: AiRequestInput): PreparedItem {
   )
     return fail("invalid_user_agent");
   const time = input.occurredAt;
-  const occurredAt =
-    time instanceof Date
-      ? time.getTime()
-      : typeof time === "string" && zonedTime.test(time)
-        ? Date.parse(time)
-        : (time ?? Date.now());
-  if (
-    typeof occurredAt !== "number" ||
-    !Number.isSafeInteger(occurredAt) ||
-    occurredAt <= 0
-  )
+  const occurredAt = aiRequestOccurrence(
+    time instanceof Date ? time.getTime() : time,
+  );
+  if (occurredAt === undefined || (occurredAt === null && time !== undefined))
     return fail("invalid_occurred_at");
   for (const value of [
     input.hostname,
@@ -82,7 +75,7 @@ export function prepareAIRequest(input: AiRequestInput): PreparedItem {
 
   const json = JSON.stringify({
     requestId: id,
-    occurredAt,
+    occurredAt: occurredAt ?? undefined,
     hostname: input.hostname,
     path: input.path,
     method: input.method,

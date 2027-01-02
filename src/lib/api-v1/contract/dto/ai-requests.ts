@@ -1,3 +1,4 @@
+import { AI_REQUEST_ISO_DATETIME } from "@insightflare/sdk-core/ai-request-protocol";
 import { z } from "zod";
 
 import {
@@ -12,10 +13,13 @@ const requestSchema = z.object({
     .regex(/^[a-zA-Z0-9._:-]{1,128}$/u)
     .describe("Stable request identity within this site. Reuse when retrying."),
   occurredAt: z
-    .union([z.number().int().positive(), z.iso.datetime({ offset: true })])
+    .union([
+      z.number().int().positive(),
+      z.iso.datetime({ offset: true }).regex(AI_REQUEST_ISO_DATETIME),
+    ])
     .optional()
     .describe(
-      "A millisecond timestamp or an ISO datetime with timezone. Defaults to first receipt.",
+      "A millisecond timestamp or an ISO datetime with timezone, whole seconds and up to three fractional digits. Defaults to first receipt.",
     ),
   hostname: z
     .string()

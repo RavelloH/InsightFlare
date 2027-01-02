@@ -26,13 +26,40 @@ interface HostStatus {
   error: string | null;
 }
 
+// Owned by the site-settings page (keyed on user and site). The secret
+// survives section changes in memory, never storage, URL or query cache.
+export function useAiCloudflareDraft() {
+  const [zone, setZone] = useState<string | null>(null);
+  const [hosts, setHosts] = useState<string | null>(null);
+  const [primary, setPrimary] = useState<boolean | null>(null);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  return {
+    zone,
+    setZone,
+    hosts,
+    setHosts,
+    primary,
+    setPrimary,
+    token,
+    setToken,
+    busy,
+    setBusy,
+    error,
+    setError,
+  };
+}
+
 export function AiCloudflareSettings({
+  draft,
   siteId,
   userId,
   domain,
   locale,
   copy,
 }: {
+  draft: ReturnType<typeof useAiCloudflareDraft>;
   siteId: string;
   userId: string;
   domain: string;
@@ -40,12 +67,20 @@ export function AiCloudflareSettings({
   copy: AppMessages["siteSettings"]["aiCloudflare"];
 }) {
   const id = useId();
-  const [zone, setZone] = useState<string | null>(null);
-  const [hosts, setHosts] = useState<string | null>(null);
-  const [primary, setPrimary] = useState<boolean | null>(null);
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const {
+    zone,
+    setZone,
+    hosts,
+    setHosts,
+    primary,
+    setPrimary,
+    token,
+    setToken,
+    busy,
+    setBusy,
+    error,
+    setError,
+  } = draft;
   const status = useQuery({
     queryKey: ["site-ai-cloudflare", userId, siteId],
     queryFn: () =>
@@ -66,7 +101,16 @@ export function AiCloudflareSettings({
       );
     if (status.data && primary === null)
       setPrimary(status.data.some((row) => row.primaryFromHour !== null));
-  }, [domain, hosts, primary, status.data, zone]);
+  }, [
+    domain,
+    hosts,
+    primary,
+    status.data,
+    zone,
+    setZone,
+    setHosts,
+    setPrimary,
+  ]);
 
   async function mutate(intent: "ai_cf_connect" | "ai_cf_disconnect") {
     if (busy) return;
@@ -95,6 +139,9 @@ export function AiCloudflareSettings({
       );
       setToken("");
       await status.refetch();
+      setZone(null);
+      setHosts(null);
+      setPrimary(null);
     } catch {
       setError(true);
     } finally {

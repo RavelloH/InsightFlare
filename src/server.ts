@@ -233,7 +233,7 @@ export default {
     }
     ctx.waitUntil(
       runWithInvocationLogger(logger, () =>
-        Promise.all([
+        Promise.allSettled([
           dispatchInternalScheduledTasks(
             instrumentedEnv,
             controller.scheduledTime,
@@ -243,7 +243,13 @@ export default {
           ),
           maintainAiRequestBuffers(instrumentedEnv, controller.scheduledTime),
         ])
-          .then(() => logger.info("scheduled.completed"))
+          .then((outcomes) => {
+            const failed = outcomes.find(
+              (result) => result.status === "rejected",
+            );
+            if (failed) throw failed.reason;
+            logger.info("scheduled.completed");
+          })
           .catch((error) => {
             void error;
             logger.error("scheduled.failed");

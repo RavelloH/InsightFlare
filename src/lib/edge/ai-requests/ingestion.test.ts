@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createInsightFlare } from "@/../packages/sdk-server/src/index";
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { handleAiRequestIngest } from "@/lib/api-v1/events/ai-request-ingest";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -44,6 +45,31 @@ const fact: BufferedAiRequest = {
 };
 const now = Date.parse("2027-01-02T11:00:00Z");
 const hour = now / HOUR_MS;
+
+function localBuffer(journal: DurableSqlHarness, env: Env) {
+  const state = {
+    storage: {
+      sql: {
+        exec(query: string, ...bindings: (string | number | null)[]) {
+          const statements = query.split(";");
+          const last = statements.pop()!;
+          for (const statement of statements) journal.db.exec(statement);
+          const cursor = journal.sql.exec(last, ...bindings);
+          return Object.assign(cursor, { one: () => cursor.toArray()[0] });
+        },
+      },
+      getAlarm: journal.getAlarm.bind(journal),
+      setAlarm: journal.setAlarm.bind(journal),
+      deleteAlarm: journal.deleteAlarm.bind(journal),
+      transactionSync: journal.transactionSync.bind(journal),
+    },
+    blockConcurrencyWhile: <T>(operation: () => Promise<T>) => operation(),
+  } as unknown as DurableObjectState;
+  return Object.assign(new AiRequestBuffer(state, env), {
+    ctx: state,
+    env,
+  });
+}
 
 describe("server AI requests", () => {
   let sqlite: DatabaseSync;
@@ -366,31 +392,68 @@ describe("server AI requests", () => {
     ).resolves.toBe("site_closed");
   });
 
+  it("replays actual SDK collection across hours into one SQLite-backed receipt and fact", async () => {
+    const journal = new DurableSqlHarness();
+    let timestamp = now - 1000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => timestamp);
+    try {
+      const buffer = localBuffer(journal, env);
+      rpc.mockImplementation((url, init) =>
+        buffer.fetch(new Request(url!, init)),
+      );
+      const statuses: string[] = [];
+      const transport: typeof fetch = async (_url, init) => {
+        const response = await handler(
+          (JSON.parse(String(init?.body)) as { requests: unknown[] }).requests,
+          principal,
+          "site",
+          timestamp,
+        );
+        const reply = (await response.clone().json()) as {
+          data: { results: { status: string; error?: string }[] };
+        };
+        statuses.push(...reply.data.results.map((r) => r.error ?? r.status));
+        return response;
+      };
+      const client = createInsightFlare({
+        host: "https://synthetic.invalid",
+        siteId: "site",
+        apiKey: "local-only",
+        fetch: transport,
+        maxRetries: 0,
+      });
+      const base = {
+        requestId: "stable",
+        path: "/guide",
+        status: 200,
+        userAgent: "GPTBot",
+      };
+      client.trackAIRequest(base);
+      await client.flush();
+      timestamp += 2 * HOUR_MS;
+      client.trackAIRequest(base);
+      await client.flush();
+      client.trackAIRequest({ ...base, occurredAt: timestamp });
+      await client.shutdown();
+      expect(statuses).toEqual(["accepted", "duplicate", "conflict"]);
+      await buffer.alarm();
+      expect(
+        sqlite
+          .prepare(
+            "SELECT hour_bucket AS bucket,SUM(request_count) AS n FROM ai_requests_hourly GROUP BY hour_bucket",
+          )
+          .all(),
+      ).toEqual([{ bucket: hour - 1, n: 1 }]);
+    } finally {
+      clock.mockRestore();
+      journal.close();
+    }
+  });
+
   it("isolates an hour with a receipt conflict and safely retries it after repair", async () => {
     const journal = new DurableSqlHarness();
     try {
-      const state = {
-        storage: {
-          sql: {
-            exec(query: string, ...bindings: (string | number | null)[]) {
-              const statements = query.split(";");
-              const last = statements.pop()!;
-              for (const statement of statements) journal.db.exec(statement);
-              const cursor = journal.sql.exec(last, ...bindings);
-              return Object.assign(cursor, { one: () => cursor.toArray()[0] });
-            },
-          },
-          getAlarm: journal.getAlarm.bind(journal),
-          setAlarm: journal.setAlarm.bind(journal),
-          deleteAlarm: journal.deleteAlarm.bind(journal),
-          transactionSync: journal.transactionSync.bind(journal),
-        },
-        blockConcurrencyWhile: <T>(operation: () => Promise<T>) => operation(),
-      } as unknown as DurableObjectState;
-      const queue = Object.assign(new AiRequestBuffer(state, env), {
-        ctx: state,
-        env,
-      });
+      const queue = localBuffer(journal, env);
       const append = (path: string, body: object) =>
         queue.fetch(
           new Request("http://buffer/" + path, {

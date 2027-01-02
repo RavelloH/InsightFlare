@@ -57,6 +57,13 @@ export function createDeliveryQueue(
   requireInteger("maxRetries", maxRetries, 0, 100);
   requireInteger("timeoutMs", timeoutMs, 1, MAX_TIMER_MS);
   requireInteger("shutdownTimeoutMs", shutdownTimeoutMs, 1, MAX_TIMER_MS);
+  const insecureAiTarget =
+    protocol.collection === "requests" &&
+    url.protocol === "http:" &&
+    !options.allowInsecureAiHttp &&
+    url.hostname !== "localhost" &&
+    url.hostname !== "[::1]" &&
+    !/^127\.\d+\.\d+\.\d+$/u.test(url.hostname);
   const send = options.fetch ?? fetch;
   const prefix = `{"siteId":${JSON.stringify(siteId)},"${protocol.collection}":[`;
   const overhead = new TextEncoder().encode(prefix).byteLength + 1;
@@ -246,6 +253,7 @@ export function createDeliveryQueue(
       return false;
     };
     if (closed) return refuse("closed");
+    if (insecureAiTarget) return refuse("insecure_transport");
     if ("error" in prepared) return refuse(prepared.error);
     if (
       protocol.collection === "requests" &&

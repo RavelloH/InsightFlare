@@ -80846,7 +80846,7 @@
                   "version": {
                     "type": "number",
                     "const": 1,
-                    "description": "Comparison contract version. Always `2`."
+                    "description": "Optional request format version. When supplied, use 1."
                   },
                   "requests": {
                     "minItems": 1,
@@ -80861,7 +80861,7 @@
                           "description": "Stable request identity within this site. Reuse when retrying."
                         },
                         "occurredAt": {
-                          "description": "A millisecond timestamp or an ISO datetime with timezone. Defaults to first receipt.",
+                          "description": "A millisecond timestamp or an ISO datetime with timezone, whole seconds and up to three fractional digits. Defaults to first receipt.",
                           "anyOf": [
                             {
                               "type": "integer",
@@ -80869,7 +80869,15 @@
                               "maximum": 9007199254740991
                             },
                             {
-                              "$ref": "#/components/schemas/IsoDateTime4"
+                              "type": "string",
+                              "allOf": [
+                                {
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                },
+                                {
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$"
+                                }
+                              ]
                             }
                           ]
                         },
@@ -80976,33 +80984,20 @@
                   "data": {
                     "durability": "accepted",
                     "accepted": 0,
-                    "duplicate": 0,
+                    "duplicate": 1,
                     "ignored": 0,
                     "rejected": 0,
                     "results": [
                       {
                         "index": 0,
-                        "requestId": "req_9f89d92ceb1b",
-                        "status": "accepted",
-                        "error": "invalid_request"
-                      },
-                      {
-                        "index": 1,
-                        "requestId": "req_9f89d92ceb1b",
-                        "status": "accepted",
-                        "error": "invalid_request"
-                      },
-                      {
-                        "index": 2,
-                        "requestId": "req_9f89d92ceb1b",
-                        "status": "accepted",
-                        "error": "invalid_request"
+                        "requestId": "origin-123",
+                        "status": "duplicate"
                       }
                     ]
                   },
                   "meta": {
-                    "requestId": "req_9f89d92ceb1b",
-                    "generatedAt": "2026-11-22T08:30:12Z"
+                    "requestId": "req_01J7EXAMPLE",
+                    "generatedAt": "2026-11-22T08:30:13Z"
                   }
                 }
               }
@@ -81027,33 +81022,20 @@
                 "example": {
                   "data": {
                     "durability": "accepted",
-                    "accepted": 0,
+                    "accepted": 1,
                     "duplicate": 0,
                     "ignored": 0,
                     "rejected": 0,
                     "results": [
                       {
                         "index": 0,
-                        "requestId": "req_9f89d92ceb1b",
-                        "status": "accepted",
-                        "error": "invalid_request"
-                      },
-                      {
-                        "index": 1,
-                        "requestId": "req_9f89d92ceb1b",
-                        "status": "accepted",
-                        "error": "invalid_request"
-                      },
-                      {
-                        "index": 2,
-                        "requestId": "req_9f89d92ceb1b",
-                        "status": "accepted",
-                        "error": "invalid_request"
+                        "requestId": "origin-123",
+                        "status": "accepted"
                       }
                     ]
                   },
                   "meta": {
-                    "requestId": "req_9f89d92ceb1b",
+                    "requestId": "req_01J7EXAMPLE",
                     "generatedAt": "2026-11-22T08:30:12Z"
                   }
                 }
