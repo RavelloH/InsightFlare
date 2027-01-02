@@ -18,8 +18,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { Database } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
 export const DATABASE = "insightflare.sqlite";
 export const BACKUPS = "backups";
@@ -37,6 +38,11 @@ export const UNFINISHED = "unfinished-";
 export const REPLACED = "replaced-";
 /** Left free, because the application loses visits on a full disk. */
 export const RESERVE_BYTES = 256 * 2 ** 20;
+
+/** Where the socket of the database and the configuration of workerd are. */
+export const runDirectory = () =>
+  process.env.INSIGHTFLARE_RUN_DIR || path.join(os.tmpdir(), "insightflare");
+export const WORKERD_CONFIG = "config.capnp";
 
 const held = new Set();
 const RESTORE_NOTE = "restore.json";
@@ -78,7 +84,7 @@ export const secretFingerprint = (secret) =>
  * @returns {{ release: () => void } | null} null while somebody else has it
  */
 export function lockVolume(data, waitMs = 0) {
-  const db = new Database(path.join(data, "lock"), { timeout: waitMs });
+  const db = new DatabaseSync(path.join(data, "lock"), { timeout: waitMs });
   try {
     db.exec("PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE");
     // A database that nothing refers to is closed, and its lock with it.
@@ -113,13 +119,13 @@ export function filesOf(data) {
   return [...names, DATABASE];
 }
 
+/** The workerd of this container: another one may run on a shared machine. */
 function findWorkerd() {
+  const config = path.join(runDirectory(), WORKERD_CONFIG);
   for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name)))
     try {
-      const [program, command] = readFileSync(`/proc/${pid}/cmdline`, "utf8")
-        .split("\0")
-        .slice(0, 2);
-      if (path.basename(program) === "workerd" && command === "serve")
+      const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+      if (path.basename(command[0]) === "workerd" && command.includes(config))
         return Number(pid);
     } catch {
       // It has just ended.
@@ -155,7 +161,7 @@ export function openMoment(data) {
     for (const fd of others.values()) closeSync(fd);
   };
   const open = (name) => {
-    const db = new Database(path.join(data, name), {
+    const db = new DatabaseSync(path.join(data, name), {
       readOnly: true,
       timeout: 0,
     });
@@ -198,12 +204,12 @@ export function openMoment(data) {
         );
       for (const name of filesOf(data))
         if (name.endsWith(".sqlite") && !databases.has(name)) open(name);
-      // Should this process be killed in the pause, workerd still goes on.
-      const guard = spawn("sh", ["-c", `sleep 5; kill -CONT ${pid}`], {
+      // Should this process be killed in the pause, its end of the pipe closes
+      // and workerd goes on. Should it be stuck, workerd goes on after 5 s.
+      const guard = spawn("bash", ["-c", `read -rt 5; kill -CONT ${pid}`], {
         detached: true,
-        stdio: "ignore",
+        stdio: ["pipe", "ignore", "ignore"],
       });
-      guard.unref();
       const started = performance.now();
       try {
         process.kill(pid, "SIGSTOP");
@@ -247,7 +253,7 @@ export function settle(data) {
   const names = filesOf(data);
   for (const name of names) {
     if (!name.endsWith(".sqlite")) continue;
-    const db = new Database(path.join(data, name), { timeout: 0 });
+    const db = new DatabaseSync(path.join(data, name), { timeout: 0 });
     try {
       const { busy } = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
       if (busy) throw new Error(`${name} is in use`);
@@ -262,7 +268,7 @@ export function settle(data) {
 export function checkDatabase(file, name) {
   let answer;
   try {
-    const db = new Database(file);
+    const db = new DatabaseSync(file);
     try {
       answer = Object.values(db.prepare("PRAGMA quick_check(1)").get())[0];
     } finally {

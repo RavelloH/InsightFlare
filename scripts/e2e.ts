@@ -1151,6 +1151,7 @@ function selfHostedArgs(environment: Environment, image: string): string[] {
     INSIGHTFLARE_E2E: "1",
     INSIGHTFLARE_E2E_CLOUDFLARE_API_URL: `${service}/cloudflare/client/v4/accounts`,
     INSIGHTFLARE_E2E_CONTROL_TOKEN: environment.controlToken,
+    INSIGHTFLARE_E2E_EXTENSION: "/e2e/extension.mjs",
     INSIGHTFLARE_E2E_NOW: String(environment.nowMs),
     INSIGHTFLARE_E2E_RESEND_API_URL: `${service}/resend/emails`,
     INSIGHTFLARE_E2E_TEST_SITE_URL: service,
@@ -1170,6 +1171,7 @@ function selfHostedArgs(environment: Environment, image: string): string[] {
     `--user=${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
     `--volume=${environment.persistencePath}:/data`,
     `--volume=${path.join(ROOT_DIR, "dist")}:/app/dist:ro`,
+    `--volume=${path.join(ROOT_DIR, "e2e", "self-hosted")}:/e2e:ro`,
     ...Object.entries(settings).map(
       ([name, value]) => `--env=${name}=${value}`,
     ),

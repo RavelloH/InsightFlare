@@ -2,6 +2,11 @@ name: E2E
 
 on:
   workflow_dispatch:
+    inputs:
+      docker:
+        description: Also run the tests against the Docker image, on x64 and arm64
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -19,12 +24,13 @@ jobs:
   e2e:
     name: Full E2E (${{ matrix.runtime }})
     runs-on: ${{ matrix.runtime == 'docker-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.runtime == 'cloudflare' && 30 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        # A release is still judged by the Cloudflare runtime alone.
-        runtime: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["cloudflare","docker","docker-arm64"]' || '["cloudflare"]') }}
+        # Called for a release there is no such input: the experimental image
+        # neither holds up a release nor costs time there.
+        runtime: ${{ fromJSON(inputs.docker && '["cloudflare","docker","docker-arm64"]' || '["cloudflare"]') }}
 
     steps:
       - name: Checkout
@@ -83,7 +89,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          healthy() { timeout 60 bash -c "until docker exec $1 node /app/docker/health.mjs; do sleep 1; done"; }
+          healthy() { timeout 60 bash -c "until docker exec $1 node /app/runtime/health.mjs; do sleep 1; done"; }
           docker run --detach --name first --volume first:/data insightflare
           healthy first
           docker exec first backup - > "$RUNNER_TEMP/backup.tar.zst"
@@ -99,18 +105,11 @@ jobs:
           RUNTIME: ${{ matrix.runtime }}
         run: |
           set -euo pipefail
-          arguments=(--keep)
+          arguments=()
           if [[ "$RUNTIME" == docker* ]]; then
             arguments+=(--self-hosted insightflare)
           fi
           INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e "${arguments[@]}"
-
-      # What the page showed when a test failed, readable without the artifact.
-      - name: Show failed pages
-        if: failure()
-        shell: bash
-        run: |
-          find .tmp/e2e -name error-context.md -size -60k -print -exec cat {} \;
 
       - name: Verify visual reference unchanged
         if: ${{ always() && steps.visual-reference.outcome == 'success' }}
@@ -122,7 +121,7 @@ jobs:
           sha256sum -c "$RUNNER_TEMP/insightflare-visual-reference.sha256"
 
       - name: Upload E2E diagnostics
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-diagnostics-${{ matrix.runtime }}
@@ -131,5 +130,6 @@ jobs:
             .tmp/e2e/*/logs/
             .tmp/e2e/*/manifest/
             logs/e2e.log
+          # .tmp is hidden, and would be left out.
           include-hidden-files: true
           if-no-files-found: ignore

@@ -78,6 +78,8 @@ const allowed = [
   /^src\/.+\.(?:ts|tsx|js|jsx|mjs|cjs|css)$/,
   /^src\/i18n\/[a-z]{2}(?:-[a-z]{2})?\.yaml$/,
   /^(?:scripts|tests|e2e)\/.+\.(?:ts|tsx|js|jsx|mjs|cjs)$/,
+  // The self-hosted image (approved by the maintainer on 2027-01-02).
+  /^docker\/runtime\/(?:[a-z0-9-]+\.mjs|__tests__\/[a-z0-9.-]+\.ts)$/,
   /^migrations\/\d+_[a-z0-9_]+\.sql$/,
   /^public\/images\/.+\.(?:svg|png|webp|ico|jpg|jpeg|avif)$/,
 ];

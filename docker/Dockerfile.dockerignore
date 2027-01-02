@@ -4,13 +4,13 @@
 .tmp
 .wrangler
 .tanstack
-.env*
-*.vars
+**/.env*
+**/*.vars
 coverage
 dist
+docker/runtime/__tests__
 logs
-node_modules
+**/node_modules
 packages/*/dist
-packages/*/node_modules
 playwright-report
 test-results

@@ -12,6 +12,7 @@ services:
         max-size: 10m
         max-file: "3"
     ports:
+      # With 127.0.0.1:8787 only this machine reaches it, such as a proxy.
       - "${INSIGHTFLARE_PORT:-8787}:8787"
     volumes:
       - data:/data
@@ -22,12 +23,19 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Taken from the shell or from docker/.env; docker/README.md explains them.
+    # Those that are not set there stay unset.
     environment:
-      # Without it, a secret is made on the first start and kept on the volume.
       MAIN_SECRET:
-      # Set to 1 behind your own HTTPS proxy, so that visitors' addresses and
-      # the protocol are taken from its X-Forwarded-For and X-Forwarded-Proto.
-      INSIGHTFLARE_TRUST_PROXY: ${INSIGHTFLARE_TRUST_PROXY:-0}
+      BOOTSTRAP_ADMIN_PASSWORD:
+      INSIGHTFLARE_TRUST_PROXY:
+      INSIGHTFLARE_CLIENT_IP_HEADER:
+      INSIGHTFLARE_ALLOW_PRIVATE_NETWORK:
+      INSIGHTFLARE_DB_READERS:
+      INSIGHTFLARE_DB_CACHE_MB:
+      INSIGHTFLARE_DB_TIMEOUT_SECONDS:
+      INSIGHTFLARE_DB_QUEUE_SECONDS:
+      INSIGHTFLARE_LOGS:
 
 volumes:
   data:

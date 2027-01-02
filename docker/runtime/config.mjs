@@ -13,6 +13,8 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { WORKERD_CONFIG } from "./volume.mjs";
+
 // Settings of the application that an operator may set. Values stay in the
 // environment: the configuration only names them.
 const PASSED_ON = [
@@ -37,21 +39,6 @@ const PASSED_ON = [
   "SITE_META_API_BASE_URL",
 ];
 
-// The tests pretend that every visitor is here, as `wrangler dev` does.
-const E2E_PLACE = {
-  asn: 395747,
-  asOrganization: "E2E Network",
-  city: "Austin",
-  colo: "DFW",
-  continent: "NA",
-  country: "US",
-  latitude: "30.27130",
-  longitude: "-97.74260",
-  region: "Texas",
-  regionCode: "TX",
-  timezone: "America/Chicago",
-};
-
 const q = JSON.stringify;
 const list = (items) => `[${items.join(",\n    ")}]`;
 
@@ -69,8 +56,12 @@ const everyAddress = () => (existsSync("/proc/net/if_inet6") ? "*" : "0.0.0.0");
 /**
  * @param {{
  *   application: string, data: string, run: string, port: number,
- *   env: NodeJS.ProcessEnv, extraNames?: string[], e2e?: boolean,
- * }} options
+ *   env: NodeJS.ProcessEnv, extend?: (context: object) => {
+ *     place?: object, names?: string[], services?: string[],
+ *     bindings?: string[], workers?: string,
+ *   },
+ * }} options `extend` adds what the E2E tests need and the image does not have;
+ *   the image holds no such module.
  * @returns {string} the path of the configuration
  */
 export function writeConfig(options) {
@@ -80,7 +71,7 @@ export function writeConfig(options) {
   const wrangler = JSON.parse(
     readFileSync(path.join(server, "wrangler.json"), "utf8"),
   );
-  for (const name of ["objects", "kv", "cache", "archive"])
+  for (const name of ["objects", "kv", "cache"])
     mkdirSync(path.join(data, name), { recursive: true });
 
   const main = path.normalize(wrangler.main);
@@ -92,7 +83,8 @@ export function writeConfig(options) {
       (name) =>
         `(name=${q(name)},${name.endsWith(".wasm") ? "wasm" : "esModule"}=embed ${q(path.join(server, name))})`,
     );
-  const names = [...PASSED_ON, ...(options.extraNames ?? [])].filter(
+  const extra = options.extend?.({ data, env, wrangler }) ?? {};
+  const names = [...PASSED_ON, ...(extra.names ?? [])].filter(
     (name) => env[name] !== undefined,
   );
   const variables = [
@@ -128,14 +120,7 @@ const config :Workerd.Config = (
     `(name="kv-data",disk=(path=${q(path.join(data, "kv"))},writable=true))`,
     `(name="database",external=(address=${q(`unix:${path.join(run, "sqlite.sock")}`)},http=()))`,
     `(name="internet",network=(allow=${env.INSIGHTFLARE_ALLOW_PRIVATE_NETWORK === "1" ? `["public","private"]` : `["public"]`},tlsOptions=(trustBrowserCas=true)))`,
-    ...(options.e2e
-      ? [
-          `(name="archive",worker = .archive)`,
-          `(name="archive-data",disk=(path=${q(path.join(data, "archive"))},writable=true))`,
-          `(name="archive-objects",bucket=(path="r2",localDisk="archive-data"))`,
-          `(name="metrics",worker = .metrics)`,
-        ]
-      : []),
+    ...(extra.services ?? []),
   ])},
   sockets=[(name="http",address=${q(`${everyAddress()}:${port}`)},http=(),service="front")],
   logging=(structuredLogging=true)
@@ -146,7 +131,7 @@ const front :Workerd.Worker = (
   modules=[(name="front.mjs",esModule=embed ${q(front)})],
   bindings=[
     (name="APP",service="assets"),
-    (name="PLACE",json=${q(q(options.e2e ? E2E_PLACE : {}))}),
+    (name="PLACE",json=${q(q(extra.place ?? {}))}),
     (name="TRUST_PROXY",text=${q(env.INSIGHTFLARE_TRUST_PROXY ?? "0")}),
     (name="CLIENT_IP_HEADER",text=${q(env.INSIGHTFLARE_CLIENT_IP_HEADER || "x-forwarded-for")})
   ]
@@ -174,14 +159,7 @@ const app :Workerd.Worker = (
         `(name=${q(name)},kvNamespace=(name="kv",props=(json=${q(q({ namespace: name }))})))`,
     ),
     `(name="DB",wrapped=(moduleName="cloudflare-internal:d1-api",innerBindings=[(name="fetcher",service="database")]))`,
-    ...(options.e2e
-      ? [
-          `(name="ARCHIVE_BUCKET",r2Bucket=(name="archive",props=(json=${q(q({ bucket: "archive" }))})))`,
-          ...(wrangler.analytics_engine_datasets ?? []).map(
-            ({ binding }) => `(name=${q(binding)},service="metrics")`,
-          ),
-        ]
-      : []),
+    ...(extra.bindings ?? []),
     ...variables,
   ])}
 );
@@ -206,23 +184,8 @@ const cron :Workerd.Worker = (
     (name="app",service="app")
   ]
 );
-${
-  options.e2e
-    ? `
-const archive :Workerd.Worker = (
-  ${builtIn},
-  modules=[(name="r2.js",bundled="/workerd/r2.js")],
-  bindings=[(name="BLOBS",service="archive-objects")]
-);
-
-const metrics :Workerd.Worker = (
-  ${builtIn},
-  modules=[(name="e2e-stand-ins.mjs",esModule=embed ${q(fileURLToPath(new URL("e2e-stand-ins.mjs", import.meta.url)))})]
-);
-`
-    : ""
-}`;
-  const file = path.join(run, "config.capnp");
+${extra.workers ?? ""}`;
+  const file = path.join(run, WORKERD_CONFIG);
   writeFileSync(file, text);
   return file;
 }

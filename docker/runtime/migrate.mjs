@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { Database } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
 /**
  * Applies the migrations that a database still lacks, with the bookkeeping of
@@ -8,7 +8,7 @@ import { Database } from "node:sqlite";
  */
 export async function migrate({ file, migrations, beforeUpgrade }) {
   const open = () => {
-    const opened = new Database(file, { timeout: 5_000 });
+    const opened = new DatabaseSync(file, { timeout: 5_000 });
     opened.exec(
       "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON",
     );

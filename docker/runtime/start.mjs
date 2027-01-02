@@ -12,10 +12,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { saveVolume } from "./backup.mjs";
 import { writeConfig } from "./config.mjs";
@@ -25,6 +24,7 @@ import {
   DATABASE,
   lockVolume,
   removeUnfinished,
+  runDirectory,
   secretFingerprint,
   stamp,
 } from "./volume.mjs";
@@ -36,6 +36,7 @@ const migrations = env.INSIGHTFLARE_MIGRATIONS_DIR || "/app/migrations";
 const workerd = env.INSIGHTFLARE_WORKERD || "/usr/local/bin/workerd";
 const data = path.resolve(env.INSIGHTFLARE_DATA_DIR || "/data");
 const port = Number(env.PORT || 8787);
+const run = runDirectory();
 const file = path.join(data, DATABASE);
 
 const STOP_MS = 8_000;
@@ -136,10 +137,13 @@ function launch(name, command, args, options = {}) {
   return child;
 }
 
-function keepRunning(name, start) {
+/** Starts it again when it ends. Resolves once it is ready or has ended. */
+function keepRunning(name, start, ready) {
   const exits = [];
-  const run = async () => {
-    const child = await start();
+  const launchAgain = async () => {
+    if (stopping) return;
+    const child = start();
+    const settled = ready?.(child);
     child.once("exit", (code, signal) => {
       children.delete(name);
       if (stopping) return;
@@ -152,10 +156,14 @@ function keepRunning(name, start) {
         void stop(1);
         return;
       }
-      setTimeout(() => void run().catch(fail), 200 * 2 ** (exits.length - 1));
+      setTimeout(
+        () => void launchAgain().catch(fail),
+        200 * 2 ** (exits.length - 1),
+      );
     });
+    await settled;
   };
-  return run();
+  return launchAgain();
 }
 
 async function stopChild(name) {
@@ -183,12 +191,16 @@ function fail(error) {
   void stop(1);
 }
 
-const run = env.INSIGHTFLARE_RUN_DIR || path.join(os.tmpdir(), "insightflare");
+// Visitors' data, password hashes and the secret are nobody else's business,
+// also where the volume is a directory of the host.
+process.umask(0o077);
 process.on("SIGTERM", () => void stop(0));
 process.on("SIGINT", () => void stop(0));
 
 try {
   const started = Date.now();
+  if (!Number.isInteger(port) || port < 1 || port > 65_535)
+    throw new Error("PORT must be a whole number between 1 and 65535.");
   rmSync(run, { recursive: true, force: true });
   mkdirSync(run, { recursive: true, mode: 0o700 });
   prepareVolume();
@@ -218,39 +230,45 @@ try {
     },
   });
   if (applied > 0) console.log(`[start] applied ${applied} migrations`);
-  const e2e = env.INSIGHTFLARE_E2E === "1";
-  // There is nothing to write to. Without this, each visit would log a warning.
-  if (!e2e) env.INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED ??= "1";
+  let extend;
+  if (env.INSIGHTFLARE_E2E_EXTENSION) {
+    // A module that scripts/e2e.ts mounts; the image has none.
+    const url = pathToFileURL(env.INSIGHTFLARE_E2E_EXTENSION);
+    extend = (await import(url.href)).default;
+    console.warn("[start] runs with the stand-ins of the E2E tests");
+  } else {
+    // There is nothing to write to, and each visit would log a warning.
+    env.INSIGHTFLARE_ANALYTICS_ENGINE_DISABLED ??= "1";
+  }
   const config = writeConfig({
     application,
     data,
     run,
     port,
     env,
-    e2e,
-    extraNames: e2e
-      ? Object.keys(env).filter((name) => name.startsWith("INSIGHTFLARE_E2E"))
-      : [],
+    extend,
   });
-  await keepRunning("database", async () => {
-    const child = launch(
-      "database",
-      process.execPath,
-      [
-        path.join(here, "sqlite-service.mjs"),
-        file,
-        path.join(run, "sqlite.sock"),
-      ],
-      { extra: "ipc" },
-    );
-    await new Promise((resolve) => {
-      child.once("message", resolve);
-      child.once("exit", resolve);
-    });
-    return child;
-  });
+  await keepRunning(
+    "database",
+    () =>
+      launch(
+        "database",
+        process.execPath,
+        [
+          path.join(here, "sqlite-service.mjs"),
+          file,
+          path.join(run, "sqlite.sock"),
+        ],
+        { extra: "ipc" },
+      ),
+    (child) =>
+      new Promise((resolve) => {
+        child.once("message", resolve);
+        child.once("exit", resolve);
+      }),
+  );
   let since = started;
-  await keepRunning("workerd", async () => {
+  await keepRunning("workerd", () => {
     const child = launch(
       "workerd",
       workerd,

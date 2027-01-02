@@ -6,6 +6,7 @@
 // time and each request is one transaction, as in D1.
 import { rmSync } from "node:fs";
 import { createServer } from "node:http";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   isMainThread,
@@ -43,7 +44,8 @@ async function serve() {
   const readers = setting("INSIGHTFLARE_DB_READERS", 2, 1, 64);
   const timeoutMs =
     setting("INSIGHTFLARE_DB_TIMEOUT_SECONDS", 30, 1, 3_600) * 1_000;
-  const queueMs = 10_000;
+  const queueMs =
+    setting("INSIGHTFLARE_DB_QUEUE_SECONDS", 10, 1, 3_600) * 1_000;
   const maxQueued = 500;
   const maxAbandoned = 4;
 
@@ -69,7 +71,7 @@ async function serve() {
         // SQLite recovers a half-written file when it is opened again, so a
         // fresh process is the safe answer to a broken thread.
         console.error("[database] a thread failed", error);
-        process.exit(1);
+        leave(1);
       });
       worker.on("message", (answer) => {
         const { job } = thread;
@@ -112,7 +114,7 @@ async function serve() {
         `[database] gave up a statement after ${timeoutMs / 1_000} s`,
       );
       job.resolve(failure(TIMED_OUT));
-      if (write || abandoned > maxAbandoned) process.exit(1);
+      if (write || abandoned > maxAbandoned) return leave(1);
       void add();
     }
 
@@ -132,13 +134,24 @@ async function serve() {
     return {
       run,
       start: () => Promise.all(Array.from({ length: size }, add)),
-      stop: () =>
-        Promise.all([...threads].map(({ worker }) => worker.terminate())),
+      busy: () => [...threads].some(({ job }) => job),
     };
   }
 
   const writer = pool(true, 1);
   const reader = pool(false, readers);
+
+  /**
+   * process.exit() waits for every thread, also for one that is in the middle
+   * of a statement. Ending at once is safe: an unfinished write is undone when
+   * the file is opened again.
+   */
+  function leave(code) {
+    if (abandoned > 0 || writer.busy() || reader.busy())
+      process.kill(process.pid, "SIGKILL");
+    else process.exit(code);
+  }
+
   // The writer creates the files that a read-only connection expects to find.
   await writer.start();
   await reader.start();
@@ -207,7 +220,7 @@ async function serve() {
     server.close();
     server.closeIdleConnections();
     await writer.run({ queries: [], close: true });
-    process.exit(0);
+    leave(0);
   };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
@@ -246,7 +259,7 @@ function hasSeveralStatements(sql) {
 }
 
 async function runThread() {
-  const { Database, constants } = await import("node:sqlite");
+  const { DatabaseSync, constants } = await import("node:sqlite");
   const codes = Object.fromEntries(
     // Primary result codes, which node:sqlite reports as numbers only.
     "ERROR INTERNAL PERM ABORT BUSY LOCKED NOMEM READONLY INTERRUPT IOERR CORRUPT NOTFOUND FULL CANTOPEN PROTOCOL EMPTY SCHEMA TOOBIG CONSTRAINT MISMATCH MISUSE NOLFS AUTH FORMAT RANGE NOTADB"
@@ -254,7 +267,7 @@ async function runThread() {
       .map((name, index) => [index + 1, `SQLITE_${name}`]),
   );
   const { file, write, cacheMb } = workerData;
-  const db = new Database(file, { readOnly: !write, timeout: 5_000 });
+  const db = new DatabaseSync(file, { readOnly: !write, timeout: 5_000 });
   db.exec(`PRAGMA cache_size = -${cacheMb * 1_024}`);
   if (write)
     // FULL: a commit is on the disk before it is confirmed.
@@ -272,6 +285,7 @@ async function runThread() {
   const counters = db.prepare(
     "SELECT total_changes() AS changes, last_insert_rowid() AS id",
   );
+  counters.setReadBigInts(true);
   const fileSize = db.prepare(
     "SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size",
   );
@@ -283,6 +297,9 @@ async function runThread() {
     } else {
       statement = db.prepare(sql);
       statement.setReturnArrays(true);
+      // D1 rounds an integer beyond 2^53, where node:sqlite refuses it. Only a
+      // thread that reads can repeat a statement once that happens.
+      statement.setReadBigInts(write);
       if (statements.size >= 500)
         statements.delete(statements.keys().next().value);
     }
@@ -293,8 +310,12 @@ async function runThread() {
   function run({ sql, params }, columns) {
     const started = performance.now();
     const before = write ? counters.get() : null;
-    const script = !params?.length && hasSeveralStatements(sql);
     // A prepared statement is only the first one of a text.
+    const script = !statements.has(sql) && hasSeveralStatements(sql);
+    if (script && params?.length)
+      throw new Error(
+        "A prepared SQL statement must contain only one statement.",
+      );
     if (script) db.exec(sql);
     const statement = script ? null : prepare(sql);
     // JSON turns a blob into a list of its bytes, in both directions.
@@ -310,26 +331,18 @@ async function runThread() {
         rows = statement.all(...values);
       } catch (error) {
         if (write || error.code !== "ERR_OUT_OF_RANGE") throw error;
-        // D1 rounds an integer beyond 2^53, where node:sqlite refuses it.
         statement.setReadBigInts(true);
-        try {
-          rows = statement
-            .all(...values)
-            .map((row) =>
-              row.map((value) =>
-                typeof value === "bigint" ? Number(value) : value,
-              ),
-            );
-        } finally {
-          statement.setReadBigInts(false);
-        }
+        rows = statement.all(...values);
       }
       for (const row of rows)
-        for (let index = 0; index < row.length; index += 1)
-          if (row[index] instanceof Uint8Array) row[index] = [...row[index]];
+        for (let index = 0; index < row.length; index += 1) {
+          const value = row[index];
+          if (typeof value === "bigint") row[index] = Number(value);
+          else if (value instanceof Uint8Array) row[index] = [...value];
+        }
     }
     const after = write ? counters.get() : null;
-    const changes = after ? after.changes - before.changes : 0;
+    const changes = after ? Number(after.changes - before.changes) : 0;
     const duration = performance.now() - started;
     return {
       success: true,
@@ -347,7 +360,7 @@ async function runThread() {
         duration,
         timings: { sql_duration_ms: duration },
         changes,
-        last_row_id: after?.id ?? 0,
+        last_row_id: Number(after?.id ?? 0),
         changed_db: changes > 0,
         size_after: fileSize.get().bytes,
         rows_written: changes,

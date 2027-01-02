@@ -46,6 +46,8 @@ import {
 const data = path.resolve(process.env.INSIGHTFLARE_DATA_DIR || "/data");
 const migrations = process.env.INSIGHTFLARE_MIGRATIONS_DIR || "/app/migrations";
 const log = (text) => console.error(`[restore] ${text}`);
+/** It has a few lines; more would only be held in memory. */
+const MAX_SUMMARY_BYTES = 65_536;
 
 /** Refuses a backup that this installation could not run with. */
 function examine(summary) {
@@ -81,11 +83,15 @@ function examineFirst() {
       if (!held) return done(null, chunk);
       held = Buffer.concat([held, chunk]);
       // One tar header: the name at 0, the size in octal digits at 124.
+      if (held.length < 512) return done();
       const size = Number.parseInt(held.toString("latin1", 124, 136), 8);
-      if (held.length < 512 || held.length < 512 + size) return done();
       try {
-        if (held.toString("latin1", 0, SUMMARY.length + 1) !== `${SUMMARY}\0`)
+        if (
+          held.toString("latin1", 0, SUMMARY.length + 1) !== `${SUMMARY}\0` ||
+          !(size <= MAX_SUMMARY_BYTES)
+        )
           throw new Error("This is not a backup of InsightFlare.");
+        if (held.length < 512 + size) return done();
         examine(JSON.parse(held.toString("utf8", 512, 512 + size)));
         const all = held;
         held = null;
@@ -105,6 +111,7 @@ async function unpack(input, directory, signal) {
   const { child: tar, finished } = runTar([
     "--extract",
     "--no-same-owner",
+    "--no-same-permissions",
     `--directory=${directory}`,
     "--file=-",
   ]);
@@ -239,7 +246,7 @@ function undo() {
   }
 }
 
-process.umask(0o022);
+process.umask(0o077);
 const stop = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
   process.on(signal, () => stop.abort(new Error("interrupted")));
@@ -259,7 +266,8 @@ try {
       signal: stop.signal,
     });
 } catch (error) {
-  log(`Failed: ${error.message}`);
+  // Node only says that something was aborted.
+  log(`Failed: ${(stop.signal.reason ?? error).message}`);
   if (!existsSync(path.join(data, "restore.json")))
     log("The data on the volume was not changed.");
   process.exitCode = 1;

@@ -17,7 +17,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { backup as copyDatabase, Database } from "node:sqlite";
+import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
@@ -134,7 +134,9 @@ export async function saveVolume(options) {
       { mode: 0o600 },
     );
     const own = ["secrets.json"];
-    const db = new Database(path.join(source, DATABASE), { readOnly: true });
+    const db = new DatabaseSync(path.join(source, DATABASE), {
+      readOnly: true,
+    });
     const migration = db
       .prepare("SELECT name FROM d1_migrations ORDER BY name DESC LIMIT 1")
       .get()?.name;
@@ -224,8 +226,8 @@ export async function saveVolume(options) {
 
 if (import.meta.main) {
   const data = path.resolve(process.env.INSIGHTFLARE_DATA_DIR || "/data");
-  // "docker exec" may bring none, which would let everybody write.
-  process.umask(0o022);
+  // As in start.mjs; "docker exec" may bring none at all.
+  process.umask(0o077);
   // The standard output may be the backup itself.
   const log = (text) => console.error(`[backup] ${text}`);
   // Ends the work in the ordinary way, so that nothing is left behind.
@@ -259,7 +261,9 @@ if (import.meta.main) {
         : "Keep the file private: it holds all data. It does not hold MAIN_SECRET, which a restore needs: keep that elsewhere.",
     );
   } catch (error) {
-    log(`Failed, and nothing was saved: ${error.message}`);
+    // Node only says that something was aborted.
+    const { message } = stop.signal.reason ?? error;
+    log(`Failed, and nothing was saved: ${message}`);
     process.exitCode = 1;
   }
 }

@@ -3,8 +3,10 @@
 // still answers that all is well while the visits are lost.
 import { statfsSync } from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
+import process from "node:process";
+
+import { runDirectory } from "./volume.mjs";
 
 const answers = (options) =>
   new Promise((resolve) => {
@@ -19,15 +21,16 @@ const answers = (options) =>
       .on("error", () => resolve(false));
   });
 
-const run =
-  process.env.INSIGHTFLARE_RUN_DIR || path.join(os.tmpdir(), "insightflare");
 const checks = await Promise.all([
   answers({
     host: "127.0.0.1",
     port: Number(process.env.PORT || 8787),
     path: "/healthz",
   }),
-  answers({ socketPath: path.join(run, "sqlite.sock"), path: "/health" }),
+  answers({
+    socketPath: path.join(runDirectory(), "sqlite.sock"),
+    path: "/health",
+  }),
 ]);
 const { bavail, bsize } = statfsSync(
   process.env.INSIGHTFLARE_DATA_DIR || "/data",

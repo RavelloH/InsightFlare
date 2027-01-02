@@ -1,7 +1,8 @@
-# InsightFlare in Docker (prototype)
+# InsightFlare in Docker (experimental)
 
-Runs InsightFlare on one server without a Cloudflare account. This is a
-prototype for trying out the approach: do not keep data in it that you need.
+Runs InsightFlare on one server without a Cloudflare account. This is
+experimental: it has [gaps](#missing), no image is published, and it may change
+in ways that need a new start. Do not keep data in it that you cannot lose.
 
 ## Start
 
@@ -13,29 +14,57 @@ docker compose -f docker/compose.yaml logs
 ```
 
 Open <http://localhost:8787>. The first start makes a password for the user
-`admin` and writes it to the log. Change it after signing in.
+`admin` and writes it to the log and to `/data/first-password.txt`. Change it
+after signing in.
 
 Everything is kept on the volume `data`. Removing the container keeps it;
 `docker compose down --volumes` deletes it.
 
 ## Settings
 
+Set them in the shell or in a file `docker/.env`, and run `up --detach` again.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MAIN_SECRET` | made on the first start | Signs sessions and API keys. At least 32 characters. A volume only works with the secret it was first used with. |
 | `BOOTSTRAP_ADMIN_PASSWORD` | made on the first start | First password of `admin`. |
-| `INSIGHTFLARE_TRUST_PROXY` | `0` | `1` behind your own HTTPS proxy: takes the visitor's address and the protocol from it. Never set it when visitors can reach the port directly. |
+| `INSIGHTFLARE_PORT` | `8787` | Port on the server. `127.0.0.1:8787` lets only the server itself connect, such as a proxy on it. |
+| `INSIGHTFLARE_TRUST_PROXY` | `0` | `1` behind your own HTTPS proxy, see [below](#behind-a-proxy). |
 | `INSIGHTFLARE_CLIENT_IP_HEADER` | `x-forwarded-for` | Header with the visitor's address. Its last entry counts. |
 | `INSIGHTFLARE_ALLOW_PRIVATE_NETWORK` | `0` | `1` lets the application call private addresses. |
 | `INSIGHTFLARE_DB_READERS` | `2` | Reports that can read at the same time. |
 | `INSIGHTFLARE_DB_CACHE_MB` | `64` | Cache of each database thread. |
 | `INSIGHTFLARE_DB_TIMEOUT_SECONDS` | `30` | Longest time for one database request. |
+| `INSIGHTFLARE_DB_QUEUE_SECONDS` | `10` | Longest time a request waits for a free database thread. |
 | `INSIGHTFLARE_LOGS` | `0` | `1` also logs requests without a problem. |
-| `PORT` | `8787` | Port inside the container. |
 
-Without HTTPS the session cookie is sent without `Secure`, so that signing in
-works on a home network. Put an HTTPS proxy in front of a public server; it
-should also compress responses, which workerd does not do.
+The application calls public addresses only. Without HTTPS the session cookie is
+sent without `Secure`, so that signing in works on a home network.
+
+## Behind a proxy
+
+Put an HTTPS proxy in front of a public server. It should also compress
+responses, which workerd does not do. With [Caddy](https://caddyserver.com) on
+the same server:
+
+```
+stats.example.com {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:8787
+}
+```
+
+and in `docker/.env`:
+
+```
+INSIGHTFLARE_PORT=127.0.0.1:8787
+INSIGHTFLARE_TRUST_PROXY=1
+```
+
+Any other proxy has to keep the `Host` header, pass on WebSockets, and set
+`X-Forwarded-Proto` and `X-Forwarded-For` itself, whatever a visitor sent. Never
+set `INSIGHTFLARE_TRUST_PROXY` when visitors can reach the port directly: they
+could then claim any address.
 
 ## Backup
 
@@ -117,16 +146,16 @@ docker compose -f docker/compose.yaml run --rm insightflare restore --undo
 The image contains the same build as Cloudflare gets. Three processes run as an
 unprivileged user:
 
-- `scripts/docker/start.mjs` prepares the volume, applies missing migrations,
+- `docker/runtime/start.mjs` prepares the volume, applies missing migrations,
   starts the other two and restarts them if they stop.
 - [workerd](https://github.com/cloudflare/workerd) runs the application with its
   own Durable Objects, KV, cron triggers, static files and Cache API.
-  `scripts/docker/config.mjs` writes its configuration.
-  `scripts/docker/front.mjs` runs in front and sets the visitor's address.
-- `scripts/docker/sqlite-service.mjs` answers the D1 binding from an ordinary
+  `docker/runtime/config.mjs` writes its configuration.
+  `docker/runtime/front.mjs` runs in front and sets the visitor's address.
+- `docker/runtime/sqlite-service.mjs` answers the D1 binding from an ordinary
   SQLite file, with one thread that writes and several that read.
 
-`scripts/docker/backup.mjs` and `restore.mjs` are the two commands. The Durable
+`docker/runtime/backup.mjs` and `restore.mjs` are the two commands. The Durable
 Objects and the main database both count what was handed over, so a backup has to
 show them at the same moment. All of them are SQLite files in WAL mode: workerd
 is paused while a read begins in each, and the copies are made from those reads
@@ -147,6 +176,16 @@ On the volume:
 
 ## Test
 
+The unit tests in `docker/runtime/__tests__/` need Linux and Node 24 or later:
+
+```bash
+pnpm vitest run docker/runtime
+```
+
+The E2E tests run against the image, also from the E2E workflow with its option
+`docker`. They add a place for each visitor and an Analytics Engine that drops
+everything, both from `e2e/self-hosted/`, which is not in the image:
+
 ```bash
 docker build -f docker/Dockerfile -t insightflare .
 pnpm test:e2e --self-hosted insightflare
@@ -164,6 +203,8 @@ pnpm test:e2e --self-hosted insightflare
   rows a query read.
 - Long reports share their threads with short requests, so that on a small
   server with a large database a page can wait for another page's reports.
+- Where Docker hides the sender, as Docker Desktop can, every visitor has the
+  address of Docker's gateway. Visitors without an ID then count as one.
 
-`/collect` answers 204 also when a visit could not be stored, for example on a
-full disk. The health check therefore fails below 100 MB of free space.
+On a full disk, `/collect` still answers 204 although visits are lost. The
+health check therefore fails below 100 MB of free space.
