@@ -12,6 +12,7 @@ export interface CloudflareLease {
   hostname: string;
   firstHour: number;
   initialHour: number;
+  nextCompleteHour: number;
   recentBackfillHour: number;
   backfillHour: number;
   zoneId: string;
@@ -51,7 +52,7 @@ export async function claimCloudflareHost(
     {
       sql:
         "SELECT h.id AS hostId, h.site_pk AS sitePk, h.revision, h.hostname, h.first_hour AS firstHour, " +
-        "h.initial_hour AS initialHour, h.recent_backfill_hour AS recentBackfillHour, " +
+        "h.initial_hour AS initialHour, COALESCE(h.next_complete_hour, h.initial_hour - 1) AS nextCompleteHour, h.recent_backfill_hour AS recentBackfillHour, " +
         "h.backfill_hour AS backfillHour, c.id AS connectionId, c.generation, c.zone_id AS zoneId, c.token_ciphertext AS cipher, " +
         "c.capability_json AS capability FROM ai_cf_hosts h JOIN ai_cf_connections c ON c.id = h.connection_id " +
         "WHERE h.id = ?",
@@ -72,6 +73,7 @@ export async function finishCloudflareHost(
   input: {
     now: number;
     nextRun: number;
+    nextCompleteHour: number;
     recentBackfillHour: number;
     backfillHour: number;
     error: string | null;
@@ -80,12 +82,13 @@ export async function finishCloudflareHost(
   const gate = activeLease(lease, input.now);
   await db.run({
     sql:
-      "UPDATE ai_cf_hosts SET lease_until_ms = 0, next_run_at_ms = ?, recent_backfill_hour = ?, backfill_hour = ?, last_error = ? " +
+      "UPDATE ai_cf_hosts SET lease_until_ms = 0, next_run_at_ms = ?, next_complete_hour = ?, recent_backfill_hour = ?, backfill_hour = ?, last_error = ? " +
       "WHERE id IN (" +
       gate.sql +
       ")",
     bindings: [
       input.nextRun,
+      input.nextCompleteHour,
       input.recentBackfillHour,
       input.backfillHour,
       input.error,
@@ -113,19 +116,20 @@ export async function cloudflareAttempt(
   hour: number,
   state: "truncated" | "unobserved" | "failed",
   now: number,
-): Promise<void> {
+): Promise<boolean> {
   const gate = activeLease(lease, now);
-  await db.run({
+  const result = await db.run({
     sql:
       "INSERT INTO ai_cf_hour_state (host_id, hour_bucket, last_attempt_at_ms, last_attempt) " +
       "SELECT id, ?, ?, ? FROM (" +
       gate.sql +
       ") WHERE 1 " +
       "ON CONFLICT (host_id, hour_bucket) DO UPDATE SET last_attempt_at_ms = excluded.last_attempt_at_ms, " +
-      "last_attempt = excluded.last_attempt",
+      "last_attempt = excluded.last_attempt RETURNING host_id",
     bindings: [hour, now, state, ...gate.bindings],
     tag: "ai_requests.cloudflare.observe_hour",
   });
+  return result.success && result.results.length > 0;
 }
 
 export async function publishCloudflareSnapshot(

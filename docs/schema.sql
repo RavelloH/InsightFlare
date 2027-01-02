@@ -60,6 +60,7 @@ CREATE TABLE ai_cf_hosts (
   revision INTEGER NOT NULL DEFAULT 0,
   lease_until_ms INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
+  next_complete_hour INTEGER,
   CHECK (end_hour IS NULL OR end_hour >= first_hour)
 );
 
@@ -1300,4 +1301,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0073_notification_deliveries.sql'),
   ('0074_ai_request_ingestion.sql'),
   ('0075_ai_cloudflare_snapshots.sql'),
-  ('0076_ai_cf_primary_history.sql');
+  ('0076_ai_cf_primary_history.sql'),
+  ('0077_ai_cf_completion_cursor.sql');

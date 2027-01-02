@@ -51,18 +51,34 @@ export async function runAiCloudflareSync(
 
   const canContinue = () =>
     counts.queries < 48 && Date.now() - tickStarted < 90_000 && !shouldStop?.();
-  const fetcher: typeof fetch = (...args) => {
-    if (!canContinue())
-      return Promise.reject(new Error("cloudflare_sync_budget"));
-    counts.queries++;
-    return externalFetch(...args);
-  };
-
   for (const site of due.results) {
     if (!canContinue()) break;
     const lease = await claimCloudflareHost(db, site.hostId, Date.now());
     if (!lease) continue;
     counts.hosts++;
+    // Reserve a whole dense-hour budget for another due host.
+    const startQueries = counts.queries;
+    const hostBudget = due.results.length > 1 ? 24 : 48;
+    let budgetInterrupted = false;
+    const available = () =>
+      canContinue() && counts.queries - startQueries < hostBudget;
+    const fetcher: typeof fetch = (url, init) => {
+      if (!available()) {
+        budgetInterrupted = true;
+        return Promise.reject(new Error("cloudflare_sync_budget"));
+      }
+      counts.queries++;
+      const deadline = AbortSignal.timeout(
+        Math.max(1, tickStarted + 90_000 - Date.now()),
+      );
+      return externalFetch(url, {
+        ...init,
+        signal: init?.signal
+          ? AbortSignal.any([init.signal, deadline])
+          : deadline,
+      });
+    };
+    let nextCompleteHour = lease.nextCompleteHour;
     let recentBackfillHour = lease.recentBackfillHour;
     let backfillHour = lease.backfillHour;
     let error: string | null = null;
@@ -81,6 +97,7 @@ export async function runAiCloudflareSync(
         lease.firstHour,
         Math.ceil((now - capability.lookbackSeconds * 1000) / HOUR_MS),
       );
+      nextCompleteHour = Math.max(nextCompleteHour, oldestHour);
       const recentFloor = Math.max(oldestHour, lease.initialHour - 23);
       if (recentBackfillHour < oldestHour) recentBackfillHour = recentFloor - 1;
       backfillHour = Math.max(backfillHour, oldestHour);
@@ -97,12 +114,35 @@ export async function runAiCloudflareSync(
               (hour) => hour < lease.initialHour - 23 && hour < currentHour - 1,
             )
           : [];
+      const closing = Array.from(
+        { length: 6 },
+        (_, i) => nextCompleteHour + i,
+      ).filter((h) => h < currentHour);
+      // Rotate the first lane so expensive hours cannot permanently starve
+      // the latest observations, post-attachment recovery or historical work.
+      const lanes = [
+        [currentHour, currentHour - 1],
+        closing,
+        [...recent, ...older],
+      ];
+      const first = (lease.revision - 1) % lanes.length;
+      const work = new Set(
+        [...lanes.slice(first), ...lanes.slice(0, first)].flat(),
+      );
+      const settled = new Set<number>();
       const markDone = (hour: number) => {
-        if (recent.includes(hour)) recentBackfillHour = hour - 1;
-        if (older.includes(hour)) backfillHour = hour + 1;
+        if (hour < currentHour) settled.add(hour);
+        while (settled.has(nextCompleteHour)) nextCompleteHour++;
+        while (
+          recent.includes(recentBackfillHour) &&
+          settled.has(recentBackfillHour)
+        )
+          recentBackfillHour--;
+        while (older.includes(backfillHour) && settled.has(backfillHour))
+          backfillHour++;
       };
-      for (const hour of [currentHour, currentHour - 1, ...recent, ...older]) {
-        if (!canContinue()) break;
+      for (const hour of work) {
+        if (!available()) break;
         if (hour < oldestHour) continue;
         const from = hour * HOUR_MS;
         const until = Math.min(from + HOUR_MS, safeUntil);
@@ -131,18 +171,38 @@ export async function runAiCloudflareSync(
               })
             )
               counts.published++;
+            else break;
           } else {
-            await cloudflareAttempt(db, lease, hour, "unobserved", Date.now());
+            if (
+              !(await cloudflareAttempt(
+                db,
+                lease,
+                hour,
+                "unobserved",
+                Date.now(),
+              ))
+            )
+              break;
             counts.unobserved++;
           }
           markDone(hour);
         } catch (failure) {
+          if (budgetInterrupted || Date.now() - tickStarted >= 90_000) break;
           const kind =
             failure instanceof CloudflareSyncError ? failure.code : "upstream";
           error = kind;
           if (kind === "truncated") {
             counts.truncated++;
-            await cloudflareAttempt(db, lease, hour, "truncated", Date.now());
+            if (
+              !(await cloudflareAttempt(
+                db,
+                lease,
+                hour,
+                "truncated",
+                Date.now(),
+              ))
+            )
+              break;
             // A saturated historical hour is recorded as a gap. Advance to older hours.
             markDone(hour);
           } else {
@@ -171,6 +231,7 @@ export async function runAiCloudflareSync(
           coolDown > halfHour
             ? now + coolDown
             : (Math.floor(now / halfHour) + 1) * halfHour,
+        nextCompleteHour,
         recentBackfillHour,
         backfillHour,
         error,
@@ -183,5 +244,14 @@ export async function runAiCloudflareSync(
     counts,
   );
   const stopped = shouldStop?.();
-  return { summary: counts, ...(stopped ? { stopped } : {}) };
+  const failures = counts.failed + counts.truncated;
+  return {
+    status: failures
+      ? counts.published + counts.unobserved
+        ? "partial"
+        : "failed"
+      : "success",
+    summary: counts,
+    ...(stopped ? { stopped } : {}),
+  };
 }

@@ -255,7 +255,10 @@ describe("Cloudflare AI requests", () => {
           { headers: { "Retry-After": "3600" } },
         ),
       );
-      expect((await tick(td)).summary).toMatchObject({ queries: 1, failed: 1 });
+      expect(await tick(td)).toMatchObject({
+        status: "failed",
+        summary: { queries: 1, failed: 1 },
+      });
       expect((await tick(td + HOUR_MS / 2)).summary).toMatchObject({
         queries: 0,
       });
@@ -306,6 +309,182 @@ describe("Cloudflare AI requests", () => {
           coverageUntil: (row.hour + 1) * HOUR_MS,
         });
       }
+    } finally {
+      clock.mockRestore();
+      vi.unstubAllGlobals();
+      sqlite.close();
+    }
+  });
+
+  it("reserves recovery work across multiple hosts even when one dense hour nearly fills a slice", async () => {
+    const sqlite = createMigratedDatabase();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      sqlite.exec(
+        "PRAGMA foreign_keys=ON; INSERT INTO users(id,email) VALUES ('u','u@example.com'); INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('t','T','t','u'); INSERT INTO sites(id,team_id,name,domain) VALUES ('site','t','Docs','docs.example.com');",
+      );
+      const peers = [host, "mirror.example.com"];
+      const env = {
+        DB: createSqliteD1Database(sqlite),
+        MAIN_SECRET: "fixture",
+        SITE_SETTINGS_KV: {
+          get: async () => JSON.stringify({ domainWhitelist: peers }),
+        },
+      } as unknown as Env;
+      const seen = new Map<string, number>();
+      let alwaysFull = false;
+      const fetcher: typeof fetch = async (_u, init) => {
+        const { query } = JSON.parse(String(init?.body)) as { query: string };
+        if (query.includes("availableFields"))
+          return wrap({ settings: { httpRequestsAdaptiveGroups: settings } });
+        const h = /clientRequestHTTPHost:"([^"]+)"/u.exec(query)![1]!;
+        seen.set(h, (seen.get(h) ?? 0) + 1);
+        const from = Date.parse(/datetime_geq:"([^"]+)"/u.exec(query)![1]!);
+        const until = Date.parse(/datetime_lt:"([^"]+)"/u.exec(query)![1]!);
+        const row = group("/dense", Math.floor(from / HOUR_MS) * HOUR_MS);
+        row.dimensions.clientRequestHTTPHost = h;
+        return graph(
+          alwaysFull || until - from > 10 * 60_000
+            ? [row, row, row, row]
+            : [row],
+        );
+      };
+      vi.stubGlobal("fetch", fetcher);
+      const target = { siteId: "site", teamId: "t", domain: host };
+      clock.mockReturnValue(td);
+      await attachCloudflareSite(
+        env,
+        target,
+        { zoneId, token, hosts: peers, primary: true },
+        td,
+      );
+      const tick = async (time: number) => {
+        seen.clear();
+        clock.mockReturnValue(time);
+        const log = async () => {};
+        const result = await runAiCloudflareSync({
+          env,
+          externalFetch: fetcher,
+          runId: "sync",
+          invocationId: "t",
+          startedAt: time,
+          scheduledTime: time,
+          logger: { debug: log, info: log, warn: log, error: log },
+        });
+        expect(
+          [...seen.values()].reduce((a, b) => a + b, 0),
+        ).toBeLessThanOrEqual(48);
+        for (const n of seen.values()) expect(n).toBeLessThanOrEqual(24);
+        return result;
+      };
+      for (let i = 1; i < 8; i++) {
+        await tick(td + (i * HOUR_MS) / 2);
+        expect(seen.size).toBe(2);
+      }
+      const hosts = sqlite
+        .prepare(
+          "SELECT next_complete_hour AS cursor,recent_backfill_hour AS recent FROM ai_cf_hosts ORDER BY id",
+        )
+        .all();
+      for (const row of hosts) {
+        expect(Number(row.cursor)).toBeGreaterThan(hour);
+        expect(Number(row.recent)).toBeLessThan(hour - 2);
+      }
+      alwaysFull = true;
+      await tick(td + 4 * HOUR_MS);
+      const truncated = sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM ai_cf_hour_state WHERE last_attempt='truncated'",
+        )
+        .get()!;
+      expect(Number(truncated.n)).toBeGreaterThan(0);
+      clock.mockReturnValue(td + 60 * 24 * HOUR_MS);
+      expect(await cloudflareSiteStatus(env, target)).toMatchObject([
+        { backfillPending: 0 },
+        { backfillPending: 0 },
+      ]);
+    } finally {
+      clock.mockRestore();
+      vi.unstubAllGlobals();
+      sqlite.close();
+    }
+  });
+
+  it("closes an interrupted hour and fills every missed hour across midnight without counting twice", async () => {
+    const sqlite = createMigratedDatabase();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      sqlite.exec(
+        "PRAGMA foreign_keys=ON; INSERT INTO users(id,email) VALUES ('owner','owner@example.com'); INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('team','Team','team','owner'); INSERT INTO sites(id,team_id,name,domain) VALUES ('site','team','Docs','docs.example.com');",
+      );
+      const env = {
+        DB: createSqliteD1Database(sqlite),
+        MAIN_SECRET: "synthetic",
+      } as Env;
+      const fetcher: typeof fetch = async (_url, init) => {
+        const { query } = JSON.parse(String(init?.body)) as { query: string };
+        if (query.includes("availableFields"))
+          return wrap({ settings: { httpRequestsAdaptiveGroups: settings } });
+        const start = Date.parse(/datetime_geq:"([^"]+)"/u.exec(query)![1]!);
+        return graph([group("/hours", Math.floor(start / HOUR_MS) * HOUR_MS)]);
+      };
+      vi.stubGlobal("fetch", fetcher);
+      const base = Date.parse("2027-01-02T22:00:00Z");
+      clock.mockReturnValue(base);
+      await attachCloudflareSite(
+        env,
+        { siteId: "site", teamId: "team", domain: host },
+        { zoneId, token, hosts: [host], primary: true },
+        base - 3 * HOUR_MS,
+      );
+      const log = async () => {};
+      const tick = (now: number) => {
+        clock.mockReturnValue(now);
+        return runAiCloudflareSync({
+          env,
+          externalFetch: fetcher,
+          runId: "gap",
+          invocationId: "test",
+          scheduledTime: now,
+          startedAt: now,
+          logger: { debug: log, info: log, warn: log, error: log },
+        });
+      };
+      const half = HOUR_MS / 2;
+      await tick(base + half);
+      const hostRow = sqlite
+        .prepare("SELECT id FROM ai_cf_hosts WHERE active=1")
+        .get()!;
+      const read = () =>
+        sqlite
+          .prepare(
+            "SELECT hour_bucket AS hour, coverage_until_ms AS until FROM ai_cf_hour_state WHERE host_id=? AND hour_bucket BETWEEN ? AND ? ORDER BY hour_bucket",
+          )
+          .all(hostRow.id, base / HOUR_MS, base / HOUR_MS + 4);
+      expect(read()).toEqual([
+        { hour: base / HOUR_MS, until: base + 25 * 60_000 },
+      ]);
+      await tick(base + 4 * HOUR_MS + half);
+      for (let i = 0; i < 2; i++) await tick(base + (5 + i / 2) * HOUR_MS);
+      const rows = read();
+      expect(rows.slice(0, 4)).toEqual(
+        Array.from({ length: 4 }, (_, i) => ({
+          hour: base / HOUR_MS + i,
+          until: base + (i + 1) * HOUR_MS,
+        })),
+      );
+      const totals = await readCloudflareHourTotals(
+        createDatabaseRuntime(env.DB),
+        {
+          sitePk: Number(
+            sqlite.prepare("SELECT site_pk FROM ai_cf_hosts LIMIT 1").get()!
+              .site_pk,
+          ),
+          fromHour: base / HOUR_MS,
+          toHour: base / HOUR_MS + 4,
+        },
+      );
+      expect(totals.map((x) => x.requests)).toEqual([3, 3, 3, 3]);
     } finally {
       clock.mockRestore();
       vi.unstubAllGlobals();

@@ -314,20 +314,28 @@ export async function cloudflareSiteStatus(
     backfillHour: number;
     firstHour: number;
     backfillPending: number;
+    closedHourGap: number;
     primaryFromHour: number | null;
     error: string | null;
     observedAt: number | null;
   }>({
     sql:
       "SELECT h.hostname, c.zone_id AS zoneId, c.enabled, h.backfill_hour AS backfillHour, h.first_hour AS firstHour, " +
-      "(h.recent_backfill_hour >= MAX(h.first_hour, h.initial_hour - 23) OR " +
-      "MAX(h.backfill_hour, h.first_hour) < h.initial_hour - 23) AS backfillPending, " +
+      "(h.recent_backfill_hour >= MAX(h.first_hour, h.initial_hour - 23, clock.floor) OR " +
+      "MAX(h.backfill_hour, h.first_hour, clock.floor) < h.initial_hour - 23) AS backfillPending, " +
+      "MAX(0, ? - MAX(clock.floor, h.first_hour, COALESCE(h.next_complete_hour, h.initial_hour - 1))) AS closedHourGap, " +
       "(SELECT CASE WHEN ch.is_primary = 1 THEN ch.from_hour END FROM ai_cf_source_changes ch WHERE ch.host_id = h.id ORDER BY ch.from_hour DESC LIMIT 1) AS primaryFromHour, h.last_error AS error, " +
       "(SELECT MAX(observed_at_ms) FROM ai_cf_hour_state WHERE host_id = h.id) AS observedAt " +
       "FROM ai_cf_hosts h JOIN ai_cf_sites a ON a.site_pk = h.site_pk JOIN sites s ON s.id = a.site_id " +
       "JOIN ai_cf_connections c ON c.id = h.connection_id AND c.team_id = s.team_id " +
+      "JOIN (SELECT id, CAST((? - json_extract(capability_json, '$.lookbackSeconds') * 1000 + 3599999) / 3600000 AS INTEGER) AS floor FROM ai_cf_connections) clock ON clock.id = c.id " +
       "WHERE s.id = ? AND s.team_id = ? AND h.active = 1 ORDER BY h.hostname",
-    bindings: [siteId, teamId],
+    bindings: [
+      Math.floor((Date.now() - 5 * 60_000) / HOUR_MS),
+      Date.now(),
+      siteId,
+      teamId,
+    ],
     tag: "ai_requests.cloudflare.site_status",
   });
   return results;
