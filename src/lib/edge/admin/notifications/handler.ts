@@ -241,7 +241,8 @@ export async function handleNotificationRuleRunAdmin(
         return {
           status:
             payload.current.summary.emailFailed +
-              payload.current.summary.channelsFailed >
+              payload.current.summary.channelsFailed +
+              payload.current.summary.recipientsFailed >
             0
               ? "partial"
               : "success",

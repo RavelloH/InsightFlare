@@ -39,6 +39,13 @@ const seesAll = (
 
 type Insights = NonNullable<TriggeredEvaluation["insights"]>;
 
+/** A run done again may have more to tell than the one that broke off. */
+export const deliveryKey = (
+  eventKey: string,
+  { insights }: TriggeredEvaluation,
+) =>
+  insights && "upTo" in insights ? `${eventKey}:${insights.upTo}` : eventKey;
+
 const heardUntil = (insights: Insights) =>
   "liveUpTo" in insights
     ? { liveUpTo: insights.liveUpTo }
@@ -104,10 +111,7 @@ async function queue(
   { rule, eventKey, evaluation, chart, overviewFor, retention }: QueueRun,
   messages: readonly QueuedMessage[],
 ): Promise<number> {
-  const { insights } = evaluation;
-  // A run done again may have more to tell than the one that broke off.
-  const key =
-    insights && "upTo" in insights ? `${eventKey}:${insights.upTo}` : eventKey;
+  const key = deliveryKey(eventKey, evaluation);
   const now = Math.floor(appNow() / 1000);
   const client = createD1DatabaseClient(env.DB);
   for (const {

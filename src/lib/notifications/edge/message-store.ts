@@ -50,6 +50,8 @@ function requireNotificationMessageRow(row: MessageRow): RefinedMessageRow {
   return { ...row, id: row.id };
 }
 export interface CreateNotificationMessageInput {
+  /** Given where a run that is done again must not add a second message. */
+  id?: string;
   teamId: string;
   siteId?: string | null;
   userId: string;
@@ -253,7 +255,7 @@ export async function createNotificationMessage(
   input: CreateNotificationMessageInput,
 ): Promise<NotificationMessage> {
   const now = Math.trunc(input.now ?? Date.now() / 1000);
-  const id = crypto.randomUUID();
+  const id = input.id ?? crypto.randomUUID();
   const type = normalizeNotificationMessageType(input.type);
   const severity = normalizeNotificationSeverity(input.severity);
   const requiresAttention =
