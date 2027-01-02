@@ -8,8 +8,11 @@ import { pathToFileURL } from "node:url";
 import { type Locale, SUPPORTED_LOCALES } from "../src/lib/i18n/config";
 import {
   assertBuildConfigAllowed,
+  assertGeneratedArtifactMatchesSourceConfig,
+  clearFailedBuildMarker,
   type CommonOptions,
   createRuntime,
+  generatedArtifactProvenancePath,
   hasFlag,
   localCli,
   parseCommonOptions,
@@ -17,6 +20,8 @@ import {
   resolveViteBuildMode,
   type StageResult,
   targetEnv,
+  validateEffectiveWranglerEnv,
+  writeFailedBuildMarker,
   writeGeneratedArtifactProvenance,
 } from "./shared/deploy-runtime";
 import { ROOT_DIR } from "./shared/paths";
@@ -181,46 +186,101 @@ async function runViteBuild(
 ): Promise<void> {
   const mode = resolveViteBuildMode(options.target);
   const resolvedSourceConfig = resolveConfigPath(options.config, root);
-  fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
-  await runtime.runCommand(
-    process.execPath,
-    [
-      localCli(ROOT_DIR, "vite", path.join("bin", "vite.js")),
-      "build",
-      "--mode",
-      mode,
-    ],
-    {
-      ...targetEnv(options.target, { envName: options.envName, syncEnv: true }),
-      CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: resolvedSourceConfig,
-    },
-    root,
-    `vite build --mode ${mode}`,
-  );
-  await runtime.runCommand(
-    process.execPath,
-    [
-      localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
-      path.join(ROOT_DIR, "scripts", "prune-server-output.ts"),
-    ],
-    targetEnv(options.target),
-    root,
-    "prune unreachable server modules",
-  );
-  const localeChunks = verifyClientLocaleChunks(
-    path.join(root, "dist", "client", "assets"),
-  );
-  runtime.rlog.info(
-    `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
-  );
   const generatedArtifact = path.join(root, "dist", "server", "wrangler.json");
-  if (fs.existsSync(generatedArtifact) && fs.existsSync(resolvedSourceConfig)) {
+  try {
+    fs.rmSync(path.join(root, "dist"), { recursive: true, force: true });
+    await runtime.runCommand(
+      process.execPath,
+      [
+        localCli(ROOT_DIR, "vite", path.join("bin", "vite.js")),
+        "build",
+        "--mode",
+        mode,
+      ],
+      {
+        ...targetEnv(options.target, {
+          envName: options.envName,
+          syncEnv: true,
+        }),
+        CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH: resolvedSourceConfig,
+      },
+      root,
+      `vite build --mode ${mode}`,
+    );
+    await runtime.runCommand(
+      process.execPath,
+      [
+        localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
+        path.join(ROOT_DIR, "scripts", "prune-server-output.ts"),
+      ],
+      targetEnv(options.target),
+      root,
+      "prune unreachable server modules",
+    );
+    const localeChunks = verifyClientLocaleChunks(
+      path.join(root, "dist", "client", "assets"),
+    );
+    runtime.rlog.info(
+      `Verified per-locale client chunks: ${Object.values(localeChunks).join(", ")}`,
+    );
+    if (
+      !fs.existsSync(generatedArtifact) ||
+      !fs.statSync(generatedArtifact).isFile()
+    ) {
+      throw new Error(
+        `Expected generated Wrangler config at ${generatedArtifact}, but it was not produced by Vite build.`,
+      );
+    }
+    if (
+      !fs.existsSync(resolvedSourceConfig) ||
+      !fs.statSync(resolvedSourceConfig).isFile()
+    ) {
+      throw new Error(
+        `Source Wrangler config not found at ${resolvedSourceConfig}; cannot write build provenance for ${generatedArtifact}.`,
+      );
+    }
+    const generatedEnv = validateEffectiveWranglerEnv(
+      generatedArtifact,
+      options.envName,
+    );
+    if (!generatedEnv.isFlattenedArtifact) {
+      throw new Error(
+        `Generated Wrangler config ${generatedArtifact} is not a flattened build artifact.`,
+      );
+    }
     writeGeneratedArtifactProvenance({
       artifactPath: generatedArtifact,
       envName: options.envName,
       sourceConfigPath: resolvedSourceConfig,
       target: options.target,
     });
+    assertGeneratedArtifactMatchesSourceConfig({
+      artifactPath: generatedArtifact,
+      envName: options.envName,
+      requireProvenance: true,
+      sourceConfigPath: resolvedSourceConfig,
+      target: options.target,
+    });
+    clearFailedBuildMarker(root);
+  } catch (error) {
+    const cleanupTargets = [
+      generatedArtifact,
+      generatedArtifactProvenancePath(generatedArtifact),
+    ];
+    for (const targetPath of cleanupTargets) {
+      try {
+        fs.rmSync(targetPath, { force: true });
+      } catch (cleanupError) {
+        const detail =
+          cleanupError instanceof Error
+            ? cleanupError.message
+            : String(cleanupError);
+        runtime.rlog.warn(
+          `Failed to clean up build artifact ${targetPath} after build failure: ${detail}`,
+        );
+      }
+    }
+    throw error;
   }
 }
 
@@ -233,39 +293,69 @@ export async function buildWorker(
   const options = parseCommonOptions(argv, env);
   const startedAt = Date.now();
   const stages: StageResult[] = [];
+  const resolvedSourceConfig = resolveConfigPath(options.config, root);
 
   runtime.logHeader(options);
   runtime.assertEnvironment(options);
-  assertBuildConfigAllowed(
-    resolveConfigPath(options.config, root),
-    options.envName,
-    root,
-  );
+  assertBuildConfigAllowed(resolvedSourceConfig, options.envName, root);
 
-  stages.push(
-    await runtime.runStage(1, 4, "Verifying skills manifest", () =>
-      verifySkillsManifest(runtime, options),
-    ),
-  );
-  stages.push(
-    await runtime.runStage(2, 4, "Building UI packages", async () => {
-      if (hasFlag(argv, "skip-packages")) {
-        runtime.rlog.info("Reusing UI packages built earlier in this check.");
-        return;
-      }
-      await buildPackages(runtime, options);
-    }),
-  );
-  stages.push(
-    await runtime.runStage(3, 4, "Preparing build inputs", () =>
-      runPrebuild(runtime, options),
-    ),
-  );
-  stages.push(
-    await runtime.runStage(4, 4, "Building Cloudflare worker", () =>
-      runViteBuild(runtime, options, root),
-    ),
-  );
+  // Persist an in-progress marker outside dist/ after target/config validation
+  // and before the first build stage. Fail closed if the marker cannot be created.
+  writeFailedBuildMarker({
+    envName: options.envName,
+    reason: "build did not complete",
+    rootDir: root,
+    sourceConfigPath: resolvedSourceConfig,
+    status: "in-progress",
+    target: options.target,
+  });
+
+  try {
+    stages.push(
+      await runtime.runStage(1, 4, "Verifying skills manifest", () =>
+        verifySkillsManifest(runtime, options),
+      ),
+    );
+    stages.push(
+      await runtime.runStage(2, 4, "Building UI packages", async () => {
+        if (hasFlag(argv, "skip-packages")) {
+          runtime.rlog.info("Reusing UI packages built earlier in this check.");
+          return;
+        }
+        await buildPackages(runtime, options);
+      }),
+    );
+    stages.push(
+      await runtime.runStage(3, 4, "Preparing build inputs", () =>
+        runPrebuild(runtime, options),
+      ),
+    );
+    stages.push(
+      await runtime.runStage(4, 4, "Building Cloudflare worker", () =>
+        runViteBuild(runtime, options, root),
+      ),
+    );
+  } catch (error) {
+    try {
+      writeFailedBuildMarker({
+        envName: options.envName,
+        reason: error instanceof Error ? error.message : String(error),
+        rootDir: root,
+        sourceConfigPath: resolvedSourceConfig,
+        status: "failed",
+        target: options.target,
+      });
+    } catch (markerError) {
+      const detail =
+        markerError instanceof Error
+          ? markerError.message
+          : String(markerError);
+      runtime.rlog.warn(
+        `Failed to record failed-build marker after build failure: ${detail}`,
+      );
+    }
+    throw error;
+  }
 
   runtime.logSummary(stages, startedAt);
   runtime.rlog.log(
