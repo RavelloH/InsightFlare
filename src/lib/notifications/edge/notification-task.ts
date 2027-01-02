@@ -152,7 +152,8 @@ function countSkipped(summary: NotificationTaskSummary, reason: string) {
   summary.emailSkipped += 1;
   if (
     reason === "user_preference_disabled" ||
-    reason === "user_scope_excluded"
+    reason === "user_scope_excluded" ||
+    reason === "user_filter_excluded"
   ) {
     summary.skippedByPreference += 1;
     summary.emailSkippedByPreference += 1;

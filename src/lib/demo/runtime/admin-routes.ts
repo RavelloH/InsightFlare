@@ -149,7 +149,7 @@ export function handleDemoAdminRoutes(
     }
     if (
       path === "/api/private/notifications/preferences" &&
-      bodyRecord.email !== undefined
+      (bodyRecord.email !== undefined || bodyRecord.emailScope !== undefined)
     ) {
       return demoBadRequest("The demo cannot save notification channels");
     }

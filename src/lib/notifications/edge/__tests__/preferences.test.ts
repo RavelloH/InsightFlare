@@ -58,7 +58,12 @@ describe("notification preferences", () => {
     expect(merged).toEqual({
       inApp: true,
       email: true,
-      emailScope: { teamIds: null, siteIds: null },
+      emailScope: {
+        teamIds: null,
+        siteIds: null,
+        types: null,
+        severities: null,
+      },
       emailLocale: "",
       webPush: true,
       attention: {
@@ -93,7 +98,12 @@ describe("notification preferences", () => {
     for (const emailScope of ["all", false, []]) {
       expect(
         normalizeNotificationPreferences({ emailScope }).emailScope,
-      ).toEqual({ teamIds: [], siteIds: [] });
+      ).toEqual({
+        teamIds: [],
+        siteIds: [],
+        types: [],
+        severities: [],
+      });
     }
   });
 
@@ -190,7 +200,12 @@ describe("notification preferences", () => {
       JSON.stringify({
         inApp: true,
         email: true,
-        emailScope: { teamIds: null, siteIds: null },
+        emailScope: {
+          teamIds: null,
+          siteIds: null,
+          types: null,
+          severities: null,
+        },
         emailLocale: "",
         webPush: false,
         attention: {

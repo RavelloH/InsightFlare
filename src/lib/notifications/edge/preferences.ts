@@ -13,6 +13,10 @@ import {
 } from "@/lib/db";
 import { schema } from "@/lib/db/schema";
 import type { Env } from "@/lib/edge/types";
+import {
+  type NotificationFilters,
+  readFilter,
+} from "@/lib/notifications/filters";
 import { safeJsonStringify } from "@/lib/notifications/json";
 import type {
   NotificationChannel,
@@ -27,7 +31,10 @@ export interface NotificationPreferences {
   inApp: boolean;
   email: boolean;
   /** What is mailed; the inbox keeps everything. */
-  emailScope: { teamIds: string[] | null; siteIds: string[] | null };
+  emailScope: {
+    teamIds: string[] | null;
+    siteIds: string[] | null;
+  } & NotificationFilters;
   /** Empty for the language of the account. */
   emailLocale: string;
   webPush: boolean;
@@ -41,7 +48,12 @@ export interface NotificationPreferences {
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   inApp: true,
   email: true,
-  emailScope: { teamIds: null, siteIds: null },
+  emailScope: {
+    teamIds: null,
+    siteIds: null,
+    types: null,
+    severities: null,
+  },
   emailLocale: "",
   webPush: false,
   attention: {
@@ -78,13 +90,34 @@ function idsOrAll(value: unknown): string[] | null {
 
 function emailScopeOf(value: unknown): NotificationPreferences["emailScope"] {
   if (value === undefined || value === null) {
-    return { teamIds: null, siteIds: null };
+    return { teamIds: null, siteIds: null, types: null, severities: null };
   }
-  if (!isRecord(value) || Array.isArray(value)) {
-    return { teamIds: [], siteIds: [] };
+  if (!isRecord(value)) {
+    return { teamIds: [], siteIds: [], types: [], severities: [] };
   }
-  const raw = value;
-  return { teamIds: idsOrAll(raw.teamIds), siteIds: idsOrAll(raw.siteIds) };
+  return {
+    teamIds: idsOrAll(value.teamIds),
+    siteIds: idsOrAll(value.siteIds),
+    types: readFilter(value.types),
+    severities: readFilter(value.severities),
+  };
+}
+
+/** Whoever does not name types or severities leaves them as saved. */
+function emailScopeUpdate(
+  current: NotificationPreferences["emailScope"],
+  value: unknown,
+): NotificationPreferences["emailScope"] {
+  if (value === undefined) return current;
+  const next = emailScopeOf(value);
+  if (!isRecord(value)) return next;
+  return {
+    ...next,
+    ...(value.types === undefined ? { types: current.types } : {}),
+    ...(value.severities === undefined
+      ? { severities: current.severities }
+      : {}),
+  };
 }
 
 export function normalizeNotificationPreferences(
@@ -130,10 +163,7 @@ export function mergeNotificationPreferencesUpdate(
   return {
     inApp: true,
     email: booleanOr(updateInput.email, current.email),
-    emailScope:
-      updateInput.emailScope === undefined
-        ? current.emailScope
-        : emailScopeOf(updateInput.emailScope),
+    emailScope: emailScopeUpdate(current.emailScope, updateInput.emailScope),
     emailLocale:
       typeof updateInput.emailLocale === "string"
         ? updateInput.emailLocale.trim().slice(0, 64)

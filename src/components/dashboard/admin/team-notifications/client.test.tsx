@@ -258,6 +258,34 @@ describe("notification rule form", () => {
     expect(sent()).toMatchObject({ ruleId: "rule-1", condition });
   });
 
+  it("points at a channel that does not take the type", async () => {
+    const chat = {
+      id: "channel-1",
+      owner: { teamId: "team-1" },
+      provider: "webhook",
+      name: "Chat",
+      hint: "hooks.example.com",
+      enabled: true,
+      scope: { teamIds: null, siteIds: null, types: ["report"] },
+      locale: "en",
+      disclosure: "summary",
+      configVersion: 1,
+      rules: [],
+    };
+    const answer = request.getMockImplementation()!;
+    request.mockImplementation((async (route: string, options?: object) =>
+      route === "notification-channels"
+        ? { channels: [chat] }
+        : answer(route as never, options as never)) as never);
+    await act(async () => client.invalidateQueries());
+    await click(`${copy.edit}: ${rule.name}`);
+    expect(document.body.textContent).toContain(copy.channelSkipsType);
+    await click(copy.adjustChannel);
+    expect(document.body.textContent).toContain(
+      messages.notificationChannels.editTitle,
+    );
+  });
+
   it("edits the filter of one condition and keeps the form open", async () => {
     await click(`${copy.edit}: ${rule.name}`);
     const opener = named("Conditions: 1")[0]!;

@@ -57,6 +57,7 @@ import {
   type NotificationChannel,
   type NotificationChannelProvider,
 } from "./model";
+import { filterSummary } from "./summary";
 
 export function NotificationChannelsCard({
   locale,
@@ -146,17 +147,19 @@ export function NotificationChannelsCard({
     await reload();
   }
 
-  const scope = ({ scope: { teamIds, siteIds } }: NotificationChannel) => {
+  const scope = ({ scope, disclosure }: NotificationChannel) => {
+    const { teamIds, siteIds } = scope;
+    const rest = `${filterSummary(copy, scope)} · ${copy.disclosures[disclosure]}`;
     const inSites =
       siteIds === null
         ? copy.allSites
         : formatI18nTemplate(copy.siteCount, { count: siteIds.length });
-    if (!teams) return inSites;
+    if (!teams) return inSites + rest;
     const inTeams =
       teamIds === null
         ? copy.allTeams
         : formatI18nTemplate(copy.teamCount, { count: teamIds.length });
-    return `${inTeams} · ${inSites}`;
+    return `${inTeams} · ${inSites}${rest}`;
   };
 
   const state = loading

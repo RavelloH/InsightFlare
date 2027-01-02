@@ -1,6 +1,7 @@
 import type { ScheduledTaskLogger } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
 import { isValidEmail } from "@/lib/notifications/email-config";
+import { passesFilters } from "@/lib/notifications/filters";
 import { resolveNotificationMessageLocale } from "@/lib/notifications/locale";
 import type { NotificationMessage } from "@/lib/notifications/message";
 
@@ -84,6 +85,8 @@ export async function deliverNotificationMessage(
   const mailed = context.email === undefined ? message : context.email;
   if (!preferences.email) return skip("user_preference_disabled");
   if (!mailed) return skip("user_scope_excluded");
+  if (!passesFilters(preferences.emailScope, mailed.type, mailed.severity))
+    return skip("user_filter_excluded");
   const sender = await readResendSender(env, () =>
     cachedEmailConfig(env, context.cache),
   );

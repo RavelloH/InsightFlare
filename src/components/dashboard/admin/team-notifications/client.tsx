@@ -50,7 +50,11 @@ import { toast } from "sonner";
 
 import { ChannelDialog } from "@/components/dashboard/admin/notification-channels/channel-dialog";
 import { NotificationChannelsCard } from "@/components/dashboard/admin/notification-channels/channels-card";
-import { channelSeesSite } from "@/components/dashboard/admin/notification-channels/model";
+import {
+  channelSeesSite,
+  channelTakesType,
+  type NotificationChannel,
+} from "@/components/dashboard/admin/notification-channels/model";
 import { useNotificationChannels } from "@/components/dashboard/admin/notification-channels/use-channels";
 import {
   ResourceEmptyPreview,
@@ -147,6 +151,7 @@ function TeamNotificationsClientContent({
   const [channelOpen, setChannelOpen] = useState(false);
   // Like the filter editor, a dialog of its own beside the rule form.
   const channelOpenRef = useRef(false);
+  const [editedChannel, setEditedChannel] = useState<NotificationChannel>();
   const showChannelDialog = (open: boolean) => {
     channelOpenRef.current = open;
     setChannelOpen(open);
@@ -258,6 +263,28 @@ function TeamNotificationsClientContent({
       )
     ) {
       toast.error(copy.channelWithoutSite);
+      return;
+    }
+    // A new rule, type or channel may not leave nobody to be told. A rule that
+    // is like that already can still be saved, to be turned off or unbound.
+    const saved = rules.find(({ id }) => id === form.id);
+    const chosen = channels.channels.filter(({ id }) =>
+      form.channelIds.includes(id),
+    );
+    if (
+      form.recipientKind === "channels" &&
+      chosen.length > 0 &&
+      !chosen.some((channel) => channelTakesType(channel, form.type)) &&
+      !(
+        saved?.type === form.type &&
+        chosen.every(({ id }) =>
+          (
+            saved.recipient.channels as { channelId: string }[] | undefined
+          )?.some((bound) => bound.channelId === id),
+        )
+      )
+    ) {
+      toast.error(copy.channelSkipsType);
       return;
     }
     const reason = formConditionError(form);
@@ -991,7 +1018,14 @@ function TeamNotificationsClientContent({
               currentUserId={currentUserId}
               channels={channels.channels}
               channelNames={channelNames}
-              onCreateChannel={() => showChannelDialog(true)}
+              onCreateChannel={() => {
+                setEditedChannel(undefined);
+                showChannelDialog(true);
+              }}
+              onEditChannel={(channel) => {
+                setEditedChannel(channel);
+                showChannelDialog(true);
+              }}
               onChange={(patch) =>
                 setForm((current) => ({
                   ...current,
@@ -1033,10 +1067,13 @@ function TeamNotificationsClientContent({
         messages={messages}
         teamId={teamId}
         sites={sites}
+        channel={editedChannel}
+        onStale={channels.reload}
         onSaved={async (channel) => {
           await channels.reload();
           setForm((current) =>
-            channelSeesSite(channel, current.siteId)
+            // An adjusted one stays chosen or not, as it was.
+            !editedChannel && channelSeesSite(channel, current.siteId)
               ? {
                   ...current,
                   channelIds: [...current.channelIds, channel.id],

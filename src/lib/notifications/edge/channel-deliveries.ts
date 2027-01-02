@@ -8,6 +8,7 @@ import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationChart } from "@/lib/notifications/chart";
+import { passesFilters, takesType } from "@/lib/notifications/filters";
 import { insightMessageDraft } from "@/lib/notifications/insight-message";
 import { safeJsonStringify } from "@/lib/notifications/json";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
@@ -172,18 +173,17 @@ export async function queueChannelDeliveries(
   run: QueueRun,
 ): Promise<number> {
   const { rule, evaluation } = run;
-  const channels = await listSendingChannels(
-    env,
-    rule.teamId,
-    rule.recipient.channels ?? [],
-  );
+  // Sorted by type before anything is read or written out for them.
+  const channels = (
+    await listSendingChannels(env, rule.teamId, rule.recipient.channels ?? [])
+  ).filter((channel) => takesType(channel, rule.type));
   if (channels.length === 0) return 0;
   const drafts = await channelDrafts(env, rule, evaluation, channels);
   return queue(
     env,
     run,
     drafts.flatMap(({ channel, draft, siteIds }) =>
-      draft
+      draft && passesFilters(channel, draft.type, draft.severity)
         ? {
             channel,
             draft,
@@ -238,6 +238,7 @@ export async function queuePersonalDeliveries(
     env,
     run,
     channels.flatMap((channel) => {
+      if (!takesType(channel, rule.type)) return [];
       const own = draftWithin(
         rule,
         run.evaluation,
@@ -245,7 +246,7 @@ export async function queuePersonalDeliveries(
         draft,
         items,
       );
-      return own
+      return own && passesFilters(channel, own.draft.type, own.draft.severity)
         ? {
             channel,
             ...own,

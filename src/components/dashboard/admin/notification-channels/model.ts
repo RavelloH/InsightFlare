@@ -3,6 +3,12 @@ import type {
   NotificationChannel,
   NotificationChannelDisclosure,
 } from "@/lib/notifications/edge/channel-store";
+import {
+  NOTIFICATION_FILTER_SEVERITIES,
+  NOTIFICATION_FILTER_TYPES,
+  type NotificationFilters,
+  takesType,
+} from "@/lib/notifications/filters";
 
 export type { NotificationChannel, NotificationChannelProvider };
 
@@ -118,7 +124,41 @@ export const channelSeesSite = (
   siteId: string,
 ) => !siteId || siteIds === null || siteIds.includes(siteId);
 
-export interface ChannelFormState {
+/** A rule of a type a channel does not take never reaches it. */
+export const channelTakesType = (
+  { scope }: NotificationChannel,
+  type: string,
+) => takesType({ types: scope.types ?? null }, type);
+
+export interface FilterFormState {
+  /** Everything, also what is added later; not the same as every box ticked. */
+  allTypes: boolean;
+  types: string[];
+  allSeverities: boolean;
+  severities: string[];
+}
+
+export function filterForm(
+  filters?: Partial<NotificationFilters>,
+): FilterFormState {
+  const known = (
+    chosen: string[] | null | undefined,
+    offered: readonly string[],
+  ) => offered.filter((item) => chosen?.includes(item));
+  return {
+    allTypes: !filters?.types,
+    types: known(filters?.types, NOTIFICATION_FILTER_TYPES),
+    allSeverities: !filters?.severities,
+    severities: known(filters?.severities, NOTIFICATION_FILTER_SEVERITIES),
+  };
+}
+
+export const filterPayload = (form: FilterFormState): NotificationFilters => ({
+  types: form.allTypes ? null : form.types,
+  severities: form.allSeverities ? null : form.severities,
+});
+
+export interface ChannelFormState extends FilterFormState {
   provider: NotificationChannelProvider;
   name: string;
   config: Partial<Record<ChannelField["key"], string>>;
@@ -151,6 +191,7 @@ export function channelForm(
     allTeams: !channel?.scope.teamIds,
     teamIds: channel?.scope.teamIds ?? [],
     scopeChanged: false,
+    ...filterForm(channel?.scope),
     locale: channel?.locale || locale,
     disclosure: channel?.disclosure ?? "summary",
     enabled: channel?.enabled ?? true,
@@ -185,6 +226,7 @@ export type ChannelOwnerRef = { teamId: string } | { owner: "personal" };
 const scopePayload = (form: ChannelFormState, personal: boolean) => ({
   ...(personal ? { teamIds: form.allTeams ? null : form.teamIds } : {}),
   siteIds: form.siteIds.length > 0 ? form.siteIds : null,
+  ...filterPayload(form),
 });
 
 export function createChannelPayload(
@@ -208,7 +250,8 @@ export function createChannelPayload(
 export function updateChannelPayload(
   channel: NotificationChannel,
   form: ChannelFormState,
-  confirmTargetChange: boolean,
+  /** What the server asked to have back for a new target. */
+  confirmTargetChange = "",
 ) {
   const config = configPayload(form);
   return {
@@ -222,12 +265,12 @@ export function updateChannelPayload(
     locale: form.locale,
     disclosure: form.disclosure,
     enabled: form.enabled,
-    ...(confirmTargetChange ? { confirmTargetChange: true } : {}),
+    ...(confirmTargetChange ? { confirmTargetChange } : {}),
   };
 }
 
 export type ChannelProblem =
-  | { kind: "confirmTarget" }
+  | { kind: "confirmTarget"; confirmation: string }
   | { kind: "field"; field: string }
   | { kind: "changed" | "inUse" | "tooMany" | "testWait" | "unreadable" }
   | { kind: "other" };
@@ -235,9 +278,8 @@ export type ChannelProblem =
 /** Reads why the server refused; its words are not shown to people. */
 export function channelProblem(error: unknown): ChannelProblem {
   const message = error instanceof Error ? error.message : "";
-  if (message.includes("Confirm the new target")) {
-    return { kind: "confirmTarget" };
-  }
+  const confirmation = /Confirm the new target \((\w+)\)/u.exec(message)?.[1];
+  if (confirmation) return { kind: "confirmTarget", confirmation };
   const field = /Invalid notification channel config\.(\w+)/u.exec(
     message,
   )?.[1];

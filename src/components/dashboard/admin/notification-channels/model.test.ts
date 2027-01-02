@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   channelForm,
   channelProblem,
+  channelTakesType,
   createChannelPayload,
+  filterForm,
+  filterPayload,
   missingChannelField,
   type NotificationChannel,
   updateChannelPayload,
@@ -39,11 +42,7 @@ describe("the channel form", () => {
 
   it("keeps what an edit leaves alone, the scope included", () => {
     // A scope that could not be read shows as nothing chosen.
-    const payload = updateChannelPayload(
-      saved,
-      channelForm("en", saved),
-      false,
-    );
+    const payload = updateChannelPayload(saved, channelForm("en", saved));
     expect(payload).not.toHaveProperty("config");
     expect(payload).not.toHaveProperty("scope");
     expect(payload).toMatchObject({ configVersion: 3, locale: "zh" });
@@ -53,10 +52,10 @@ describe("the channel form", () => {
     const form = channelForm("en", saved);
     form.cleared = { token: true };
     form.scopeChanged = true;
-    expect(updateChannelPayload(saved, form, true)).toMatchObject({
+    expect(updateChannelPayload(saved, form, "abc123")).toMatchObject({
       config: { token: null },
       scope: { siteIds: null },
-      confirmTargetChange: true,
+      confirmTargetChange: "abc123",
     });
   });
 
@@ -72,6 +71,8 @@ describe("the channel form", () => {
     expect(createChannelPayload(personal, chosen, "UTC").scope).toEqual({
       teamIds: ["t1"],
       siteIds: null,
+      types: null,
+      severities: null,
     });
   });
 
@@ -82,9 +83,35 @@ describe("the channel form", () => {
       kind: "field",
       field: "topic",
     });
-    expect(failed("Confirm the new target: 2 rules will send there")).toEqual({
-      kind: "confirmTarget",
-    });
+    expect(
+      failed("Confirm the new target (abc123): 2 rules will send there"),
+    ).toEqual({ kind: "confirmTarget", confirmation: "abc123" });
     expect(failed("whatever")).toEqual({ kind: "other" });
+  });
+
+  it("tells everything from every box ticked", () => {
+    const every = {
+      teamIds: null,
+      siteIds: null,
+      types: null,
+      severities: null,
+    };
+    expect(filterPayload(filterForm(every))).toEqual({
+      types: null,
+      severities: null,
+    });
+    expect(
+      filterPayload(
+        filterForm({ types: ["insight", "from-later"], severities: [] }),
+      ),
+    ).toEqual({ types: ["insight"], severities: [] });
+
+    const narrowed = {
+      ...saved,
+      scope: { ...every, types: ["report"] },
+    };
+    expect(channelTakesType(narrowed, "report")).toBe(true);
+    expect(channelTakesType(narrowed, "insight")).toBe(false);
+    expect(channelTakesType(saved, "insight")).toBe(true);
   });
 });

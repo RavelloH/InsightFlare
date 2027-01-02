@@ -275,7 +275,7 @@ describe("the personal channels", () => {
         throw new Error(message);
       };
     };
-    refuse("Confirm the new target");
+    refuse("Confirm the new target (abc123): 1 rules");
     await click(copy.save);
     expect(document.querySelector('[role="alert"]')).not.toBeNull();
     refuse("Invalid notification channel config.url");
@@ -285,7 +285,7 @@ describe("the personal channels", () => {
       body: {
         configVersion: 2,
         config: { signingSecret: null },
-        confirmTargetChange: true,
+        confirmTargetChange: "abc123",
       },
     });
     expect(vi.mocked(toast.error).mock.lastCall?.[0]).toContain(
@@ -350,6 +350,38 @@ describe("the personal channels", () => {
     expect(writes().at(-1)?.[1]).toMatchObject({
       body: { emailScope: { teamIds: ["team-1"], siteIds: null } },
     });
+  });
+
+  it("saves which notifications are wanted and says so", async () => {
+    await render();
+    await click(`${copy.edit}: ${copy.providers.email}`);
+    await press(copy.allTypes);
+    expect(document.body.textContent).toContain(copy.nothingChosen);
+    await press(copy.types.report);
+    await press(copy.types.insight);
+    await press(copy.types.insight);
+    await click(copy.advanced);
+    await press(copy.allSeverities);
+    await press(copy.severities.critical);
+    await click(copy.save);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      body: { emailScope: { types: ["report"], severities: ["critical"] } },
+    });
+  });
+
+  it("sums up a narrowed channel", async () => {
+    list = {
+      channels: [
+        {
+          ...channel,
+          scope: { ...channel.scope, types: ["report"], severities: [] },
+        },
+      ],
+    };
+    await render();
+    expect(document.body.textContent).toContain(
+      "1 notification types · 0 severities · " + copy.disclosures.summary,
+    );
   });
 
   it("reports what a test email came to", async () => {
