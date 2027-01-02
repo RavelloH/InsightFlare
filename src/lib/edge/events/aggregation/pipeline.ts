@@ -644,15 +644,23 @@ async function publish(
   // independent invalidation signal even after event_dirty_hours is cleared.
   // Existing rows preserve visit metrics and overflow-ness via -ABS(schema_version)
   // (-1/-2/-3); previously-empty sealed hours receive a schema_version = 0 marker.
+  // Decrementing negative input_cutoff_ms (-1, -2, -3, ...) gives each invalidation
+  // a distinct generation so concurrent Visit snapshot writes cannot overwrite a
+  // newer invalidation with a stale +2/+3 rollup.
   statements.push({
     sql: `INSERT INTO visit_hourly_rollups (
         site_id, site_pk, hour_bucket, input_cutoff_ms, schema_version
       )
-      SELECT site_id, site_pk, ?, 0, ${ROLLUP_STALE_EVENT_SCHEMA_VERSION}
+      SELECT site_id, site_pk, ?, -1, ${ROLLUP_STALE_EVENT_SCHEMA_VERSION}
       FROM visit_hourly_aggregation_state
       WHERE site_pk = ? AND aggregated_until_hour >= ?
       ON CONFLICT(site_pk, hour_bucket) DO UPDATE SET
-        schema_version = -ABS(visit_hourly_rollups.schema_version)`,
+        schema_version = -ABS(visit_hourly_rollups.schema_version),
+        input_cutoff_ms = CASE
+          WHEN visit_hourly_rollups.input_cutoff_ms < 0
+          THEN visit_hourly_rollups.input_cutoff_ms - 1
+          ELSE -1
+        END`,
     bindings: [hour, sitePk, hour],
     tag: "events.aggregation.invalidate_visit_rollup",
   });

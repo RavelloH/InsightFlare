@@ -17,6 +17,18 @@ import type {
   ScheduledTaskStopReason,
 } from "./runner";
 const ROLLUP_MAX_HOURS_PER_SITE = 24 * 7;
+const ROLLUP_SNAPSHOT_MAX_ATTEMPTS = 3;
+class StaleRollupSnapshotError extends Error {
+  constructor() {
+    super("stale_rollup_snapshot");
+  }
+}
+function isStaleRollupSnapshotError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /malformed JSON|stale_rollup_snapshot/i.test(error.message)
+  );
+}
 // Active visits ('open' and 'hidden_pending') remain mutable until finalized and
 // must hold back safeEndHour. Previously sealed visit_hourly_rollups rows are not
 // retroactively backfilled unless visit_hourly_aggregation_state is reset or the
@@ -56,6 +68,16 @@ interface HourBucketRow {
 }
 interface AggregatedHourMetricRow extends Omit<StoredRollupRow, "siteId"> {
   isInline: number;
+  hasData?: number;
+  snapshotSchemaVersion?: number | null;
+  snapshotInputCutoffMs?: number | null;
+  snapshotEventCount?: number;
+  snapshotMaxEventPk?: number;
+  rangeEventCount?: number;
+  rangeMaxEventPk?: number;
+  rangeRollupCount?: number;
+  rangeRollupSchemaSum?: number;
+  rangeRollupCutoffSum?: number;
 }
 async function listAggregationCandidates(
   env: Env,
@@ -278,6 +300,7 @@ function buildAggregateMetricsSql(mode: "range" | "dirty"): string {
         ),
         base_events AS MATERIALIZED (
           SELECT
+            ce.event_pk AS eventPk,
             CAST(ce.occurred_at / b.hour_ms AS INTEGER) AS hourBucket,
             TRIM(COALESCE(${EVENT_VISITOR_ID_SQL}, '')) AS visitor_id,
             TRIM(COALESCE(${EVENT_SESSION_ID_SQL}, '')) AS session_id
@@ -319,6 +342,7 @@ function buildAggregateMetricsSql(mode: "range" | "dirty"): string {
         ),
         base_events AS MATERIALIZED (
           SELECT
+            ce.event_pk AS eventPk,
             dh.hour_bucket AS hourBucket,
             TRIM(COALESCE(${EVENT_VISITOR_ID_SQL}, '')) AS visitor_id,
             TRIM(COALESCE(${EVENT_SESSION_ID_SQL}, '')) AS session_id
@@ -422,9 +446,82 @@ function buildAggregateMetricsSql(mode: "range" | "dirty"): string {
           FROM session_rollup
           WHERE hourBucket IN (SELECT hourBucket FROM inline_hours)
           GROUP BY hourBucket
+        )${
+          mode === "dirty"
+            ? `,
+        event_watermarks AS (
+          SELECT
+            hourBucket,
+            COUNT(*) AS eventCount,
+            COALESCE(MAX(eventPk), 0) AS maxEventPk
+          FROM base_events
+          GROUP BY hourBucket
+        )
+      SELECT
+        dh.hour_bucket AS hourBucket,
+        CASE WHEN ah.hourBucket IS NOT NULL THEN 1 ELSE 0 END AS hasData,
+        r.schema_version AS snapshotSchemaVersion,
+        r.input_cutoff_ms AS snapshotInputCutoffMs,
+        COALESCE(ew.eventCount, 0) AS snapshotEventCount,
+        COALESCE(ew.maxEventPk, 0) AS snapshotMaxEventPk,
+        COALESCE(vb.views, 0) AS views,
+        COALESCE(ss.sessions, 0) AS sessions,
+        COALESCE(vs.visitors, 0) AS visitors,
+        COALESCE(ss.bounces, 0) AS bounces,
+        COALESCE(vb.durationMsSum, 0) AS durationMsSum,
+        COALESCE(vb.durationMsCount, 0) AS durationMsCount,
+        COALESCE(vh.visitorSetJson, '[]') AS visitorSetJson,
+        COALESCE(sh.sessionCountsJson, '[]') AS sessionCountsJson,
+        CASE WHEN ih.hourBucket IS NOT NULL THEN 1 ELSE 0 END AS isInline,
+        COALESCE(vb.perfTtfbSum, 0) AS perfTtfbSum,
+        COALESCE(vb.perfTtfbCount, 0) AS perfTtfbCount,
+        COALESCE(vb.perfFcpSum, 0) AS perfFcpSum,
+        COALESCE(vb.perfFcpCount, 0) AS perfFcpCount,
+        COALESCE(vb.perfLcpSum, 0) AS perfLcpSum,
+        COALESCE(vb.perfLcpCount, 0) AS perfLcpCount,
+        COALESCE(vb.perfClsSum, 0) AS perfClsSum,
+        COALESCE(vb.perfClsCount, 0) AS perfClsCount,
+        COALESCE(vb.perfInpSum, 0) AS perfInpSum,
+        COALESCE(vb.perfInpCount, 0) AS perfInpCount
+      FROM bounds b
+      CROSS JOIN dirty_hours dh
+      LEFT JOIN all_hours ah ON ah.hourBucket = dh.hour_bucket
+      LEFT JOIN visit_hourly_rollups r
+        ON r.site_pk = b.site_pk
+       AND r.hour_bucket = dh.hour_bucket
+      LEFT JOIN event_watermarks ew ON ew.hourBucket = dh.hour_bucket
+      LEFT JOIN visit_basic vb ON vb.hourBucket = dh.hour_bucket
+      LEFT JOIN visitor_stats vs ON vs.hourBucket = dh.hour_bucket
+      LEFT JOIN session_stats ss ON ss.hourBucket = dh.hour_bucket
+      LEFT JOIN inline_hours ih ON ih.hourBucket = dh.hour_bucket
+      LEFT JOIN visitor_hours vh ON vh.hourBucket = dh.hour_bucket
+      LEFT JOIN session_hours sh ON sh.hourBucket = dh.hour_bucket
+      ORDER BY dh.hour_bucket ASC`
+            : `,
+        range_event_watermark AS (
+          SELECT
+            COUNT(*) AS rangeEventCount,
+            COALESCE(MAX(eventPk), 0) AS rangeMaxEventPk
+          FROM base_events
+        ),
+        range_rollup_watermark AS (
+          SELECT
+            COUNT(*) AS rangeRollupCount,
+            COALESCE(SUM(r.schema_version), 0) AS rangeRollupSchemaSum,
+            COALESCE(SUM(r.input_cutoff_ms), 0) AS rangeRollupCutoffSum
+          FROM bounds b
+          CROSS JOIN visit_hourly_rollups r
+          WHERE r.site_pk = b.site_pk
+            AND r.hour_bucket >= CAST(b.start_ms / b.hour_ms AS INTEGER)
+            AND r.hour_bucket < CAST(b.end_ms / b.hour_ms AS INTEGER)
         )
       SELECT
         h.hourBucket,
+        rew.rangeEventCount,
+        rew.rangeMaxEventPk,
+        rrw.rangeRollupCount,
+        rrw.rangeRollupSchemaSum,
+        rrw.rangeRollupCutoffSum,
         COALESCE(vb.views, 0) AS views,
         COALESCE(ss.sessions, 0) AS sessions,
         COALESCE(vs.visitors, 0) AS visitors,
@@ -445,13 +542,16 @@ function buildAggregateMetricsSql(mode: "range" | "dirty"): string {
         COALESCE(vb.perfInpSum, 0) AS perfInpSum,
         COALESCE(vb.perfInpCount, 0) AS perfInpCount
       FROM all_hours h
+      CROSS JOIN range_event_watermark rew
+      CROSS JOIN range_rollup_watermark rrw
       LEFT JOIN visit_basic vb ON vb.hourBucket = h.hourBucket
       LEFT JOIN visitor_stats vs ON vs.hourBucket = h.hourBucket
       LEFT JOIN session_stats ss ON ss.hourBucket = h.hourBucket
       LEFT JOIN inline_hours ih ON ih.hourBucket = h.hourBucket
       LEFT JOIN visitor_hours vh ON vh.hourBucket = h.hourBucket
       LEFT JOIN session_hours sh ON sh.hourBucket = h.hourBucket
-      ORDER BY h.hourBucket ASC
+      ORDER BY h.hourBucket ASC`
+        }
     `;
 }
 function buildRollupUpsertStatements(
@@ -531,13 +631,134 @@ function buildRollupUpsertStatements(
         Number(row.perfClsCount ?? 0),
         Number(row.perfInpSum ?? 0),
         Number(row.perfInpCount ?? 0),
-        inputCutoffMs,
+        Math.max(0, inputCutoffMs),
         schemaVersion,
       ],
       tag: "scheduled_tasks.hourly_rollup.upsert_hour",
     });
   }
   return statements;
+}
+function buildDirtySnapshotGuardStatement(
+  sitePk: number,
+  snapshotRows: readonly AggregatedHourMetricRow[],
+): DatabaseStatement {
+  const expected = snapshotRows.map((row) => [
+    Number(row.hourBucket),
+    row.snapshotSchemaVersion === null ||
+    row.snapshotSchemaVersion === undefined
+      ? null
+      : Number(row.snapshotSchemaVersion),
+    row.snapshotInputCutoffMs === null ||
+    row.snapshotInputCutoffMs === undefined
+      ? null
+      : Number(row.snapshotInputCutoffMs),
+    Number(row.snapshotEventCount ?? 0),
+    Number(row.snapshotMaxEventPk ?? 0),
+  ]);
+  return {
+    sql: `
+      SELECT CASE WHEN NOT EXISTS (
+        WITH expected(hour_bucket, schema_version, input_cutoff_ms, event_count, max_event_pk) AS (
+          SELECT
+            CAST(json_extract(j.value, '$[0]') AS INTEGER),
+            CASE
+              WHEN json_type(j.value, '$[1]') = 'null' THEN NULL
+              ELSE CAST(json_extract(j.value, '$[1]') AS INTEGER)
+            END,
+            CASE
+              WHEN json_type(j.value, '$[2]') = 'null' THEN NULL
+              ELSE CAST(json_extract(j.value, '$[2]') AS INTEGER)
+            END,
+            CAST(json_extract(j.value, '$[3]') AS INTEGER),
+            CAST(json_extract(j.value, '$[4]') AS INTEGER)
+          FROM json_each(?) j
+        )
+        SELECT 1
+        FROM expected e
+        LEFT JOIN visit_hourly_rollups r
+          ON r.site_pk = ?
+         AND r.hour_bucket = e.hour_bucket
+        WHERE NOT (
+          r.schema_version IS e.schema_version
+          AND r.input_cutoff_ms IS e.input_cutoff_ms
+          AND (
+            SELECT COUNT(*) || ':' || COALESCE(MAX(ce.event_pk), 0)
+            FROM events ce
+            WHERE ce.site_pk = ?
+              AND ce.occurred_at >= e.hour_bucket * ?
+              AND ce.occurred_at < (e.hour_bucket + 1) * ?
+          ) = (e.event_count || ':' || e.max_event_pk)
+        )
+      ) THEN 1 ELSE json('stale_rollup_snapshot') END
+    `,
+    bindings: [
+      JSON.stringify(expected),
+      sitePk,
+      sitePk,
+      ONE_HOUR_MS,
+      ONE_HOUR_MS,
+    ],
+    tag: "scheduled_tasks.hourly_rollup.guard_dirty_snapshot",
+  };
+}
+function buildRangeSnapshotGuardStatement(
+  sitePk: number,
+  startHour: number,
+  endHour: number,
+  snapshotRows: readonly AggregatedHourMetricRow[],
+): DatabaseStatement {
+  const startMs = startHour * ONE_HOUR_MS;
+  const endExclusiveMs = (endHour + 1) * ONE_HOUR_MS;
+  const firstRow = snapshotRows[0];
+  const expectedEventSignature = `${Number(firstRow?.rangeEventCount ?? 0)}:${Number(firstRow?.rangeMaxEventPk ?? 0)}`;
+  if (!firstRow) {
+    return {
+      sql: `
+        SELECT CASE WHEN (
+          SELECT COUNT(*) || ':' || COALESCE(MAX(ce.event_pk), 0)
+          FROM events ce
+          WHERE ce.site_pk = ?
+            AND ce.occurred_at >= ?
+            AND ce.occurred_at < ?
+        ) = ?
+        THEN 1 ELSE json('stale_rollup_snapshot') END
+      `,
+      bindings: [sitePk, startMs, endExclusiveMs, expectedEventSignature],
+      tag: "scheduled_tasks.hourly_rollup.guard_range_snapshot",
+    };
+  }
+  const expectedRollupSignature = `${Number(firstRow.rangeRollupCount ?? 0)}:${Number(firstRow.rangeRollupSchemaSum ?? 0)}:${Number(firstRow.rangeRollupCutoffSum ?? 0)}`;
+  return {
+    sql: `
+      SELECT CASE WHEN (
+        SELECT COUNT(*) || ':' || COALESCE(MAX(ce.event_pk), 0)
+        FROM events ce
+        WHERE ce.site_pk = ?
+          AND ce.occurred_at >= ?
+          AND ce.occurred_at < ?
+      ) = ?
+      AND (
+        SELECT COUNT(*) || ':' || COALESCE(SUM(r.schema_version), 0) || ':' || COALESCE(SUM(r.input_cutoff_ms), 0)
+        FROM visit_hourly_rollups r
+        WHERE r.site_pk = ?
+          AND r.hour_bucket >= ?
+          AND r.hour_bucket <= ?
+      ) = ?
+      THEN 1 ELSE json('stale_rollup_snapshot') END
+    `,
+    bindings: [
+      sitePk,
+      startMs,
+      endExclusiveMs,
+      expectedEventSignature,
+      sitePk,
+      startHour,
+      endHour,
+      expectedRollupSignature,
+    ],
+    tag: "scheduled_tasks.hourly_rollup.guard_range_snapshot",
+  };
 }
 async function recomputeDirtySiteHours(
   env: Env,
@@ -547,49 +768,62 @@ async function recomputeDirtySiteHours(
   inputCutoffMs: number,
 ): Promise<number> {
   if (dirtyHours.length === 0) return 0;
-  const metrics = await createDatabaseRuntime(
-    env.DB,
-  ).all<AggregatedHourMetricRow>({
-    sql: buildAggregateMetricsSql("dirty"),
-    bindings: [ONE_HOUR_MS, sitePk, JSON.stringify(dirtyHours)],
-    tag: "scheduled-tasks.visits.all",
-  });
-  const statements = buildRollupUpsertStatements(
-    metrics.results,
-    siteId,
-    sitePk,
-    inputCutoffMs,
-  );
-  const aggregatedHours = new Set(
-    metrics.results.map((row) => Number(row.hourBucket)),
-  );
-  for (const hour of dirtyHours) {
-    if (!aggregatedHours.has(hour)) {
-      statements.push({
-        sql: `
-          DELETE FROM visit_hourly_rollups
-          WHERE site_pk = ?
-            AND hour_bucket = ?
-            AND schema_version <= ${ROLLUP_STALE_EVENT_SCHEMA_VERSION}
-        `,
-        bindings: [sitePk, hour],
-        tag: "scheduled_tasks.hourly_rollup.clear_empty_stale_hour",
-      });
+  for (let attempt = 1; attempt <= ROLLUP_SNAPSHOT_MAX_ATTEMPTS; attempt += 1) {
+    const metrics = await createDatabaseRuntime(
+      env.DB,
+    ).all<AggregatedHourMetricRow>({
+      sql: buildAggregateMetricsSql("dirty"),
+      bindings: [ONE_HOUR_MS, sitePk, JSON.stringify(dirtyHours)],
+      tag: "scheduled-tasks.visits.all",
+    });
+    const dataRows = metrics.results.filter(
+      (row) => Number(row.hasData ?? 0) === 1,
+    );
+    const statements: DatabaseStatement[] = [
+      buildDirtySnapshotGuardStatement(sitePk, metrics.results),
+      ...buildRollupUpsertStatements(dataRows, siteId, sitePk, inputCutoffMs),
+    ];
+    const aggregatedHours = new Set(
+      dataRows.map((row) => Number(row.hourBucket)),
+    );
+    for (const hour of dirtyHours) {
+      if (!aggregatedHours.has(hour)) {
+        statements.push({
+          sql: `
+            DELETE FROM visit_hourly_rollups
+            WHERE site_pk = ?
+              AND hour_bucket = ?
+              AND schema_version <= ${ROLLUP_STALE_EVENT_SCHEMA_VERSION}
+          `,
+          bindings: [sitePk, hour],
+          tag: "scheduled_tasks.hourly_rollup.clear_empty_stale_hour",
+        });
+      }
+    }
+    statements.push({
+      sql: `
+        UPDATE visit_hourly_aggregation_state
+        SET last_run_at = unixepoch(),
+            last_success_at = unixepoch(),
+            last_error = NULL
+        WHERE site_pk = ?
+      `,
+      bindings: [sitePk],
+      tag: "scheduled_tasks.hourly_rollup.update_dirty_state",
+    });
+    try {
+      await createDatabaseRuntime(env.DB).batch(statements);
+      return dataRows.length;
+    } catch (error) {
+      if (isStaleRollupSnapshotError(error)) {
+        if (attempt < ROLLUP_SNAPSHOT_MAX_ATTEMPTS) continue;
+        throw new StaleRollupSnapshotError();
+      }
+      throw error;
     }
   }
-  statements.push({
-    sql: `
-      UPDATE visit_hourly_aggregation_state
-      SET last_run_at = unixepoch(),
-          last_success_at = unixepoch(),
-          last_error = NULL
-      WHERE site_pk = ?
-    `,
-    bindings: [sitePk],
-    tag: "scheduled_tasks.hourly_rollup.update_dirty_state",
-  });
-  await createDatabaseRuntime(env.DB).batch(statements);
-  return metrics.results.length;
+  /* c8 ignore next */
+  throw new StaleRollupSnapshotError();
 }
 async function aggregateSiteHours(
   env: Env,
@@ -602,41 +836,61 @@ async function aggregateSiteHours(
   if (endHour < startHour) return 0;
   const startMs = startHour * ONE_HOUR_MS;
   const endExclusiveMs = (endHour + 1) * ONE_HOUR_MS;
-  const metrics = await createDatabaseRuntime(
-    env.DB,
-  ).all<AggregatedHourMetricRow>({
-    sql: buildAggregateMetricsSql("range"),
-    bindings: [ONE_HOUR_MS, sitePk, startMs, endExclusiveMs],
-    tag: "scheduled-tasks.visits.all",
-  });
+  for (let attempt = 1; attempt <= ROLLUP_SNAPSHOT_MAX_ATTEMPTS; attempt += 1) {
+    const metrics = await createDatabaseRuntime(
+      env.DB,
+    ).all<AggregatedHourMetricRow>({
+      sql: buildAggregateMetricsSql("range"),
+      bindings: [ONE_HOUR_MS, sitePk, startMs, endExclusiveMs],
+      tag: "scheduled-tasks.visits.all",
+    });
 
-  const statements = buildRollupUpsertStatements(
-    metrics.results,
-    siteId,
-    sitePk,
-    inputCutoffMs,
-  );
+    const statements: DatabaseStatement[] = [
+      buildRangeSnapshotGuardStatement(
+        sitePk,
+        startHour,
+        endHour,
+        metrics.results,
+      ),
+      ...buildRollupUpsertStatements(
+        metrics.results,
+        siteId,
+        sitePk,
+        inputCutoffMs,
+      ),
+    ];
 
-  statements.push({
-    sql: `
-        INSERT INTO visit_hourly_aggregation_state (
-          site_id, site_pk, aggregated_until_hour, lag_hours, last_run_at,
-          last_success_at, last_error
-        ) VALUES (?, ?, ?, ?, unixepoch(), unixepoch(), NULL)
-        ON CONFLICT(site_pk) DO UPDATE SET
-          site_pk = excluded.site_pk,
-          aggregated_until_hour = excluded.aggregated_until_hour,
-          lag_hours = excluded.lag_hours,
-          last_run_at = excluded.last_run_at,
-          last_success_at = excluded.last_success_at,
-          last_error = NULL
-      `,
-    bindings: [siteId, sitePk, endHour, ROLLUP_LAG_HOURS],
-    tag: "scheduled_tasks.hourly_rollup.update_state",
-  });
+    statements.push({
+      sql: `
+          INSERT INTO visit_hourly_aggregation_state (
+            site_id, site_pk, aggregated_until_hour, lag_hours, last_run_at,
+            last_success_at, last_error
+          ) VALUES (?, ?, ?, ?, unixepoch(), unixepoch(), NULL)
+          ON CONFLICT(site_pk) DO UPDATE SET
+            site_pk = excluded.site_pk,
+            aggregated_until_hour = excluded.aggregated_until_hour,
+            lag_hours = excluded.lag_hours,
+            last_run_at = excluded.last_run_at,
+            last_success_at = excluded.last_success_at,
+            last_error = NULL
+        `,
+      bindings: [siteId, sitePk, endHour, ROLLUP_LAG_HOURS],
+      tag: "scheduled_tasks.hourly_rollup.update_state",
+    });
 
-  await createDatabaseRuntime(env.DB).batch(statements);
-  return metrics.results.length;
+    try {
+      await createDatabaseRuntime(env.DB).batch(statements);
+      return metrics.results.length;
+    } catch (error) {
+      if (isStaleRollupSnapshotError(error)) {
+        if (attempt < ROLLUP_SNAPSHOT_MAX_ATTEMPTS) continue;
+        throw new StaleRollupSnapshotError();
+      }
+      throw error;
+    }
+  }
+  /* c8 ignore next */
+  throw new StaleRollupSnapshotError();
 }
 async function markAggregationFailed(
   env: Env,

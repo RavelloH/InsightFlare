@@ -77,6 +77,7 @@ import {
   runAggregationStep,
   type StepResult,
 } from "@/lib/edge/events/aggregation/pipeline";
+import { M3EventWriter } from "@/lib/edge/ingest/v2/writers/event-writer";
 import { runHourlyAggregation } from "@/lib/edge/scheduled-tasks/hourly-rollup";
 import type { Env } from "@/lib/edge/types";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
@@ -7593,6 +7594,511 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
         2 / 6,
         6,
       );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("guards against concurrent Visit/Event interleaving across both write orders, retry, exhaustion, and range sealing on migrated SQLite", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const hourMs = 3_600_000;
+      const baseMs = Date.UTC(2026, 10, 5, 10, 0);
+      const baseHour = baseMs / hourMs;
+      const scheduledTime = (baseHour + 1 + 12) * hourMs;
+      const oneHourWindow = {
+        startMs: baseMs,
+        endExclusiveMs: baseMs + hourMs,
+        nowMs: baseMs + 24 * hourMs,
+        timeZone: "UTC",
+      };
+
+      db.exec(`
+        INSERT INTO users(id, email, username, system_role)
+          VALUES ('owner-race', 'owner-race@example.test', 'owner-race', 'user');
+        INSERT INTO teams(id, name, slug, owner_user_id)
+          VALUES ('team-race', 'Race Team', 'team-race', 'owner-race');
+        INSERT INTO sites(id, team_id, name, domain, created_at) VALUES
+          ('site-race-a', 'team-race', 'Site Race A', 'racea.example.test', 1),
+          ('site-race-b', 'team-race', 'Site Race B', 'raceb.example.test', 2);
+        INSERT INTO site_identities(site_pk, site_id) VALUES
+          (1, 'site-race-a'),
+          (2, 'site-race-b');
+        INSERT INTO visits(
+          site_pk, site_id, visit_id, session_id, visitor_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms
+        ) VALUES
+          (1, 'site-race-a', 'v-race-1', 'sess-race-1', 'vis-race-1', 'complete',
+            ${baseMs + 60_000}, ${baseMs + 120_000}, '/a', 'racea.example.test', 4000),
+          (1, 'site-race-a', 'v-race-2', 'sess-race-2', 'vis-race-2', 'complete',
+            ${baseMs + 180_000}, ${baseMs + 240_000}, '/b', 'racea.example.test', 6000);
+      `);
+
+      const baseD1 = createSqliteD1Database(db);
+      const baseEnv = {
+        DB: baseD1,
+        MAIN_SECRET: "vitest-race-secret",
+      } as Env;
+      const runtime = createDatabaseRuntime(baseD1);
+      const writer = new M3EventWriter();
+
+      const ingestStandaloneEvent = async (
+        sitePk: number,
+        eventId: string,
+        occurredAt: number,
+        sessionId: string,
+        visitorId: string,
+      ) => {
+        const statements = writer.planBatch(
+          [
+            {
+              eventId,
+              eventName: "purchase",
+              systemId: null,
+              occurredAt,
+              receivedAt: occurredAt,
+              sequence: null,
+              source: "server",
+              visitId: null,
+              sessionId,
+              visitorId,
+              userId: null,
+              eventDataJson: "{}",
+              nodeCount: 1,
+              payloadBytes: 2,
+            },
+          ],
+          { sitePk },
+        );
+        await runtime.batch([...statements]);
+      };
+
+      const driveEventPipelineToPublish = async (
+        sitePk: number,
+        now: number,
+      ): Promise<StepResult[]> => {
+        const tokens = new Map<number, string>();
+        const results: StepResult[] = [];
+        for (let i = 0; i < 12; i += 1) {
+          const step = await runAggregationStep({
+            db: runtime,
+            sitePk,
+            now: now + i * 1000,
+            tokens,
+          });
+          results.push(step);
+          if (step === "published" || step === "idle") break;
+        }
+        return results;
+      };
+
+      const readRawTruth = (sitePk: number) =>
+        db
+          .prepare(
+            `WITH obs AS (
+               SELECT TRIM(visitor_id) AS v, TRIM(session_id) AS s, 1 AS is_visit
+               FROM visits
+               WHERE site_pk = ? AND started_at >= ? AND started_at < ?
+               UNION ALL
+               SELECT TRIM(COALESCE(ce.visitor_id, v.visitor_id)) AS v,
+                      TRIM(COALESCE(ce.session_id, v.session_id)) AS s,
+                      0 AS is_visit
+               FROM events ce
+               LEFT JOIN visits v ON v.site_pk = ce.site_pk AND v.visit_id = ce.visit_id
+               WHERE ce.site_pk = ? AND ce.occurred_at >= ? AND ce.occurred_at < ?
+             ),
+             sess AS (
+               SELECT s, SUM(is_visit) AS visit_count
+               FROM obs
+               WHERE s != ''
+               GROUP BY s
+             )
+             SELECT
+               (SELECT COALESCE(SUM(is_visit), 0) FROM obs) AS views,
+               (SELECT COUNT(*) FROM sess) AS sessions,
+               (SELECT COUNT(DISTINCT v) FROM obs WHERE v != '') AS visitors,
+               (SELECT COALESCE(SUM(CASE WHEN visit_count = 1 THEN 1 ELSE 0 END), 0) FROM sess) AS bounces`,
+          )
+          .get(
+            sitePk,
+            baseMs,
+            baseMs + hourMs,
+            sitePk,
+            baseMs,
+            baseMs + hourMs,
+          ) as {
+          views: number;
+          sessions: number;
+          visitors: number;
+          bounces: number;
+        };
+
+      const createInterceptedEnv = (
+        onBeforeBatch: (attemptIndex: number) => Promise<void>,
+      ) => {
+        let batchCalls = 0;
+        let rejectedCalls = 0;
+        const interceptedD1 = {
+          prepare: (sql: string) => baseD1.prepare(sql),
+          batch: async (statements: D1PreparedStatement[]) => {
+            batchCalls += 1;
+            await onBeforeBatch(batchCalls);
+            try {
+              return await baseD1.batch(statements);
+            } catch (error) {
+              rejectedCalls += 1;
+              throw error;
+            }
+          },
+          exec: (sql: string) => baseD1.exec(sql),
+        } as unknown as D1Database;
+        return {
+          env: {
+            DB: interceptedD1,
+            MAIN_SECRET: "vitest-race-secret",
+          } as Env,
+          getCounts: () => ({ batchCalls, rejectedCalls }),
+        };
+      };
+
+      // Initial seal: Site A has 2 visits -> views=2, sessions=2, visitors=2, bounces=2.
+      expect((await runHourlyAggregation(baseEnv, scheduledTime)).status).toBe(
+        "success",
+      );
+      db.prepare(
+        `INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour)
+         VALUES (1, ?)`,
+      ).run(baseHour);
+
+      // -----------------------------------------------------------------------
+      // INTERLEAVING A: Pause Visit dirty-hour recompute after snapshot SELECT
+      // and before write batch; ingest 2nd late standalone event via M3EventWriter
+      // and run Event claim/compute/publish (invalidating -2 generation -1 -> -2);
+      // resume Visit -> stale write is rejected, Visit retries with fresh snapshot.
+      // -----------------------------------------------------------------------
+      await ingestStandaloneEvent(
+        1,
+        "ev-race-1",
+        baseMs + 300_000,
+        "sess-race-ev-1",
+        "vis-race-ev-1",
+      );
+      expect(
+        await driveEventPipelineToPublish(1, scheduledTime + 10_000),
+      ).toContain("published");
+      expect(
+        db
+          .prepare(
+            "SELECT schema_version, input_cutoff_ms FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({ schema_version: -2, input_cutoff_ms: -1 });
+
+      const raceA = createInterceptedEnv(async (attempt) => {
+        if (attempt === 1) {
+          // Visit has already read snapshot (3 sessions/visitors, schema_version=-2, input_cutoff_ms=-1).
+          // Interleave a 2nd late standalone event + full Event claim/compute/publish.
+          await ingestStandaloneEvent(
+            1,
+            "ev-race-2",
+            baseMs + 360_000,
+            "sess-race-ev-2",
+            "vis-race-ev-2",
+          );
+          expect(
+            await driveEventPipelineToPublish(1, scheduledTime + 20_000),
+          ).toContain("published");
+          expect(
+            db
+              .prepare(
+                "SELECT schema_version, input_cutoff_ms FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+              )
+              .get(baseHour),
+          ).toEqual({ schema_version: -2, input_cutoff_ms: -2 });
+        }
+      });
+
+      const visitRaceA = await runHourlyAggregation(raceA.env, scheduledTime);
+      expect(visitRaceA.status).toBe("success");
+      expect(visitRaceA.summary?.rollupRowsWritten).toBe(1);
+      // Attempt 1 was rejected by the atomic snapshot guard; attempt 2 succeeded.
+      expect(raceA.getCounts()).toEqual({ batchCalls: 2, rejectedCalls: 1 });
+
+      const truthA = readRawTruth(1);
+      expect(truthA).toEqual({
+        views: 2,
+        sessions: 4,
+        visitors: 4,
+        bounces: 2,
+      });
+      const rowA = db
+        .prepare(
+          "SELECT views, sessions, visitors, bounces, schema_version, input_cutoff_ms FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+        )
+        .get(baseHour) as Record<string, number>;
+      expect(rowA).toMatchObject({
+        views: 2,
+        sessions: 4,
+        visitors: 4,
+        bounces: 2,
+        schema_version: 2,
+      });
+      expect(rowA.input_cutoff_ms).toBeGreaterThanOrEqual(0);
+
+      const dashA = await queryTeamDashboardForTeam(
+        baseEnv,
+        "team-race",
+        oneHourWindow,
+        "hour",
+        ["site-race-a"],
+      );
+      expect(dashA.source).toBe("rollup");
+      expect(dashA.data.sites[0]!.overview).toMatchObject(truthA);
+      expect(dashA.data.sites[0]!.overview.bounceRate).toBeCloseTo(2 / 4, 6);
+
+      // Next Visit run is cleanly current.
+      const noopA = await runHourlyAggregation(baseEnv, scheduledTime);
+      expect(noopA.status).toBe("skipped");
+      expect(noopA.summary?.sitesAlreadyCurrent).toBe(1);
+      expect(noopA.summary?.rollupRowsWritten).toBe(0);
+
+      // -----------------------------------------------------------------------
+      // INTERLEAVING B: Continuous invalidation exhausting all Visit retry
+      // attempts -> stale write NEVER replaces -2 with +2, dashboard stays exact,
+      // and a subsequent Visit run reconciles cleanly.
+      // -----------------------------------------------------------------------
+      await ingestStandaloneEvent(
+        1,
+        "ev-race-3",
+        baseMs + 420_000,
+        "sess-race-ev-3",
+        "vis-race-ev-3",
+      );
+      expect(
+        await driveEventPipelineToPublish(1, scheduledTime + 30_000),
+      ).toContain("published");
+
+      const raceB = createInterceptedEnv(async (attempt) => {
+        const idx = 3 + attempt;
+        await ingestStandaloneEvent(
+          1,
+          `ev-race-${idx}`,
+          baseMs + (420 + attempt * 10) * 1000,
+          `sess-race-ev-${idx}`,
+          `vis-race-ev-${idx}`,
+        );
+        expect(
+          await driveEventPipelineToPublish(
+            1,
+            scheduledTime + (30 + attempt * 10) * 1000,
+          ),
+        ).toContain("published");
+      });
+
+      const exhaustedVisit = await runHourlyAggregation(
+        raceB.env,
+        scheduledTime,
+      );
+      expect(exhaustedVisit.status).toBe("partial");
+      expect(exhaustedVisit.summary?.sitesFailed).toBe(1);
+      expect(exhaustedVisit.summary?.rollupRowsWritten).toBe(0);
+      expect(raceB.getCounts()).toEqual({ batchCalls: 3, rejectedCalls: 3 });
+
+      // Row MUST still be invalidated (-2, generation -4), never overwritten with stale +2.
+      expect(
+        db
+          .prepare(
+            "SELECT schema_version, input_cutoff_ms FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({ schema_version: -2, input_cutoff_ms: -4 });
+
+      const truthB = readRawTruth(1);
+      expect(truthB).toEqual({
+        views: 2,
+        sessions: 8,
+        visitors: 8,
+        bounces: 2,
+      });
+      const dashDuringExhaustion = await queryTeamDashboardForTeam(
+        baseEnv,
+        "team-race",
+        oneHourWindow,
+        "hour",
+        ["site-race-a"],
+      );
+      expect(dashDuringExhaustion.data.sites[0]!.overview).toMatchObject(
+        truthB,
+      );
+      expect(
+        dashDuringExhaustion.data.sites[0]!.overview.bounceRate,
+      ).toBeCloseTo(2 / 8, 6);
+
+      // Next Visit run reconciles cleanly to +2.
+      const reconcileB = await runHourlyAggregation(baseEnv, scheduledTime);
+      expect(reconcileB.status).toBe("success");
+      expect(reconcileB.summary?.rollupRowsWritten).toBe(1);
+      const dashAfterReconcileB = await queryTeamDashboardForTeam(
+        baseEnv,
+        "team-race",
+        oneHourWindow,
+        "hour",
+        ["site-race-a"],
+      );
+      expect(dashAfterReconcileB.source).toBe("rollup");
+      expect(dashAfterReconcileB.data.sites[0]!.overview).toMatchObject(truthB);
+      expect(
+        dashAfterReconcileB.data.sites[0]!.overview.bounceRate,
+      ).toBeCloseTo(2 / 8, 6);
+
+      // -----------------------------------------------------------------------
+      // INTERLEAVING C (Reverse write order): Visit commits +2 FIRST while Event
+      // is mid-pipeline; Event publish then invalidates to -2; dashboard remains
+      // exact and next Visit run reconciles cleanly back to +2.
+      // -----------------------------------------------------------------------
+      await ingestStandaloneEvent(
+        1,
+        "ev-race-7",
+        baseMs + 500_000,
+        "sess-race-ev-7",
+        "vis-race-ev-7",
+      );
+      const revTokens = new Map<number, string>();
+      expect(
+        await runAggregationStep({
+          db: runtime,
+          sitePk: 1,
+          now: scheduledTime + 90_000,
+          tokens: revTokens,
+        }),
+      ).toBe("claimed");
+      expect(
+        await runAggregationStep({
+          db: runtime,
+          sitePk: 1,
+          now: scheduledTime + 91_000,
+          tokens: revTokens,
+        }),
+      ).toBe("computed");
+
+      // Visit writes FIRST (while Event has not yet published).
+      const visitBeforeEventPublish = await runHourlyAggregation(
+        baseEnv,
+        scheduledTime,
+      );
+      expect(visitBeforeEventPublish.status).toBe("success");
+      expect(visitBeforeEventPublish.summary?.rollupRowsWritten).toBe(1);
+
+      // Now Event finishes publish -> invalidates Visit row to (-2, -1).
+      const tailSteps: StepResult[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const step = await runAggregationStep({
+          db: runtime,
+          sitePk: 1,
+          now: scheduledTime + 92_000 + i * 1000,
+          tokens: revTokens,
+        });
+        tailSteps.push(step);
+        if (step === "published") break;
+      }
+      expect(tailSteps).toContain("published");
+      expect(
+        db
+          .prepare(
+            "SELECT schema_version, input_cutoff_ms FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({ schema_version: -2, input_cutoff_ms: -1 });
+
+      const truthC = readRawTruth(1);
+      expect(truthC).toEqual({
+        views: 2,
+        sessions: 9,
+        visitors: 9,
+        bounces: 2,
+      });
+      const dashRevBeforeVisit = await queryTeamDashboardForTeam(
+        baseEnv,
+        "team-race",
+        oneHourWindow,
+        "hour",
+        ["site-race-a"],
+      );
+      expect(dashRevBeforeVisit.data.sites[0]!.overview).toMatchObject(truthC);
+      expect(dashRevBeforeVisit.data.sites[0]!.overview.bounceRate).toBeCloseTo(
+        2 / 9,
+        6,
+      );
+
+      // Next Visit run reconciles back to clean +2; following run skips.
+      const visitRevReconcile = await runHourlyAggregation(
+        baseEnv,
+        scheduledTime,
+      );
+      expect(visitRevReconcile.status).toBe("success");
+      expect(visitRevReconcile.summary?.rollupRowsWritten).toBe(1);
+      expect((await runHourlyAggregation(baseEnv, scheduledTime)).status).toBe(
+        "skipped",
+      );
+
+      // -----------------------------------------------------------------------
+      // INTERLEAVING D (Initial range sealing): Pause aggregateSiteHours on an
+      // unsealed site (Site B) after snapshot SELECT and before write batch;
+      // ingest standalone event via M3EventWriter + Event publish; resume Visit
+      // -> range guard rejects stale write, retries, and seals all identities.
+      // -----------------------------------------------------------------------
+      db.prepare(
+        `INSERT INTO visits(
+          site_pk, site_id, visit_id, session_id, visitor_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms
+        ) VALUES (2, 'site-race-b', 'v-race-b-1', 'sess-race-b-1', 'vis-race-b-1', 'complete',
+          ?, ?, '/b-only', 'raceb.example.test', 3000)`,
+      ).run(baseMs + 60_000, baseMs + 120_000);
+      db.prepare(
+        `INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour)
+         VALUES (2, ?)`,
+      ).run(baseHour);
+
+      const raceD = createInterceptedEnv(async (attempt) => {
+        if (attempt === 1) {
+          await ingestStandaloneEvent(
+            2,
+            "ev-race-b-1",
+            baseMs + 240_000,
+            "sess-race-b-ev-1",
+            "vis-race-b-ev-1",
+          );
+          expect(
+            await driveEventPipelineToPublish(2, scheduledTime + 120_000),
+          ).toContain("published");
+        }
+      });
+
+      const rangeRaceOutcome = await runHourlyAggregation(
+        raceD.env,
+        scheduledTime,
+      );
+      expect(rangeRaceOutcome.status).toBe("success");
+      expect(rangeRaceOutcome.summary?.rollupRowsWritten).toBe(1);
+      expect(raceD.getCounts()).toEqual({ batchCalls: 2, rejectedCalls: 1 });
+
+      const truthB2 = readRawTruth(2);
+      expect(truthB2).toEqual({
+        views: 1,
+        sessions: 2,
+        visitors: 2,
+        bounces: 1,
+      });
+      const dashB2 = await queryTeamDashboardForTeam(
+        baseEnv,
+        "team-race",
+        oneHourWindow,
+        "hour",
+        ["site-race-b"],
+      );
+      expect(dashB2.source).toBe("rollup");
+      expect(dashB2.data.sites[0]!.overview).toMatchObject(truthB2);
+      expect(dashB2.data.sites[0]!.overview.bounceRate).toBeCloseTo(1 / 2, 6);
     } finally {
       db.close();
     }
