@@ -1039,6 +1039,14 @@ const NARROW_TABLE_COLUMNS = [
 const NARROW_TABLE_CLASS =
   "[&_td:first-child>div]:pr-2 [&_td:last-child>div]:pl-2 [&_th:first-child>div]:pr-2";
 
+/** The same for the first column beside a longer text, such as a link's name
+ * beside where it leads; the longer one takes what room is left. */
+const SHORT_LABEL_COLUMNS = [
+  { units: 6, rem: 6, width: "[&_thead_th:first-child]:w-24" },
+  { units: 9, rem: 7, width: "[&_thead_th:first-child]:w-28" },
+  { units: 14, rem: 9, width: "[&_thead_th:first-child]:w-36" },
+] as const;
+
 /** The header and the first column stay put while the card scrolls, both ways
  * in one viewport. First cells turn opaque only once scrolled sideways. */
 const CANVAS_TABLE_CLASS =
@@ -1082,18 +1090,31 @@ function CanvasTableText({
   const display = canvasValueDisplay(field, model.visual);
   // Queries return exact decimals as text, which still format as numbers.
   const numeric = /^(integer|number|decimal)$/.test(field.column.type);
-  if (!numeric && shown.kind === "value" && typeof shown.value === "string")
-    return display === "plain" ? (
-      <HoverHint content={shown.value} whenTruncated>
-        <span data-value-state={shown.kind} className="block truncate">
-          {shown.value}
-        </span>
-      </HoverHint>
-    ) : (
-      <CategoryLabel
-        presentation={presentCategory(display, shown.value, locale, messages)}
-      />
+  if (!numeric && shown.kind === "value" && typeof shown.value === "string") {
+    if (display === "plain")
+      return (
+        <HoverHint content={shown.value} whenTruncated>
+          <span data-value-state={shown.kind} className="block truncate">
+            {shown.value}
+          </span>
+        </HoverHint>
+      );
+    const presentation = presentCategory(
+      display,
+      shown.value,
+      locale,
+      messages,
     );
+    const label = <CategoryLabel presentation={presentation} />;
+    // A label drawn its own way brings its own hint.
+    return presentation.node ? (
+      label
+    ) : (
+      <HoverHint content={presentation.label} whenTruncated>
+        <div className="min-w-0">{label}</div>
+      </HoverHint>
+    );
+  }
   const text = formatCanvasFieldCell(cell, locale, field, model.visual);
   const exact = canvasRawNumericLabel(cell, field);
   return (
@@ -1189,6 +1210,22 @@ export function CanvasDataTable({
   // full on hover, rather than push the value it ranks by out of view.
   const closeUp = narrow && valueFields.length === 1 && !previous.size;
   const widths = closeUp ? NARROW_TABLE_COLUMNS : TABLE_COLUMNS;
+  const longest = (f: CanvasBoundField) =>
+    dataset.rows.slice(0, TABLE_BATCH).reduce((most, row) => {
+      const { kind, value } = canvasShownValue(f, row);
+      return kind === "value" ? Math.max(most, textUnits(String(value))) : most;
+    }, textUnits(f.column.label));
+  const texts = valueFields.filter(
+    ({ column }) => column.role === "dimension" && column.type === "string",
+  );
+  const labelUnits = texts.length === 1 ? longest(labelField) : Infinity;
+  const shortLabel =
+    !narrow &&
+    !labelChange &&
+    texts.length === 1 &&
+    longest(texts[0]!) > labelUnits
+      ? SHORT_LABEL_COLUMNS.find(({ units }) => labelUnits <= units)
+      : undefined;
   const columns: TabbedDataTableColumn<CanvasTableRow>[] = [
     ...(labelChange ? [{ field: labelField, change: true }] : []),
     ...valueFields.flatMap((field) => [
@@ -1246,12 +1283,16 @@ export function CanvasDataTable({
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
       sortable: measure,
       // Focus has the room to show every figure whole.
-      widthClassName: widths.find(
-        (column) =>
-          textUnits(f.column.label) <= column.units &&
-          figure <= column.figure &&
-          (!focus || column.units > 12),
-      )!.width,
+      widthClassName:
+        shortLabel && f === texts[0]
+          ? // The header gives a column without a width a narrow one.
+            "w-auto"
+          : widths.find(
+              (column) =>
+                textUnits(f.column.label) <= column.units &&
+                figure <= column.figure &&
+                (!focus || column.units > 12),
+            )!.width,
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,
       format: (_value, row) => (
@@ -1267,8 +1308,10 @@ export function CanvasDataTable({
   });
   const minWidth = columns.reduce(
     (sum, column) =>
-      sum + widths.find(({ width }) => width === column.widthClassName)!.rem,
-    closeUp ? TABLE_NARROW_LABEL_REM : TABLE_LABEL_REM,
+      sum +
+      (widths.find(({ width }) => width === column.widthClassName)?.rem ??
+        TABLE_LABEL_REM),
+    shortLabel?.rem ?? (closeUp ? TABLE_NARROW_LABEL_REM : TABLE_LABEL_REM),
   );
   // Rows keep the order their query gave them until a header is pressed.
   const appliedColumn = sort
@@ -1368,6 +1411,7 @@ export function CanvasDataTable({
           CARD_TABLE_CLASS,
           CANVAS_TABLE_CLASS,
           closeUp && NARROW_TABLE_CLASS,
+          shortLabel?.width,
         )}
         viewportClassName="min-h-0 flex-1 max-h-none"
         getRowKey={(row) => row.key}

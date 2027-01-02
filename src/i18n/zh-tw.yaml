@@ -7461,7 +7461,7 @@ customAnalyses:
           hint: "有多少紀錄達成了結果，數值之間有什麼關係"
       numbers: "使用哪些數值"
       splits: "依什麼分組"
-      fieldsHint: "預設使用多數記錄都有的欄位，只是重複其他欄位的不會選上。"
+      fieldsHint: "預設使用多數記錄都有的欄位，只是重複其他欄位的編號不會選上。"
       previewHint: "這裡用的是你的真實資料，開啟草稿時就是這些卡片。"
       first: "排到最前"
       notFirst: "不再排到最前"

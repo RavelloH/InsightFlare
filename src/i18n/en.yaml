@@ -7581,7 +7581,7 @@ customAnalyses:
           hint: "How many records reached a result, and how numbers go together"
       numbers: "Numbers to use"
       splits: "Split by"
-      fieldsHint: "By default, the fields found in most records are used. One that only repeats another is left out."
+      fieldsHint: "By default, the fields found in most records are used. A code that only repeats another field is left out."
       previewHint: "Read from your own data. The draft opens with exactly these cards."
       first: "Show first"
       notFirst: "Do not show first"

@@ -7458,7 +7458,7 @@ customAnalyses:
           hint: "有多少记录达成了结果，数值之间有什么关系"
       numbers: "使用哪些数值"
       splits: "按什么分组"
-      fieldsHint: "默认使用多数记录都有的字段，只是重复其他字段的不会选上。"
+      fieldsHint: "默认使用多数记录都有的字段，只是重复其他字段的编号不会选上。"
       previewHint: "这里用的是你的真实数据，打开草稿时就是这些卡片。"
       first: "排到最前"
       notFirst: "不再排到最前"
