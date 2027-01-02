@@ -187,7 +187,8 @@ export async function runAiCloudflareSync(
           }
           markDone(hour);
         } catch (failure) {
-          if (budgetInterrupted || Date.now() - tickStarted >= 90_000) break;
+          // Do not mark a deferred subquery failed; do record a live request that timed out.
+          if (budgetInterrupted) break;
           const kind =
             failure instanceof CloudflareSyncError ? failure.code : "upstream";
           error = kind;

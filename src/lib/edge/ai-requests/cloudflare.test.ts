@@ -315,6 +315,17 @@ describe("Cloudflare AI requests", () => {
           coverageUntil: (row.hour + 1) * HOUR_MS,
         });
       }
+      // An upstream request started within budget but timed out in flight.
+      // This is a failed observation, not a successful empty or deferred tick.
+      const delayed = td + 10 * 24 * HOUR_MS;
+      fetcher.mockImplementationOnce(async () => {
+        clock.mockReturnValue(delayed + 90_001);
+        throw new Error("upstream timed out");
+      });
+      expect(await tick(delayed)).toMatchObject({
+        status: "failed",
+        summary: { queries: 1, failed: 1, published: 0 },
+      });
     } finally {
       clock.mockRestore();
       vi.unstubAllGlobals();
