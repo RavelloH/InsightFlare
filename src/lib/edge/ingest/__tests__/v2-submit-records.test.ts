@@ -301,7 +301,8 @@ describe("repeated deliveries", () => {
 
       const { calls, ...stored } = await run(path, true);
       const { calls: _, ...once } = expected;
-      expect(calls).toBe(2 * (path === "/submit" ? 7 : 5));
+      // /collect does not repeat the user report.
+      expect(calls).toBe(path === "/submit" ? 14 : 8);
       expect(stored).toEqual(once);
     },
   );

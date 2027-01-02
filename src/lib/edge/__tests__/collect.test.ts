@@ -640,6 +640,17 @@ describe("collect route", () => {
       ).toMatch(/^[0-9a-f-]{36}$/);
     });
 
+    it("does not repeat a user report, which has no order", async () => {
+      const fetch = ingestFetch(
+        new Error("Network connection lost."),
+        queued(),
+      );
+      await collectNow(
+        await makePayload({ kind: "identify", userId: "user-1" }),
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
     it.each([
       ["always fails", new Error("Network connection lost."), 3, "error"],
       [

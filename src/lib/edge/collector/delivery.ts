@@ -5,25 +5,29 @@ import {
 import type { Env, IngestTracePayload } from "@/lib/edge/types";
 
 const RETRY_DELAYS_MS = [500, 2_000] as const;
-/**
- * No attempt starts later than this after the first failure of a request. The
- * platform cancels background work 30 seconds after the response, and a lost
- * connection to the Durable Object can take 15 seconds to be reported.
- */
+/** No attempt starts later than this after the first failure of a request. */
 const MAX_TOTAL_WAIT_MS = 6_000;
+/**
+ * A repeated attempt is given up this long after the request came in. The
+ * platform cancels background work after 30 seconds, and a lost connection to
+ * the Durable Object can take 15 to be reported. This leaves time for the other
+ * records of a batch, and to report the failure.
+ */
+const REPEATS_END_MS = 20_000;
 
 export type CollectRetry = <T>(attempt: () => Promise<T>) => Promise<T>;
 
 /** Repeats what failed while one request was collected. All records of the
  * request share the time, so a long outage does not add up over a batch. */
 export function createCollectRetry(): CollectRetry {
+  const end = Date.now() + REPEATS_END_MS;
   let deadline: number | undefined;
   return async (attempt) => {
     for (let failures = 0; ; failures += 1) {
       try {
-        return await attempt();
+        return await (failures ? before(end, attempt()) : attempt());
       } catch (error) {
-        deadline ??= Date.now() + MAX_TOTAL_WAIT_MS;
+        deadline ??= Math.min(Date.now() + MAX_TOTAL_WAIT_MS, end);
         // Without the random part, refused requests would all return together.
         const wait =
           (RETRY_DELAYS_MS[failures] ?? Infinity) * (0.75 + Math.random() / 2);
@@ -32,6 +36,21 @@ export function createCollectRetry(): CollectRetry {
       }
     }
   };
+}
+
+async function before<T>(end: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Timed out while repeating")),
+      end - Date.now(),
+    );
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Cloudflare asks not to repeat these: it would prolong the overload. */

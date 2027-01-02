@@ -164,6 +164,7 @@ function serializeHeaders(request: Request): Record<string, string> {
 function serializeRequestPayload(
   request: Request,
   body: string,
+  receivedAt: number,
 ): SerializedRequestPayload {
   return {
     method: request.method,
@@ -171,7 +172,7 @@ function serializeRequestPayload(
     headers: serializeHeaders(request),
     cf: jsonCloneRecord((request as Request & { cf?: unknown }).cf),
     body,
-    receivedAt: Date.now(),
+    receivedAt,
   };
 }
 function parseOrigin(request: Request): string | null {
@@ -891,6 +892,9 @@ export async function prepareCollectForward(
     request: serializeRequestPayload(
       requestWithCf,
       JSON.stringify(clientPayload),
+      // Not the time now: a failure may have delayed this record, and the time
+      // of an older event is not trusted.
+      trace.acceptedAt,
     ),
     client: clientPayload,
     trace,
@@ -1013,7 +1017,10 @@ export async function handleCollectRequest(
     "/ingest",
     prepared.envelope,
     "collect",
-    retry,
+    // These reports have no order, so a late one would replace a newer user.
+    prepared.envelope.client.kind === "identify"
+      ? (attempt) => attempt()
+      : retry,
     logger,
   );
   ctx.waitUntil(logger ? logger.track(forward) : forward);

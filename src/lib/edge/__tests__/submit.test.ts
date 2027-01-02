@@ -1845,6 +1845,40 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(new Set(sent().map(({ body }) => body.client.kind)).size).toBe(6);
   });
 
+  it("tries the other records in time if a connection is lost slowly", async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    const times: number[] = [];
+    fetchMock.mockImplementation(async (_url, init: RequestInit) => {
+      times.push(Date.now() - started);
+      const { client } = JSON.parse(String(init.body)) as {
+        client: { kind: string };
+      };
+      if (client.kind === "pageview") {
+        await new Promise((resolve) => setTimeout(resolve, 15_000));
+        throw new Error("Network connection lost.");
+      }
+      return new Response("ok", { status: 202 });
+    });
+    const response = submit(req(await batch()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await response;
+    expect(sent().map(({ body }) => body.client.kind)).toEqual([
+      "pageview",
+      "pageview",
+      "custom_event",
+      "visibility",
+      "performance",
+      "identify",
+      "leave",
+    ]);
+    expect(Math.max(...times)).toBeLessThanOrEqual(20_000);
+    // The wait does not make the later records look older than they were.
+    expect(new Set(sent().map(({ body }) => body.request.receivedAt))).toEqual(
+      new Set([started]),
+    );
+  });
+
   it("drops blocked paths with an identical 204", async () => {
     await silent(() =>
       readSettings.mockResolvedValue({
