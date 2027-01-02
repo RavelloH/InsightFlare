@@ -547,7 +547,7 @@ describe("admin notification handlers", () => {
     getNotificationRule.mockResolvedValue({ ...rule(), siteId: null });
     canManageTeam.mockResolvedValue(true);
     runNotificationRuleManually.mockResolvedValueOnce({
-      summary: { emailFailed: 0, channelsFailed: 1 },
+      summary: { emailFailed: 0, channelsFailed: 1, recipientsFailed: 0 },
       messageCount: 1,
     });
     const taskResults: Array<{ status: string }> = [];
