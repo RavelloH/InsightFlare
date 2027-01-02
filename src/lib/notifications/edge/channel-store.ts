@@ -39,9 +39,15 @@ import {
   notificationChannelTarget,
   parseNotificationChannelConfig,
 } from "@/lib/notifications/channel-config";
+import { sendToNotificationChannel } from "@/lib/notifications/edge/channel-senders";
+import type { NotificationSendResult } from "@/lib/notifications/edge/outbound";
+import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
 import { safeJsonStringify, safeParseRecord } from "@/lib/notifications/json";
+import { resolveNotificationLocale } from "@/lib/notifications/locale";
 
 const CHANNELS_PER_OWNER = 100;
+// The shortest expiry KV accepts.
+const TEST_INTERVAL_SECONDS = 60;
 
 export type NotificationChannelOwner = { teamId: string } | { userId: string };
 
@@ -406,6 +412,20 @@ async function savedConfig(
   }
 }
 
+/** A channel as it is now, for something that is about to be sent to it. */
+export async function readChannelForSending(env: Env, channelId: string) {
+  const row = await getRow(env, channelId);
+  return (
+    row && {
+      teamId: row.teamId,
+      enabled: row.enabled === 1,
+      targetVersion: row.targetVersion,
+      siteIds: readScope(row.scopeJson).siteIds,
+      config: await savedConfig(env, row),
+    }
+  );
+}
+
 export async function updateNotificationChannel(
   env: Env,
   actor: Actor,
@@ -514,6 +534,38 @@ export async function updateNotificationChannel(
   return readChannel(env, channelId);
 }
 
+/** Sends made up content, so that nothing about a site reaches a new target. */
+export async function testNotificationChannel(
+  env: Env,
+  actor: Actor,
+  channelId: string,
+): Promise<NotificationSendResult> {
+  requireNotificationChannelsEnabled(env);
+  const row = await requireManageable(env, actor, channelId);
+  const config = await savedConfig(env, row);
+  if (!config) {
+    throw new Error("Notification channel settings can no longer be read");
+  }
+  // Best effort: KV may let two near simultaneous tests through.
+  const key = `notification-channel-test:${channelId}`;
+  if (await env.SITE_SETTINGS_KV?.get(key)) {
+    throw new Error("Wait a minute before testing this channel again");
+  }
+  await env.SITE_SETTINGS_KV?.put(key, "1", {
+    expirationTtl: TEST_INTERVAL_SECONDS,
+  });
+  const { title, text } =
+    NOTIFICATION_EMAIL_MESSAGES[resolveNotificationLocale(row.locale)]
+      .channelTest;
+  return sendToNotificationChannel(config, {
+    type: "test",
+    id: crypto.randomUUID(),
+    sentAt: new Date(appNow()).toISOString(),
+    title,
+    text,
+  });
+}
+
 function inUse(rules: NotificationChannel["rules"] | undefined): Error {
   const names = rules?.map((rule) => rule.name).join(", ");
   return new Error(
@@ -543,6 +595,43 @@ export async function deleteNotificationChannel(
     if (String(error).includes("FOREIGN KEY")) throw inUse(undefined);
     throw error;
   }
+}
+
+export interface SendingChannel {
+  id: string;
+  locale: string;
+  timeZone: string;
+  /** Null for every site of the team. */
+  siteIds: string[] | null;
+  targetVersion: number;
+}
+
+/** The channels among these that messages of the team may leave for now. */
+export async function listSendingChannels(
+  env: Env,
+  teamId: string,
+  channelIds: readonly string[],
+): Promise<SendingChannel[]> {
+  if (!notificationChannelsEnabled(env) || channelIds.length === 0) return [];
+  const rows = channelRows();
+  const matching = filter(
+    rows,
+    and(
+      eq(rows.columns.teamId, param(teamId)),
+      eq(rows.columns.enabled, param(1)),
+      inList(rows.columns.id, channelIds),
+    ),
+  );
+  const { results } = await database(env).all(
+    compileD1Query(matching, { tag: "notifications.channels.sending" }),
+  );
+  return results.map((row) => ({
+    id: String(row.id),
+    locale: row.locale,
+    timeZone: row.timeZone,
+    siteIds: readScope(row.scopeJson).siteIds,
+    targetVersion: row.targetVersion,
+  }));
 }
 
 /** Refuses channels a rule of this team and site may not send to. */

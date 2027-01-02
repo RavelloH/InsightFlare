@@ -1,3 +1,15 @@
+export { RetentionChart, type RetentionChartProps } from "./retention-chart";
+export {
+  buildRetentionCurve,
+  buildRetentionTrend,
+  RETENTION_MAX_SELECTED_COHORTS,
+  type RetentionChartData,
+  type RetentionChartView,
+  retentionKeyPeriods,
+  retentionTrendPeriods,
+  type RetentionValueMode,
+  toggleRetentionCohort,
+} from "./retention-chart-model";
 export {
   RetentionMatrix,
   type RetentionMatrixProps,

@@ -1,8 +1,12 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   createRetentionMetricItems,
+  RetentionChart,
+  type RetentionChartView,
   RetentionMatrix,
   RetentionStateCard,
+  type RetentionValueMode,
+  toggleRetentionCohort,
 } from "@insightflare/product-ui/retention";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
@@ -18,9 +22,16 @@ import {
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
 import { useDashboardQuery } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { fetchRetention } from "@/lib/dashboard/client/data/index";
+import {
+  replaceUrlWithoutNavigation,
+  useLiveSearchParams,
+} from "@/lib/dashboard/client/history";
+import { publicDashboardSiteId } from "@/lib/dashboard/client/request";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { RetentionData } from "@/lib/dashboard-api/client/edge";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -31,6 +42,7 @@ import {
   buildRetentionViewModel,
   retentionLoadingShape,
 } from "./model";
+import { RetentionBehaviorBar } from "./retention-behavior-bar";
 interface RetentionClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -45,6 +57,7 @@ export function RetentionClientPage({
   locale,
   messages,
   siteId,
+  pathname,
 }: RetentionClientPageProps) {
   const labels = messages.retention;
   const viewLabels = useMemo(() => buildRetentionLabels(messages), [messages]);
@@ -59,7 +72,25 @@ export function RetentionClientPage({
     () => (comparisonQuery ? filterQueryKey(comparisonQuery.filters) : "none"),
     [comparisonQuery],
   );
+  const searchParams = useLiveSearchParams();
+  const eventsAvailable = !siteId.startsWith(publicDashboardSiteId(""));
+  const eventParam = (name: string): string => {
+    const value = searchParams.get(name) ?? "";
+    return eventsAvailable && parseEventKey(value) ? value : "";
+  };
+  const startEvent = eventParam("startEvent");
+  const returnEvent = eventParam("returnEvent");
   const granularity = timeWindow.interval;
+  const setParam = useCallback(
+    (name: string, value: string) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (value) params.set(name, value);
+      else params.delete(name);
+      const next = serializeDashboardSearchParams(params);
+      replaceUrlWithoutNavigation(next ? `${pathname}?${next}` : pathname);
+    },
+    [pathname, searchParams],
+  );
   const { annotations, annotationStatus } = useSiteChartAnnotations(
     siteId,
     timeWindow,
@@ -87,6 +118,8 @@ export function RetentionClientPage({
       timeWindow.interval,
       timeWindow.timeZone,
       granularity,
+      startEvent,
+      returnEvent,
       filtersKey,
       comparisonQuery?.mode ?? "none",
       comparisonQuery?.window.from ?? null,
@@ -95,10 +128,13 @@ export function RetentionClientPage({
       comparisonFiltersKey,
     ],
     queryFn: async ({ signal }) => {
-      const currentRequest = fetchRetention(siteId, timeWindow, filters, {
-        granularity,
-        signal,
-      });
+      const options = { granularity, startEvent, returnEvent, signal };
+      const currentRequest = fetchRetention(
+        siteId,
+        timeWindow,
+        filters,
+        options,
+      );
       if (!comparisonQuery) {
         return {
           current: await currentRequest,
@@ -112,7 +148,7 @@ export function RetentionClientPage({
           siteId,
           comparisonQuery.window,
           comparisonQuery.filters,
-          { granularity, signal },
+          options,
         ),
       ]);
       return { current, comparison };
@@ -162,6 +198,18 @@ export function RetentionClientPage({
     timeWindow,
     viewModel,
   ]);
+  const [chartView, setChartView] = useState<RetentionChartView>("curve");
+  const [valueMode, setValueMode] = useState<RetentionValueMode>("rate");
+  const [selectedPeriod, setSelectedPeriod] = useState<number | null>(null);
+  const [selectedCohorts, setSelectedCohorts] = useState<number[]>([]);
+  // A new range or definition drops the rows that are no longer there.
+  const visibleCohorts = useMemo(
+    () =>
+      selectedCohorts.filter((bucket) =>
+        viewModel.cohorts.some((cohort) => cohort.bucket === bucket),
+      ),
+    [selectedCohorts, viewModel],
+  );
   const isEmpty = !resolvedLoading && !error && viewModel.cohorts.length === 0;
   const bodyState = resolvedLoading
     ? "loading"
@@ -176,6 +224,19 @@ export function RetentionClientPage({
       <PageHeading
         title={messages.retention.title}
         subtitle={messages.retention.subtitle}
+        actions={
+          eventsAvailable ? (
+            <RetentionBehaviorBar
+              siteId={siteId}
+              window={timeWindow}
+              labels={labels}
+              startEvent={startEvent}
+              returnEvent={returnEvent}
+              onStartEventChange={(value) => setParam("startEvent", value)}
+              onReturnEventChange={(value) => setParam("returnEvent", value)}
+            />
+          ) : undefined
+        }
       />
 
       {resolvedLoading || (!error && !isEmpty) ? (
@@ -186,6 +247,7 @@ export function RetentionClientPage({
             viewModel,
             comparisonViewModel: comparisonViewModel?.comparison ?? null,
             comparisonLabel,
+            granularity,
             loading: resolvedLoading,
           })}
         />
@@ -193,6 +255,22 @@ export function RetentionClientPage({
 
       {resolvedLoading || (!error && !isEmpty) ? (
         <div className="space-y-4">
+          <RetentionChart
+            locale={locale}
+            labels={viewLabels}
+            viewModel={viewModel}
+            comparisonViewModel={comparisonViewModel}
+            comparisonLabel={comparisonLabel}
+            granularity={granularity}
+            view={chartView}
+            onViewChange={setChartView}
+            valueMode={valueMode}
+            onValueModeChange={setValueMode}
+            selectedPeriod={selectedPeriod}
+            selectedCohorts={visibleCohorts}
+            onClearCohorts={() => setSelectedCohorts([])}
+            loading={resolvedLoading}
+          />
           <div>
             <AnnotationCoverageNotice
               locale={locale}
@@ -208,6 +286,23 @@ export function RetentionClientPage({
               comparisonLabel={comparisonLabel}
               loading={resolvedLoading}
               loadingShape={loadingShape}
+              valueMode={valueMode}
+              selectedPeriod={selectedPeriod}
+              onSelectPeriod={(index) => {
+                setSelectedPeriod(index);
+                setChartView("trend");
+              }}
+              selectedCohorts={visibleCohorts}
+              onToggleCohort={
+                comparisonViewModel
+                  ? undefined
+                  : (bucket) => {
+                      setSelectedCohorts((current) =>
+                        toggleRetentionCohort(current, bucket),
+                      );
+                      setChartView("curve");
+                    }
+              }
             />
           </div>
         </div>

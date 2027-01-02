@@ -32,15 +32,20 @@ const labels = {
   rateDetail: "Retention",
   unavailableCell: "This cohort has not reached this period yet.",
   compareCurrentPeriod: "Current period",
-  cohortsMetric: "Cohorts",
-  visitorsMetric: "Cohort Visitors",
-  periodOneMetric: "First Return",
-  averageReturnMetric: "Average Return",
-  strongestCohortMetric: "Best Cohort",
-  periodsAnalyzed: "Periods analyzed",
-  cohortDetail: "Cohort date",
-  eligibleVisitors: "Eligible visitors",
-  noEligibleCohorts: "No eligible cohorts",
+  cohortsMetric: "cohorts",
+  visitorsMetric: "Starting visitors",
+  eligibleVisitors: "eligible visitors",
+  notReached: "Not observed yet",
+  curveTitle: "Retention Curve",
+  curveSubtitle: "Share returning in each period after entry.",
+  trendTitle: "Retention Trend",
+  trendSubtitle: "How each cohort held up, by entry date.",
+  viewCurve: "Curve",
+  viewTrend: "Trend",
+  valueRate: "Rate",
+  valueCount: "Visitors",
+  clearSelection: "Clear selection",
+  percentagePoints: "pts",
 } as const satisfies RetentionLabels;
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -80,15 +85,11 @@ function cohort(
       available,
     };
   });
-  const post = cells.filter((cell) => cell.available && cell.index > 0);
   return {
     bucket: START_MS + index * WEEK_MS,
     label: COHORT_LABELS[index] ?? `Week ${index + 1}`,
     size,
     cells,
-    averagePostRate: post.length
-      ? post.reduce((sum, cell) => sum + cell.rate, 0) / post.length
-      : null,
   };
 }
 
@@ -116,15 +117,6 @@ function viewModel(
       rate: base > 0 ? visitors / base : null,
     };
   });
-  const strongest = cohorts
-    .filter((item) => item.averagePostRate !== null)
-    .sort(
-      (left, right) =>
-        (right.averagePostRate ?? 0) - (left.averagePostRate ?? 0),
-    )[0];
-  const postRates = periodAverages.filter(
-    (average) => average.index > 0 && average.rate !== null,
-  );
   return {
     columns,
     cohorts,
@@ -132,16 +124,6 @@ function viewModel(
     summary: {
       cohortCount: cohorts.length,
       totalVisitors: cohorts.reduce((sum, item) => sum + item.size, 0),
-      periodOneRate: periodAverages[1]?.rate ?? null,
-      periodOneBase: periodAverages[1]?.base ?? 0,
-      averageReturnRate: postRates.length
-        ? postRates.reduce((sum, average) => sum + (average.rate ?? 0), 0) /
-          postRates.length
-        : null,
-      analyzedPeriods: total,
-      strongestCohort: strongest
-        ? { label: strongest.label, rate: strongest.averagePostRate ?? 0 }
-        : null,
     },
   };
 }

@@ -42,8 +42,8 @@ function merged(
   return value.trim();
 }
 
-// Only what can be told from the text; where the name resolves to has to be
-// checked when something is sent.
+// Deployed Workers cannot reach private addresses, whatever a name resolves to.
+// This refuses what is evidently not meant to be a receiver.
 function webhookUrl(value: string): string {
   let url: URL;
   try {
@@ -57,6 +57,8 @@ function webhookUrl(value: string): string {
     url.protocol !== "https:" ||
     url.username ||
     url.password ||
+    // Lower ports belong to other services than a web receiver.
+    (url.port && Number(url.port) < 1024) ||
     !host.includes(".") ||
     host.startsWith("[") ||
     /^[\d.]+$/.test(host) ||

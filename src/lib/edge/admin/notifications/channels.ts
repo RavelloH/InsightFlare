@@ -13,11 +13,19 @@ import {
   deleteNotificationChannel,
   listNotificationChannels,
   type NotificationChannelOwner,
+  testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function failure(error: unknown, req: Request): Response {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message === "Forbidden") return forb("Forbidden", undefined, req);
+  if (message === "Not Found") return nf("Not Found", undefined, req);
+  return bad(message, undefined, req);
 }
 
 /** Personal channels are asked for by name, never by leaving the team out. */
@@ -30,6 +38,23 @@ function channelOwner(
   const id = text(teamId);
   if (!id) throw new Error("teamId is required");
   return { teamId: id };
+}
+
+export async function handleNotificationChannelTestAdmin(
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const actor = await requireActor(env, req);
+  if (actor instanceof Response) return actor;
+  if (req.method !== "POST") return na(req);
+  try {
+    const channelId = text((await parseJson(req)).channelId);
+    if (!channelId) return bad("channelId is required", undefined, req);
+    const data = await testNotificationChannel(env, actor, channelId);
+    return jsonResponseFor(req, { ok: true, data });
+  } catch (error) {
+    return failure(error, req);
+  }
 }
 
 export async function handleNotificationChannelsAdmin(
@@ -70,10 +95,7 @@ export async function handleNotificationChannelsAdmin(
       return jsonResponseFor(req, { ok: true, data: { id, removed: true } });
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message === "Forbidden") return forb("Forbidden", undefined, req);
-    if (message === "Not Found") return nf("Not Found", undefined, req);
-    return bad(message, undefined, req);
+    return failure(error, req);
   }
   return na(req);
 }

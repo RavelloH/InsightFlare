@@ -79,6 +79,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         error_message TEXT
       );
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
     d1.db.exec(readFileSync("migrations/0053_oauth.sql", "utf8"));
     d1.db.exec(
@@ -122,6 +123,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         logsDeleted: 105,
         runsDeleted: 0,
         notificationsDeleted: 1,
+        deliveriesDeleted: 0,
         oauthDeleted: 1,
         staleRunsMarkedFailed: 1,
       },
@@ -223,6 +225,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE scheduled_task_runs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
     for (let index = 0; index < 105; index += 1)
       d1.db
@@ -237,7 +240,12 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
     );
     expect(result).toEqual({
       status: "success",
-      summary: { logsDeleted: 100, runsDeleted: 0, notificationsDeleted: 0 },
+      summary: {
+        logsDeleted: 100,
+        runsDeleted: 0,
+        notificationsDeleted: 0,
+        deliveriesDeleted: 0,
+      },
       stopped: "requested",
     });
     d1.close();

@@ -2329,14 +2329,6 @@ retention:
   periodLabel: "第 {n} 期"
   matrixTitle: 留存矩陣
   matrixSubtitle: "每一行是首次進入該週期的訪客群組，每一列是後續週期的回訪比例。"
-  cohortsMetric: 群組數
-  visitorsMetric: 群組訪客
-  periodOneMetric: 首期回訪
-  averageReturnMetric: 平均回訪
-  strongestCohortMetric: 最佳群組
-  eligibleVisitors: 符合條件的訪客
-  periodsAnalyzed: 已分析週期
-  noEligibleCohorts: 暫無符合條件的群組
   overallRetention: 整體留存
   legendLow: 低
   legendHigh: 高
@@ -2348,8 +2340,28 @@ retention:
   partialPeriod: "週期尚未結束，不計入平均"
   visitorsDetail: 訪客
   rateDetail: 留存率
-  cohortDetail: 群組
   sizeDetail: 人數
+  visitorsMetric: 起始訪客
+  cohortsMetric: 個群組
+  eligibleVisitors: 位有效訪客
+  notReached: 尚未到達觀察期
+  curveTitle: 留存曲線
+  curveSubtitle: 進入後各週期的回訪比例。點選矩陣列可疊加對應群組。
+  trendTitle: 留存趨勢
+  trendSubtitle: 按進入日期查看各群組的留存。點選矩陣欄標題可查看對應週期。
+  viewCurve: 曲線
+  viewTrend: 趨勢
+  valueRate: 比例
+  valueCount: 人數
+  clearSelection: 清除選取
+  percentagePoints: 個百分點
+  startBehavior: 起始行為
+  returnBehavior: 回訪行為
+  pageVisit: 頁面造訪
+  anyEvent: 任意事件
+  searchEvents: 搜尋事件
+  loadingEvents: 正在載入事件
+  noEvents: 沒有事件
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現
@@ -3453,6 +3465,9 @@ notificationCenter:
   preferencesSaveFailed: 儲存通知偏好失敗。
   detailFields: {}
 notificationEmail:
+  channelTest:
+    title: InsightFlare 測試訊息
+    text: 此管道可以接收通知。本訊息不包含任何網站資料。
   common:
     brand: InsightFlare
     date: 日期

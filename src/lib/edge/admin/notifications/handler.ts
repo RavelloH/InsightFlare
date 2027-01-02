@@ -237,7 +237,11 @@ export async function handleNotificationRuleRunAdmin(
         });
         return {
           status:
-            payload.current.summary.emailFailed > 0 ? "partial" : "success",
+            payload.current.summary.emailFailed +
+              payload.current.summary.channelsFailed >
+            0
+              ? "partial"
+              : "success",
           summary: { ...payload.current.summary },
         };
       },

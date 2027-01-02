@@ -1,16 +1,17 @@
 import type { MetricSummaryItem } from "@insightflare/ui/metric-summary-grid";
-import {
-  RiCalendarLine,
-  RiGroupLine,
-  RiPercentLine,
-  RiRepeat2Line,
-} from "@remixicon/react";
+import { RiGroupLine, RiPercentLine } from "@remixicon/react";
 
 import { numberFormat, percentFormat } from "../charts/chart-format";
 import {
+  retentionKeyPeriods,
+  retentionLastObservedPeriod,
+} from "./retention-chart-model";
+import {
   formatRetentionChange,
+  retentionAverageAt,
   retentionComparisonChange,
   type RetentionLabels,
+  retentionPeriodLabel,
   type RetentionViewModel,
 } from "./retention-model";
 
@@ -20,6 +21,7 @@ export function createRetentionMetricItems({
   viewModel,
   comparisonViewModel,
   comparisonLabel,
+  granularity,
   loading = false,
 }: {
   locale: string;
@@ -27,45 +29,38 @@ export function createRetentionMetricItems({
   viewModel: RetentionViewModel;
   comparisonViewModel?: RetentionViewModel | null;
   comparisonLabel: string;
+  granularity: string;
   loading?: boolean;
 }): MetricSummaryItem[] {
-  const { summary } = viewModel;
-  const comparisonSummary = comparisonViewModel?.summary;
   const item = (
     id: string,
     icon: MetricSummaryItem["icon"],
     label: string,
-    value: string,
+    format: (value: number) => string,
     detail: string,
     current: number | null,
     previous: number | null | undefined,
   ): MetricSummaryItem => {
-    const comparisonChange =
+    const change =
       previous === undefined
-        ? undefined
+        ? null
         : retentionComparisonChange(current, previous);
-    const comparisonValue =
-      previous === undefined || previous === null
-        ? "--"
-        : id === "period-one" || id === "average-return"
-          ? percentFormat(locale, previous)
-          : numberFormat(locale, previous);
     return {
       id,
       icon,
       label,
-      value,
+      value: current === null ? "--" : format(current),
       detail:
         previous === undefined
           ? detail
-          : `${comparisonLabel}: ${comparisonValue}`,
+          : `${comparisonLabel}: ${previous === null ? "--" : format(previous)}`,
       change:
-        comparisonChange === undefined || comparisonChange === null
+        change === null
           ? undefined
           : {
-              value: formatRetentionChange(comparisonChange) ?? "",
-              direction: comparisonChange >= 0 ? "up" : "down",
-              tone: comparisonChange >= 0 ? "positive" : "negative",
+              value: formatRetentionChange(change) ?? "",
+              direction: change >= 0 ? "up" : "down",
+              tone: change >= 0 ? "positive" : "negative",
             },
       loading,
     };
@@ -73,48 +68,32 @@ export function createRetentionMetricItems({
 
   return [
     item(
-      "cohorts",
-      <RiCalendarLine />,
-      labels.cohortsMetric,
-      numberFormat(locale, summary.cohortCount),
-      `${numberFormat(locale, viewModel.columns.length)} ${labels.periodsAnalyzed}`,
-      summary.cohortCount,
-      comparisonSummary?.cohortCount,
-    ),
-    item(
       "visitors",
       <RiGroupLine />,
       labels.visitorsMetric,
-      numberFormat(locale, summary.totalVisitors),
-      labels.cohortDetail,
-      summary.totalVisitors,
-      comparisonSummary?.totalVisitors,
+      (value) => numberFormat(locale, value),
+      `${numberFormat(locale, viewModel.summary.cohortCount)} ${labels.cohortsMetric}`,
+      viewModel.summary.totalVisitors,
+      comparisonViewModel?.summary.totalVisitors,
     ),
-    item(
-      "period-one",
-      <RiPercentLine />,
-      labels.periodOneMetric,
-      summary.periodOneRate === null
-        ? "--"
-        : percentFormat(locale, summary.periodOneRate),
-      summary.periodOneBase > 0
-        ? `${numberFormat(locale, summary.periodOneBase)} ${labels.eligibleVisitors}`
-        : labels.noEligibleCohorts,
-      summary.periodOneRate,
-      comparisonSummary?.periodOneRate,
-    ),
-    item(
-      "average-return",
-      <RiRepeat2Line />,
-      labels.averageReturnMetric,
-      summary.averageReturnRate === null
-        ? "--"
-        : percentFormat(locale, summary.averageReturnRate),
-      summary.strongestCohort
-        ? `${labels.strongestCohortMetric}: ${summary.strongestCohort.label} ${percentFormat(locale, summary.strongestCohort.rate)}`
-        : labels.noEligibleCohorts,
-      summary.averageReturnRate,
-      comparisonSummary?.averageReturnRate,
-    ),
+    ...retentionKeyPeriods(
+      granularity,
+      retentionLastObservedPeriod(viewModel),
+    ).map((period) => {
+      const average = retentionAverageAt(viewModel, period);
+      return item(
+        `period-${period}`,
+        <RiPercentLine />,
+        retentionPeriodLabel(labels, period),
+        (value) => percentFormat(locale, value),
+        average.rate === null
+          ? labels.notReached
+          : `${numberFormat(locale, average.base)} ${labels.eligibleVisitors}`,
+        average.rate,
+        comparisonViewModel
+          ? retentionAverageAt(comparisonViewModel, period).rate
+          : undefined,
+      );
+    }),
   ];
 }

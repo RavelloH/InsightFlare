@@ -7,6 +7,7 @@ import {
   type RetentionQuery,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   parseInterval,
   parseLimit,
@@ -37,6 +38,14 @@ export async function handleRetentionContract(
     "week",
     "month",
   ];
+  const startEvent = url.searchParams.get("startEvent") || undefined;
+  const returnEvent = url.searchParams.get("returnEvent") || undefined;
+  for (const [name, key] of Object.entries({ startEvent, returnEvent })) {
+    if (key === undefined) continue;
+    if (queryContext.policy.audience === "public-share")
+      return badRequest(`${name} is not available on shared dashboards`);
+    if (!parseEventKey(key)) return badRequest(`Invalid ${name}`);
+  }
   const query: RetentionQuery = {
     context: queryContext,
     time: queryWindowToTime(window),
@@ -44,6 +53,8 @@ export async function handleRetentionContract(
     granularity: allowedGranularities.includes(rawGranularity as Interval)
       ? (rawGranularity as Interval)
       : "week",
+    startEvent,
+    returnEvent,
   };
   const result = await createEdgeSiteAnalyticsRuntime({
     env,

@@ -1,0 +1,350 @@
+import {
+  and,
+  compileD1Mutation,
+  compileD1Query,
+  createD1DatabaseClient,
+  eq,
+  filter,
+  limit,
+  lt,
+  lte,
+  param,
+  project,
+  scan,
+  schema,
+  sort,
+  update,
+} from "@/lib/db";
+import { appNow } from "@/lib/edge/runtime/e2e-clock";
+import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import type { Env } from "@/lib/edge/types";
+import { safeParseRecord } from "@/lib/notifications/json";
+
+import {
+  type NotificationChannelMessage,
+  sendToNotificationChannel,
+} from "./channel-senders";
+import {
+  notificationChannelsEnabled,
+  readChannelForSending,
+} from "./channel-store";
+import type { NotificationSendResult } from "./outbound";
+import { getNotificationRule } from "./rule-store";
+
+const ATTEMPTS = 4;
+const BATCH = 50;
+const CONCURRENCY = 2;
+const LEASE_SECONDS = 60;
+const FIRST_RETRY_SECONDS = 60;
+/** News this old is not worth sending any more. */
+const STALE_SECONDS = 24 * 60 * 60;
+
+export interface DeliveryStats {
+  sent: number;
+  failed: number;
+}
+
+async function readDue(env: Env, now: number, ruleId?: string) {
+  const deliveries = scan(schema.notification_deliveries);
+  const { columns } = deliveries;
+  const due = filter(
+    deliveries,
+    and(
+      eq(columns.status, param("pending")),
+      lte(columns.next_attempt_at, param(now)),
+      ...(ruleId ? [eq(columns.rule_id, param(ruleId))] : []),
+    ),
+  );
+  const oldest = sort(due, [
+    { expression: due.columns.next_attempt_at, direction: "ASC" },
+  ]);
+  const { results } = await createD1DatabaseClient(env.DB).all(
+    compileD1Query(
+      limit(
+        project(oldest, {
+          id: oldest.columns.id,
+          eventKey: oldest.columns.event_key,
+          teamId: oldest.columns.team_id,
+          ruleId: oldest.columns.rule_id,
+          channelId: oldest.columns.channel_id,
+          targetVersion: oldest.columns.target_version,
+          attempts: oldest.columns.attempts,
+          type: oldest.columns.type,
+          contentJson: oldest.columns.content_json,
+          createdAt: oldest.columns.created_at,
+        }),
+        BATCH,
+      ),
+      { tag: "notifications.deliveries.due" },
+    ),
+  );
+  return results.map((row) => ({ ...row, id: String(row.id) }));
+}
+
+type Delivery = Awaited<ReturnType<typeof readDue>>[number];
+
+/** A sender that stopped midway may have sent; nobody can tell. */
+async function closeAbandoned(env: Env, now: number): Promise<void> {
+  await createD1DatabaseClient(env.DB).run(
+    compileD1Mutation(
+      update(schema.notification_deliveries, (columns) => ({
+        set: { status: "unknown", lease_token: null, updated_at: now },
+        where: and(
+          eq(columns.status, param("sending")),
+          lt(columns.lease_until, param(now)),
+        ),
+      })),
+      { tag: "notifications.deliveries.abandoned" },
+    ),
+  );
+}
+
+async function claim(
+  env: Env,
+  delivery: Delivery,
+  now: number,
+): Promise<string | null> {
+  const token = crypto.randomUUID();
+  const { meta } = await createD1DatabaseClient(env.DB).run(
+    compileD1Mutation(
+      update(schema.notification_deliveries, (columns) => ({
+        set: {
+          status: "sending",
+          attempts: delivery.attempts + 1,
+          lease_token: token,
+          lease_until: now + LEASE_SECONDS,
+          updated_at: now,
+        },
+        where: and(
+          eq(columns.id, param(delivery.id)),
+          eq(columns.status, param("pending")),
+          eq(columns.attempts, param(delivery.attempts)),
+        ),
+      })),
+      { tag: "notifications.deliveries.claim" },
+    ),
+  );
+  return meta.changes ? token : null;
+}
+
+async function settle(
+  env: Env,
+  delivery: Delivery,
+  token: string,
+  status: "pending" | "accepted" | "failed" | "unknown" | "canceled",
+  result: object,
+  retryAt?: number,
+): Promise<void> {
+  const now = Math.floor(appNow() / 1000);
+  await createD1DatabaseClient(env.DB).run(
+    compileD1Mutation(
+      update(schema.notification_deliveries, (columns) => ({
+        set: {
+          status,
+          result_json: JSON.stringify(result),
+          next_attempt_at: retryAt ?? columns.next_attempt_at,
+          lease_token: null,
+          lease_until: null,
+          updated_at: now,
+        },
+        where: and(
+          eq(columns.id, param(delivery.id)),
+          eq(columns.lease_token, param(token)),
+        ),
+      })),
+      { tag: "notifications.deliveries.settle" },
+    ),
+  );
+}
+
+async function teamSites(env: Env, teamId: string): Promise<Set<string>> {
+  const sites = scan(schema.sites);
+  const own = filter(sites, eq(sites.columns.team_id, param(teamId)));
+  const { results } = await createD1DatabaseClient(env.DB).all(
+    compileD1Query(project(own, { id: own.columns.id }), {
+      tag: "notifications.deliveries.team_sites",
+    }),
+  );
+  return new Set(results.map(({ id }) => String(id)));
+}
+
+/**
+ * What was allowed when it was queued has to be allowed still. Returns where to
+ * send it, or why not.
+ */
+async function destination(env: Env, delivery: Delivery, now: number) {
+  if (now - delivery.createdAt > STALE_SECONDS) return { reason: "stale" };
+  const rule = await getNotificationRule(env, delivery.ruleId);
+  if (
+    !rule ||
+    rule.teamId !== delivery.teamId ||
+    // A rule that is off can still be run by hand.
+    (!rule.enabled && !delivery.eventKey.includes(":manual:")) ||
+    !rule.recipient.channels?.includes(delivery.channelId)
+  ) {
+    return { reason: "rule_changed" };
+  }
+  const channel = await readChannelForSending(env, delivery.channelId);
+  if (
+    !channel ||
+    channel.teamId !== delivery.teamId ||
+    !channel.enabled ||
+    channel.targetVersion !== delivery.targetVersion
+  ) {
+    return { reason: "channel_changed" };
+  }
+  const { siteIds } = safeParseRecord(delivery.contentJson);
+  const own = await teamSites(env, delivery.teamId);
+  if (
+    !Array.isArray(siteIds) ||
+    !siteIds.every(
+      (id: string) =>
+        own.has(id) &&
+        (channel.siteIds === null || channel.siteIds.includes(id)),
+    )
+  ) {
+    return { reason: "out_of_scope" };
+  }
+  return { config: channel.config };
+}
+
+/** Seconds until the next attempt, or null when there is none. */
+function retryDelay(
+  result: NotificationSendResult,
+  provider: string,
+  attempt: number,
+): number | null {
+  // A webhook can tell a repeated delivery by its id, others cannot.
+  const again =
+    result.outcome === "retryable" ||
+    (result.outcome === "unknown" && provider === "webhook");
+  if (!again || attempt >= ATTEMPTS) return null;
+  const backoff = FIRST_RETRY_SECONDS * 2 ** (attempt - 1);
+  return Math.min(
+    STALE_SECONDS,
+    Math.max(
+      result.retryAfterSeconds ?? 0,
+      Math.ceil(backoff * (1 + Math.random() / 2)),
+    ),
+  );
+}
+
+async function send(
+  context: ScheduledTaskContext,
+  delivery: Delivery,
+  stats: DeliveryStats,
+): Promise<void> {
+  const { env, logger } = context;
+  const now = Math.floor(appNow() / 1000);
+  const token = await claim(env, delivery, now);
+  if (!token) return;
+  let target: Awaited<ReturnType<typeof destination>>;
+  try {
+    target = await destination(env, delivery, now);
+  } catch (error) {
+    // Nothing has left yet, so it can safely be tried again.
+    const isLast = delivery.attempts + 1 >= ATTEMPTS;
+    await settle(
+      env,
+      delivery,
+      token,
+      isLast ? "failed" : "pending",
+      { reason: "not_checked" },
+      isLast ? undefined : now + FIRST_RETRY_SECONDS,
+    );
+    throw error;
+  }
+  if ("reason" in target) {
+    await settle(env, delivery, token, "canceled", { reason: target.reason });
+    return;
+  }
+  if (!target.config) {
+    stats.failed += 1;
+    await settle(env, delivery, token, "failed", {
+      reason: "unreadable_settings",
+    });
+    return;
+  }
+  const content = safeParseRecord(delivery.contentJson);
+  const result = await sendToNotificationChannel(target.config, {
+    type: delivery.type as NotificationChannelMessage["type"],
+    id: delivery.id,
+    sentAt: new Date(appNow()).toISOString(),
+    title: String(content.title ?? ""),
+    text: String(content.summary ?? ""),
+  });
+  const delay = retryDelay(
+    result,
+    target.config.provider,
+    delivery.attempts + 1,
+  );
+  const status =
+    delay !== null
+      ? "pending"
+      : result.outcome === "accepted"
+        ? "accepted"
+        : result.outcome === "unknown"
+          ? "unknown"
+          : "failed";
+  await settle(
+    env,
+    delivery,
+    token,
+    status,
+    { outcome: result.outcome, status: result.status },
+    delay === null ? undefined : Math.floor(appNow() / 1000) + delay,
+  );
+  if (status === "accepted") stats.sent += 1;
+  else stats.failed += 1;
+  await logger.info("notification_delivery", "Notification delivery tried", {
+    deliveryId: delivery.id,
+    outcome: result.outcome,
+    status: result.status ?? null,
+  });
+}
+
+/** Sends what is due for channels, of one rule or of all. */
+export async function sendDueDeliveries(
+  context: ScheduledTaskContext,
+  ruleId?: string,
+): Promise<DeliveryStats> {
+  const { env, logger } = context;
+  const stats: DeliveryStats = { sent: 0, failed: 0 };
+  if (!notificationChannelsEnabled(env)) return stats;
+  const now = Math.floor(appNow() / 1000);
+  let due: Delivery[];
+  try {
+    await closeAbandoned(env, now);
+    due = await readDue(env, now, ruleId);
+  } catch (error) {
+    // Whoever called has done its work; what is queued waits.
+    await logger.error(
+      "notification_delivery_failed",
+      "Due notification deliveries could not be read",
+      { error: error instanceof Error ? error.name : "unknown" },
+    );
+    return stats;
+  }
+  for (let index = 0; index < due.length; index += CONCURRENCY) {
+    if (context.shouldStop?.()) break;
+    await Promise.all(
+      due.slice(index, index + CONCURRENCY).map(async (delivery) => {
+        try {
+          await send(context, delivery, stats);
+        } catch (error) {
+          // One that stays claimed is closed when its lease runs out.
+          stats.failed += 1;
+          await logger.error(
+            "notification_delivery_failed",
+            "Notification delivery failed",
+            {
+              deliveryId: delivery.id,
+              error: error instanceof Error ? error.name : "unknown",
+            },
+          );
+        }
+      }),
+    );
+  }
+  return stats;
+}
