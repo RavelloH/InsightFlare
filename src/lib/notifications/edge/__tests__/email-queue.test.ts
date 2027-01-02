@@ -398,6 +398,14 @@ describe("mail of rules goes through the queue", () => {
 
   it.each([
     [
+      "user_filter_excluded",
+      `UPDATE users SET notification_preferences_json = '{"emailScope":{"types":["report"]}}'`,
+    ],
+    [
+      "user_filter_excluded",
+      `UPDATE users SET notification_preferences_json = '{"emailScope":{"severities":[]}}'`,
+    ],
+    [
       "address_changed",
       "UPDATE users SET email = 'new@example.test' WHERE id = 'owner'",
     ],
@@ -429,14 +437,96 @@ describe("mail of rules goes through the queue", () => {
     expect(inbox().email).toEqual({ status: "skipped", reason });
   });
 
-  it("does not send a changed team address the old mail", async () => {
+  it.each([
+    ["the member takes it", ["health"], ["report"], 1, 0],
+    ["the channel takes it", ["report"], ["health"], 0, 1],
+  ])(
+    "sorts a member and a channel apart when only %s",
+    async (_who, member, team, mailed, posted) => {
+      const mail = await teamChannel();
+      await updateNotificationChannel(env, actor, mail.id, {
+        scope: { siteIds: null, types: team },
+      });
+      prefer({ emailScope: { types: member } });
+      await mixed(mail.id);
+      await tick();
+
+      expect(accounts()).toHaveLength(mailed);
+      expect(channels()).toHaveLength(posted);
+      expect(requests).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["critical", 2],
+    ["warning", 0],
+  ])("sends what is critical to who takes %s", async (severity, sent) => {
+    const mail = await teamChannel();
+    await updateNotificationChannel(env, actor, mail.id, {
+      scope: { siteIds: null, severities: [severity] },
+    });
+    prefer({ emailScope: { severities: [severity] } });
+    await mixed(mail.id);
+    await tick();
+
+    expect(requests).toHaveLength(sent);
+  });
+
+  it("does not send what a team channel stopped taking", async () => {
     const mail = await teamChannel();
     await teamOnly(mail.id);
     await queue();
     await updateNotificationChannel(env, actor, mail.id, {
-      config: { to: "other@example.test" },
-      confirmTargetChange: true,
+      scope: { siteIds: null, types: ["report"] },
     });
+
+    await send(NOW + 60);
+    expect(requests).toEqual([]);
+    expect(channels()).toMatchObject([{ status: "canceled" }]);
+  });
+
+  it.each([
+    ["types", { types: ["report"] }],
+    ["severities", { severities: [] }],
+  ])("queues nothing its %s leave out, then or later", async (_by, scope) => {
+    const mail = await teamChannel();
+    await updateNotificationChannel(env, actor, mail.id, {
+      scope: { siteIds: null, ...scope },
+    });
+    prefer({ emailScope: scope });
+    await mixed(mail.id);
+    await tick();
+
+    expect(accounts()).toEqual([]);
+    expect(channels()).toEqual([]);
+    expect(inbox().email).toEqual({
+      status: "skipped",
+      reason: "user_filter_excluded",
+    });
+
+    // Loosening is for what happens from now on.
+    await updateNotificationChannel(env, actor, mail.id, {
+      scope: { siteIds: null, types: null, severities: null },
+    });
+    prefer({});
+    await send(NOW + 60);
+    expect(requests).toEqual([]);
+  });
+
+  it("does not send a changed team address the old mail", async () => {
+    const mail = await teamChannel();
+    await teamOnly(mail.id);
+    await queue();
+    const move = (confirmTargetChange?: string) =>
+      updateNotificationChannel(env, actor, mail.id, {
+        config: { to: "other@example.test" },
+        confirmTargetChange,
+      });
+    const refusal = await move().then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    await move(/\((\w+)\)/u.exec(refusal)?.[1]);
 
     await send(NOW + 60);
     expect(requests).toEqual([]);

@@ -3,6 +3,7 @@ import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
+import { Clickable } from "@insightflare/ui/clickable";
 import { Field, FieldDescription, FieldLabel } from "@insightflare/ui/field";
 import { Input } from "@insightflare/ui/input";
 import {
@@ -14,7 +15,10 @@ import {
 } from "@insightflare/ui/select";
 import { RiAddLine } from "@remixicon/react";
 
-import { channelSeesSite } from "@/components/dashboard/admin/notification-channels/model";
+import {
+  channelSeesSite,
+  channelTakesType,
+} from "@/components/dashboard/admin/notification-channels/model";
 import type { DescribedRule } from "@/lib/ai/rule-description";
 import {
   buildTimeZoneOptions,
@@ -94,6 +98,7 @@ export function RuleFormFields({
   channels,
   channelNames,
   onCreateChannel,
+  onEditChannel,
   onChange,
   onEditFilter,
   onDescribed,
@@ -108,6 +113,7 @@ export function RuleFormFields({
   channels: NotificationChannel[];
   channelNames: Map<string, string>;
   onCreateChannel: () => void;
+  onEditChannel: (channel: NotificationChannel) => void;
   onChange: (patch: Partial<RuleFormState>) => void;
   /** The filter editor is a dialog of its own, next to this form. */
   onEditFilter: (conditionId: string) => void;
@@ -861,52 +867,75 @@ export function RuleFormFields({
                   <FieldDescription>{copy.teamChannelsHint}</FieldDescription>
                   {channels.length > 0 ? (
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {channels.map((channel) => (
-                        <label
-                          key={channel.id}
-                          className="flex min-w-0 items-center gap-3 border px-3 py-2 text-sm"
-                        >
-                          <Checkbox
-                            checked={form.channelIds.includes(channel.id)}
-                            // A chosen one can still be taken out.
-                            disabled={
-                              !form.channelIds.includes(channel.id) &&
-                              !channelSeesSite(channel, form.siteId)
-                            }
-                            onCheckedChange={(checked) =>
-                              onChange({
-                                channelIds: checked
-                                  ? [...form.channelIds, channel.id]
-                                  : form.channelIds.filter(
-                                      (id) => id !== channel.id,
-                                    ),
-                              })
-                            }
-                          />
-                          <span className="min-w-0">
-                            <span className="block truncate">
-                              {channel.name}
-                            </span>
-                            <AutoTransition
-                              as="span"
-                              className="block"
-                              transitionKey={
-                                channelSeesSite(channel, form.siteId)
-                                  ? "seen"
-                                  : "unseen"
-                              }
-                              duration={0.18}
-                              initial={false}
-                            >
-                              {channelSeesSite(channel, form.siteId) ? null : (
-                                <span className="block text-xs text-warning-text">
-                                  {copy.channelWithoutSite}
+                      {channels.map((channel) => {
+                        const chosen = form.channelIds.includes(channel.id);
+                        const seen = channelSeesSite(channel, form.siteId);
+                        const taken = channelTakesType(channel, form.type);
+                        const note = !seen
+                          ? copy.channelWithoutSite
+                          : !taken
+                            ? copy.channelSkipsType
+                            : channel.scope.severities
+                              ? copy.channelSomeSeverities
+                              : "";
+                        return (
+                          <div
+                            key={channel.id}
+                            className="min-w-0 border px-3 py-2 text-sm"
+                          >
+                            <label className="flex min-w-0 items-center gap-3">
+                              <Checkbox
+                                checked={chosen}
+                                // A chosen one can still be taken out.
+                                disabled={!chosen && (!seen || !taken)}
+                                onCheckedChange={(checked) =>
+                                  onChange({
+                                    channelIds: checked
+                                      ? [...form.channelIds, channel.id]
+                                      : form.channelIds.filter(
+                                          (id) => id !== channel.id,
+                                        ),
+                                  })
+                                }
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate">
+                                  {channel.name}
                                 </span>
-                              )}
-                            </AutoTransition>
-                          </span>
-                        </label>
-                      ))}
+                                <AutoTransition
+                                  as="span"
+                                  className="block"
+                                  transitionKey={note}
+                                  duration={0.18}
+                                  initial={false}
+                                >
+                                  {note ? (
+                                    <span className="block text-xs text-warning-text">
+                                      {note}
+                                    </span>
+                                  ) : null}
+                                </AutoTransition>
+                              </span>
+                            </label>
+                            <AutoResizer duration={0.2}>
+                              <AutoTransition
+                                transitionKey={seen && taken ? "fine" : "fix"}
+                                duration={0.18}
+                                initial={false}
+                              >
+                                {seen && taken ? null : (
+                                  <Clickable
+                                    className="block pt-1 pl-7 text-xs underline"
+                                    onClick={() => onEditChannel(channel)}
+                                  >
+                                    {copy.adjustChannel}
+                                  </Clickable>
+                                )}
+                              </AutoTransition>
+                            </AutoResizer>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : null}
                   <Button

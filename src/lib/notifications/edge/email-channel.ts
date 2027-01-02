@@ -14,9 +14,11 @@ import { decryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
+import { notificationChannelTarget } from "@/lib/notifications/channel-config";
 import type { NotificationChart } from "@/lib/notifications/chart";
 import { isValidEmail } from "@/lib/notifications/email-config";
 import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
+import { passesFilters } from "@/lib/notifications/filters";
 import { safeParseRecord } from "@/lib/notifications/json";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import { buildLocalizedNotificationMessageFields } from "@/lib/notifications/localized-message";
@@ -25,7 +27,11 @@ import {
   type NotificationMessageDraft,
 } from "@/lib/notifications/message";
 
-import { draftWithin, type InsightItems } from "./channel-deliveries";
+import {
+  draftWithin,
+  type InsightItems,
+  takesInsight,
+} from "./channel-deliveries";
 import type { NotificationLastDelivery } from "./channel-store";
 import type { NotificationRuleEvaluationResult } from "./evaluator";
 import type { NotificationSendResult } from "./outbound";
@@ -33,9 +39,8 @@ import type { NotificationPreferences } from "./preferences";
 import { buildResendFromAddress, sendResendOnce } from "./resend-client";
 import { readEmailConfig } from "./resend-sender";
 import type { NotificationRecipient, NotificationRule } from "./rule-store";
+import { takeConnectionTestTurn } from "./test-limit";
 
-// The shortest expiry KV accepts.
-const TEST_INTERVAL_SECONDS = 60;
 /** How far back the last email is looked for. */
 const RECENT_MESSAGES = 50;
 const LAST_EMAIL_STATUS: Record<string, NotificationLastDelivery["status"]> = {
@@ -48,6 +53,7 @@ const LAST_EMAIL_STATUS: Record<string, NotificationLastDelivery["status"]> = {
 const PREFERRED_NOT = new Set([
   "user_preference_disabled",
   "user_scope_excluded",
+  "user_filter_excluded",
 ]);
 
 /**
@@ -85,10 +91,23 @@ export async function emailMessageFor({
   const locale = preferences.emailLocale
     ? resolveNotificationLocale(preferences.emailLocale)
     : own;
-  if (siteIds === null && locale === own) return undefined;
+  const scope = preferences.emailScope;
+  const leavesOut =
+    !!evaluation.insights &&
+    !!items?.some((item) => !takesInsight(scope, item));
+  if (siteIds === null && locale === own && !leavesOut) return undefined;
 
-  const within = draftWithin(rule, evaluation, siteIds, draft, items);
-  if (!within) return null;
+  const visible = draftWithin(rule, evaluation, siteIds, draft, items);
+  if (!visible) return null;
+  const within = draftWithin(rule, evaluation, siteIds, draft, items, scope);
+  // Not worth writing out; the delivery says why it is skipped.
+  if (
+    !within ||
+    !passesFilters(scope, within.draft.type, within.draft.severity)
+  ) {
+    const { type, severity } = visible.draft;
+    return { ...message, type, severity };
+  }
   const data = { ...within.draft.data, ...(await overviewFor(locale)) };
   const localized = buildLocalizedNotificationMessageFields({
     draft: { ...within.draft, data },
@@ -97,6 +116,8 @@ export async function emailMessageFor({
   });
   return {
     ...message,
+    // Of what is left, not of everything in the inbox.
+    severity: within.draft.severity,
     title: localized.title,
     summary: localized.summary,
     bodyText: localized.bodyText,
@@ -125,14 +146,17 @@ export async function sendTestEmail(
   ) {
     throw new Error("System email is not configured");
   }
-  // Best effort: KV may let two near simultaneous tests through.
-  const key = `notification-email-test:${user.id}`;
-  if (await env.SITE_SETTINGS_KV?.get(key)) {
+  const turn = await takeConnectionTestTurn(env, {
+    userId: user.id,
+    teamId: null,
+    target: notificationChannelTarget({
+      provider: "email",
+      settings: { to: user.email },
+    }),
+  });
+  if (!turn) {
     throw new Error("Wait a minute before testing this channel again");
   }
-  await env.SITE_SETTINGS_KV?.put(key, "1", {
-    expirationTtl: TEST_INTERVAL_SECONDS,
-  });
   const { title, text } =
     NOTIFICATION_EMAIL_MESSAGES[resolveNotificationLocale(locale)].channelTest;
   const apiKey = await decryptNotificationSecret(

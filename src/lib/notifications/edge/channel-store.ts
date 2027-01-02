@@ -1,15 +1,18 @@
 import {
+  aggregate,
   and,
   compileD1Mutation,
   compileD1Query,
+  count,
   createD1DatabaseClient,
   deleteFrom,
   eq,
   filter,
   inList,
-  insert,
+  insertFromQuery,
   join,
   limit,
+  lt,
   param,
   project,
   scan,
@@ -41,18 +44,22 @@ import {
 } from "@/lib/notifications/channel-config";
 import { sendToNotificationChannel } from "@/lib/notifications/edge/channel-senders";
 import type { NotificationSendResult } from "@/lib/notifications/edge/outbound";
+import { takeConnectionTestTurn } from "@/lib/notifications/edge/test-limit";
 import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
+import {
+  filtersForWrite,
+  type NotificationFilters,
+  readFilter,
+} from "@/lib/notifications/filters";
 import { safeJsonStringify, safeParseRecord } from "@/lib/notifications/json";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 
 const CHANNELS_PER_OWNER = 100;
-// The shortest expiry KV accepts.
-const TEST_INTERVAL_SECONDS = 60;
 
 export type NotificationChannelOwner = { teamId: string } | { userId: string };
 
 /** Null means everything, including what is added later. */
-export interface NotificationChannelScope {
+export interface NotificationChannelScope extends NotificationFilters {
   /** Only personal channels choose teams. */
   teamIds: string[] | null;
   siteIds: string[] | null;
@@ -132,7 +139,16 @@ function ids(value: unknown): string[] | null {
 
 function readScope(json: string): NotificationChannelScope {
   const raw = safeParseRecord(json);
-  return { teamIds: ids(raw.teamIds), siteIds: ids(raw.siteIds) };
+  // A scope that is not one at all takes nothing.
+  if (!("siteIds" in raw)) {
+    return { teamIds: [], siteIds: [], types: [], severities: [] };
+  }
+  return {
+    teamIds: ids(raw.teamIds),
+    siteIds: ids(raw.siteIds),
+    types: readFilter(raw.types),
+    severities: readFilter(raw.severities),
+  };
 }
 
 async function getRow(env: Env, channelId: string) {
@@ -255,7 +271,10 @@ export async function scopeForWrite(
   actor: Actor,
   owner: NotificationChannelOwner,
   input: unknown,
-): Promise<NotificationChannelScope> {
+): Promise<
+  Pick<NotificationChannelScope, "teamIds" | "siteIds"> &
+    Partial<NotificationFilters>
+> {
   const raw = safeParseRecord(input);
   // Reaching all teams, also later ones, has to be said.
   if ("userId" in owner && raw.teamIds === undefined) {
@@ -263,6 +282,7 @@ export async function scopeForWrite(
   }
   const teamIds = selection(raw.teamIds, "teamIds");
   const siteIds = selection(raw.siteIds, "siteIds");
+  const filters = filtersForWrite(raw);
   if ("teamId" in owner) {
     if (teamIds) throw new Error("Invalid notification channel scope.teamIds");
     for (const siteId of siteIds ?? []) {
@@ -270,7 +290,7 @@ export async function scopeForWrite(
         throw new Error("Forbidden");
       }
     }
-    return { teamIds: null, siteIds };
+    return { teamIds: null, siteIds, ...filters };
   }
   for (const teamId of teamIds ?? []) {
     if (!(await isTeamMemberOrOwner(env, teamId, owner.userId))) {
@@ -280,7 +300,7 @@ export async function scopeForWrite(
   for (const siteId of siteIds ?? []) {
     if (!(await canReadSite(env, actor, siteId))) throw new Error("Forbidden");
   }
-  return { teamIds, siteIds };
+  return { teamIds, siteIds, ...filters };
 }
 
 function nameForWrite(value: unknown): string {
@@ -357,10 +377,6 @@ export async function createNotificationChannel(
   if (input.provider === ("teamId" in owner ? "bark" : "email")) {
     throw new Error("Invalid notification channel provider");
   }
-  const existing = await listNotificationChannels(env, actor, owner);
-  if (existing.length >= CHANNELS_PER_OWNER) {
-    throw new Error("Too many notification channels");
-  }
   const config = parseNotificationChannelConfig(
     input.provider,
     safeParseRecord(input.config),
@@ -368,31 +384,52 @@ export async function createNotificationChannel(
   const scope = await scopeForWrite(env, actor, owner, input.scope);
   const id = crypto.randomUUID();
   const now = Math.floor(appNow() / 1000);
-  await database(env).run(
+  const values = {
+    id: param(id),
+    team_id: param("teamId" in owner ? owner.teamId : null),
+    user_id: param("userId" in owner ? owner.userId : null),
+    created_by_user_id: param(actor.user.id),
+    name: param(nameForWrite(input.name)),
+    provider: param(config.provider),
+    enabled: param(input.enabled === false ? 0 : 1),
+    config_encrypted: param(
+      await encryptNotificationSecret(env, safeJsonStringify(config.settings)),
+    ),
+    target_hint: param(notificationChannelHint(config)),
+    scope_json: param(
+      safeJsonStringify({ types: null, severities: null, ...scope }),
+    ),
+    locale: param(textForWrite(input.locale)),
+    time_zone: param(textForWrite(input.timeZone)),
+    disclosure: param(disclosureForWrite(input.disclosure)),
+    created_at: param(now),
+    updated_at: param(now),
+  };
+  // Counted in the statement that inserts, so that two cannot take one place.
+  const rows = channelRows();
+  const owned = aggregate(
+    filter(
+      rows,
+      "teamId" in owner
+        ? eq(rows.columns.teamId, param(owner.teamId))
+        : eq(rows.columns.userId, param(owner.userId)),
+    ),
+    { groupBy: {}, aggregates: { total: count() } },
+  );
+  const result = await database(env).run(
     compileD1Mutation(
-      insert(schema.notification_channels, {
-        id,
-        team_id: "teamId" in owner ? owner.teamId : null,
-        user_id: "userId" in owner ? owner.userId : null,
-        created_by_user_id: actor.user.id,
-        name: nameForWrite(input.name),
-        provider: config.provider,
-        enabled: input.enabled === false ? 0 : 1,
-        config_encrypted: await encryptNotificationSecret(
-          env,
-          safeJsonStringify(config.settings),
+      insertFromQuery(
+        schema.notification_channels,
+        Object.keys(values) as Array<keyof typeof values>,
+        project(
+          filter(owned, lt(owned.columns.total, param(CHANNELS_PER_OWNER))),
+          values,
         ),
-        target_hint: notificationChannelHint(config),
-        scope_json: safeJsonStringify(scope),
-        locale: textForWrite(input.locale),
-        time_zone: textForWrite(input.timeZone),
-        disclosure: disclosureForWrite(input.disclosure),
-        created_at: now,
-        updated_at: now,
-      }),
+      ),
       { tag: "notifications.channels.insert" },
     ),
   );
+  if (!result.meta.changes) throw new Error("Too many notification channels");
   return readChannel(env, id);
 }
 
@@ -412,6 +449,25 @@ async function savedConfig(
   } catch {
     return null;
   }
+}
+
+async function targetConfirmation(
+  row: ChannelRow,
+  config: NotificationChannelConfig,
+): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(
+      JSON.stringify([
+        row.id,
+        row.configVersion,
+        notificationChannelTarget(config),
+      ]),
+    ),
+  );
+  return Array.from(new Uint8Array(digest, 0, 16), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 /** A channel as it is now, for something that is about to be sent to it. */
@@ -467,11 +523,16 @@ export async function updateNotificationChannel(
     const moved =
       !saved ||
       notificationChannelTarget(saved) !== notificationChannelTarget(config);
-    if (moved && input.confirmTargetChange !== true) {
-      const used = (await rulesUsing(env, [channelId])).get(channelId);
+    if (moved) {
+      // Holds for this target and this state of the channel only.
+      const confirmation = await targetConfirmation(row, config);
+      const used =
+        input.confirmTargetChange === confirmation
+          ? undefined
+          : (await rulesUsing(env, [channelId])).get(channelId);
       if (used) {
         throw new Error(
-          `Confirm the new target: ${used.length} rules will send there`,
+          `Confirm the new target (${confirmation}): ${used.length} rules will send there`,
         );
       }
     }
@@ -503,9 +564,12 @@ export async function updateNotificationChannel(
       : {}),
     ...(input.scope !== undefined
       ? {
-          scope_json: safeJsonStringify(
-            await scopeForWrite(env, actor, owner, input.scope),
-          ),
+          scope_json: safeJsonStringify({
+            // Whoever does not name these leaves them as saved.
+            types: readScope(row.scopeJson).types,
+            severities: readScope(row.scopeJson).severities,
+            ...(await scopeForWrite(env, actor, owner, input.scope)),
+          }),
         }
       : {}),
     ...(input.locale !== undefined
@@ -549,14 +613,14 @@ export async function testNotificationChannel(
   if (!config) {
     throw new Error("Notification channel settings can no longer be read");
   }
-  // Best effort: KV may let two near simultaneous tests through.
-  const key = `notification-channel-test:${channelId}`;
-  if (await env.SITE_SETTINGS_KV?.get(key)) {
+  const turn = await takeConnectionTestTurn(env, {
+    userId: actor.user.id,
+    teamId: row.teamId,
+    target: notificationChannelTarget(config),
+  });
+  if (!turn) {
     throw new Error("Wait a minute before testing this channel again");
   }
-  await env.SITE_SETTINGS_KV?.put(key, "1", {
-    expirationTtl: TEST_INTERVAL_SECONDS,
-  });
   const { title, text } =
     NOTIFICATION_EMAIL_MESSAGES[resolveNotificationLocale(row.locale)]
       .channelTest;
@@ -606,6 +670,8 @@ export interface SendingChannel {
   timeZone: string;
   /** Null for every site of the team. */
   siteIds: string[] | null;
+  types: string[] | null;
+  severities: string[] | null;
   targetVersion: number;
 }
 
@@ -632,11 +698,14 @@ export async function listSendingChannels(
 }
 
 function toSendingChannel(row: ChannelRow): SendingChannel {
+  const { siteIds, types, severities } = readScope(row.scopeJson);
   return {
     id: String(row.id),
     locale: row.locale,
     timeZone: row.timeZone,
-    siteIds: readScope(row.scopeJson).siteIds,
+    siteIds,
+    types,
+    severities,
     targetVersion: row.targetVersion,
   };
 }

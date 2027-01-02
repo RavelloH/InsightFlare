@@ -121,7 +121,7 @@ function ChannelForm({
       : initial;
   });
   const [saving, setSaving] = useState(false);
-  const [confirmTarget, setConfirmTarget] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState("");
   const change = (patch: Partial<ChannelFormState>) => {
     setForm((current) => ({ ...current, ...patch }));
   };
@@ -164,7 +164,7 @@ function ChannelForm({
     } catch (error) {
       const problem = channelProblem(error);
       if (problem.kind === "confirmTarget") {
-        setConfirmTarget(true);
+        setConfirmTarget(problem.confirmation);
       } else if (problem.kind === "field") {
         const names: Record<string, string> = copy.fields;
         toast.error(

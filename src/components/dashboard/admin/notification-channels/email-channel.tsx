@@ -45,8 +45,9 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import type { NotificationSendResult } from "@/lib/notifications/edge/outbound";
 
 import { type ChannelDialogProps, LANGUAGE_NAMES } from "./channel-dialog";
-import { channelProblem } from "./model";
+import { channelProblem, filterForm, filterPayload } from "./model";
 import { ScopeFields, type ScopeValue } from "./scope-fields";
+import { filterSummary } from "./summary";
 
 const ACCOUNT_LANGUAGE = "account";
 
@@ -123,6 +124,7 @@ export function EmailChannelRow(props: EmailChannelProps) {
         {siteIds === null
           ? copy.allSites
           : formatI18nTemplate(copy.siteCount, { count: siteIds.length })}
+        {filterSummary(copy, preferences.emailScope)}
       </TableCell>
       <TableCell>
         <Badge variant={preferences.email ? "secondary" : "outline"}>
@@ -211,6 +213,7 @@ function EmailChannelForm({
       teams.some((team) => team.id === id),
     ),
     siteIds: preferences.emailScope.siteIds ?? [],
+    ...filterForm(preferences.emailScope),
   }));
   const [scopeChanged, setScopeChanged] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -236,6 +239,7 @@ function EmailChannelForm({
                   emailScope: {
                     teamIds: scope.allTeams ? null : scope.teamIds,
                     siteIds: scope.siteIds.length ? scope.siteIds : null,
+                    ...filterPayload(scope),
                   },
                 }
               : {}),

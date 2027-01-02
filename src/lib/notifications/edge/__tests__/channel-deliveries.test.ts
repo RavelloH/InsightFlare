@@ -88,15 +88,18 @@ afterEach(() => {
   db.close();
 });
 
-function found(id: string, site = "site-1") {
+/** An insight of severity "success", or with `bad` of severity "warning". */
+function found(id: string, site = "site-1", bad = false) {
   db.prepare(
     `INSERT INTO site_insights (id, site_id, family, direction, status,
        important, start_day, last_day, time_zone, data_json, created_at,
        updated_at)
-     VALUES (?, ?, 'traffic', 'up', 'open', 0, ?, ?, 'UTC', ?, 0, 0)`,
+     VALUES (?, ?, 'traffic', ?, 'open', ?, ?, ?, 'UTC', ?, 0, 0)`,
   ).run(
     id,
     site,
+    bad ? "down" : "up",
+    bad ? 1 : 0,
     YESTERDAY,
     YESTERDAY,
     JSON.stringify({
@@ -242,6 +245,63 @@ describe("what is queued for the channels of a rule", () => {
         [two.id, ["two.example"]],
       ]),
     );
+  });
+
+  const taking = async (name: string, scope: Record<string, unknown>) => {
+    const created = await channel(name);
+    await updateNotificationChannel(env, actor, created.id, {
+      scope: { siteIds: null, ...scope },
+    });
+    return created;
+  };
+
+  it("leaves out each insight a channel does not take, and no other", async () => {
+    const calm = await taking("Calm", { severities: ["success"] });
+    await rule([calm.id]);
+    found("a", "site-1", true);
+    found("b", "site-2");
+    await tick();
+    expect(deliveries()).toMatchObject([{ sites: ["two.example"] }]);
+
+    // The one left out does not weigh on what comes later.
+    db.exec(`UPDATE site_insight_settings SET last_day = ${YESTERDAY + 1}`);
+    found("c");
+    await tick(NOW + 24 * HOUR);
+    expect(deliveries().map(({ sites }) => sites)).toEqual([
+      ["two.example"],
+      ["one.example"],
+    ]);
+  });
+
+  it.each([
+    ["type", { types: ["report"] }],
+    ["severity", { severities: ["critical"] }],
+  ])("is done with what every channel leaves out by %s", async (_, scope) => {
+    const ops = await taking("Ops", scope);
+    const created = await rule([ops.id]);
+    found("a");
+    await tick();
+    expect(deliveries()).toEqual([]);
+    expect(await getNotificationRule(env, created.id)).toMatchObject({
+      lastTriggeredAt: NOW,
+      state: { insight: { cursor: 1 } },
+    });
+
+    await updateNotificationChannel(env, actor, ops.id, {
+      scope: { siteIds: null, types: null, severities: null },
+    });
+    db.exec(`UPDATE site_insight_settings SET last_day = ${YESTERDAY + 1}`);
+    await tick(NOW + 24 * HOUR);
+    expect(deliveries()).toEqual([]);
+  });
+
+  it("sends nothing to a channel whose scope cannot be read", async () => {
+    const ops = await channel("Ops");
+    await rule([ops.id]);
+    db.exec("UPDATE notification_channels SET scope_json = '{broken'");
+    found("a");
+    await tick();
+    expect(deliveries()).toEqual([]);
   });
 
   it("drops a site that a channel has lost since the rule was saved", async () => {
@@ -597,6 +657,35 @@ describe("the own channels of a member", () => {
       status: "success",
       summary: { messagesCreated: 0 },
     });
+  });
+
+  it("filters each insight of own channels and account mail", async () => {
+    await upsertConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY, {
+      enabled: true,
+      provider: "resend",
+      fromEmail: "from@example.test",
+      resend: {
+        apiKeyEncrypted: await encryptNotificationSecret(env, "re_key"),
+        configured: true,
+      },
+    });
+    db.prepare(
+      "UPDATE users SET notification_preferences_json = ? WHERE id = 'member'",
+    ).run(JSON.stringify({ emailScope: { severities: ["success"] } }));
+    await own({ teamIds: null, severities: ["success"] });
+    await forMembers();
+    found("a", "site-1", true);
+    found("b", "site-2");
+    await tick();
+
+    expect(deliveries()).toMatchObject([{ sites: ["two.example"] }]);
+    const mail = String(
+      db
+        .prepare("SELECT request_json AS r FROM notification_account_emails")
+        .get()!.r,
+    );
+    expect(mail).toContain("two.example");
+    expect(mail).not.toContain("one.example");
   });
 
   it("takes only the sites and teams it was given", async () => {

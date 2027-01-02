@@ -8,7 +8,15 @@ import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationChart } from "@/lib/notifications/chart";
-import { insightMessageDraft } from "@/lib/notifications/insight-message";
+import {
+  type NotificationFilters,
+  passesFilters,
+  takesType,
+} from "@/lib/notifications/filters";
+import {
+  insightMessageDraft,
+  severityOf,
+} from "@/lib/notifications/insight-message";
 import { safeJsonStringify } from "@/lib/notifications/json";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
 import type { NotificationMessageDraft } from "@/lib/notifications/message";
@@ -39,6 +47,12 @@ const seesAll = (
 
 type Insights = NonNullable<TriggeredEvaluation["insights"]>;
 
+/** Each insight on its own: one left out must not speak for the rest. */
+export const takesInsight = (
+  filters: NotificationFilters,
+  item: InsightItems[number],
+) => passesFilters(filters, "insight", severityOf([item]));
+
 /** A run done again may have more to tell than the one that broke off. */
 export const deliveryKey = (
   eventKey: string,
@@ -63,26 +77,35 @@ async function channelDrafts(
     draft: NotificationMessageDraft | null;
     /** The sites the draft is about. */
     siteIds: string[];
+    /** Whether its filters left out everything there was for it. */
+    excluded: boolean;
   }[]
 > {
   if (!insights) {
-    return channels.map((channel) => ({
-      channel,
-      draft: seesAll(rule, channel) ? message : null,
-      siteIds: rule.siteId ? [rule.siteId] : [],
-    }));
+    return channels.map((channel) => {
+      const taken = passesFilters(channel, message.type, message.severity);
+      const seen = seesAll(rule, channel);
+      return {
+        channel,
+        draft: seen && taken ? message : null,
+        siteIds: rule.siteId ? [rule.siteId] : [],
+        excluded: seen && !taken,
+      };
+    });
   }
   const unheard = await readUnheardInsights(env, rule, insights, "channel");
   const heard = heardUntil(insights);
   return channels.map((channel) => {
-    const items = unheard(channel.id).filter(
+    const seen = unheard(channel.id).filter(
       ({ siteId }) =>
         channel.siteIds === null || channel.siteIds.includes(siteId),
     );
+    const items = seen.filter((item) => takesInsight(channel, item));
     return {
       channel,
       draft: insightMessageDraft(rule, items, heard),
       siteIds: [...new Set(items.map(({ siteId }) => siteId))],
+      excluded: seen.length > 0 && items.length === 0,
     };
   });
 }
@@ -166,19 +189,30 @@ async function queue(
 /**
  * Keeps what the channels of a rule are to be told. Returns how many channels
  * have it, whether it was written now or by an earlier run of the same event.
+ * `onExcluded` hears how many were left out by their own filters, which is
+ * settled and not to be told later.
  */
 export async function queueChannelDeliveries(
   env: Env,
   run: QueueRun,
+  onExcluded?: (channels: number) => void,
 ): Promise<number> {
   const { rule, evaluation } = run;
-  const channels = await listSendingChannels(
+  // Sorted by type before anything is read or written out for them.
+  const listed = await listSendingChannels(
     env,
     rule.teamId,
     rule.recipient.channels ?? [],
   );
-  if (channels.length === 0) return 0;
-  const drafts = await channelDrafts(env, rule, evaluation, channels);
+  const channels = listed.filter((channel) => takesType(channel, rule.type));
+  const drafts = channels.length
+    ? await channelDrafts(env, rule, evaluation, channels)
+    : [];
+  onExcluded?.(
+    listed.length -
+      channels.length +
+      drafts.filter(({ excluded }) => excluded).length,
+  );
   return queue(
     env,
     run,
@@ -204,10 +238,13 @@ export function draftWithin(
   draft: NotificationMessageDraft,
   /** The insights the draft was made of. */
   items?: InsightItems,
+  filters?: NotificationFilters,
 ): { draft: NotificationMessageDraft; siteIds: string[] } | null {
   if (insights && items) {
     const seen = items.filter(
-      ({ siteId }) => siteIds === null || siteIds.includes(siteId),
+      (item) =>
+        (siteIds === null || siteIds.includes(item.siteId)) &&
+        (!filters || takesInsight(filters, item)),
     );
     const own = insightMessageDraft(rule, seen, heardUntil(insights));
     return own
@@ -238,14 +275,16 @@ export async function queuePersonalDeliveries(
     env,
     run,
     channels.flatMap((channel) => {
+      if (!takesType(channel, rule.type)) return [];
       const own = draftWithin(
         rule,
         run.evaluation,
         channel.siteIds,
         draft,
         items,
+        channel,
       );
-      return own
+      return own && passesFilters(channel, own.draft.type, own.draft.severity)
         ? {
             channel,
             ...own,

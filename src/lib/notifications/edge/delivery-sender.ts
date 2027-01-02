@@ -26,6 +26,7 @@ import {
   type NotificationDisclosure,
 } from "@/lib/notifications/channel-content";
 import type { NotificationEmailConfig } from "@/lib/notifications/email-config";
+import { passesFilters } from "@/lib/notifications/filters";
 import { safeParseRecord } from "@/lib/notifications/json";
 import {
   NO_NOTIFICATION_PLACES,
@@ -424,7 +425,11 @@ async function destination(
   ) {
     return { reason: "rule_changed" };
   }
-  const { siteIds } = safeParseRecord(delivery.contentJson);
+  const { siteIds, severity } = safeParseRecord(delivery.contentJson);
+  // Narrowed since it was queued.
+  if (!passesFilters(channel, delivery.type, String(severity))) {
+    return { reason: "filtered" };
+  }
   const own = await teamSites(env, delivery.teamId);
   if (
     !Array.isArray(siteIds) ||

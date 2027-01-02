@@ -58,7 +58,12 @@ describe("notification preferences", () => {
     expect(merged).toEqual({
       inApp: true,
       email: true,
-      emailScope: { teamIds: null, siteIds: null },
+      emailScope: {
+        teamIds: null,
+        siteIds: null,
+        types: null,
+        severities: null,
+      },
       emailLocale: "",
       webPush: true,
       attention: {
@@ -89,11 +94,29 @@ describe("notification preferences", () => {
     });
   });
 
+  it("keeps the filters when only the sites are given", () => {
+    const filters = { types: ["report"], severities: ["warning"] };
+    const merged = mergeNotificationPreferencesUpdate(
+      { emailScope: { teamIds: null, siteIds: null, ...filters } },
+      { emailScope: { teamIds: null, siteIds: ["site-1"] } },
+    );
+    expect(merged.emailScope).toEqual({
+      teamIds: null,
+      siteIds: ["site-1"],
+      ...filters,
+    });
+  });
+
   it("takes an unreadable email range as nothing", () => {
     for (const emailScope of ["all", false, []]) {
       expect(
         normalizeNotificationPreferences({ emailScope }).emailScope,
-      ).toEqual({ teamIds: [], siteIds: [] });
+      ).toEqual({
+        teamIds: [],
+        siteIds: [],
+        types: [],
+        severities: [],
+      });
     }
   });
 
@@ -190,7 +213,12 @@ describe("notification preferences", () => {
       JSON.stringify({
         inApp: true,
         email: true,
-        emailScope: { teamIds: null, siteIds: null },
+        emailScope: {
+          teamIds: null,
+          siteIds: null,
+          types: null,
+          severities: null,
+        },
         emailLocale: "",
         webPush: false,
         attention: {

@@ -10,6 +10,7 @@ import type { ScheduledTaskLogger } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
 import type { Locale } from "@/lib/i18n/config";
 import type { NotificationEmailConfig } from "@/lib/notifications/email-config";
+import { passesFilters } from "@/lib/notifications/filters";
 import { safeJsonStringify } from "@/lib/notifications/json";
 import {
   NO_NOTIFICATION_PLACES,
@@ -134,6 +135,8 @@ export async function accountEmailRefusal(
   const scope = preferences.emailScope;
   if (scope.teamIds && !scope.teamIds.includes(row.teamId))
     return "user_scope_excluded";
+  if (!passesFilters(scope, content.type, content.severity))
+    return "user_filter_excluded";
   const siteIds = notificationSiteIds(content);
   // No sites named means numbers of all of them.
   if (siteIds.length === 0)

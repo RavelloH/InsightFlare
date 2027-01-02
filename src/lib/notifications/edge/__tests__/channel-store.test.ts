@@ -90,6 +90,17 @@ function stored(sql: string) {
     .map((row) => ({ ...row }));
 }
 
+/** Saves a new target, giving back what the server asked to have. */
+async function movedTarget(
+  save: (confirmation?: string) => Promise<unknown>,
+): Promise<string> {
+  const refusal = await save().then(
+    () => "",
+    (error: Error) => error.message,
+  );
+  return /Confirm the new target \((\w+)\)/u.exec(refusal)?.[1] ?? "";
+}
+
 describe("notification channels", () => {
   it("keeps credentials encrypted and out of every answer", async () => {
     const channel = await webhook();
@@ -211,11 +222,22 @@ describe("notification channels", () => {
       updateNotificationChannel(env, owner, channel.id, {
         config: { chatId: "222222" },
       }),
-    ).rejects.toThrow("Confirm the new target: 1 rules");
-    const moved = await updateNotificationChannel(env, owner, channel.id, {
-      config: { chatId: "222222" },
-      confirmTargetChange: true,
-    });
+    ).rejects.toThrow("Confirm the new target (");
+    const move = (confirmTargetChange?: string | boolean) =>
+      updateNotificationChannel(env, owner, channel.id, {
+        config: { chatId: "222222" },
+        confirmTargetChange,
+      });
+    const confirmation = await movedTarget(move);
+    // Neither a bare yes nor one given for another target.
+    await expect(move(true)).rejects.toThrow("Confirm the new target");
+    await expect(
+      updateNotificationChannel(env, owner, channel.id, {
+        config: { chatId: "333333" },
+        confirmTargetChange: confirmation,
+      }),
+    ).rejects.toThrow("Confirm the new target");
+    const moved = await move(confirmation);
     expect(moved).toMatchObject({ configVersion: 3, targetVersion: 2 });
     await expect(
       updateNotificationChannel(env, owner, channel.id, {
@@ -507,5 +529,67 @@ describe("notification channel admin route", () => {
     expect((await call("u", "DELETE")).status).toBe(400);
     expect((await call("u", "DELETE", `?id=${id}`)).status).toBe(200);
     expect((await call("u", "DELETE", `?id=${id}`)).status).toBe(404);
+  });
+
+  const scopes = () =>
+    stored("SELECT scope_json AS s FROM notification_channels").map((row) =>
+      JSON.parse(String(row.s)),
+    );
+
+  it("saves only known types and severities", async () => {
+    for (const scope of [
+      { types: ["system"] },
+      { types: "report" },
+      { severities: ["fatal"] },
+    ]) {
+      await expect(webhook({ scope })).rejects.toThrow("scope.");
+    }
+    expect(scopes()).toEqual([]);
+
+    await webhook();
+    await webhook({ scope: { types: [], severities: ["info", "info"] } });
+    expect(scopes()).toMatchObject([
+      { types: null, severities: null },
+      { types: [], severities: ["info"] },
+    ]);
+  });
+
+  it("keeps the filters of a client that only sends sites", async () => {
+    const channel = await webhook({
+      scope: { types: ["report"], severities: ["warning"] },
+    });
+    const save = (scope: Record<string, unknown>) =>
+      updateNotificationChannel(env, owner, channel.id, { scope });
+
+    expect((await save({ siteIds: ["s1"] })).scope).toMatchObject({
+      siteIds: ["s1"],
+      types: ["report"],
+      severities: ["warning"],
+    });
+    expect((await save({ siteIds: null, types: null })).scope).toMatchObject({
+      types: null,
+      severities: ["warning"],
+    });
+    await expect(save({ siteIds: null, types: ["later"] })).rejects.toThrow(
+      "scope.types",
+    );
+  });
+
+  it("reads filters nobody can understand as nothing", async () => {
+    await webhook();
+    database.exec(
+      `UPDATE notification_channels SET scope_json =
+       '{"teamIds":null,"siteIds":null,"types":"report","severities":[1]}'`,
+    );
+    const [read] = await listNotificationChannels(env, owner, team);
+    expect(read!.scope).toMatchObject({ types: [], severities: [] });
+  });
+
+  it("keeps to the quota however many ask at once", async () => {
+    const asked = await Promise.allSettled(
+      Array.from({ length: 104 }, () => webhook()),
+    );
+    expect(asked.filter(({ status }) => status === "rejected")).toHaveLength(4);
+    expect(scopes()).toHaveLength(100);
   });
 });
