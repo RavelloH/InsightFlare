@@ -199,11 +199,11 @@ export async function resetAiRequestData(
     },
     {
       sql:
-        "INSERT INTO ai_cf_sites (site_pk, site_id, reset_hour) SELECT site_pk, site_id, ? " +
+        "INSERT INTO ai_cf_sites (site_pk, site_id, reset_hour, settings_nonce) SELECT site_pk, site_id, ?, hex(randomblob(16)) " +
         "FROM ai_request_server_sites WHERE site_pk IN (" +
         currentSite +
         ") " +
-        "ON CONFLICT(site_pk) DO UPDATE SET reset_hour = MAX(ai_cf_sites.reset_hour, excluded.reset_hour)",
+        "ON CONFLICT(site_pk) DO UPDATE SET reset_hour = MAX(ai_cf_sites.reset_hour, excluded.reset_hour), settings_nonce = hex(randomblob(16))",
       bindings: [Math.floor(now / 3_600_000) + 1, ...bindings],
       tag: "ai_requests.reset.cloudflare_cutoff",
     },

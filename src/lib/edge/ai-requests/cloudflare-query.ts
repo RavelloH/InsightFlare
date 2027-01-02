@@ -45,7 +45,12 @@ export interface CloudflareCapability {
 }
 
 export type CloudflareFailure =
-  "credentials" | "rate_limited" | "incompatible" | "upstream" | "truncated";
+  | "stale_binding"
+  | "credentials"
+  | "rate_limited"
+  | "incompatible"
+  | "upstream"
+  | "truncated";
 export class CloudflareSyncError extends Error {
   constructor(
     readonly code: CloudflareFailure,

@@ -101,7 +101,15 @@ CREATE TABLE ai_cf_hour_state (
 CREATE TABLE ai_cf_sites (
   site_pk INTEGER PRIMARY KEY REFERENCES site_identities(site_pk),
   site_id TEXT NOT NULL UNIQUE REFERENCES sites(id) ON DELETE CASCADE,
-  reset_hour INTEGER NOT NULL DEFAULT 0
+  reset_hour INTEGER NOT NULL DEFAULT 0,
+  settings_nonce TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE ai_cf_source_changes (
+  host_id INTEGER NOT NULL REFERENCES ai_cf_hosts(id) ON DELETE CASCADE,
+  from_hour INTEGER NOT NULL,
+  is_primary INTEGER NOT NULL CHECK (is_primary IN (0,1)),
+  PRIMARY KEY (host_id, from_hour)
 );
 
 CREATE TABLE ai_request_buffer_cleanup (
@@ -1291,4 +1299,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0072_notification_channels.sql'),
   ('0073_notification_deliveries.sql'),
   ('0074_ai_request_ingestion.sql'),
-  ('0075_ai_cloudflare_snapshots.sql');
+  ('0075_ai_cloudflare_snapshots.sql'),
+  ('0076_ai_cf_primary_history.sql');

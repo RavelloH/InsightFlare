@@ -313,6 +313,122 @@ describe("Cloudflare AI requests", () => {
     }
   });
 
+  it("keeps a leased binding and backfill progress across a mid-hour primary change", async () => {
+    const sqlite = createMigratedDatabase();
+    try {
+      sqlite.exec(
+        "PRAGMA foreign_keys=ON; INSERT INTO users(id,email) VALUES ('owner','owner@example.com'); INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('team','Team','team','owner'); INSERT INTO sites(id,team_id,name,domain) VALUES ('site','team','Docs','docs.example.com');",
+      );
+      const env = {
+        DB: createSqliteD1Database(sqlite),
+        MAIN_SECRET: "synthetic",
+      } as Env;
+      const db = createDatabaseRuntime(env.DB);
+      const target = { siteId: "site", teamId: "team", domain: host };
+      let duringProbe: (() => void | Promise<void>) | undefined;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (_url, init) => {
+          if (String(init?.body).includes("availableFields"))
+            return wrap({ settings: { httpRequestsAdaptiveGroups: settings } });
+          const callback = duringProbe;
+          duringProbe = undefined;
+          await callback?.();
+          return graph([]);
+        }),
+      );
+      const save = (primary: boolean, at: number, credential?: string) =>
+        attachCloudflareSite(
+          env,
+          target,
+          { zoneId, token: credential, hosts: [host], primary },
+          at,
+        );
+      await save(true, td - 2 * HOUR_MS, token);
+      const at = td + 35 * 60_000;
+      const active = () =>
+        sqlite
+          .prepare(
+            "SELECT id, site_pk, initial_hour, recent_backfill_hour, backfill_hour, revision, lease_until_ms FROM ai_cf_hosts WHERE active = 1",
+          )
+          .get()!;
+      const lease = await claimCloudflareHost(db, Number(active().id), at);
+      const before = active();
+      const source = async (bucket: number) =>
+        (
+          await readPrimaryAiRequestHour(db, {
+            sitePk: Number(before.site_pk),
+            hostname: host,
+            hour: bucket,
+          })
+        )?.source;
+      await save(false, at);
+      expect(active()).toEqual(before);
+      expect(await source(hour)).toBe("cloudflare");
+      expect(await source(hour + 1)).toBe("server");
+      for (const primary of [true, true, false]) await save(primary, at + 1000);
+      expect(active()).toEqual(before);
+      expect(await source(hour + 1)).toBe("server");
+      const snapshot = await fetchCloudflareHour({
+        ...window,
+        capability: caps,
+        fetcher: async () => graph([group("/history")]),
+      });
+      expect(
+        await publishCloudflareSnapshot(db, lease!, {
+          hour,
+          from: td,
+          until: td + HOUR_MS,
+          now: at + 1500,
+          sampling: snapshot.sampling,
+          blocks: encodeGroupedRequestBlocks(snapshot.rows),
+        }),
+      ).toBe(true);
+      expect(
+        await readPrimaryAiRequestHour(db, {
+          sitePk: Number(before.site_pk),
+          hostname: host,
+          hour,
+        }),
+      ).toMatchObject({
+        source: "cloudflare",
+        requests: 3,
+        coverageFrom: td,
+        coverageUntil: td + HOUR_MS,
+      });
+      expect(
+        await readAiRequestTopPaths(db, {
+          sitePk: Number(before.site_pk),
+          fromHour: hour,
+          toHour: hour + 1,
+          source: "primary",
+          limit: 5,
+        }),
+      ).toEqual([{ hostname: host, path: "/history", requests: 3 }]);
+      await save(true, td + HOUR_MS + 1000);
+      expect(await source(hour + 1)).toBe("server");
+      expect(await source(hour + 2)).toBe("cloudflare");
+      duringProbe = () => save(false, td + HOUR_MS + 2000, token + "-rotate");
+      await expect(save(true, td + HOUR_MS + 3000)).rejects.toMatchObject({
+        code: "stale_binding",
+      });
+      expect(await source(hour + 2)).toBe("server");
+      duringProbe = () =>
+        disableCloudflareZone(env, "team", zoneId, td + HOUR_MS + 4000);
+      await expect(
+        save(true, td + HOUR_MS + 5000, token + "-old"),
+      ).rejects.toMatchObject({ code: "stale_binding" });
+      expect(await cloudflareSiteStatus(env, target)).toEqual([]);
+      expect(
+        sqlite.prepare("SELECT enabled FROM ai_cf_connections").get()?.enabled,
+      ).toBe(0);
+      expect(await source(hour)).toBe("cloudflare");
+    } finally {
+      vi.unstubAllGlobals();
+      sqlite.close();
+    }
+  });
+
   it("keeps published coverage through an empty attempt and fences detached or rotated hosts", async () => {
     const sqlite = createMigratedDatabase();
     try {

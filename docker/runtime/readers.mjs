@@ -63,6 +63,7 @@ export const SHORT_TABLES = new Set([
 export const LARGE_TABLES = new Set([
   "ai_cf_hour_blocks",
   "ai_cf_hour_state",
+  "ai_cf_source_changes",
   "ai_request_server_batches",
   "ai_requests_hourly",
   "archive_objects",

@@ -476,7 +476,11 @@ export async function handleSitesAdmin(
         return jsonResponseFor(
           req,
           { ok: false, error: error.code },
-          error.code === "rate_limited" ? 429 : 422,
+          error.code === "rate_limited"
+            ? 429
+            : error.code === "stale_binding"
+              ? 409
+              : 422,
         );
       }
       return jsonResponseFor(req, {
