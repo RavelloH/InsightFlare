@@ -32,6 +32,7 @@ let env: Env;
 let context: ScheduledTaskContext;
 let posted: string[];
 let queries: string[];
+let onQuery: (sql: string) => void;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -45,6 +46,7 @@ beforeEach(() => {
       ...d1,
       prepare: (sql: string) => {
         queries.push(sql);
+        onQuery(sql);
         return d1.prepare(sql);
       },
     },
@@ -59,6 +61,7 @@ beforeEach(() => {
   } as unknown as ScheduledTaskContext;
   posted = [];
   queries = [];
+  onQuery = () => {};
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url: string, init: RequestInit) => {
@@ -163,6 +166,20 @@ describe("the queue under load", () => {
     await Promise.all([sendDueDeliveries(context), sendDueDeliveries(context)]);
     expect(posted).toHaveLength(20);
     expect(new Set(posted).size).toBe(20);
+  });
+
+  it("leaves what was put off while the tick was reading", async () => {
+    const { ids, ruleId } = await channels(1);
+    waiting(ruleId, ids[0]!, 2);
+    onQuery = (sql) => {
+      if (!/^\s*SELECT.*notification_deliveries.* IN /is.test(sql)) return;
+      db.prepare(
+        `UPDATE notification_deliveries SET next_attempt_at = ?, attempts = 1
+         WHERE id = ?`,
+      ).run(NOW + 3600, `${ids[0]}:${NOW}:0`);
+    };
+    await sendDueDeliveries(context);
+    expect(posted).toEqual([`${ids[0]}:${NOW}:1`]);
   });
 
   it("finds what is due through its index", async () => {

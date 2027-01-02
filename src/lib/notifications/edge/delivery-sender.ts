@@ -75,14 +75,12 @@ function inTurns(queue: readonly { id: unknown; channelId: string }[]) {
 async function readDue(env: Env, now: number, ruleId?: string) {
   const deliveries = scan(schema.notification_deliveries);
   const { columns } = deliveries;
-  const due = filter(
-    deliveries,
-    and(
-      eq(columns.status, param("pending")),
-      lte(columns.next_attempt_at, param(now)),
-      ...(ruleId ? [eq(columns.rule_id, param(ruleId))] : []),
-    ),
+  const isDue = and(
+    eq(columns.status, param("pending")),
+    lte(columns.next_attempt_at, param(now)),
+    ...(ruleId ? [eq(columns.rule_id, param(ruleId))] : []),
   );
+  const due = filter(deliveries, isDue);
   const oldest = sort(due, [
     { expression: due.columns.next_attempt_at, direction: "ASC" },
   ]);
@@ -101,7 +99,8 @@ async function readDue(env: Env, now: number, ruleId?: string) {
   );
   const ids = inTurns(queue.results);
   if (ids.length === 0) return [];
-  const taken = filter(deliveries, inList(columns.id, ids));
+  // Still due: one of them may have been tried and put off in between.
+  const taken = filter(deliveries, and(inList(columns.id, ids), isDue));
   const { results } = await client.all(
     compileD1Query(
       project(taken, {
