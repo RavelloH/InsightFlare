@@ -334,4 +334,143 @@ describe("attribution over MCP", () => {
       (await read("attribution.report", { conversion: none })).data,
     ).toEqual(expect.objectContaining({ groups: [] }));
   });
+
+  it("scopes ranking, limit, and other totals to requested models", async () => {
+    const order = (
+      orderId: string,
+      visitId: string,
+      amountMinor: number,
+      currency: string,
+    ) =>
+      event(`p-${orderId}`, -1, FROM + DAY + 600, visitId, {
+        orderId,
+        amountMinor,
+        currency,
+      });
+
+    // Scenario 1 (EUR): first-touch leaders have zero `last` credit while 5
+    // referrers receive `last` credit.
+    const pairs: [string, string][] = [
+      ["first-big-1.example", "last-1.example"],
+      ["first-big-1.example", "last-1.example"],
+      ["first-big-1.example", "last-2.example"],
+      ["first-big-1.example", "last-3.example"],
+      ["first-big-2.example", "last-2.example"],
+      ["first-big-2.example", "last-4.example"],
+      ["first-big-2.example", "last-5.example"],
+    ];
+    pairs.forEach(([firstHost, lastHost], index) => {
+      const visitor = `eur-${index}`;
+      visit(`${visitor}-1`, visitor, FROM - DAY, { host: firstHost });
+      visit(`${visitor}-2`, visitor, FROM + DAY, { host: lastHost });
+      order(`eur-${index}`, `${visitor}-2`, 100, "EUR");
+    });
+
+    const singleModel = await read("attribution.report", {
+      conversion: { kind: "purchase" },
+      dimension: "referrer",
+      currency: "EUR",
+      models: ["last"],
+      limit: 2,
+    });
+    expect(singleModel.data.groups).toHaveLength(1);
+    expect(singleModel.data.groups[0]).toMatchObject({
+      items: [
+        {
+          value: "last-1.example",
+          credits: {
+            last: {
+              conversions: 2,
+              grossMinor: "200",
+              refundsMinor: "0",
+              netMinor: "200",
+            },
+          },
+        },
+        {
+          value: "last-2.example",
+          credits: {
+            last: {
+              conversions: 2,
+              grossMinor: "200",
+              refundsMinor: "0",
+              netMinor: "200",
+            },
+          },
+        },
+      ],
+      other: {
+        values: 3,
+        credits: {
+          last: {
+            conversions: 3,
+            grossMinor: "300",
+            refundsMinor: "0",
+            netMinor: "300",
+          },
+        },
+      },
+    });
+
+    // Scenario 2 (GBP): distinct leaders on conversions, gross, and net with limit: 1.
+    for (let i = 0; i < 3; i += 1) {
+      visit(`gbp-conv-${i}`, `gbp-conv-${i}`, FROM + DAY, {
+        host: "conv.example",
+      });
+      order(`gbp-conv-${i}`, `gbp-conv-${i}`, 100, "GBP");
+    }
+    visit("gbp-gross", "gbp-gross", FROM + DAY, { host: "gross.example" });
+    order("gbp-gross", "gbp-gross", 5000, "GBP");
+    db.prepare(
+      `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source,
+        visit_id, properties_json, node_count, payload_bytes)
+       VALUES (1, 'r-gbp-gross', -2, ?, ?, 'server', NULL, ?, 4, 40)`,
+    ).run(
+      FROM + 2 * DAY,
+      FROM + 2 * DAY,
+      JSON.stringify({
+        refundId: "r-gbp-gross",
+        orderId: "gbp-gross",
+        amountMinor: 4800,
+        currency: "GBP",
+      }),
+    );
+    visit("gbp-net", "gbp-net", FROM + DAY, { host: "net.example" });
+    order("gbp-net", "gbp-net", 2000, "GBP");
+
+    const capped = await read("attribution.report", {
+      conversion: { kind: "purchase" },
+      dimension: "referrer",
+      currency: "GBP",
+      models: ["last"],
+      limit: 1,
+    });
+    expect(capped.data.groups).toHaveLength(1);
+    expect(capped.data.groups[0]).toMatchObject({
+      items: [
+        {
+          value: "conv.example",
+          credits: {
+            last: {
+              conversions: 3,
+              grossMinor: "300",
+              refundsMinor: "0",
+              netMinor: "300",
+            },
+          },
+        },
+      ],
+      other: {
+        values: 2,
+        credits: {
+          last: {
+            conversions: 2,
+            grossMinor: "7000",
+            refundsMinor: "4800",
+            netMinor: "2200",
+          },
+        },
+      },
+    });
+  });
 });

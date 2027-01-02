@@ -1274,6 +1274,7 @@ export function toolsFor(
                 ...baseQuery,
                 ...attribution!,
                 match: creditedTo,
+                models,
                 visitors: true,
               },
               execution,

@@ -839,6 +839,8 @@ export async function queryAttributionReportFromD1(
     readonly interval?: Interval;
     /** Read these visitors without a trend. */
     readonly visitors?: boolean;
+    /** When set, rank, cap to `limit`, and roll up `other` using only these models. */
+    readonly models?: readonly AttributionModel[];
   },
 ): Promise<AttributionReport> {
   const buckets = options.interval
@@ -902,6 +904,7 @@ export async function queryAttributionReportFromD1(
     buckets
       ? { timestamps: buckets.map((item) => item.timestampMs), visitors }
       : undefined,
+    options.models,
   );
   return options.visitors ? { ...report, visitors } : report;
 }

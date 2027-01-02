@@ -19,7 +19,7 @@ import { type D1SiteRuntimeBindings, measured, timeWindow } from "./shared";
 
 async function readSource(
   options: D1SiteRuntimeBindings,
-  input: Omit<AttributionQuery, "interval" | "match" | "visitors">,
+  input: Omit<AttributionQuery, "interval" | "match" | "models" | "visitors">,
 ): Promise<AttributionSource> {
   const { conversion, counting } = input;
   if (conversion.kind === "purchase")

@@ -98,6 +98,7 @@ export function handlePlannedSiteAttributionReport(
       query: (input) => ({
         ...attributionQuery(input),
         match: input.creditedTo,
+        models: input.models,
         visitors: true,
       }),
       result: (value, { models }) =>
