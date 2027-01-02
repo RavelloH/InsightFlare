@@ -81,6 +81,9 @@ async function serve() {
         ? new Worker(self, { workerData: { file, kind, cacheMb } })
         : fork(self, [READER, file, kind, String(cacheMb)], {
             serialization: "advanced",
+            // It ends with this process, also in the middle of a statement.
+            execPath: "setpriv",
+            execArgv: ["--pdeathsig", "KILL", process.execPath],
           });
       const thread = { worker, job: null };
       threads.add(thread);
@@ -326,9 +329,6 @@ function hasSeveralStatements(sql) {
 
 async function read() {
   const [file, kind, cacheMb] = process.argv.slice(3);
-  // The service is gone, and with it whoever waited for an answer.
-  process.on("disconnect", () => process.exit());
-  process.on("error", () => process.exit());
   // Where processors are short, everything else goes before a report.
   if (kind === "report")
     os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);

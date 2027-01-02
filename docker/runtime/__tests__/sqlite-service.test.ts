@@ -13,6 +13,7 @@ import {
   removeTemporaryDirectories,
   start,
   temporaryDirectory,
+  until,
 } from "./support";
 
 interface Query {
@@ -112,6 +113,20 @@ const slowReport = (rows: number) =>
   `${slowRead(rows)} WHERE (SELECT count(*) FROM visits) = 2`;
 /** Long enough for a request that was sent before to be at work. */
 const moment = () => new Promise((resolve) => setTimeout(resolve, 200));
+/** Its process for short reads and those for reports. */
+const readersOf = ({ pid }: ChildProcess) =>
+  readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8")
+    .trim()
+    .split(" ")
+    .map(Number);
+/** Nothing when there is no such process. */
+const statusOf = (pid: number) => {
+  try {
+    return readFileSync(`/proc/${pid}/status`, "utf8");
+  } catch {
+    return "";
+  }
+};
 const ENDLESS = 20_000_000_000;
 
 describe.runIf(canRun)("database service", { timeout: 30_000 }, () => {
@@ -429,12 +444,7 @@ describe.runIf(canRun)(
       });
       const report = send({ sql: slowReport(ENDLESS) });
       await moment();
-      const children = readFileSync(
-        `/proc/${child.pid}/task/${child.pid}/children`,
-        "utf8",
-      );
-      for (const pid of children.trim().split(" "))
-        process.kill(Number(pid), "SIGKILL");
+      for (const pid of readersOf(child)) process.kill(pid, "SIGKILL");
       expect(await report).toEqual({
         success: false,
         error: "The database reader ended.",
@@ -442,6 +452,20 @@ describe.runIf(canRun)(
       expect(await rows("SELECT name FROM teams")).toEqual([]);
       expect(await rows("SELECT count(*) FROM visits")).toEqual([[2]]);
       expect(errors()).toContain("a reader ended (SIGKILL)");
+    });
+
+    it("leaves no reader behind when it is killed", async () => {
+      const { child, ended, send } = await serve();
+      void send({ sql: slowReport(ENDLESS) }).catch(() => null);
+      await moment();
+      const readers = readersOf(child);
+      expect(readers.length).toBeGreaterThan(1);
+      child.kill("SIGKILL");
+      await ended;
+      await until(
+        () => readers.every((pid) => !/^State:\s[^Z]/m.test(statusOf(pid))),
+        "the readers end",
+      );
     });
 
     it("starts anew when a write takes too long, and keeps none of it", async () => {
