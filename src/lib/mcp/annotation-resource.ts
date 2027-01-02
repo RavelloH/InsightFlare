@@ -19,6 +19,8 @@ import {
   contentVersion,
 } from "@/lib/resources/mutation/version";
 
+import { mcpResourceNotFoundError } from "./errors";
+
 type Input = {
   id?: string;
   action?: "create" | "update";
@@ -88,7 +90,7 @@ export async function runAnnotation(
   }
   if (!input.id) throw Error("invalid_input");
   const row = await store.get(siteId, input.id);
-  if (!row) throw Error("unavailable");
+  if (!row) throw mcpResourceNotFoundError();
   const currentVersion = await version(row);
   if (operation === "get_resource") return resource(row);
   if (operation === "delete_resource") {

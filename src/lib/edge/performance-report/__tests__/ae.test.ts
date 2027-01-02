@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SAFE_OPERATIONS } from "@/lib/edge/analytics-engine/invocation-writer";
+import { ERROR_DIAGNOSTIC_VOCABULARY } from "@/lib/edge/observability/error-diagnostics";
 import { collectAePerformance } from "@/lib/edge/performance-report/ae";
 import { emptyDoReport } from "@/lib/edge/performance-report/do";
 import { performanceReportSchema } from "@/lib/edge/performance-report/protocol";
@@ -434,6 +435,167 @@ describe("AE reporting collector", () => {
         },
       };
       expect(schema.safeParse(report).success, phase).toBe(true);
+    }
+  });
+
+  it("preserves trusted MCP, integrations, control D1, and all vocabulary error codes/operations in safeError projection without leaking raw text", async () => {
+    const env = {
+      INVOCATION_METRICS: {},
+      INSIGHTFLARE_AE_ACCOUNT_ID: "a".repeat(32),
+      INSIGHTFLARE_AE_API_TOKEN: "synthetic-token",
+    } as unknown as Env;
+    const base = {
+      schemaVersion: 1,
+      reportDate: "2026-12-02",
+      identity: {
+        instanceId: "00000000-0000-8000-8000-000000000000",
+        version: "0.8.0",
+        gitSha: null,
+      },
+      overview: { status: "no_data", builds: [] },
+      routes: { status: "no_data", items: [] },
+      durableObjects: emptyDoReport(),
+      scheduledTasks: { status: "no_data", items: [] },
+      truncated: false,
+    };
+    const schema = performanceReportSchema(new Set([dims.routeKey]));
+    const rawSecret = "RAW_SECRET_MESSAGE_SHOULD_NEVER_ROUND_TRIP";
+    const rawStackFile = "/private/internal/leaked-stack.ts";
+
+    const pairs: { code: string; operation: string; category: string }[] = [
+      {
+        code: "mcp_tool_failed",
+        operation: "mcp.tool",
+        category: "application",
+      },
+      {
+        code: "integrations_unhandled_error",
+        operation: "integrations.route",
+        category: "application",
+      },
+      {
+        code: "d1_operation_failed",
+        operation: "d1.first",
+        category: "database",
+      },
+      ...ERROR_DIAGNOSTIC_VOCABULARY.codes.map((code, index) => ({
+        code,
+        operation:
+          ERROR_DIAGNOSTIC_VOCABULARY.operations[
+            index % ERROR_DIAGNOSTIC_VOCABULARY.operations.length
+          ]!,
+        category: "application",
+      })),
+      ...ERROR_DIAGNOSTIC_VOCABULARY.operations.map((operation) => ({
+        code: "d1_operation_failed",
+        operation,
+        category: "application",
+      })),
+    ];
+
+    for (const pair of pairs) {
+      const ae = await collectAePerformance(env, now, async (_url, init) => {
+        const sql = String(init?.body ?? "");
+        if (sql.includes("AS timestampSeconds")) {
+          return new Response(
+            JSON.stringify({
+              ...sample,
+              category: pair.category,
+              code: pair.code,
+              operation: pair.operation,
+              details: JSON.stringify({
+                v: 2,
+                errorDiagnostics: {
+                  version: 1,
+                  diagnosticId: diagId,
+                  errors: [
+                    {
+                      category: pair.category,
+                      code: pair.code,
+                      operation: pair.operation,
+                      name: "Error",
+                      message: rawSecret,
+                      messageRedacted: true,
+                      stack: [
+                        { file: "src/lib/mcp/server.ts", line: 10, column: 2 },
+                        { file: rawStackFile, line: 99, column: 1 },
+                      ],
+                      causes: [rawSecret],
+                      fingerprint: "deadbeef",
+                      count: 1,
+                    },
+                  ],
+                  dropped: 0,
+                },
+                phases: [{ id: "route.handler", count: 1, wallMs: 300 }],
+                queries: [],
+              }),
+            }),
+          );
+        }
+        if (
+          sql.includes("AS resultClass") &&
+          sql.includes("AS estimatedInvocations")
+        ) {
+          return new Response(
+            JSON.stringify({
+              ...dims,
+              resultClass: "failure",
+              category: pair.category,
+              code: pair.code,
+              operation: pair.operation,
+              retainedSamples: 1,
+              estimatedInvocations: 1,
+              maxSampleInterval: 1,
+            }),
+          );
+        }
+        return new Response("");
+      });
+
+      expect(ae.errors, `${pair.code}/${pair.operation}`).toMatchObject([
+        {
+          code: pair.code,
+          operation: pair.operation,
+          category: pair.category,
+        },
+      ]);
+      expect(ae.slowSamples, `${pair.code}/${pair.operation}`).toMatchObject([
+        {
+          code: pair.code,
+          operation: pair.operation,
+          category: pair.category,
+        },
+      ]);
+      expect(ae.errorSamples, `${pair.code}/${pair.operation}`).toMatchObject([
+        {
+          diagnostic: {
+            code: pair.code,
+            operation: pair.operation,
+            message: null,
+            stack: [{ file: "src/lib/mcp/server.ts", line: 10, column: 2 }],
+          },
+        },
+      ]);
+
+      const report = {
+        ...base,
+        diagnostics: {
+          status: ae.status,
+          hotspots: [],
+          errors: ae.errors,
+          errorSamples: ae.errorSamples,
+          slowSamples: ae.slowSamples,
+          limited: ae.limited,
+        },
+      };
+      expect(
+        schema.safeParse(report).success,
+        `${pair.code}/${pair.operation}`,
+      ).toBe(true);
+      const serialized = JSON.stringify(report);
+      expect(serialized).not.toContain(rawSecret);
+      expect(serialized).not.toContain(rawStackFile);
     }
   });
 });

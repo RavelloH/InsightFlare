@@ -5,6 +5,10 @@ import {
   principalCanvasScopedExploreResolver,
 } from "@/lib/custom-dashboards/server/canvas-principal";
 import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
+import {
+  currentInvocationLogger,
+  safeErrorLogData,
+} from "@/lib/edge/observability/logger";
 import { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import type { GrantAccessResolver } from "@/lib/oauth/grant-access";
@@ -34,6 +38,7 @@ import {
   runDashboardResource,
 } from "./dashboard-resource";
 import { validateDiscoveryContext } from "./discovery";
+import { mcpErrorCode, type McpFailureReporter } from "./errors";
 import {
   discoverMcpNotificationRules,
   discoveryScopes,
@@ -134,6 +139,7 @@ export function toolsForUser(
   resolver: GrantAccessResolver,
   signal: AbortSignal,
   issuer = "",
+  reportFailure?: McpFailureReporter,
 ) {
   const now = Date.now();
   const ceiling = { kind: "oauth" as const, scopes: identity.scopes };
@@ -408,6 +414,7 @@ export function toolsForUser(
         },
         signal,
         now,
+        reportFailure,
       );
     }
     if (name === "query_system" || name === "get_system_detail") {
@@ -495,6 +502,14 @@ export function toolsForUser(
           recentAnalyticsStatus = "available";
         } catch (error) {
           if (signal.aborted) throw error;
+          currentInvocationLogger()?.warn(
+            "mcp.verify_tracking.analytics_unavailable",
+            {
+              ...safeErrorLogData(error),
+              errorCode: mcpErrorCode(error),
+              tool: "verify_tracking",
+            },
+          );
           recentAnalyticsStatus = "unavailable";
         }
       }

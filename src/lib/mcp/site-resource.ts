@@ -34,6 +34,8 @@ import {
   normalizeSiteScriptSettings,
 } from "@/lib/site-settings";
 
+import { mcpResourceNotFoundError } from "./errors";
+
 const previewMetadata = {
   validation: "configuration_only",
   versionReserved: false,
@@ -211,7 +213,10 @@ export async function readManagedSite(
     { siteId },
     { signal },
   );
-  if (!result.ok) throw Error("unavailable");
+  if (!result.ok)
+    throw result.error.code === "not_found"
+      ? mcpResourceNotFoundError()
+      : Error("unavailable");
   const revision = await createDatabaseRuntime(env.DB).first<{
     site_version: number;
   }>({
@@ -219,7 +224,7 @@ export async function readManagedSite(
     bindings: [siteId, principal.teamId],
     tag: "mcp.site_read.version",
   });
-  if (!revision) throw Error("unavailable");
+  if (!revision) throw mcpResourceNotFoundError();
   return {
     data: result.value,
     version: await siteVersion(result.value, revision.site_version),
@@ -490,6 +495,9 @@ export async function readTrackingSetup(
     { siteId, origin },
     { signal },
   );
-  if (!result.ok) throw Error("unavailable");
+  if (!result.ok)
+    throw result.error.code === "not_found"
+      ? mcpResourceNotFoundError()
+      : Error("unavailable");
   return { data: { type: "script", ...result.value } };
 }

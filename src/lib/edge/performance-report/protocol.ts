@@ -90,6 +90,8 @@ const errorCode = z
     "ae_reader_upstream_failed",
     "ae_reader_invalid_response",
     "ae_reader_config_failed",
+    "integrations_unhandled_error",
+    "mcp_tool_failed",
     "unclassified_logged_error",
   ])
   .nullable();
@@ -111,6 +113,8 @@ const operation = z
     "do.flush.custom_event",
     "query.application",
     "ae.reader.sql",
+    "integrations.route",
+    "mcp.tool",
   ])
   .nullable();
 const category = z
