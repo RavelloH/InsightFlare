@@ -1,8 +1,13 @@
 import {
+  and,
   compileD1Mutation,
   createD1DatabaseClient,
+  eq,
   insertOrIgnore,
+  isNull,
+  param,
   schema,
+  update,
 } from "@/lib/db";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
@@ -100,6 +105,7 @@ async function queue(
   env: Env,
   { rule, eventKey, evaluation, chart, overviewFor, retention }: QueueRun,
   messages: readonly QueuedMessage[],
+  options?: { readonly updatePending?: boolean },
 ): Promise<number> {
   const { insights } = evaluation;
   // A run done again may have more to tell than the one that broke off.
@@ -118,13 +124,26 @@ async function queue(
       ...shared,
       data: { ...shared.data, ...(await overviewFor(locale)) },
     };
-    const expiresAt = notificationRuleExpiresAtSeconds({
-      type: draft.type,
+    const expiresAt = Math.max(
+      notificationRuleExpiresAtSeconds({
+        type: draft.type,
+        severity: draft.severity,
+        createdAtSeconds: now,
+        retention,
+      }),
+      now + LEAST_KEPT_SECONDS,
+    );
+    const contentJson = safeJsonStringify({
       severity: draft.severity,
-      createdAtSeconds: now,
-      retention,
+      locale,
+      timeZone,
+      siteIds,
     });
-    await client.run(
+    const dataJson = safeJsonStringify({
+      ...draft.data,
+      ...(chart ? { chart } : {}),
+    });
+    const { meta } = await client.run(
       compileD1Mutation(
         insertOrIgnore(schema.notification_deliveries, {
           id: crypto.randomUUID(),
@@ -135,23 +154,41 @@ async function queue(
           target_version: channel.targetVersion,
           next_attempt_at: now,
           type: draft.type,
-          content_json: safeJsonStringify({
-            severity: draft.severity,
-            locale,
-            timeZone,
-            siteIds,
-          }),
-          data_json: safeJsonStringify({
-            ...draft.data,
-            ...(chart ? { chart } : {}),
-          }),
+          content_json: contentJson,
+          data_json: dataJson,
           created_at: now,
           updated_at: now,
-          expires_at: Math.max(expiresAt, now + LEAST_KEPT_SECONDS),
+          expires_at: expiresAt,
         }),
         { tag: "notifications.deliveries.insert" },
       ),
     );
+    if (options?.updatePending && (meta.changes ?? 0) === 0) {
+      // Safely re-scope an unattempted pending personal delivery on resume
+      // without touching accepted, in-flight, failed, canceled, or ambiguous sends.
+      await client.run(
+        compileD1Mutation(
+          update(schema.notification_deliveries, (columns) => ({
+            set: {
+              type: draft.type,
+              content_json: contentJson,
+              data_json: dataJson,
+              updated_at: now,
+              expires_at: expiresAt,
+            },
+            where: and(
+              eq(columns.event_key, param(key)),
+              eq(columns.channel_id, param(channel.id)),
+              eq(columns.target_version, param(channel.targetVersion)),
+              eq(columns.status, param("pending")),
+              eq(columns.attempts, param(0)),
+              isNull(columns.lease_token),
+            ),
+          })),
+          { tag: "notifications.deliveries.update_pending" },
+        ),
+      );
+    }
   }
   return messages.length;
 }
@@ -233,5 +270,6 @@ export async function queuePersonalDeliveries(
           }
         : [];
     }),
+    { updatePending: true },
   );
 }
