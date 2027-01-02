@@ -291,6 +291,7 @@ export async function buildWorker(
   root = ROOT_DIR,
 ): Promise<void> {
   const options = parseCommonOptions(argv, env);
+  const skipPackages = hasFlag(argv, "skip-packages");
   const startedAt = Date.now();
   const stages: StageResult[] = [];
   const resolvedSourceConfig = resolveConfigPath(options.config, root);
@@ -318,7 +319,7 @@ export async function buildWorker(
     );
     stages.push(
       await runtime.runStage(2, 4, "Building UI packages", async () => {
-        if (hasFlag(argv, "skip-packages")) {
+        if (skipPackages) {
           runtime.rlog.info("Reusing UI packages built earlier in this check.");
           return;
         }
