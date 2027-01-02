@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as AiRequestLifecycle from "@/lib/edge/ai-requests/lifecycle";
 import type * as SsrRuntimeModule from "@/lib/edge/analytics/composition/ssr-query-runtime";
 import type * as PrivateDashboardModule from "@/lib/edge/analytics/interfaces/dashboard/private";
 import type { InvocationMetricsPoint } from "@/lib/edge/analytics-engine/invocation-schema";
@@ -33,9 +34,7 @@ vi.mock("@/lib/hono/app", async () => {
   };
 });
 vi.mock("@/lib/edge/ai-requests/lifecycle", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("@/lib/edge/ai-requests/lifecycle")
-  >()),
+  ...(await importOriginal<typeof AiRequestLifecycle>()),
   maintainAiRequestBuffers: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/edge/scheduled-tasks/dispatcher", () => ({
