@@ -10,6 +10,7 @@ import {
   TRAFFIC_FLAG_CLS_PRESENT,
   TRAFFIC_FLAG_INP_PRESENT,
 } from "@/lib/edge/analytics-engine/traffic-writer";
+import { handleCollectRequest } from "@/lib/edge/collector/collect";
 import { handleSubmitRequest } from "@/lib/edge/collector/submit";
 import { HOUR_MS } from "@/lib/edge/events/aggregation/pipeline";
 import { runEventAggregation } from "@/lib/edge/events/aggregation/task";
@@ -34,9 +35,13 @@ import { D1Harness, DurableSqlHarness } from "./v2-harness";
  */
 const now = 1_800_000_000_000;
 /** Submit, then wait for the delivery left running behind the response. */
-async function submitAndSettle(request: Request, env: Env) {
+async function submitAndSettle(
+  request: Request,
+  env: Env,
+  handle: typeof handleSubmitRequest = handleSubmitRequest,
+) {
   const work: Promise<unknown>[] = [];
-  const response = await handleSubmitRequest(request, env, {
+  const response = await handle(request, env, {
     waitUntil: (promise: Promise<unknown>) => void work.push(promise),
   } as unknown as ExecutionContext);
   await Promise.all(work);
@@ -156,6 +161,151 @@ const perf = (
   performance: Record<string, number>,
   at = now,
 ) => request({ kind: "performance", visitId, revision, performance }, at);
+
+describe("repeated deliveries", () => {
+  const context = { hostname: "example.com", pathname: "/page" };
+  const visitRecord = (kind: string, rest: object) => ({
+    kind,
+    recordId: kind,
+    occurredAt: now,
+    visitId: "v",
+    context,
+    ...rest,
+  });
+  const submitted = [
+    visitRecord("pageview", { startedAt: now, navigation: "initial" }),
+    {
+      kind: "event",
+      recordId: "attached",
+      occurredAt: now,
+      context,
+      name: "signup",
+      properties: { plan: "pro" },
+      identity: { kind: "visit", visitId: "v" },
+    },
+    {
+      kind: "event",
+      recordId: "standalone",
+      occurredAt: now,
+      context,
+      name: "signup",
+      properties: { plan: "pro" },
+      identity: { kind: "standalone" },
+    },
+    visitRecord("identify", { revision: 1, userId: "user" }),
+    visitRecord("visibility", { revision: 2, state: "hidden" }),
+    visitRecord("performance", {
+      revision: 3,
+      metrics: { ttfb: 12, fcp: 20, lcp: 40, cls: null, inp: null },
+    }),
+    visitRecord("leave", { revision: 4, reason: "pagehide", durationMs: 1500 }),
+  ];
+  const legacy = (kind: string, rest: object = {}) => ({
+    siteId: "site",
+    kind,
+    visitId: "v",
+    timestamp: now,
+    ...context,
+    ...rest,
+  });
+  const collected = [
+    legacy("pageview", { startedAt: now }),
+    // Without an ID, as a page that calls /collect by itself may send it.
+    legacy("custom_event", { eventName: "signup", eventData: { plan: "pro" } }),
+    legacy("identify", { userId: "user" }),
+    legacy("visibility", { visibilityState: "hidden" }),
+    legacy("leave", {
+      durationMs: 1500,
+      performance: { ttfb: 12, fcp: 20, lcp: 40 },
+    }),
+  ];
+
+  async function run(path: "/submit" | "/collect", loseReplies: boolean) {
+    const f = fixture(false, true);
+    // The waits between attempts.
+    const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: () => void,
+    ) => {
+      queueMicrotask(callback);
+      return 0;
+    }) as unknown as typeof setTimeout);
+    try {
+      let calls = 0;
+      const env = {
+        ...f.env,
+        SITE_SETTINGS_KV: {
+          get: async () =>
+            JSON.stringify({
+              siteDomain: "example.com",
+              botProtectionEnabled: false,
+            }),
+        },
+        INGEST_DO: {
+          idFromName: (id: string) => id,
+          get: () => ({
+            fetch: async (url: string, init: RequestInit) => {
+              const next = new Request(url, init);
+              const reply = await (new URL(url).pathname === "/events"
+                ? f.engine.ingestEvents(next)
+                : f.engine.ingest(next));
+              expect(reply.status).toBe(202);
+              // Stored, but the Worker does not learn of it.
+              if (loseReplies && calls++ % 2 === 0)
+                throw new Error("Network connection lost.");
+              return reply;
+            },
+          }),
+        },
+      } as unknown as Env;
+      const bodies =
+        path === "/submit"
+          ? [{ version: 1, siteId: "site", records: submitted }]
+          : collected;
+      for (const body of bodies) {
+        const response = await submitAndSettle(
+          new Request("https://collector.example" + path, {
+            method: "POST",
+            body: JSON.stringify(body),
+          }),
+          env,
+          path === "/submit" ? handleSubmitRequest : handleCollectRequest,
+        );
+        expect(response.status).toBe(204);
+      }
+      await f.engine.forceFlush();
+      const rows = (table: string, order: string) =>
+        f.d1.db.prepare(`SELECT * FROM ${table} ORDER BY ${order}`).all();
+      return {
+        calls,
+        visits: rows("visits", "visit_id").map(
+          ({ last_ingest_seq: _, ...row }) => row,
+        ),
+        events: rows("events", "occurred_at").map(({ event_id, ...row }) => ({
+          ...row,
+          event_id: path === "/submit" ? event_id : typeof event_id,
+        })),
+        analytics: f.writeDataPoint.mock.calls.length,
+      };
+    } finally {
+      timer.mockRestore();
+      f.close();
+    }
+  }
+
+  it.each(["/submit", "/collect"] as const)(
+    "stores a record of %s once if the reply to its delivery was lost",
+    async (path) => {
+      const expected = await run(path, false);
+      expect(expected.visits).toHaveLength(1);
+      expect(expected.events).toHaveLength(path === "/submit" ? 2 : 1);
+
+      const { calls, ...stored } = await run(path, true);
+      const { calls: _, ...once } = expected;
+      expect(calls).toBe(2 * (path === "/submit" ? 7 : 5));
+      expect(stored).toEqual(once);
+    },
+  );
+});
 
 describe("submit records in the LogDO engine", () => {
   it.each([

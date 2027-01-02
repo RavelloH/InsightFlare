@@ -24,7 +24,12 @@ import {
   collectRequestPolicy,
   prepareCollectForward,
   type PreparedCollectForward,
+  SiteSettingsUnavailableError,
 } from "@/lib/edge/collector/collect";
+import {
+  createCollectRetry,
+  deliverToIngest,
+} from "@/lib/edge/collector/delivery";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { resolveTrustedClientTimestamp } from "@/lib/edge/ingest/normalize";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
@@ -56,6 +61,7 @@ import { visitorDailySaltSecret } from "@/lib/secrets";
  * delivers the surviving records to the site's Ingest Durable Object.
  * After public validation, private policy and delivery are best effort and
  * run in the background, so a visitor leaving the page cannot cancel them.
+ * Failed settings reads and deliveries are repeated there for a few seconds.
  * The empty 204 is not a WAL receipt: private filters and downstream failures
  * have the same public response.
  */
@@ -418,8 +424,8 @@ async function processBatch(
         RECORD_RANK[a.record.kind] - RECORD_RANK[b.record.kind] ||
         a.index - b.index,
     );
-  const stub = () => env.INGEST_DO.get(env.INGEST_DO.idFromName(siteId));
-  const policy = collectRequestPolicy(env, siteId, logger);
+  const retry = createCollectRetry();
+  const policy = collectRequestPolicy(env, siteId, retry, logger);
   type Ready = Extract<PreparedCollectForward, { forward: true }>;
   const eligible = (
     record: CollectRecordV1,
@@ -463,30 +469,22 @@ async function processBatch(
   async function deliver(record: CollectRecordV1, prepared: Ready) {
     const standalone =
       record.kind === "event" && record.identity.kind === "standalone";
-    const delivered = standalone
-      ? await stub().fetch("https://ingest.internal/events", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            siteId: prepared.siteId,
-            events: [
-              await standaloneEnvelope(
-                request,
-                env,
-                record,
-                prepared.envelope.client,
-                receivedAt,
-                trace.id,
-              ),
-            ],
-          }),
-        })
-      : await stub().fetch("https://ingest.internal/ingest", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(prepared.envelope),
-        });
-    if (!delivered.ok) logger?.warn("submit.downstream_unavailable");
+    const send = (path: "/ingest" | "/events", body: unknown) =>
+      deliverToIngest(env, siteId, path, body, "submit", retry, logger);
+    if (!standalone) return send("/ingest", prepared.envelope);
+    await send("/events", {
+      siteId: prepared.siteId,
+      events: [
+        await standaloneEnvelope(
+          request,
+          env,
+          record,
+          prepared.envelope.client,
+          receivedAt,
+          trace.id,
+        ),
+      ],
+    });
   }
 
   /** Apply the site's rename/field rules in place; false drops the event. */
@@ -525,7 +523,9 @@ async function processBatch(
       const prepared = await prepare(record);
       if (prepared && project(record, prepared))
         await deliver(record, prepared);
-    } catch {
+    } catch (error) {
+      // Already logged, and every other record needs the same settings.
+      if (error instanceof SiteSettingsUnavailableError) return;
       logger?.warn("submit.private_processing_failed");
     }
   }

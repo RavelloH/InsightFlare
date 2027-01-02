@@ -122,6 +122,27 @@ type BlockingCollectorCase = {
   headers?: Record<string, string>;
   cf?: Record<string, unknown>;
 };
+/** Collect, then wait for the delivery left running behind the response. */
+async function collectNow(body: unknown, logger?: object) {
+  const request = makeRuntimeRequest({ origin: "https://example.com", body });
+  const pending = handleCollectRequest(
+    request,
+    env as never,
+    ctx as never,
+    new URL(request.url),
+    logger &&
+      ({
+        measure: (_name: string, action: () => unknown) => action(),
+        track: (work: unknown) => work,
+        ...logger,
+      } as never),
+  ).then(async (response) => {
+    await ctx.waitUntil.mock.calls[0]?.[0];
+    return response;
+  });
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10_000);
+  return pending;
+}
 async function readForwardedEnvelope() {
   const waitUntilPromise = ctx.waitUntil.mock.calls.at(-1)?.[0];
   await waitUntilPromise;
@@ -543,29 +564,114 @@ describe("collect route", () => {
     }
   });
 
-  it("drops payloads when settings are missing or cannot be read", async () => {
-    for (const settingsResult of [null, new Error("KV unavailable")]) {
-      if (settingsResult instanceof Error) {
-        readSiteTrackingConfigMock.mockRejectedValueOnce(settingsResult);
-      } else {
-        readSiteTrackingConfigMock.mockResolvedValueOnce(settingsResult);
-      }
-      const request = makeRuntimeRequest({
-        origin: "https://example.com",
-        body: await makePayload(),
-      });
+  it("drops payloads of unknown sites with an empty 204", async () => {
+    readSiteTrackingConfigMock.mockResolvedValue(null);
+    const response = await collectNow(await makePayload());
 
-      const response = await handleCollectRequest(
-        request,
-        env as never,
-        ctx as never,
-        new URL(request.url),
+    expect(response.status).toBe(204);
+    expect(readSiteTrackingConfigMock).toHaveBeenCalledTimes(1);
+    expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+  });
+
+  describe("when a part of the platform fails", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    const ingestFetch = (...results: (Error | Response)[]) => {
+      const fetch = vi.fn(async (_url: string, _init: RequestInit) => {
+        const result = results.length > 1 ? results.shift()! : results[0]!;
+        if (result instanceof Error) throw result;
+        return result;
+      });
+      env.INGEST_DO.get.mockImplementation(() => ({ fetch }));
+      return fetch;
+    };
+    const queued = () => new Response("ok", { status: 202 });
+
+    it("stores the visit if the settings can be read a moment later", async () => {
+      const fetch = ingestFetch(queued());
+      readSiteTrackingConfigMock.mockRejectedValueOnce(new Error("KV"));
+      const response = await collectNow(await makePayload());
+
+      expect(response.status).toBe(204);
+      expect(readSiteTrackingConfigMock).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers 503 if the settings stay unreadable", async () => {
+      readSiteTrackingConfigMock.mockRejectedValue(new Error("KV"));
+      const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
+      const response = await collectNow(await makePayload(), logger);
+
+      expect(response.status).toBe(503);
+      expect(response.headers.get("access-control-allow-origin")).toBe(
+        "https://example.com",
+      );
+      expect(readSiteTrackingConfigMock).toHaveBeenCalledTimes(3);
+      expect(env.INGEST_DO.get).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledWith(
+        "collect.settings_read_failed",
+        expect.objectContaining({ errorMessage: "KV" }),
+      );
+    });
+
+    it("repeats a failed delivery on a new stub with the same event ID", async () => {
+      const fetch = ingestFetch(
+        new Error("Network connection lost."),
+        queued(),
+      );
+      const response = await collectNow(
+        await makePayload({
+          kind: "custom_event",
+          eventId: undefined,
+          eventName: "signup",
+          eventData: { plan: "pro" },
+        }),
       );
 
       expect(response.status).toBe(204);
-      expect(env.INGEST_DO.idFromName).not.toHaveBeenCalled();
-      expect(ctx.waitUntil).not.toHaveBeenCalled();
-    }
+      expect(env.INGEST_DO.get).toHaveBeenCalledTimes(2);
+      const bodies = fetch.mock.calls.map(([, init]) => String(init.body));
+      expect(bodies[1]).toBe(bodies[0]);
+      expect(
+        (JSON.parse(bodies[0]!) as { client: TrackerClientPayload }).client
+          .eventId,
+      ).toMatch(/^[0-9a-f-]{36}$/);
+    });
+
+    it.each([
+      ["always fails", new Error("Network connection lost."), 3, "error"],
+      [
+        "is overloaded",
+        Object.assign(new Error("overloaded"), { overloaded: true }),
+        1,
+        "error",
+      ],
+      ["refuses", new Response(null, { status: 503 }), 1, "error"],
+      ["is deleted", new Response(null, { status: 410 }), 1, "warn"],
+    ] as const)(
+      "reports a lost visit if the Durable Object %s",
+      async (_case, result, attempts, level) => {
+        const fetch = ingestFetch(result);
+        const logger = {
+          error: vi.fn(),
+          warn: vi.fn(),
+          info: vi.fn(),
+        };
+        const response = await collectNow(await makePayload(), logger);
+
+        expect(response.status).toBe(204);
+        expect(fetch).toHaveBeenCalledTimes(attempts);
+        expect(logger.error.mock.calls.length + logger.warn.mock.calls.length)
+          // Nothing else is reported.
+          .toBe(1);
+        expect(logger[level]).toHaveBeenCalledWith(
+          "collect.downstream_unavailable",
+          expect.anything(),
+        );
+      },
+    );
   });
 
   it("enforces domain whitelist privacy settings before forwarding", async () => {

@@ -25,12 +25,20 @@ import {
 } from "@/lib/edge/analytics-engine/request-writer";
 import { classifyCollectBotTraffic } from "@/lib/edge/collector/bot-protection";
 import { normalizeTrackerUaClientHints } from "@/lib/edge/collector/client-hints";
+import {
+  type CollectRetry,
+  createCollectRetry,
+  deliverToIngest,
+} from "@/lib/edge/collector/delivery";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import {
   type CompiledIngestPathRules,
   compileIngestPathRules,
 } from "@/lib/edge/ingest/processing/path-rules";
-import type { InvocationLogger } from "@/lib/edge/observability/logger";
+import {
+  errorLogData,
+  type InvocationLogger,
+} from "@/lib/edge/observability/logger";
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
@@ -298,16 +306,23 @@ type ReadCollectionPolicy = (
   siteId: string,
 ) => Promise<CollectionPolicy | null>;
 
+/** The settings could not be read, which says nothing about the site. It must
+ * not be treated like an unknown site, whose records are dropped. */
+export class SiteSettingsUnavailableError extends Error {}
+
 async function readCollectionPolicy(
   env: Env,
   siteId: string,
+  retry: CollectRetry,
   logger?: InvocationLogger,
   enableAliases = false,
 ): Promise<CollectionPolicy | null> {
-  const settings = await readSiteTrackingConfig(env, siteId).catch(() => {
-    logger?.warn("collect.settings_read_failed");
-    return null;
-  });
+  const settings = await retry(() => readSiteTrackingConfig(env, siteId)).catch(
+    (error: unknown) => {
+      logger?.error("collect.settings_read_failed", errorLogData(error));
+      throw new SiteSettingsUnavailableError();
+    },
+  );
   if (!settings?.siteDomain) return null;
   const plugins = activePlugins(settings.plugins);
   const blockingRules = parseBlockingRules(settings);
@@ -351,12 +366,13 @@ async function readCollectionPolicy(
 export function collectRequestPolicy(
   env: Env,
   siteId: string,
+  retry: CollectRetry,
   logger?: InvocationLogger,
 ): ReadCollectionPolicy {
   let policy: Promise<CollectionPolicy | null> | undefined;
   return (requested) =>
     requested === siteId
-      ? (policy ??= readCollectionPolicy(env, siteId, logger, true))
+      ? (policy ??= readCollectionPolicy(env, siteId, retry, logger, true))
       : Promise.resolve(null);
 }
 
@@ -715,7 +731,7 @@ function noContent(origin: string | null): Response {
 function jsonError(
   origin: string | null,
   message: string,
-  status: 400 | 413 | 422 = 400,
+  status: 400 | 413 | 422 | 503 = 400,
 ): Response {
   return jsonResponse(
     { ok: false, error: message },
@@ -761,19 +777,16 @@ export async function prepareCollectForward(
   payload: TrackerClientPayload | null,
   url: URL,
   trace: IngestTracePayload,
-  logger?: InvocationLogger,
-  supportedKinds: ReadonlySet<TrackerPayloadKind> = SUPPORTED_KINDS,
+  logger: InvocationLogger | undefined,
+  supportedKinds: ReadonlySet<TrackerPayloadKind>,
   options: {
-    policyFor?: ReadCollectionPolicy;
+    policyFor: ReadCollectionPolicy;
     diagnostics?: "transport-only";
     attachedEvent?: boolean;
     bridge?: CollectEventV1["bridge"];
-  } = {},
+  },
 ): Promise<PreparedCollectForward> {
   const origin = parseOrigin(requestWithCf);
-  const policyFor =
-    options.policyFor ??
-    ((siteId) => readCollectionPolicy(env, siteId, logger));
   const writeDiagnostic = (
     input: Omit<RequestAnalyticsInput, "projection">,
   ) => {
@@ -789,7 +802,7 @@ export async function prepareCollectForward(
       payload,
       url,
       supportedKinds,
-      policyFor,
+      options.policyFor,
       trace.source,
       options.attachedEvent === true,
       options.bridge,
@@ -969,36 +982,41 @@ export async function handleCollectRequest(
       logger?.warn("collect.rejected.invalid_custom_event_data");
       return jsonError(origin, eventDataResult.error, eventDataResult.status);
     }
+    // The Ingest DO would choose a new ID each time a delivery is repeated.
+    payload.eventId ||= createTraceId();
   }
 
-  const prepared = await prepareCollectForward(
-    requestWithCf,
+  const retry = createCollectRetry();
+  let prepared: PreparedCollectForward;
+  try {
+    prepared = await prepareCollectForward(
+      requestWithCf,
+      env,
+      payload,
+      url,
+      trace,
+      logger,
+      SUPPORTED_KINDS,
+      {
+        policyFor: (siteId) => readCollectionPolicy(env, siteId, retry, logger),
+      },
+    );
+  } catch (error) {
+    if (!(error instanceof SiteSettingsUnavailableError)) throw error;
+    return jsonError(origin, "Site settings are unavailable", 503);
+  }
+  if (!prepared.forward) return noContent(prepared.allowOrigin);
+  logger?.info("collect.forward_queued");
+  const forward = deliverToIngest(
     env,
-    payload,
-    url,
-    trace,
+    prepared.siteId,
+    "/ingest",
+    prepared.envelope,
+    "collect",
+    retry,
     logger,
   );
-  if (!prepared.forward) return noContent(prepared.allowOrigin);
-  const decision = prepared;
-  const envelope = prepared.envelope;
-  const doId = env.INGEST_DO.idFromName(decision.siteId);
-  const stub = env.INGEST_DO.get(doId);
-  logger?.info("collect.forward_queued");
-
-  const forward = stub
-    .fetch("https://ingest.internal/ingest", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(envelope),
-    })
-    .then((response) => {
-      void response;
-    })
-    .catch(() => undefined);
   ctx.waitUntil(logger ? logger.track(forward) : forward);
 
-  return noContent(decision.allowOrigin);
+  return noContent(prepared.allowOrigin);
 }

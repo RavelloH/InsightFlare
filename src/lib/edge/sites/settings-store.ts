@@ -77,11 +77,11 @@ async function readSettingsFromCache(
 ): Promise<SiteTrackingConfig | null> {
   const cache = await openEdgeCache(SITE_SETTINGS_CACHE_NAME);
   if (!cache) return null;
-  const hit = await cache.match(cacheRequestForSiteSettings(siteId));
-  if (!hit) return null;
   try {
-    return normalizeSiteTrackingConfig(await hit.json());
+    const hit = await cache.match(cacheRequestForSiteSettings(siteId));
+    return hit ? normalizeSiteTrackingConfig(await hit.json()) : null;
   } catch {
+    // KV has the settings too.
     return null;
   }
 }
@@ -186,7 +186,11 @@ export async function readSiteTrackingConfig(
   if (cached) return cached;
 
   const normalized = await readSiteTrackingConfigDirect(env, normalizedSiteId);
-  if (normalized) await writeSettingsToCache(normalizedSiteId, normalized);
+  // Settings that were read stay usable if they cannot be cached.
+  if (normalized)
+    await writeSettingsToCache(normalizedSiteId, normalized).catch(
+      () => undefined,
+    );
   return normalized;
 }
 
