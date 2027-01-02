@@ -701,6 +701,59 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(html).not.toContain(">JP<");
   });
 
+  it("gives a longer second text the room a short name leaves", () => {
+    const draw = (name: string, to: string, size: "bigCube" | "cube") => {
+      const rows = [
+        {
+          key: [value(name), value(to)],
+          values: { c: value(name), d: value(to), v: value(1) },
+        },
+      ];
+      return renderToStaticMarkup(
+        <CanvasBasicPlot
+          model={buildCanvasViewModel(
+            presetVisualizationSchema.parse({
+              mode: "preset",
+              presetId: "table",
+              presetVersion: 1,
+              bindings: {
+                dimensions: [ref("c"), ref("d")],
+                measures: [ref("v")],
+              },
+            }),
+            [
+              {
+                ...share,
+                columns: [
+                  dimension("c"),
+                  dimension("d"),
+                  { ...measure, id: "v" },
+                ],
+                rows,
+              },
+            ],
+            [],
+            size,
+          )}
+          size={size}
+          locale="en"
+          messages={messages}
+        />,
+      );
+    };
+    const long = "https://docs.example.net/getting-started";
+    const short = "thead_th:first-child]:w-";
+    expect(draw("docs", long, "bigCube")).toContain(`${short}24`);
+    // The header's own narrow width is not left on the longer one.
+    expect(draw("docs", long, "bigCube")).toMatch(/<th[^>]* w-auto/);
+    expect(draw("docs-home", long, "bigCube")).toContain(`${short}28`);
+    // Two long ones share the room, and so do two short ones.
+    expect(draw(long, `${long}/more`, "bigCube")).not.toContain(short);
+    expect(draw("docs", "en", "bigCube")).not.toContain(short);
+    expect(draw("docs", "en", "bigCube")).not.toMatch(/<th[^>]* w-auto/);
+    expect(draw("docs", long, "cube")).not.toContain(short);
+  });
+
   it("shows a property's values the way the card chooses", () => {
     const property = {
       ...dimension("c"),

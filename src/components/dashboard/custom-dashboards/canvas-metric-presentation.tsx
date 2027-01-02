@@ -29,6 +29,9 @@ export function formatCanvasSignedChange(change: number): string {
   return `${percent > 0 ? "+" : ""}${percent.toFixed(1)}%`;
 }
 
+const signedDuration = (locale: Locale, ms: number) =>
+  (ms < 0 ? "-" : "") + durationFormat(locale, Math.abs(ms));
+
 /**
  * Readable display text for a metric value: a fixed figure as its
  * definition formats it, a duration in words. Only presentation: the exact
@@ -49,12 +52,16 @@ export function canvasMetricText(
   const style = canvasFieldOverride(field, visual);
   if (style?.displayUnit !== undefined) return null;
   const format = style?.format === "auto" ? undefined : style?.format;
-  if (format !== undefined || style?.decimals !== undefined) return null;
+  if (style?.decimals !== undefined) return null;
+  // Worked out from other fields, it has no unit of its own.
+  if (format === "duration" && (field.column.unit ?? "ms") === "ms")
+    return Math.abs(value) >= 60_000 ? signedDuration(locale, value) : null;
+  if (format !== undefined) return null;
   const definition = dataDefinition(field.column.aggregation ?? "");
   if (definition) return formatDefinitionValue(locale, definition, value);
   switch (field.column.unit) {
     case "ms":
-      return Math.abs(value) >= 1000 ? durationFormat(locale, value) : null;
+      return Math.abs(value) >= 1000 ? signedDuration(locale, value) : null;
     case "decimal":
       return new Intl.NumberFormat(intlLocale(locale), {
         maximumFractionDigits: 2,

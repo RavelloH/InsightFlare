@@ -3,9 +3,11 @@
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 
 import type { Meaning } from "@/lib/custom-dashboards/generator/meaning";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 
 import { classifiedField, payload } from "./analyses";
 import { type EventExample, personalNumber, personalText } from "./examples";
+import { isName, isObject } from "./field-hints";
 
 export const SCALES = [1, 100, 1000, 1000000, 1048576] as const;
 /** Multiplied rather than divided by, which would turn a figure into a ratio. */
@@ -48,6 +50,9 @@ export interface GuidedField {
 const ENVIRONMENT = ["device", "screen", "viewport", "context", "page"];
 const words = (path: string) =>
   path
+    // A key may hold what stands between two of them, and is written out then.
+    .replaceAll("~1", "/")
+    .replaceAll("~0", "~")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/);
@@ -107,8 +112,26 @@ const PERSONAL_TEXT = /手机|电话|邮箱|邮件|身份证|姓名|地址|密�
 /** An email address, a Chinese mobile number or an identity card number. */
 const PERSONAL_VALUE = /^([^\s@]+@[^\s@]+\.[^\s@]+|1[3-9]\d{9}|\d{17}[\dXx])$/;
 
-export function sensitiveField(eventKey: string, path: string) {
+/** A number that only says how long or how many, as "queryLength" does. Of a
+ * secret even that is not told. */
+const isExtent = (name: readonly string[]) =>
+  ["length", "len", "count", "size"].includes(name.at(-1)!) &&
+  !has(name, "password", "secret", "token", "pin");
+
+export function sensitiveField(
+  eventKey: string,
+  path: string,
+  /** Every value of it is a number. */
+  numeric = false,
+) {
   const name = words(path);
+  if (
+    numeric &&
+    isExtent(name) &&
+    !PERSONAL_TEXT.test(path) &&
+    !parseEventKey(eventKey)?.system
+  )
+    return false;
   return (
     classifiedField(eventKey, path).sensitive ||
     PERSONAL_TEXT.test(path) ||
@@ -118,6 +141,9 @@ export function sensitiveField(eventKey: string, path: string) {
       has(name, "full", "first", "last", "real", ...PERSON))
   );
 }
+
+const isNumeric = ({ valueType, mixed }: GuidedField) =>
+  valueType === "number" && !mixed;
 
 /** A field as it may leave the server: without its values where its name or
  * any one of them is personal, because few of many are as personal as all. */
@@ -134,7 +160,7 @@ export function withheldField(
         ? personalText(value)
         : typeof value === "number" && personalNumber(value),
     );
-  return personal || sensitiveField(eventKey, field.path)
+  return personal || sensitiveField(eventKey, field.path, isNumeric(field))
     ? {
         ...field,
         values: [],
@@ -148,15 +174,20 @@ export function withheldField(
 export function privateField(eventKey: string, field: GuidedField) {
   return (
     field.personal === true ||
-    sensitiveField(eventKey, field.path) ||
+    sensitiveField(eventKey, field.path, isNumeric(field)) ||
     (field.values.length > 0 &&
       field.values.every(({ value }) => PERSONAL_VALUE.test(String(value))))
   );
 }
 
+/** What a browser adds about itself is an object of several fields. A single
+ * value, as in "device: mobile", was sent to be looked at. */
 export function environmentField(path: string) {
-  const root = path.split("/")[1]?.toLowerCase() ?? "";
-  return ENVIRONMENT.includes(root) || has(words(path), "width", "height");
+  const [root = "", ...inner] = path.slice(1).toLowerCase().split("/");
+  return (
+    (ENVIRONMENT.includes(root) && inner.length > 0) ||
+    has(words(path), "width", "height")
+  );
 }
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
@@ -270,6 +301,11 @@ export interface GuidedContext {
   readonly pages: boolean;
   /** How many records of the event were read. */
   readonly records: number;
+  /** How many different ones there are, when that was counted. */
+  readonly distinct?: {
+    readonly visitors: number;
+    readonly sessions: number;
+  };
   /** Field pairs whose values were read and map one-to-one. */
   readonly twins: readonly (readonly [string, string])[];
 }
@@ -414,6 +450,45 @@ export function redundantFields(
       if (target === other) dropped.set(path, kept!);
   }
   return dropped;
+}
+
+/** Two values may come together by chance, and three hardly do. */
+const LEAST_PAIRED = 3;
+
+/** Fields that split the records exactly as another one does, whatever they are
+ * called: the same figures once more. They can still be chosen. */
+export function repeatedFields(
+  fields: readonly GuidedField[],
+  twins: GuidedContext["twins"],
+): ReadonlyMap<string, string> {
+  const fieldAt = (path: string) => fields.find((field) => field.path === path);
+  /** What reads worse as the name of a group is the one left out. */
+  const worse = (path: string) => {
+    const { valueType, values } = fieldAt(path)!;
+    return [
+      valueType === "number" ? 1 : 0,
+      isObject(path) ? 1 : 0,
+      isName(path) ? 0 : 1,
+      values.reduce((sum, { value }) => sum + String(value).length, 0),
+    ];
+  };
+  const order = (a: string, b: string) => {
+    const [first, second] = [worse(a), worse(b)];
+    const at = first.findIndex((rank, index) => rank !== second[index]);
+    return at < 0 ? (a < b ? -1 : 1) : first[at]! - second[at]!;
+  };
+  // Each goes to a better one, so that this comes to an end.
+  const repeated = new Map<string, string>();
+  const keptOf = (path: string): string =>
+    repeated.has(path) ? keptOf(repeated.get(path)!) : path;
+  for (const pair of twins) {
+    if (pair.some((path) => (fieldAt(path)?.values.length ?? 0) < LEAST_PAIRED))
+      continue;
+    // All that go together are one group, whichever pairs of them were read.
+    const [kept, other] = pair.map(keptOf).sort(order);
+    if (kept !== other) repeated.set(other!, kept!);
+  }
+  return new Map([...repeated.keys()].map((path) => [path, keptOf(path)]));
 }
 
 /** How many decimals a currency has, null for a code that is none. */

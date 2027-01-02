@@ -251,6 +251,67 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("lets a field be taken back after all of them were chosen", async () => {
+  const names = ["a", "b", "c"];
+  const rows = Array.from({ length: 30 }, (_, index) => ({
+    link: names[index % 3],
+    target: `https://${[7, 8, 9][index % 3]}.example.net`,
+    form: ["path", "host"][index % 2],
+  }));
+  READS.links = {
+    ...READS.payment!,
+    fields: fieldsOf(rows),
+    context: {
+      ...READS.payment!.context,
+      records: 30,
+      twins: [["/link", "/target"]],
+    },
+  };
+  await act(async () => root.render(<Page name="links" active />));
+  const chosen = () =>
+    design
+      .plan!.fields.splits.filter((choice) => choice.chosen)
+      .map(({ path }) => path);
+  // The address stands beside the name that it belongs to.
+  const list = "Records by link and target";
+  expect(chosen()).toEqual(["/form", "/link", "/target"]);
+  expect(titles()).toContain(list);
+  const before = titles();
+  await press("target");
+  expect(chosen()).toEqual(["/form", "/link"]);
+  expect(titles()).not.toContain(list);
+  await press("target");
+  expect(chosen()).toEqual(["/form", "/link", "/target"]);
+  // Back where it was, and not with the name crossed by its own address.
+  expect(titles()).toEqual(before);
+  await press("link");
+  expect(chosen()).toEqual(["/form", "/target"]);
+});
+
+it("says where the records speak against an answer", async () => {
+  const rows = Array.from({ length: 40 }, (_, index) => ({
+    seconds: [60, 300][index % 2],
+  }));
+  READS.plays = {
+    ...READS.payment!,
+    fields: fieldsOf(rows),
+    context: {
+      ...READS.payment!.context,
+      sessions: "all",
+      records: 40,
+      distinct: { visitors: 0, sessions: 8 },
+    },
+  };
+  await act(async () => root.render(<Page name="plays" active />));
+  const doubt = "20 records, but there are only 8";
+  await act(async () => design.answer("role:/seconds", ["grows"]));
+  expect(host.textContent).not.toContain(doubt);
+  await act(async () => design.answer("carrier", ["session"]));
+  expect(host.textContent).toContain(doubt);
+  await act(async () => design.answer("carrier", ["none"]));
+  expect(host.textContent).not.toContain(doubt);
+});
+
 it("goes on at the answer where somebody wants to change it", async () => {
   await show("payment");
   await press("An amount that each record adds", "amount");

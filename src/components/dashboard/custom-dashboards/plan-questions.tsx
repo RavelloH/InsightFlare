@@ -59,6 +59,21 @@ interface Asked {
   readonly copy: Copy;
 }
 
+/** What the records say against an answer, where they do. */
+function Doubt({ question, design, copy }: Asked) {
+  const { restart } = design.plan!;
+  return question.kind === "carrier" && restart ? (
+    <p className="mt-1 text-xs wrap-break-word text-warning-text">
+      {formatI18nTemplate(copy.restarted, {
+        field: fieldName(restart.path),
+        value: restart.value,
+        events: restart.events,
+        count: restart.carriers,
+      })}
+    </p>
+  ) : null;
+}
+
 /** An answered question in one line. */
 function Answered({
   question,
@@ -79,6 +94,7 @@ function Answered({
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="text-xs wrap-break-word text-muted-foreground">{text}</p>
         <p className="text-sm wrap-break-word">{said}</p>
+        <Doubt question={question} design={design} copy={copy} />
       </div>
       <Clickable
         className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
@@ -199,6 +215,7 @@ function Ask({
           </Label>
         </RadioGroup>
       )}
+      <Doubt question={question} design={design} copy={copy} />
     </fieldset>
   );
 }
@@ -214,8 +231,6 @@ function FieldChoices({
 }) {
   const choices = design.plan!.fields[kind];
   const chosen = choices.filter((choice) => choice.chosen);
-  // With everything in use there is nothing to choose.
-  if (chosen.length === choices.length) return null;
   return (
     <fieldset className="min-w-0 space-y-2">
       <legend className="contents">
@@ -331,7 +346,8 @@ export function PlanQuestions({
       (kind === "numbers"
         ? offered.includes("numbers") || offered.includes("states")
         : offered.includes("categories")) &&
-      plan.fields[kind].some(({ chosen }) => !chosen),
+      // A single one is there or the whole direction is not.
+      plan.fields[kind].length > 1,
   );
   return (
     <div className="space-y-6">

@@ -104,11 +104,22 @@ export async function readGuidedAnalysisFields(
         pages:
           !samples.sources.length ||
           samples.sources.some(({ pages }) => pages > 0),
+        distinct: {
+          // Two sources may share one, so these are never too few.
+          visitors: samples.sources.reduce(
+            (sum, row) => sum + row.distinctVisitors,
+            0,
+          ),
+          sessions: samples.sources.reduce(
+            (sum, row) => sum + row.distinctSessions,
+            0,
+          ),
+        },
         records: samples.sources.reduce((sum, row) => sum + row.events, 0),
         twins: fieldPairs.filter((_, index) => same[index] === true),
       },
-      examples: maskedExamples(payloads, (path) =>
-        sensitiveField(eventKey, path),
+      examples: maskedExamples(payloads, (path, value) =>
+        sensitiveField(eventKey, path, typeof value === "number"),
       ),
       open: samples.moreFields,
     },

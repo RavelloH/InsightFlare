@@ -27,7 +27,11 @@ import {
   type VisualIssue,
   type VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import { intlLocale, shortDateTime } from "@/lib/dashboard/format";
+import {
+  durationFormat,
+  intlLocale,
+  shortDateTime,
+} from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 
 export interface CanvasBoundField {
@@ -935,6 +939,13 @@ export function formatCanvasFieldCell(
         displayUnit
       );
     }
+    const milliseconds = Number(value);
+    // Seconds by the thousand say little. Decimals were asked for as such.
+    if (decimals === undefined && Math.abs(milliseconds) >= 3_600_000)
+      return (
+        (milliseconds < 0 ? "-" : "") +
+        durationFormat(locale, Math.abs(milliseconds))
+      );
     const magnitude = /^-?(\d+)/.exec(String(value))?.[1]?.replace(/^0+/, "");
     if (magnitude && magnitude.length >= 4) {
       const source = parseCanvasNumeric(value);

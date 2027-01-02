@@ -137,8 +137,8 @@ export function personalPaths(
  */
 export function maskedExample(
   payload: string,
-  /** Whether a field is personal by its name. */
-  sensitive: (path: string) => boolean,
+  /** Whether a field is personal by its name, for what it holds here. */
+  sensitive: (path: string, value: unknown) => boolean,
 ): EventExample | null {
   const raw = recordOf(payload);
   if (!raw) return null;
@@ -198,7 +198,7 @@ export function maskedExample(
         let name = short;
         for (let nth = 2; entries.has(name); nth++) name = `${short} (${nth})`;
         if (!fits(name)) break;
-        const next = sensitive(inner)
+        const next = sensitive(inner, item)
           ? { value: mask() }
           : show(item, inner, depth + 1);
         if (!next) break;
@@ -238,7 +238,7 @@ const outline = (value: unknown, path = ""): string =>
 /** The first records that differ in their fields. */
 export function maskedExamples(
   payloads: readonly (string | null)[],
-  sensitive: (path: string) => boolean,
+  sensitive: (path: string, value: unknown) => boolean,
 ): EventExample[] {
   const seen = new Map<string, EventExample>();
   for (const payload of payloads) {

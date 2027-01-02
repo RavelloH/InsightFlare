@@ -30,6 +30,8 @@ const PARTS = 6;
 /** The groups that come before the many small ones. */
 const MANY = 8;
 const MOST = 60;
+/** A list of no more than these is shown to its end. */
+const ALL = MANY * 2;
 /** The names at the side of a square card, and the colours of a stack. */
 const SIDE = 20;
 const COLOURS = 6;
@@ -80,10 +82,13 @@ export function displaysOf(
   profile: EventProfile,
   {
     split,
+    detailed = false,
     name,
     days = 0,
   }: {
     readonly split?: string;
+    /** The second field only says more about the first. */
+    readonly detailed?: boolean;
     readonly name: string;
     /** The length of the time that is looked at, as far as it is known. */
     readonly days?: number;
@@ -112,6 +117,13 @@ export function displaysOf(
     ...(recipe.bind.category ?? []),
     ...(recipe.bind.series ?? []),
   ];
+  const isAddress = (path: string) => {
+    const values = profile.at(path)?.field.values ?? [];
+    return (
+      values.length > 0 &&
+      values.every(({ value }) => /^https?:\/\//i.test(String(value)))
+    );
+  };
   /** A table heads its columns with names, not with paths. */
   const headed = [
     ...(written.styles ?? []),
@@ -123,7 +135,13 @@ export function displaysOf(
         !styles.some(({ field }) => field === bound[index])
           ? {
               field: bound[index],
-              style: { label: fieldName(group.path).slice(0, LABEL_LENGTH) },
+              style: {
+                label: fieldName(group.path).slice(0, LABEL_LENGTH),
+                // Without what they all begin with, more of each is seen.
+                ...(isAddress(group.path)
+                  ? { valueDisplay: "link" as const }
+                  : {}),
+              },
             }
           : [],
       ),
@@ -258,9 +276,11 @@ export function displaysOf(
       : [...bars, ...line, ...areas];
   }
 
+  // One column has no room for long names, which only a gap is worse than.
+  const wide = bound.length > 1 || longest > SHORT_LABEL;
   const table = display(
     "table",
-    bound.length > 1 || longest > SHORT_LABEL * 2
+    wide
       ? ["bigCube", "tall", "fat"]
       : rows > LOW_ROWS
         ? ["tall", "bigCube", "fat"]
@@ -270,9 +290,11 @@ export function displaysOf(
       options: split ? { shading: "hide" } : {},
       styles: headed,
     },
+    wide ? { fills: ["bigCube"] } : {},
   );
   // Amounts in two currencies are no longer or shorter than each other.
-  if (split) return table;
+  // Nor is an address one of two things that are set against each other.
+  if (split || detailed) return table;
   const amount = recipe.bind.value ?? [];
   const [first, second] = fields;
   /** Each record is in one group, and every group is there. */
@@ -329,7 +351,7 @@ export function displaysOf(
         ...recipe.options,
         // A narrow card has no axis to read a length from.
         labels: "always",
-        displayLimit: ordered ? MANY * 2 : HIGH,
+        displayLimit: ordered || rows <= ALL ? ALL : HIGH,
       },
     },
     { fills: rows <= LOW ? ["fat"] : ["tall", "bigCube"] },
@@ -350,8 +372,10 @@ export function displaysOf(
     whole && rows >= MANY && rows <= MOST
       ? display("pareto", ["bigCube", "fat"], weighed)
       : [];
-  // Names that are whole sentences leave no room for bars at any size.
-  if (longest > SHORT_LABEL * 4) return [...table, ...bars];
+  // Names that are whole sentences leave no room for bars at any size. A table
+  // has bars of its own, and goes on where more of them do not fit.
+  if (longest > SHORT_LABEL * 4 || (!ordered && rows > HIGH))
+    return [...table, ...bars, ...pareto];
   return rows <= 2
     ? [...strips, ...bars, ...rings, ...table]
     : [...rings, ...bars, ...strips, ...pareto, ...table];

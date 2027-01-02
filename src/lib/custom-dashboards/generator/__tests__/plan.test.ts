@@ -451,6 +451,93 @@ describe("changing one's mind", () => {
   });
 });
 
+describe("an event of names and places", () => {
+  const targets = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+  const links = Array.from({ length: 240 }, (_, i) => {
+    const at = Math.floor(((i * 37) % 240) ** 2 / 4800);
+    return {
+      country: ["US", "US", "DE", "FR"][i % 4],
+      destination: `https://${targets[at]}.example.net/some/longer/path`,
+      device: ["mobile", "desktop"][i % 2],
+      form: ["path", "subdomain"][(i * 7) % 3 ? 0 : 1],
+      hostname: ["example.com", "go.example.com", "x.example.com"][i % 3],
+      link_name: `link-${targets[at]}`,
+      referrer: ["direct", "google.com", "reddit.com", "t.co"][(i * 5) % 4],
+    };
+  });
+  const read = readOf(links, { twins: [["/destination", "/link_name"]] });
+  const keysOf = (fields?: readonly string[]) =>
+    planOf(read, {}, fields ? { fields } : {}).cards.map(({ key }) => key);
+
+  it("is split by what tells most first, and by each thing once", () => {
+    const keys = keysOf();
+    expect(keys).toContain("count:by:/link_name");
+    expect(keys).toContain("count:by:/referrer");
+    expect(keys).toContain("count:by:/country");
+    expect(keys.some((key) => key.includes("/destination"))).toBe(false);
+    const list = planOf(read).cards.find(
+      ({ key }) => key === "count:by:/link_name",
+    )!;
+    expect(list.title).toBe("Records by link_name and destination");
+    expect(list.displays.map(({ id }) => id)).toEqual(["table"]);
+    // Two at once begin with the one that the rest is about.
+    expect(keys.find((key) => /^count:by:\/[a-z_]+:\//.test(key))).toMatch(
+      /^count:by:\/link_name:/,
+    );
+    const { splits } = planOf(read).fields;
+    expect(splits.map(({ path }) => path)).toEqual(
+      expect.arrayContaining(["/destination", "/device"]),
+    );
+    // It is there, beside the name that it belongs to.
+    expect(splits.find(({ path }) => path === "/destination")?.chosen).toBe(
+      true,
+    );
+    expect(splits.filter(({ chosen }) => chosen)).toHaveLength(6);
+  });
+
+  it("lists many groups in a table, which has bars of its own", async () => {
+    const { db, env } = openPresetDatabase();
+    recordEvents(db, "business", links, 3_600_000);
+    const { cards, config } = planOf(read);
+    const shown = await shownRows(
+      env,
+      config!,
+      cards.find(({ key }) => key === "count:by:/link_name")!.title,
+    );
+    const counted = tally(links, (row) => row.link_name);
+    // Each with where it leads to, and none left out.
+    expect(shown).toHaveLength(Object.keys(counted).length);
+    for (const row of shown) {
+      const rows = counted[String(row.category)]!;
+      expect(row.value).toBe(rows.length);
+      expect(row.series).toBe(rows[0]!.destination);
+    }
+    expect(shown.map((row) => row.value)).toEqual(
+      shown.map((row) => Number(row.value)).sort((a, b) => b - a),
+    );
+    const alone = planOf(read, {}, { fields: ["/link_name"] }).cards.find(
+      ({ key }) => key === "count:by:/link_name",
+    )!;
+    expect(alone.title).toBe("Records by link_name");
+    expect(alone.displays.map(({ id }) => id).slice(0, 2)).toEqual([
+      "table",
+      "category-bar",
+    ]);
+  });
+
+  it("writes addresses without their beginning", () => {
+    expect(keysOf(["/destination"])).toContain("count:by:/destination");
+    const table = planOf(read, {}, { fields: ["/destination"] })
+      .cards.find(({ key }) => key === "count:by:/destination")!
+      .displays.find(({ id }) => id === "table")!;
+    expect(JSON.stringify(table.recipe.styles)).toContain(
+      '"valueDisplay":"link"',
+    );
+    // Long names are cut off in one column.
+    expect(table.fills).toEqual(["bigCube"]);
+  });
+});
+
 it("never offers personal values", () => {
   const rows = times(20, (i) => ({
     email: `a${i % 3}@example.test`,

@@ -133,8 +133,8 @@ async function readExamples(
     );
     return {
       personal: personalPaths(payloads),
-      examples: maskedExamples(payloads, (path) =>
-        sensitiveField(eventKey, path),
+      examples: maskedExamples(payloads, (path, value) =>
+        sensitiveField(eventKey, path, typeof value === "number"),
       ),
     };
   } catch {
@@ -178,7 +178,10 @@ export async function readDemoGuidedFields(
       })),
     ).map(async (field) => {
       // As on the server: a list or two types make no one set of values.
-      if (!answerable(field) || sensitiveField(eventKey, field.path))
+      if (
+        !answerable(field) ||
+        sensitiveField(eventKey, field.path, field.valueType === "number")
+      )
         return field;
       const { data: values } = await fetchEventTypeFieldValues(
         siteId,
@@ -244,6 +247,10 @@ export async function readDemoGuidedFields(
       visitors: coverage(sources!, "visitors"),
       sessions: coverage(sources!, "sessions"),
       pages: !pages!.length || pages!.some((row) => row.page !== null),
+      distinct: {
+        visitors: sources!.reduce((sum, row) => sum + Number(row.visitors), 0),
+        sessions: sources!.reduce((sum, row) => sum + Number(row.sessions), 0),
+      },
       records: sources!.reduce((sum, row) => sum + Number(row.events), 0),
       twins: pairs.flatMap(([first, second], index) =>
         oneToOne(paired[index]!) ? [[first.path, second.path]] : [],
