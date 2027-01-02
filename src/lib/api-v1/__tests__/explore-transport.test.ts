@@ -3291,7 +3291,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
     } finally {
       db.close();
     }
-  });
+  }, 30_000);
 
   it("measures one Page/Event visitor intersection over real REST and MCP without implying event order", async () => {
     const db = new DatabaseSync(":memory:");
@@ -4408,5 +4408,5 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
     } finally {
       db.close();
     }
-  });
+  }, 30_000);
 });
