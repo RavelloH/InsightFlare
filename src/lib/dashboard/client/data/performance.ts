@@ -75,6 +75,9 @@ export async function fetchRetention(
   filters?: FilterDocument,
   options?: {
     granularity?: RetentionGranularity;
+    /** Event keys; with either set, cohorts come from events. */
+    startEvent?: string;
+    returnEvent?: string;
     signal?: AbortSignal;
   },
 ): Promise<RetentionData> {
@@ -86,6 +89,8 @@ export async function fetchRetention(
       to: window.to,
       timeZone: window.timeZone,
       granularity,
+      ...(options?.startEvent ? { startEvent: options.startEvent } : {}),
+      ...(options?.returnEvent ? { returnEvent: options.returnEvent } : {}),
     },
     filters,
   );

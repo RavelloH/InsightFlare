@@ -2343,14 +2343,6 @@ retention:
   matrixTitle: Retention Matrix
   matrixSubtitle: Each row is a first-seen cohort; each column shows the share
     that returned in a later period.
-  cohortsMetric: Cohorts
-  visitorsMetric: Cohort Visitors
-  periodOneMetric: First Return
-  averageReturnMetric: Average Return
-  strongestCohortMetric: Best Cohort
-  eligibleVisitors: Eligible visitors
-  periodsAnalyzed: Periods analyzed
-  noEligibleCohorts: No eligible cohorts
   overallRetention: Overall retention
   legendLow: Low
   legendHigh: High
@@ -2364,8 +2356,28 @@ retention:
   partialPeriod: "Period still running, left out of averages"
   visitorsDetail: Visitors
   rateDetail: Retention
-  cohortDetail: Cohort date
   sizeDetail: Cohort size
+  visitorsMetric: Starting visitors
+  cohortsMetric: cohorts
+  eligibleVisitors: eligible visitors
+  notReached: Not observed yet
+  curveTitle: Retention Curve
+  curveSubtitle: Share returning in each period after entry. Select matrix rows to overlay cohorts.
+  trendTitle: Retention Trend
+  trendSubtitle: How each cohort held up, by entry date. Select a matrix column to follow that period.
+  viewCurve: Curve
+  viewTrend: Trend
+  valueRate: Rate
+  valueCount: Visitors
+  clearSelection: Clear selection
+  percentagePoints: pts
+  startBehavior: Start
+  returnBehavior: Return
+  pageVisit: Page view
+  anyEvent: Any event
+  searchEvents: Search events
+  loadingEvents: Loading events
+  noEvents: No events
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.
