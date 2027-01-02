@@ -25,6 +25,7 @@ const NODE_TEST_SCOPES = [
   "src/lib/db/**",
   "src/lib/notifications/edge/**",
   "scripts/**",
+  "docker/runtime/**",
   "src/__tests__/middleware.test.ts",
 ];
 const NODE_TEST_FILES = [
