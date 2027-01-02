@@ -95,7 +95,17 @@ export const isGrade = (path: string) =>
   named(path, ["grade", "level", "tier", "rank"], /等级|等級/);
 /** Where something is, if its values are codes of countries as well. */
 export const isCountry = (path: string) =>
-  named(path, ["country", "nation"], /国家|國家|国$|國$/);
+  named(path, ["country", "nation"], /国家|國家|国$|國$/) &&
+  // Codes of other things in a country look the same.
+  !named(path, [
+    "state",
+    "province",
+    "region",
+    "city",
+    "language",
+    "lang",
+    "currency",
+  ]);
 /** What a thing is called, which reads better than a code for it. */
 export const isName = (path: string) =>
   ["name", "title", "label", "slug"].includes(words(path).at(-1)!) ||
