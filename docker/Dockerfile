@@ -27,6 +27,7 @@ COPY --from=workerd /usr/local/bin/workerd /usr/local/bin/workerd
 # workerd refuses to start without certificates, and the slim image has none.
 COPY --from=workerd /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /src/dist /app/dist
+RUN rm -r /app/dist/client/assets
 COPY migrations /app/migrations
 COPY docker/runtime /app/runtime
 COPY LICENSE /app/licenses/InsightFlare
