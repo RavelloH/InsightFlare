@@ -421,6 +421,7 @@ export async function readChannelForSending(env: Env, channelId: string) {
       enabled: row.enabled === 1,
       targetVersion: row.targetVersion,
       siteIds: readScope(row.scopeJson).siteIds,
+      disclosure: row.disclosure as NotificationChannelDisclosure,
       config: await savedConfig(env, row),
     }
   );

@@ -1,18 +1,30 @@
 import type { NotificationChannelConfig } from "@/lib/notifications/channel-config";
 import {
+  channelContentBlocks,
+  fitNotificationText,
+  type NotificationChannelContent,
+} from "@/lib/notifications/channel-content";
+import {
   type NotificationSendResult,
   postNotification,
 } from "@/lib/notifications/edge/outbound";
 import { safeParseRecord } from "@/lib/notifications/json";
-import type { NotificationRuleType } from "@/lib/notifications/message-types";
+import type {
+  NotificationRuleType,
+  NotificationSeverity,
+} from "@/lib/notifications/message-types";
 
-export interface NotificationChannelMessage {
+/** Telegram counts this many characters at most. */
+const TELEGRAM_LIMIT = 4096;
+
+export interface NotificationChannelMessage extends NotificationChannelContent {
   type: "test" | NotificationRuleType;
   /** Stays the same when a message is sent again. */
   id: string;
+  /** Shared by all deliveries of one event. */
+  eventId?: string;
   sentAt: string;
-  title: string;
-  text: string;
+  severity?: NotificationSeverity;
 }
 
 async function signature(secret: string, value: string): Promise<string> {
@@ -66,7 +78,13 @@ async function sendTelegram(
       ...(settings.topicId
         ? { message_thread_id: Number(settings.topicId) }
         : {}),
-      text: `${message.title}\n\n${message.text}`,
+      // A name from a site must not call anyone in the chat.
+      text: fitNotificationText(
+        [message.title, ...channelContentBlocks(message)].map((block) =>
+          block.replace(/@(?=\w)/g, "@\u2060"),
+        ),
+        TELEGRAM_LIMIT,
+      ),
       link_preview_options: { is_disabled: true },
     }),
   );

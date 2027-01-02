@@ -64,7 +64,7 @@ describe("notification channel senders", () => {
     expect(body).toMatchObject({
       chat_id: "-100",
       message_thread_id: 7,
-      text: "Title\n\n<b>@all</b>",
+      text: "Title\n\n<b>@⁠all</b>",
     });
     expect(body).not.toHaveProperty("parse_mode");
   });

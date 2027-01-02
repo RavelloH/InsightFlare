@@ -3531,6 +3531,13 @@ notificationCenter:
   preferencesSaveFailed: Failed to save notification preferences.
   detailFields: {}
 notificationEmail:
+  channelAlert:
+    title: InsightFlare alert
+    text: A notification rule was triggered. Open InsightFlare to see it.
+  channelInsights:
+    title: Insight updates
+    titleSite: "{site}: insight updates"
+    text: "Insights: {count}. Open InsightFlare to see them."
   channelTest:
     title: InsightFlare test message
     text: This channel can receive notifications. No site data is included.

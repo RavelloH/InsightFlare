@@ -8,6 +8,7 @@ import type { Actor } from "@/lib/edge/admin/auth";
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import { buildChannelContent } from "@/lib/notifications/channel-content";
 import {
   createNotificationChannel,
   updateNotificationChannel,
@@ -162,8 +163,7 @@ const tick = (seconds = NOW) => {
 const deliveries = () =>
   db
     .prepare(
-      `SELECT channel_id AS channel, status, content_json AS content,
-         data_json AS data
+      `SELECT channel_id AS channel, status, data_json AS data
        FROM notification_deliveries ORDER BY rowid`,
     )
     .all()
@@ -171,10 +171,17 @@ const deliveries = () =>
       const data = JSON.parse(String(row.data)) as {
         insights?: { site: string }[];
       };
+      const { title } = buildChannelContent({
+        disclosure: "summary",
+        type: "insight",
+        severity: "info",
+        data,
+        locale: "en",
+      });
       return {
         channel: String(row.channel),
         status: String(row.status),
-        title: (JSON.parse(String(row.content)) as { title: string }).title,
+        title,
         sites: (data.insights ?? []).map(({ site }) => site).sort(),
       };
     });
@@ -332,6 +339,19 @@ describe("sending what is queued", () => {
       id: db.prepare("SELECT id FROM notification_deliveries").get()!.id,
     });
     expect(rows()).toMatchObject([{ status: "accepted", attempts: 1 }]);
+  });
+
+  it("says no more than the channel may be told by now", async () => {
+    const { ops } = await queued();
+    await updateNotificationChannel(env, actor, ops.id, {
+      disclosure: "alert",
+    });
+    await tick(NOW + 60);
+
+    const body = String(posted.mock.calls[0]![1]!.body);
+    expect(JSON.parse(body)).toMatchObject({ title: "InsightFlare alert" });
+    expect(body).not.toContain("one.example");
+    expect(body).not.toContain("Visitors");
   });
 
   it("tries again later, four times in all", async () => {

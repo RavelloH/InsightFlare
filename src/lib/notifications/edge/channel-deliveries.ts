@@ -11,7 +11,6 @@ import type { NotificationChart } from "@/lib/notifications/chart";
 import { insightMessageDraft } from "@/lib/notifications/insight-message";
 import { safeJsonStringify } from "@/lib/notifications/json";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
-import { buildLocalizedNotificationMessageFields } from "@/lib/notifications/localized-message";
 import type { NotificationMessageDraft } from "@/lib/notifications/message";
 import { notificationRuleExpiresAtSeconds } from "@/lib/notifications/schedule";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
@@ -110,12 +109,6 @@ export async function queueChannelDeliveries(
       ...shared,
       data: { ...shared.data, ...(await input.overviewFor(locale)) },
     };
-    const { title, summary, bodyText } =
-      buildLocalizedNotificationMessageFields({
-        draft,
-        locale,
-        timeZone: channel.timeZone || undefined,
-      });
     const expiresAt = notificationRuleExpiresAtSeconds({
       type: draft.type,
       severity: draft.severity,
@@ -135,9 +128,6 @@ export async function queueChannelDeliveries(
           type: draft.type,
           content_json: safeJsonStringify({
             severity: draft.severity,
-            title,
-            summary,
-            bodyText,
             locale,
             timeZone: channel.timeZone,
             siteIds,

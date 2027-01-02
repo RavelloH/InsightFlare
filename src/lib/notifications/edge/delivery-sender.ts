@@ -18,7 +18,13 @@ import {
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import { buildChannelContent } from "@/lib/notifications/channel-content";
 import { safeParseRecord } from "@/lib/notifications/json";
+import { resolveNotificationLocale } from "@/lib/notifications/locale";
+import {
+  normalizeNotificationMessageType,
+  normalizeNotificationSeverity,
+} from "@/lib/notifications/message-types";
 
 import {
   type NotificationChannelMessage,
@@ -71,6 +77,7 @@ async function readDue(env: Env, now: number, ruleId?: string) {
           attempts: oldest.columns.attempts,
           type: oldest.columns.type,
           contentJson: oldest.columns.content_json,
+          dataJson: oldest.columns.data_json,
           createdAt: oldest.columns.created_at,
         }),
         BATCH,
@@ -205,7 +212,7 @@ async function destination(env: Env, delivery: Delivery, now: number) {
   ) {
     return { reason: "out_of_scope" };
   }
-  return { config: channel.config };
+  return { config: channel.config, disclosure: channel.disclosure };
 }
 
 /** Seconds until the next attempt, or null when there is none. */
@@ -266,12 +273,22 @@ async function send(
     return;
   }
   const content = safeParseRecord(delivery.contentJson);
+  const severity = normalizeNotificationSeverity(content.severity);
   const result = await sendToNotificationChannel(target.config, {
     type: delivery.type as NotificationChannelMessage["type"],
     id: delivery.id,
+    eventId: delivery.eventKey,
     sentAt: new Date(appNow()).toISOString(),
-    title: String(content.title ?? ""),
-    text: String(content.summary ?? ""),
+    severity,
+    // The cap of the channel as it is now, also when tried again.
+    ...buildChannelContent({
+      disclosure: target.disclosure,
+      type: normalizeNotificationMessageType(delivery.type),
+      severity,
+      data: safeParseRecord(delivery.dataJson),
+      locale: resolveNotificationLocale(String(content.locale ?? "")),
+      timeZone: String(content.timeZone ?? "") || undefined,
+    }),
   });
   const delay = retryDelay(
     result,

@@ -3472,6 +3472,13 @@ notificationCenter:
   preferencesSaveFailed: 通知設定を保存できません。
   detailFields: {}
 notificationEmail:
+  channelAlert:
+    title: InsightFlare からのお知らせ
+    text: 通知ルールの条件に達しました。InsightFlare で確認してください。
+  channelInsights:
+    title: インサイトの更新
+    titleSite: "{site}：インサイトの更新"
+    text: インサイト {count} 件。InsightFlare で確認してください。
   channelTest:
     title: InsightFlare テストメッセージ
     text: このチャンネルは通知を受信できます。サイトのデータは含まれていません。
