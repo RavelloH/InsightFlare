@@ -2,11 +2,15 @@ import { readFileSync } from "fs";
 import { resolve } from "path";
 import { describe, expect, it } from "vitest";
 
+import { API_KEY_SCOPES } from "@/lib/edge/auth/api-key-store";
+
 import { buildApiV1OpenApiPaths } from "../../../../scripts/api-v1-openapi";
 import {
+  extractSkillsPermissionOptionIds,
   readSkillsTemplate,
   renderSkillsManifest,
   serializeSkillsManifest,
+  validateSkillsManifestScopes,
 } from "../../../../scripts/skills-manifest";
 
 const root = process.cwd();
@@ -244,6 +248,59 @@ describe("api v1 public docs", () => {
     expect(raw).not.toContain("typedAnalyticsOperations");
     expect(raw).not.toContain('"$ref"');
     expect(raw).not.toContain('"requestBody"');
+    expect(raw).not.toContain("domain allowlist");
+    expect(extractSkillsPermissionOptionIds(manifest)).toEqual([
+      ...API_KEY_SCOPES,
+    ]);
+    expect(validateSkillsManifestScopes(manifest)).toEqual([]);
+  });
+
+  it("detects missing, unknown, duplicated, and reordered skills manifest scopes", () => {
+    const manifestWithOptions = (ids: string[]) => ({
+      credentialGuidance: {
+        apiKeyCreation: {
+          creationDialog: {
+            fields: {
+              permissions: {
+                options: ids.map((id) => ({ id })),
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(
+      validateSkillsManifestScopes(
+        manifestWithOptions(
+          API_KEY_SCOPES.filter((scope) => scope !== "events:write"),
+        ),
+      ),
+    ).toContain("Missing API key scope(s) in skills manifest: events:write");
+
+    expect(
+      validateSkillsManifestScopes(
+        manifestWithOptions([...API_KEY_SCOPES, "events:legacy"]),
+      ),
+    ).toContain(
+      "Unknown permission scope(s) in skills manifest: events:legacy",
+    );
+
+    expect(
+      validateSkillsManifestScopes(
+        manifestWithOptions([...API_KEY_SCOPES, "events:write"]),
+      ),
+    ).toContain(
+      "Duplicate permission scope(s) in skills manifest: events:write",
+    );
+
+    expect(
+      validateSkillsManifestScopes(
+        manifestWithOptions([...API_KEY_SCOPES].reverse()),
+      ),
+    ).toEqual([
+      expect.stringContaining("Permission scope order in skills manifest"),
+    ]);
   });
 
   it("publishes the registry-owned typed API v1 operations in the main contract", () => {

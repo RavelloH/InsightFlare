@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { API_KEY_SCOPES } from "@/lib/edge/auth/api-key-store";
+
 const ROOT = resolve(import.meta.dirname, "..");
 export const SKILLS_TEMPLATE_PATH = resolve(
   ROOT,
@@ -56,4 +58,93 @@ export function renderSkillsManifest(
 
 export function serializeSkillsManifest(manifest: SkillsManifest): string {
   return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+export function extractSkillsPermissionOptionIds(
+  manifest: SkillsManifest,
+): string[] | null {
+  const credentialGuidance = manifest.credentialGuidance as
+    Record<string, unknown> | undefined;
+  const apiKeyCreation = credentialGuidance?.apiKeyCreation as
+    Record<string, unknown> | undefined;
+  const creationDialog = apiKeyCreation?.creationDialog as
+    Record<string, unknown> | undefined;
+  const fields = creationDialog?.fields as Record<string, unknown> | undefined;
+  const permissions = fields?.permissions as
+    Record<string, unknown> | undefined;
+  const options = permissions?.options;
+
+  if (!Array.isArray(options)) return null;
+
+  return options.map((option) => {
+    if (
+      option &&
+      typeof option === "object" &&
+      typeof (option as Record<string, unknown>).id === "string"
+    ) {
+      return (option as Record<string, unknown>).id as string;
+    }
+    return "";
+  });
+}
+
+export function validateSkillsManifestScopes(
+  manifest: SkillsManifest,
+  expectedScopes: readonly string[] = API_KEY_SCOPES,
+): string[] {
+  const optionIds = extractSkillsPermissionOptionIds(manifest);
+  if (optionIds === null) {
+    return [
+      "skills manifest is missing credentialGuidance.apiKeyCreation.creationDialog.fields.permissions.options array.",
+    ];
+  }
+
+  const issues: string[] = [];
+  if (optionIds.some((id) => id.length === 0)) {
+    issues.push(
+      "skills manifest contains a permission option without a non-empty string id.",
+    );
+  }
+
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const id of optionIds) {
+    if (id.length === 0) continue;
+    if (seen.has(id)) {
+      duplicates.add(id);
+    } else {
+      seen.add(id);
+    }
+  }
+
+  const expectedSet = new Set(expectedScopes);
+  const missing = expectedScopes.filter((scope) => !seen.has(scope));
+  const unknown = [...seen].filter((scope) => !expectedSet.has(scope));
+
+  if (duplicates.size > 0) {
+    issues.push(
+      `Duplicate permission scope(s) in skills manifest: ${[...duplicates].join(", ")}`,
+    );
+  }
+  if (missing.length > 0) {
+    issues.push(
+      `Missing API key scope(s) in skills manifest: ${missing.join(", ")}`,
+    );
+  }
+  if (unknown.length > 0) {
+    issues.push(
+      `Unknown permission scope(s) in skills manifest: ${unknown.join(", ")}`,
+    );
+  }
+  if (
+    issues.length === 0 &&
+    (optionIds.length !== expectedScopes.length ||
+      optionIds.some((id, index) => id !== expectedScopes[index]))
+  ) {
+    issues.push(
+      `Permission scope order in skills manifest (${optionIds.join(", ")}) does not match API_KEY_SCOPES (${expectedScopes.join(", ")}).`,
+    );
+  }
+
+  return issues;
 }

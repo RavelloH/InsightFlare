@@ -62,12 +62,22 @@
               {
                 "id": "site_config:read",
                 "label": "Site configuration read",
-                "useWhen": "The agent needs to inspect tracking, domain allowlist, privacy, sharing, or other site configuration."
+                "useWhen": "The agent needs to inspect tracking, blocking rules, privacy, sharing, or other site configuration."
               },
               {
                 "id": "site_config:write",
                 "label": "Site configuration write",
                 "useWhen": "The user explicitly asks the agent to change site configuration."
+              },
+              {
+                "id": "events:write",
+                "label": "Event write",
+                "useWhen": "The user's own server or integration needs to send ordinary custom server-side events to the event ingestion API."
+              },
+              {
+                "id": "events:system:write",
+                "label": "System event write",
+                "useWhen": "The user's own server or integration needs to send trusted system events such as @purchase or @refund (revenue) to the event ingestion API."
               }
             ],
             "bundles": [
@@ -92,6 +102,13 @@
                   "analysis:write"
                 ],
                 "note": "Include analysis:read for inspection and add analysis:write only for requested mutations."
+              },
+              {
+                "task": "Ingest server-side events from the user's own backend",
+                "select": [
+                  "events:write"
+                ],
+                "note": "Select events:write for ordinary custom events. Add or select events:system:write only when the server must also report trusted @purchase or @refund system events."
               }
             ]
           },
