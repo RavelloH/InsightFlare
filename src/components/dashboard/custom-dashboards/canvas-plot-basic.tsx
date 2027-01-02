@@ -1212,8 +1212,10 @@ export function CanvasDataTable({
   const widths = closeUp ? NARROW_TABLE_COLUMNS : TABLE_COLUMNS;
   const longest = (f: CanvasBoundField) =>
     dataset.rows.slice(0, TABLE_BATCH).reduce((most, row) => {
-      const { kind, value } = canvasShownValue(f, row);
-      return kind === "value" ? Math.max(most, textUnits(String(value))) : most;
+      const cell = canvasShownValue(f, row);
+      return cell.kind === "value"
+        ? Math.max(most, textUnits(String(cell.value)))
+        : most;
     }, textUnits(f.column.label));
   const texts = valueFields.filter(
     ({ column }) => column.role === "dimension" && column.type === "string",
