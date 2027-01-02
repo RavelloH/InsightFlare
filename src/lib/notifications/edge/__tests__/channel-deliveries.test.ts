@@ -575,22 +575,30 @@ describe("the own channels of a member", () => {
     expect(JSON.stringify(logged)).not.toContain("Mine");
   });
 
-  it("fails without keeping anything else from being told", async () => {
+  it("is tried again when it cannot be queued, and told once", async () => {
     await own();
     await forMembers();
     found("a");
     db.exec(`CREATE TRIGGER broken BEFORE INSERT ON notification_deliveries
              BEGIN SELECT RAISE(ABORT, 'broken'); END`);
-    const summary = await tick();
 
-    expect(summary).toMatchObject({
-      summary: { messagesCreated: 1, channelsQueued: 0 },
+    expect(await tick()).toMatchObject({
+      status: "partial",
+      summary: { messagesCreated: 0, recipientsFailed: 1, rulesFailed: 1 },
     });
     expect(context.logger.error).toHaveBeenCalledWith(
       "notification_delivery_failed",
       "Personal channel deliveries could not be queued",
       expect.objectContaining({ userId: "member" }),
     );
+
+    db.exec("DROP TRIGGER broken");
+    expect(await tick(NOW + 1800)).toMatchObject({
+      status: "success",
+      summary: { messagesCreated: 1, channelsQueued: 1 },
+    });
+    await tick(NOW + 3600);
+    expect(posted).toHaveBeenCalledTimes(1);
   });
 
   it("takes only the sites and teams it was given", async () => {

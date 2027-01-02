@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setE2eClock } from "@/lib/edge/runtime/e2e-clock";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import { queuePersonalDeliveries } from "@/lib/notifications/edge/channel-deliveries";
 import {
   createManualTestNotification,
   createNotificationRulePreview,
@@ -17,6 +18,7 @@ const applyNotificationRuleManualRunResult = vi.hoisted(() => vi.fn());
 const evaluateNotificationRule = vi.hoisted(() => vi.fn());
 const createNotificationMessage = vi.hoisted(() => vi.fn());
 const deliverNotificationMessage = vi.hoisted(() => vi.fn());
+const getNotificationMessage = vi.hoisted(() => vi.fn());
 const loadNotificationChart = vi.hoisted(() => vi.fn());
 const summarizeReport = vi.hoisted(() => vi.fn());
 const CLOCK_KEY = "__insightflare_e2e_clock__";
@@ -37,6 +39,7 @@ vi.mock("@/lib/notifications/edge/evaluator", () => ({
 vi.mock("@/lib/notifications/edge/message-store", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createNotificationMessage,
+  getNotificationMessage,
 }));
 vi.mock("@/lib/notifications/edge/chart-data", () => ({
   loadNotificationChart,
@@ -51,6 +54,7 @@ vi.mock("@/lib/notifications/edge/channel-store", async (importOriginal) => ({
   listPersonalSendingChannels: vi.fn(async () => new Map()),
 }));
 vi.mock("@/lib/notifications/edge/channel-deliveries", () => ({
+  deliveryKey: (eventKey: string) => eventKey,
   queueChannelDeliveries: vi.fn(async () => 0),
   queuePersonalDeliveries: vi.fn(async () => 0),
 }));
@@ -312,7 +316,7 @@ describe("notification task", () => {
     expect(outcome.summary).toMatchObject({
       rulesScanned: 2,
       rulesChecked: 1,
-      rulesSkipped: 1,
+      rulesFailed: 1,
     });
     expect(ctx.events).toContain("notification_rule_failed");
     expect(advanceNotificationRuleSchedule).toHaveBeenCalledTimes(2);
@@ -856,5 +860,96 @@ describe("notification task", () => {
     expect(createNotificationMessage.mock.calls[0]![1].data).not.toHaveProperty(
       "chart",
     );
+  });
+
+  describe("a run that could not finish", () => {
+    const due = () => Math.floor(Date.now() / 1000) - 60;
+    const people = [
+      { id: "user-1", email: "one@example.test", preferencesJson: "{}" },
+      { id: "user-2", email: "two@example.test", preferencesJson: "{}" },
+    ];
+    beforeEach(() => {
+      evaluateNotificationRule.mockResolvedValue({
+        status: "triggered",
+        message: {
+          type: "threshold",
+          severity: "warning",
+          requiresAttention: true,
+          title: "Traffic threshold",
+          summary: "Summary",
+          bodyText: "Body",
+        },
+      });
+      resolveNotificationRecipients.mockResolvedValue(people);
+      createNotificationMessage.mockResolvedValue(message());
+      deliverNotificationMessage.mockResolvedValue(message());
+    });
+
+    it("keeps its time, so that it is done again", async () => {
+      listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
+      createNotificationMessage.mockRejectedValueOnce(new Error("D1 is away"));
+
+      const outcome = await runNotificationTick(context());
+
+      expect(outcome.status).toBe("partial");
+      expect(outcome.summary).toMatchObject({ rulesFailed: 1 });
+      expect(advanceNotificationRuleSchedule).not.toHaveBeenCalled();
+    });
+
+    it("does not tell again who was told before", async () => {
+      listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
+      await runNotificationTick(context());
+      const ids = createNotificationMessage.mock.calls.map(
+        ([, input]) => input.id,
+      );
+      createNotificationMessage.mockClear();
+      deliverNotificationMessage.mockClear();
+      getNotificationMessage.mockImplementation((_env, id) =>
+        Promise.resolve(id === ids[0] ? message({ id }) : null),
+      );
+
+      const outcome = await runNotificationTick(context());
+
+      expect(ids[0]).not.toBe(ids[1]);
+      expect(createNotificationMessage.mock.calls.map(([, i]) => i.id)).toEqual(
+        [ids[1]],
+      );
+      expect(deliverNotificationMessage).toHaveBeenCalledTimes(1);
+      expect(outcome.summary).toMatchObject({ messagesCreated: 1 });
+    });
+
+    it("waits with a person whose channels could not be queued", async () => {
+      listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
+      vi.mocked(queuePersonalDeliveries).mockRejectedValueOnce(
+        new Error("busy"),
+      );
+
+      const outcome = await runNotificationTick(context());
+
+      expect(outcome.status).toBe("partial");
+      expect(outcome.summary).toMatchObject({
+        recipientsFailed: 1,
+        rulesFailed: 1,
+        messagesCreated: 1,
+      });
+      expect(advanceNotificationRuleSchedule).not.toHaveBeenCalled();
+    });
+
+    it("still tells them in the app once no run is left", async () => {
+      listDueNotificationRules.mockResolvedValue([rule()]);
+      vi.mocked(queuePersonalDeliveries).mockRejectedValueOnce(
+        new Error("busy"),
+      );
+
+      const outcome = await runNotificationTick(context());
+
+      expect(outcome.status).toBe("partial");
+      expect(outcome.summary).toMatchObject({
+        recipientsFailed: 1,
+        rulesFailed: 0,
+        messagesCreated: 2,
+      });
+      expect(advanceNotificationRuleSchedule).toHaveBeenCalled();
+    });
   });
 });
