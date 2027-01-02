@@ -2,6 +2,8 @@ export const SECRET_PURPOSES = {
   accountActionTokenHash: "insightflare:account-action-token-hash:v1",
   dashboardSession: "insightflare:dashboard-session:v1",
   apiKeyHash: "insightflare:api-key-hash:v1",
+  aiRequestFingerprint: "insightflare:ai-request-fingerprint:v1",
+  aiCloudflareTokenEncryption: "insightflare:ai-cloudflare-token:v1",
   visitorDailySalt: "insightflare:visitor-daily-salt:v1",
   notificationSecretEncryption:
     "insightflare:notification-secret-encryption:v1",
@@ -103,6 +105,15 @@ export async function apiKeyHashSecret(
 ): Promise<string | null> {
   const root = rootSecret(source);
   return root ? cachedDerivedSecret(root, SECRET_PURPOSES.apiKeyHash) : null;
+}
+
+export async function aiRequestFingerprintSecret(
+  source: SecretSource,
+): Promise<string | null> {
+  const root = rootSecret(source);
+  return root
+    ? cachedDerivedSecret(root, SECRET_PURPOSES.aiRequestFingerprint)
+    : null;
 }
 
 export async function accountActionTokenHashSecret(

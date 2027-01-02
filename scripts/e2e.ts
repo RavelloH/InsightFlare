@@ -203,9 +203,13 @@ class_name = "IngestDurableObject"
 name = "TASK_RUNNER_DO"
 class_name = "TaskRunner"
 
+[[durable_objects.bindings]]
+name = "AI_REQUESTS_DO"
+class_name = "AiRequestBuffer"
+
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["IngestDurableObject", "TaskRunner"]
+new_sqlite_classes = ["IngestDurableObject", "TaskRunner", "AiRequestBuffer"]
 
 [[d1_databases]]
 binding = "DB"

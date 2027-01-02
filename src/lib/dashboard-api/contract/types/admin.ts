@@ -71,7 +71,8 @@ export type ApiKeyScope =
   | "site_config:read"
   | "site_config:write"
   | "events:write"
-  | "events:system:write";
+  | "events:system:write"
+  | "ai_requests:write";
 
 export interface ApiKeyData {
   id: string;

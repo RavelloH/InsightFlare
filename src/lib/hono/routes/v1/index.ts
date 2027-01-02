@@ -19,6 +19,7 @@ import {
 } from "@/lib/api-v1";
 import { apiV1CustomAnalysisRoutes } from "@/lib/api-v1/application/custom-analysis-routes";
 import { methodNotAllowed } from "@/lib/api-v1/contract/wire-helpers";
+import { handleAiRequestIngest } from "@/lib/api-v1/events/ai-request-ingest";
 import { handleServerEventIngest } from "@/lib/api-v1/events/ingest";
 import { runWithDimensionPageBatch } from "@/lib/edge/analytics/composition";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
@@ -111,6 +112,13 @@ registerV1TeamAnalyticsRoutes(v1Routes, {
   resolvePrincipal: principal,
   resourceNotFound,
 });
+v1Routes.post("/ai-requests", (c) =>
+  handleAiRequestIngest({
+    request: c.req.raw,
+    env: c.env,
+    principal: principal(c),
+  }),
+);
 v1Routes.post("/events", (c) =>
   handleServerEventIngest({
     request: c.req.raw,

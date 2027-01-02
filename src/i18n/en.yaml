@@ -2588,6 +2588,23 @@ performance:
   statusColumn: Status
 share: {}
 siteSettings:
+  aiCloudflare:
+    title: "Cloudflare AI traffic"
+    description: "Connect a proxied Zone using a token with Zone Analytics Read."
+    loading: "Checking connection…"
+    unavailable: "Cloudflare AI traffic settings are unavailable."
+    zone: "Zone ID"
+    token: "Cloudflare API token"
+    hosts: "Hostnames"
+    hostsHelp: "Enter the project’s authorized hostnames separated by commas."
+    primary: "Use Cloudflare as the primary crawler source"
+    primaryHelp: "Applies from the next UTC hour."
+    syncError: "Cloudflare sync failed"
+    backfill: "Waiting for backfill"
+    noObservation: "No matching requests observed"
+    saveFailed: "Cloudflare settings could not be saved."
+    save: "Verify and save"
+    disconnect: "Disconnect"
   sdkGuide:
     title: "Advanced usage"
     description: "Most sites only need the script. Use these examples to track more, or to control what is sent."
@@ -4236,6 +4253,7 @@ teamManagement:
       expired: Expired
       revoked: Revoked
     scopes:
+      aiRequestsWrite: AI request write
       analyticsRead: Analytics read
       analysisRead: Analysis definitions read
       analysisWrite: Analysis definitions write
@@ -4246,6 +4264,7 @@ teamManagement:
       eventsWrite: Event write
       eventsSystemWrite: System event write
     scopeDescriptions:
+      aiRequestsWrite: Report AI crawler requests from a trusted server
       analyticsRead: View visits, visitors, page views, and other analytics data
       analysisRead: View shared saved filters and funnel definitions
       analysisWrite: Create, update, or delete funnel definitions
@@ -4256,6 +4275,7 @@ teamManagement:
       eventsWrite: Send custom server-side events to the event ingestion API
       eventsSystemWrite: Send trusted system events such as purchases and refunds (revenue)
     scopeGroups:
+      aiRequests: AI requests
       analytics: Analytics
       analysis: Analysis definitions
       site: "Project"
@@ -4539,6 +4559,7 @@ managementPages:
     disable: "Disable"
     disableTitle: "Disable this task?"
     disableWarnings:
+      ai_requests_sync: "Cloudflare crawler snapshots stop refreshing."
       visit_hourly_rollup: "New hours are no longer aggregated, so dashboards read more raw data and slow down as visits grow."
       event_hourly_rollup: "New hours are no longer aggregated, so event reports read more raw data and new event fields are not cataloged."
       site_insights: "New insights are no longer found, and requested analyses wait until the task is on again."
@@ -4585,6 +4606,10 @@ managementPages:
       failed: Failed
       skipped: Skipped
     taskDefinitions:
+      ai_requests_sync:
+        name: "Cloudflare AI request sync"
+        description: "Refreshes crawler request snapshots for authorized Cloudflare hostnames."
+        schedule: "Every 30 minutes"
       background_upgrade:
         name: "Background upgrades"
         description: "Completes pending database upgrades and safely removes obsolete schema."

@@ -1,6 +1,6 @@
 import { expect, type Request, test } from "@playwright/test";
 
-import { apiRequest } from "../support/api";
+import { apiRequest, apiV1Request } from "../support/api";
 import { createSiteThroughUi, signIn } from "../support/browser";
 import type {
   ApiKey,
@@ -505,6 +505,67 @@ export function registerTeamSiteManagementScenarios(context: E2eContext) {
       `/api/private/admin/api-keys?teamId=${encodeURIComponent(teamA?.id || "")}`,
     );
     expect(denied.status).toBe(403);
+  });
+
+  test("7b. AI request keys accept and deduplicate scoped crawler traffic", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const { teamA } = seed.teams;
+    const { siteA, siteB } = seed.sites;
+    const { analyticsRead } = seed.apiKeys;
+    if (!teamA || !siteA || !siteB || !analyticsRead)
+      throw new Error(
+        "AI ingestion requires the seeded teams, sites and read key",
+      );
+
+    await signIn(page, "owner-a", ownerAPassword);
+    const created = await apiRequest<CreatedApiKey>(
+      page,
+      "POST",
+      "/api/private/admin/api-keys",
+      {
+        expiresInDays: 30,
+        name: "E2E AI Request Site A Write",
+        scopes: ["ai_requests:write"],
+        siteIds: [siteA.id],
+        teamId: teamA.id,
+      },
+    );
+    expect(created.status).toBe(200);
+    const secret = created.payload.data?.secret ?? "";
+    expect(secret).toMatch(/^ifk_live_/);
+
+    const body = {
+      siteId: siteA.id,
+      requests: [
+        {
+          requestId: "e2e-ai-request",
+          hostname: siteA.domain,
+          path: "/docs",
+          status: 200,
+          userAgent: "GPTBot/1.0",
+        },
+      ],
+    };
+    const submit = (key: string, siteId = siteA.id) =>
+      apiV1Request(page, "POST", "/api/v1/ai-requests", key, {
+        ...body,
+        siteId,
+      });
+
+    expect((await submit(analyticsRead.secret)).status).toBe(403);
+    expect((await submit(secret, siteB.id)).status).toBe(404);
+    const accepted = await submit(secret);
+    expect(accepted.status).toBe(202);
+    expect(accepted.payload.data).toMatchObject({
+      durability: "accepted",
+      accepted: 1,
+      duplicate: 0,
+    });
+    const replay = await submit(secret);
+    expect(replay.status).toBe(200);
+    expect(replay.payload.data).toMatchObject({ accepted: 0, duplicate: 1 });
   });
 
   test("8. team invites preserve site scope, support registration, and can be revoked", async ({

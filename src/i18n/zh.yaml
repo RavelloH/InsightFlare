@@ -2556,6 +2556,23 @@ performance:
   statusColumn: 状态
 share: {}
 siteSettings:
+  aiCloudflare:
+    title: "Cloudflare AI 流量"
+    description: "使用具有 Zone Analytics Read 权限的令牌连接已代理的 Zone。"
+    loading: "正在检查连接…"
+    unavailable: "暂时无法读取 Cloudflare AI 流量设置。"
+    zone: "Zone ID"
+    token: "Cloudflare API 令牌"
+    hosts: "主机名"
+    hostsHelp: "输入本站已授权的主机名，以逗号分隔。"
+    primary: "将 Cloudflare 用作爬虫流量主来源"
+    primaryHelp: "从下一个 UTC 整点生效。"
+    syncError: "Cloudflare 同步失败"
+    backfill: "等待回补"
+    noObservation: "尚未观测到匹配请求"
+    saveFailed: "无法保存 Cloudflare 设置。"
+    save: "验证并保存"
+    disconnect: "断开连接"
   sdkGuide:
     title: "高级用法"
     description: "多数网站只需安装脚本。想统计更多内容或控制发送时，可以参考这些写法。"
@@ -4149,6 +4166,7 @@ teamManagement:
       expired: 已过期
       revoked: 已撤销
     scopes:
+      aiRequestsWrite: 写入 AI 请求
       analyticsRead: 读取分析
       analysisRead: 读取分析定义
       analysisWrite: 写入分析定义
@@ -4159,6 +4177,7 @@ teamManagement:
       eventsWrite: 写入事件
       eventsSystemWrite: 写入系统事件
     scopeDescriptions:
+      aiRequestsWrite: 从可信服务端上报 AI 爬虫请求
       analyticsRead: 查看访问量、访客、页面浏览等分析数据
       analysisRead: 查看团队共享的已保存筛选器和漏斗定义
       analysisWrite: 创建、更新或删除漏斗定义
@@ -4169,6 +4188,7 @@ teamManagement:
       eventsWrite: 通过事件摄入 API 发送服务端自定义事件
       eventsSystemWrite: 发送购买、退款等可信系统事件（收入数据）
     scopeGroups:
+      aiRequests: AI 请求
       analytics: 分析
       analysis: 分析定义
       site: "项目"
@@ -4448,6 +4468,7 @@ managementPages:
     disable: "停用"
     disableTitle: "停用此任务？"
     disableWarnings:
+      ai_requests_sync: "Cloudflare 爬虫请求快照将停止更新。"
       visit_hourly_rollup: "新的小时数据将不再汇总，仪表盘需要读取更多原始数据，访问量增长后会变慢。"
       event_hourly_rollup: "新的小时数据将不再汇总，事件报告需要读取更多原始数据，新的事件字段也不会收录。"
       site_insights: "将不再发现新的洞察，已请求的分析会等到任务重新启用后再进行。"
@@ -4494,6 +4515,10 @@ managementPages:
       failed: 失败
       skipped: 已跳过
     taskDefinitions:
+      ai_requests_sync:
+        name: "Cloudflare AI 请求同步"
+        description: "更新已授权 Cloudflare 主机的爬虫请求快照。"
+        schedule: "每 30 分钟"
       background_upgrade:
         name: "后台升级"
         description: "完成待处理的数据库升级，并安全清理废弃的数据库结构。"

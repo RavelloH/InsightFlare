@@ -13,6 +13,7 @@ export type ApiV1ErrorCode =
   | "missing_scope"
   | "resource_not_found"
   | "resource_limit"
+  | "resource_exhausted"
   | "conflict"
   | "precondition_failed"
   | "unsupported_query"
@@ -86,6 +87,11 @@ export const apiV1ErrorRegistry: Readonly<
     status: 404,
     retryable: false,
     message: "Resource not found.",
+  },
+  resource_exhausted: {
+    status: 429,
+    retryable: true,
+    message: "The ingestion buffer is temporarily full.",
   },
   resource_limit: {
     status: 429,

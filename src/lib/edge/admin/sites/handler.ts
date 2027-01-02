@@ -40,6 +40,18 @@ import {
   nf,
   parseJson,
 } from "@/lib/edge/admin/response";
+import { CloudflareSyncError } from "@/lib/edge/ai-requests/cloudflare-query";
+import {
+  attachCloudflareSite,
+  cloudflareSiteStatus,
+  detachCloudflareSite,
+  disableCloudflareZone,
+} from "@/lib/edge/ai-requests/cloudflare-settings";
+import {
+  fenceDeletedAiRequestSites,
+  resetAiRequestData,
+  retryAiRequestHour,
+} from "@/lib/edge/ai-requests/lifecycle";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import { IngestPathRulesValidationError } from "@/lib/edge/ingest/processing/path-rules";
@@ -242,6 +254,7 @@ export async function createSiteWithDefaultSettings(
 export async function deleteSiteData(env: Env, siteId: string): Promise<void> {
   const client = database(env);
   await fenceDeletedSiteStreams(createDatabaseRuntime(env.DB), [siteId]);
+  await fenceDeletedAiRequestSites(env, [siteId]);
   await deleteLegacyEventCopies(createDatabaseRuntime(env.DB), [siteId]);
   for (const mutation of siteDeletionMutations(siteId))
     await client.run(mutation);
@@ -380,6 +393,95 @@ export async function handleSitesAdmin(
       return jsonResponseFor(req, {
         ok: true,
         data: { siteId, teamId: e.teamId, removed: true },
+      });
+    }
+    if (intent === "reset_ai_requests") {
+      if (!env.AI_REQUESTS_DO)
+        return jsonResponseFor(
+          req,
+          { ok: false, error: "AI request ingestion is unavailable" },
+          503,
+        );
+      const reset = await resetAiRequestData(env, siteId, e.teamId);
+      if (!reset) return nf("Site not found", undefined, req);
+      return jsonResponseFor(req, { ok: true, data: { siteId, ...reset } });
+    }
+    if (intent === "retry_ai_hour") {
+      const hour = body.hourBucket;
+      if (typeof hour !== "number" || !Number.isSafeInteger(hour) || hour < 0)
+        return bad("hourBucket must be a UTC hour bucket", undefined, req);
+      const retry = await retryAiRequestHour(env, siteId, e.teamId, hour);
+      if (retry === "missing")
+        return nf("No quarantined AI requests for this hour", undefined, req);
+      if (retry === "unavailable")
+        return jsonResponseFor(
+          req,
+          { ok: false, error: "The AI request buffer is unavailable" },
+          503,
+        );
+      return jsonResponseFor(
+        req,
+        { ok: true, data: { siteId, hourBucket: hour } },
+        202,
+      );
+    }
+    const cfSite = { siteId, teamId: e.teamId, domain: e.domain };
+    if (intent === "ai_cf_status")
+      return jsonResponseFor(req, {
+        ok: true,
+        data: await cloudflareSiteStatus(env, cfSite),
+      });
+    if (intent === "ai_cf_disconnect") {
+      await detachCloudflareSite(env, cfSite);
+      return jsonResponseFor(req, { ok: true, data: { siteId } });
+    }
+    if (intent === "ai_cf_disable_zone" || intent === "ai_cf_connect") {
+      const zoneId = body.zoneId;
+      if (typeof zoneId !== "string" || !/^[a-f0-9]{32}$/iu.test(zoneId))
+        return bad("A valid Cloudflare Zone ID is required", undefined, req);
+      if (intent === "ai_cf_disable_zone") {
+        await disableCloudflareZone(env, e.teamId, zoneId.toLowerCase());
+        return jsonResponseFor(req, { ok: true, data: { siteId } });
+      }
+      const token = body.token;
+      const hosts = body.hostnames;
+      if (
+        token !== undefined &&
+        (typeof token !== "string" ||
+          token.length < 12 ||
+          token.length > 512 ||
+          /[\s\p{Cc}]/u.test(token))
+      )
+        return bad("Invalid Cloudflare token", undefined, req);
+      if (
+        !Array.isArray(hosts) ||
+        hosts.length < 1 ||
+        hosts.length > 20 ||
+        !hosts.every((host): host is string => typeof host === "string")
+      )
+        return bad(
+          "Authorized Cloudflare hostnames are required",
+          undefined,
+          req,
+        );
+      try {
+        await attachCloudflareSite(env, cfSite, {
+          zoneId,
+          token,
+          hosts,
+          primary: body.primary === true,
+        });
+      } catch (error) {
+        if (!(error instanceof CloudflareSyncError)) throw error;
+        return jsonResponseFor(
+          req,
+          { ok: false, error: error.code },
+          error.code === "rate_limited" ? 429 : 422,
+        );
+      }
+      return jsonResponseFor(req, {
+        ok: true,
+        data: await cloudflareSiteStatus(env, cfSite),
       });
     }
     const nextTeamId = clampString(String(body.teamId ?? e.teamId), 120);

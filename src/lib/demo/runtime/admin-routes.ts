@@ -552,6 +552,11 @@ export function handleDemoAdminRoutes(
             .flatMap((team) => getDemoSites(team.id))
             .find((site) => site.id === bodyRecord.siteId);
       if (!creating && !existing) return demoBadRequest("Invalid project");
+      if (bodyRecord.intent === "ai_cf_status") return { ok: true, data: [] };
+      if (String(bodyRecord.intent ?? "").startsWith("ai_cf_"))
+        return demoBadRequest(
+          "Cloudflare connections are unavailable in demo mode",
+        );
       if (existing && bodyRecord.intent === "remove") {
         return {
           ok: true,

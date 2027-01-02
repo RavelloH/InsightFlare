@@ -1,5 +1,6 @@
 import handler from "@tanstack/react-start/server-entry";
 
+import { maintainAiRequestBuffers } from "@/lib/edge/ai-requests/lifecycle";
 import { registerInvocationMetrics } from "@/lib/edge/analytics-engine/invocation-writer";
 import { sweepIngestAlarms } from "@/lib/edge/ingest/alarm-sweep";
 import { IngestDurableObject as BaseIngestDurableObject } from "@/lib/edge/ingest/durable-object";
@@ -33,6 +34,7 @@ declare module "@tanstack/react-router" {
 export class IngestDurableObject extends BaseIngestDurableObject {}
 export { ConversationAgent } from "@/lib/edge/ai/agent/durable-object";
 export { AiUsageLedger } from "@/lib/edge/ai/ledger";
+export { AiRequestBuffer } from "@/lib/edge/ai-requests/buffer";
 export { EventAggregationStep } from "@/lib/edge/events/aggregation/step-entrypoint";
 export { TaskRunner } from "@/lib/edge/scheduled-tasks/task-runner";
 function withPageHeaders(
@@ -231,12 +233,16 @@ export default {
     }
     ctx.waitUntil(
       runWithInvocationLogger(logger, () =>
-        dispatchInternalScheduledTasks(
-          instrumentedEnv,
-          controller.scheduledTime,
-          logger,
-          (collector) => sweepIngestAlarms(instrumentedEnv, logger, collector),
-        )
+        Promise.all([
+          dispatchInternalScheduledTasks(
+            instrumentedEnv,
+            controller.scheduledTime,
+            logger,
+            (collector) =>
+              sweepIngestAlarms(instrumentedEnv, logger, collector),
+          ),
+          maintainAiRequestBuffers(instrumentedEnv, controller.scheduledTime),
+        ])
           .then(() => logger.info("scheduled.completed"))
           .catch((error) => {
             void error;

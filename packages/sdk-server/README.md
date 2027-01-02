@@ -123,3 +123,73 @@ export default {
   },
 };
 ```
+
+## AI crawler requests
+
+Use a key with `ai_requests:write`. Pass `aiRequestApiKey` if the same client also sends events with a separate key. AI requests have their own queue. `flush()` and `shutdown()` wait for both queues and return `false` if either queue could not confirm delivery. The queues live in memory. Retryable sends reuse the original IDs and timestamps. The AI transport divides a batch on HTTP 413 and treats `accepted` and `duplicate` responses as durable receipt.
+
+### Node
+
+Create a client once in a long-lived process. This HTTP server records a public document request after sending the response.
+
+```js
+import { createServer } from "node:http";
+import { createInsightFlare } from "@insightflare/server";
+
+const analytics = createInsightFlare({
+  host: process.env.INSIGHTFLARE_HOST,
+  siteId: process.env.INSIGHTFLARE_SITE_ID,
+  apiKey: process.env.INSIGHTFLARE_AI_KEY,
+});
+const server = createServer((request, response) => {
+  const path = new URL(request.url ?? "/", "https://docs.example.com").pathname;
+  const userAgent = request.headers["user-agent"];
+  response.writeHead(200, { "content-type": "text/plain" });
+  if ((request.method === "GET" || request.method === "HEAD") && path === "/robots.txt" && userAgent) {
+    response.once("finish", () => analytics.trackAIRequest({
+      hostname: "docs.example.com", path, userAgent, method: request.method,
+      status: response.statusCode, ip: request.socket.remoteAddress, contentType: "text/plain",
+    }));
+  }
+  response.end("User-agent: *\nAllow: /\n");
+});
+server.listen(3000);
+process.once("SIGTERM", () => server.close(() => void analytics.shutdown()));
+```
+
+### Hono
+
+```js
+import { Hono } from "hono";
+import { createInsightFlare } from "@insightflare/server";
+
+const app = new Hono();
+const analytics = createInsightFlare({ host: process.env.INSIGHTFLARE_HOST,
+  siteId: process.env.INSIGHTFLARE_SITE_ID, apiKey: process.env.INSIGHTFLARE_AI_KEY });
+app.use("/*", async (c, next) => {
+  await next();
+  analytics.collectAIRequest(c.req.raw, c.res);
+});
+app.get("/llms.txt", (c) => c.text("# Example documentation"));
+export default app;
+```
+
+### Cloudflare Workers
+
+```js
+import { createInsightFlare } from "@insightflare/server";
+
+export default {
+  async fetch(request, env, ctx) {
+    const analytics = createInsightFlare({ host: env.INSIGHTFLARE_HOST,
+      siteId: env.INSIGHTFLARE_SITE_ID, apiKey: env.INSIGHTFLARE_AI_KEY });
+    const response = new Response("# Example documentation", {
+      headers: { "content-type": "text/markdown" },
+    });
+    if (analytics.collectAIRequest(request, response)) ctx.waitUntil(analytics.flush());
+    return response;
+  },
+};
+```
+
+`collectAIRequest` inspects the request URL, method, user agent, response status and content type without reading either body. The defaults cover public GET and HEAD documents and common crawler files. Use `mapPath` for project-specific redaction. Pass `trustedIp` only when the application can obtain the requester’s address from a trusted connection or proxy. `responseBytes` and `durationMs` are optional observations supplied by the caller.

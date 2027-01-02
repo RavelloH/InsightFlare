@@ -109,7 +109,8 @@ function scopeLabel(
   if (scope === "site_config:read") return copy.scopes.siteConfigRead;
   if (scope === "site_config:write") return copy.scopes.siteConfigWrite;
   if (scope === "events:write") return copy.scopes.eventsWrite;
-  return copy.scopes.eventsSystemWrite;
+  if (scope === "events:system:write") return copy.scopes.eventsSystemWrite;
+  return copy.scopes.aiRequestsWrite;
 }
 function scopeDescription(
   copy: AppMessages["teamManagement"]["apiKeys"],
@@ -125,7 +126,9 @@ function scopeDescription(
   if (scope === "site_config:write")
     return copy.scopeDescriptions.siteConfigWrite;
   if (scope === "events:write") return copy.scopeDescriptions.eventsWrite;
-  return copy.scopeDescriptions.eventsSystemWrite;
+  if (scope === "events:system:write")
+    return copy.scopeDescriptions.eventsSystemWrite;
+  return copy.scopeDescriptions.aiRequestsWrite;
 }
 function getScopeGroups(
   copy: AppMessages["teamManagement"]["apiKeys"],
@@ -155,6 +158,11 @@ function getScopeGroups(
       key: "events",
       label: copy.scopeGroups.events,
       scopes: ["events:write", "events:system:write"],
+    },
+    {
+      key: "aiRequests",
+      label: copy.scopeGroups.aiRequests,
+      scopes: ["ai_requests:write"],
     },
   ];
 }

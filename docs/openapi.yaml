@@ -56894,17 +56894,7 @@ paths:
                       - results
                     additionalProperties: false
                   meta:
-                    type: object
-                    properties:
-                      requestId:
-                        type: string
-                        minLength: 1
-                      generatedAt:
-                        $ref: "#/components/schemas/IsoDateTime4"
-                    required:
-                      - requestId
-                      - generatedAt
-                    additionalProperties: false
+                    $ref: "#/components/schemas/SharedMeta"
                 required:
                   - data
                   - meta
@@ -57066,6 +57056,344 @@ paths:
         - when: event.name=@purchase|@refund
           scopes:
             - events:system:write
+  /api/v1/ai-requests:
+    post:
+      operationId: aiRequests.ingest
+      summary: Send AI crawler requests from a server
+      description: Report up to 500 requests in a 256 KiB JSON batch for one site
+        using the ai_requests:write scope. HTTP 202 confirms that new requests
+        were stored durably. HTTP 200 returns results when nothing new was
+        stored. Accepted and duplicate results confirm durable receipt. Retry a
+        transport failure, 429, or 503 with the same request IDs. This dataset
+        measures crawler requests separately from traffic analytics.
+      tags:
+        - Ingestion
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                siteId:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                version:
+                  type: number
+                  const: 1
+                  description: Comparison contract version. Always `2`.
+                requests:
+                  minItems: 1
+                  maxItems: 500
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      requestId:
+                        type: string
+                        pattern: ^[a-zA-Z0-9._:-]{1,128}$
+                        description: Stable request identity within this site. Reuse when retrying.
+                      occurredAt:
+                        description: A millisecond timestamp or an ISO datetime with timezone. Defaults
+                          to first receipt.
+                        anyOf:
+                          - type: integer
+                            exclusiveMinimum: 0
+                            maximum: 9007199254740991
+                          - $ref: "#/components/schemas/IsoDateTime4"
+                      hostname:
+                        description: An authorized hostname. Required for sites configured with multiple
+                          hostnames.
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                      path:
+                        type: string
+                        minLength: 1
+                        maxLength: 1024
+                        description: Absolute path without query or fragment, up to 3072 UTF-8 bytes.
+                      status:
+                        type: integer
+                        minimum: 100
+                        maximum: 599
+                      userAgent:
+                        type: string
+                        minLength: 1
+                        maxLength: 1024
+                        description: User agent used to classify the request. The original value is
+                          discarded.
+                      ip:
+                        description: IPv4 or IPv6 observed by your trusted origin or proxy. Used to
+                          compare with published crawler networks and discarded
+                          before storage.
+                        type: string
+                        minLength: 1
+                        maxLength: 45
+                      method:
+                        type: string
+                        maxLength: 255
+                      contentType:
+                        type: string
+                        maxLength: 255
+                      cacheStatus:
+                        type: string
+                        maxLength: 255
+                      responseBytes:
+                        type: number
+                        minimum: 0
+                      durationMs:
+                        type: number
+                        minimum: 0
+                    required:
+                      - requestId
+                      - path
+                      - status
+                      - userAgent
+                    additionalProperties: false
+              required:
+                - siteId
+                - requests
+              additionalProperties: false
+            example:
+              siteId: site_8f2c41a9
+              requests:
+                - requestId: origin-123
+                  hostname: docs.example.com
+                  path: /guide
+                  method: GET
+                  status: 200
+                  userAgent: GPTBot/1.2
+      responses:
+        "200":
+          description: No requests were newly stored. Check the per-item results.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiRequestsIngestResponse"
+              example:
+                data:
+                  durability: accepted
+                  accepted: 0
+                  duplicate: 0
+                  ignored: 0
+                  rejected: 0
+                  results:
+                    - index: 0
+                      requestId: req_9f89d92ceb1b
+                      status: accepted
+                      error: invalid_request
+                    - index: 1
+                      requestId: req_9f89d92ceb1b
+                      status: accepted
+                      error: invalid_request
+                    - index: 2
+                      requestId: req_9f89d92ceb1b
+                      status: accepted
+                      error: invalid_request
+                meta:
+                  requestId: req_9f89d92ceb1b
+                  generatedAt: 2026-11-22T08:30:12Z
+        "202":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiRequestsIngestResponse"
+              example:
+                data:
+                  durability: accepted
+                  accepted: 0
+                  duplicate: 0
+                  ignored: 0
+                  rejected: 0
+                  results:
+                    - index: 0
+                      requestId: req_9f89d92ceb1b
+                      status: accepted
+                      error: invalid_request
+                    - index: 1
+                      requestId: req_9f89d92ceb1b
+                      status: accepted
+                      error: invalid_request
+                    - index: 2
+                      requestId: req_9f89d92ceb1b
+                      status: accepted
+                      error: invalid_request
+                meta:
+                  requestId: req_9f89d92ceb1b
+                  generatedAt: 2026-11-22T08:30:12Z
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "413":
+          description: "API v1 error: payload_too_large."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: payload_too_large
+                  message: The request payload exceeds the configured size limit.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "429":
+          description: "API v1 error: resource_exhausted."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_exhausted
+                  message: The ingestion buffer is temporarily full.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "503":
+          description: "API v1 error: temporarily_unavailable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: temporarily_unavailable
+                  message: The request could not be stored. Retry it unchanged.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a114
+        - ai_requests:write
+      x-required-scopes: *a114
+      x-api-v1-batch-eligible: false
   /api/v1/batch:
     post:
       operationId: batch
@@ -57365,9 +57693,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a114
+      x-api-v1-scopes: &a115
         - analytics:read
-      x-required-scopes: *a114
+      x-required-scopes: *a115
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -57377,7 +57705,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a115 []
+      security: &a116 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -57388,7 +57716,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a116
+        "200": &a117
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -57396,7 +57724,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a117
+        "400": &a118
           description: Error response.
           content:
             application/json:
@@ -57410,7 +57738,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a115
+      security: *a116
       parameters:
         - name: siteId
           in: query
@@ -57458,10 +57786,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a115
+      security: *a116
       responses:
-        "200": *a116
-        "400": *a117
+        "200": *a117
+        "400": *a118
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -57470,10 +57798,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a115
+      security: *a116
       responses:
-        "200": *a116
-        "400": *a117
+        "200": *a117
+        "400": *a118
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -57482,10 +57810,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a115
+      security: *a116
       responses:
-        "200": *a116
-        "400": *a117
+        "200": *a117
+        "400": *a118
 components:
   schemas:
     Meta:
@@ -60018,6 +60346,88 @@ components:
         - generatedAt
         - current
         - reference
+      additionalProperties: false
+    AiRequestsIngestResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            durability:
+              type: string
+              enum:
+                - accepted
+                - none
+            accepted:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            duplicate:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            ignored:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            rejected:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+            results:
+              type: array
+              items:
+                type: object
+                properties:
+                  index:
+                    type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
+                  requestId:
+                    type:
+                      - string
+                      - "null"
+                  status:
+                    type: string
+                    enum:
+                      - accepted
+                      - duplicate
+                      - ignored
+                      - rejected
+                  error:
+                    type: string
+                    enum:
+                      - invalid_request
+                      - invalid_request_id
+                      - invalid_hostname
+                      - invalid_path
+                      - invalid_status
+                      - invalid_user_agent
+                      - invalid_ip
+                      - invalid_occurred_at
+                      - occurred_at_out_of_range
+                      - invalid_optional_field
+                      - unknown_client
+                      - excluded_path
+                      - conflict
+                required:
+                  - index
+                  - requestId
+                  - status
+                additionalProperties: false
+          required:
+            - durability
+            - accepted
+            - duplicate
+            - ignored
+            - rejected
+            - results
+          additionalProperties: false
+        meta:
+          $ref: "#/components/schemas/SharedMeta"
+      required:
+        - data
+        - meta
       additionalProperties: false
     SettingsTrackingResponse:
       type: object
@@ -62937,6 +63347,18 @@ components:
         - from
         - to
         - timeZone
+      additionalProperties: false
+    SharedMeta:
+      type: object
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+        generatedAt:
+          $ref: "#/components/schemas/IsoDateTime4"
+      required:
+        - requestId
+        - generatedAt
       additionalProperties: false
     ApiV1ResponseMeta:
       type: object

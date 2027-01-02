@@ -1,0 +1,289 @@
+import { createDatabaseRuntime, type DatabaseStatement } from "@/lib/db";
+import {
+  decryptSecret,
+  encryptSecret,
+} from "@/lib/edge/auth/secret-encryption";
+import type { Env } from "@/lib/edge/types";
+import { SECRET_PURPOSES } from "@/lib/secrets";
+
+import {
+  type CloudflareCapability,
+  CloudflareSyncError,
+  fetchCloudflareHour,
+  getCloudflareCapability,
+} from "./cloudflare-query";
+import { aiRequestSitePolicy } from "./policy";
+import { hostname, HOUR_MS } from "./protocol";
+
+const purpose = SECRET_PURPOSES.aiCloudflareTokenEncryption;
+
+interface Connection {
+  id: string;
+  zone_id: string;
+  enabled: number;
+  token_ciphertext: string;
+  capability_json: string;
+}
+
+interface SiteTarget {
+  siteId: string;
+  teamId: string;
+  domain: string;
+}
+
+interface AttachOptions {
+  zoneId: string;
+  token?: string;
+  hosts: readonly string[];
+  primary: boolean;
+}
+
+export async function attachCloudflareSite(
+  env: Env,
+  site: SiteTarget,
+  input: AttachOptions,
+  now = Date.now(),
+): Promise<void> {
+  const policy = await aiRequestSitePolicy(env, site.siteId, site.domain);
+  const hosts = Array.from(new Set(input.hosts.map(hostname)));
+  if (
+    hosts.length === 0 ||
+    hosts.length > 20 ||
+    hosts.some((host) => !host || !policy.allowsHostname(host))
+  )
+    throw new CloudflareSyncError("incompatible");
+
+  const db = createDatabaseRuntime(env.DB);
+  const zoneId = input.zoneId.toLowerCase();
+  const existing = await db.first<Connection>({
+    sql: "SELECT id, zone_id, enabled, token_ciphertext, capability_json FROM ai_cf_connections WHERE team_id = ? AND zone_id = ?",
+    bindings: [site.teamId, zoneId],
+    tag: "ai_requests.cloudflare.connection",
+  });
+  if (!input.token && (!existing || existing.enabled !== 1))
+    throw new CloudflareSyncError("credentials");
+  const token =
+    input.token ??
+    (await decryptSecret(env, existing!.token_ciphertext, purpose));
+  const capability = await getCloudflareCapability({ zoneId, token });
+  // Only attach after the intended fields work together under this token.
+  const sampleUntil = Math.floor((now - 5 * 60_000) / 60_000) * 60_000;
+  await fetchCloudflareHour({
+    zoneId,
+    token,
+    capability,
+    host: hosts[0]!,
+    from: sampleUntil - 60_000,
+    until: sampleUntil,
+    preparePath: () => null,
+  });
+
+  const activeHour = Math.floor(now / HOUR_MS);
+  const boundary = activeHour + 1;
+  const retentionStart = Math.max(
+    activeHour - 30 * 24,
+    Math.ceil((now - capability.lookbackSeconds * 1_000) / HOUR_MS),
+  );
+
+  const authorize = "SELECT id FROM sites WHERE id = ? AND team_id = ?";
+  const selectedConnection =
+    "(SELECT id FROM ai_cf_connections WHERE team_id = ? AND zone_id = ? AND enabled = 1)";
+  const siteKey =
+    "(SELECT a.site_pk FROM ai_cf_sites a JOIN sites s ON s.id = a.site_id WHERE s.id = ? AND s.team_id = ?)";
+  const hostsJson = JSON.stringify(hosts);
+  const statements: DatabaseStatement[] = [
+    {
+      sql: "INSERT OR IGNORE INTO site_identities (site_id) " + authorize,
+      bindings: [site.siteId, site.teamId],
+      tag: "ai_requests.cloudflare.identity",
+    },
+    {
+      sql:
+        "INSERT OR IGNORE INTO ai_cf_sites (site_pk, site_id) SELECT i.site_pk, i.site_id FROM site_identities i " +
+        "WHERE i.site_id IN (" +
+        authorize +
+        ")",
+      bindings: [site.siteId, site.teamId],
+      tag: "ai_requests.cloudflare.register_site",
+    },
+  ];
+  if (input.token) {
+    const cipher = await encryptSecret(env, token, purpose);
+    statements.push({
+      sql:
+        "INSERT INTO ai_cf_connections (id, team_id, zone_id, token_ciphertext, capability_json, updated_at_ms) " +
+        "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (" +
+        authorize +
+        ") " +
+        "ON CONFLICT(team_id, zone_id) DO UPDATE SET token_ciphertext = excluded.token_ciphertext, enabled = 1, " +
+        "generation = generation + 1, capability_json = excluded.capability_json, updated_at_ms = excluded.updated_at_ms, retry_at_ms = 0",
+      bindings: [
+        crypto.randomUUID(),
+        site.teamId,
+        zoneId,
+        cipher,
+        JSON.stringify(capability),
+        now,
+        site.siteId,
+        site.teamId,
+      ],
+      tag: "ai_requests.cloudflare.save_token",
+    });
+  } else {
+    statements.push({
+      sql:
+        "UPDATE ai_cf_connections SET capability_json = ?, updated_at_ms = ? " +
+        "WHERE team_id = ? AND zone_id = ? AND token_ciphertext = ? AND enabled = 1 AND EXISTS (" +
+        authorize +
+        ")",
+      bindings: [
+        JSON.stringify(capability),
+        now,
+        site.teamId,
+        zoneId,
+        existing!.token_ciphertext,
+        site.siteId,
+        site.teamId,
+      ],
+      tag: "ai_requests.cloudflare.refresh_capability",
+    });
+  }
+  statements.push(
+    {
+      sql:
+        "UPDATE ai_cf_hosts SET active = 0, end_hour = MAX(first_hour, ?), lease_until_ms = 0 " +
+        "WHERE site_pk = " +
+        siteKey +
+        " AND active = 1 AND " +
+        selectedConnection +
+        " IS NOT NULL AND " +
+        "(connection_id <> " +
+        selectedConnection +
+        " OR (primary_from_hour IS NOT NULL) <> ? OR hostname NOT IN (SELECT value FROM json_each(?)))",
+      bindings: [
+        boundary,
+        site.siteId,
+        site.teamId,
+        site.teamId,
+        zoneId,
+        site.teamId,
+        zoneId,
+        Number(input.primary),
+        hostsJson,
+      ],
+      tag: "ai_requests.cloudflare.retire_hosts",
+    },
+    {
+      sql:
+        "INSERT INTO ai_cf_hosts (site_pk, connection_id, hostname, first_hour, primary_from_hour, active, initial_hour, recent_backfill_hour, backfill_hour, next_run_at_ms) " +
+        "SELECT a.site_pk, c.id, j.value, MAX(a.reset_hour, CASE WHEN EXISTS " +
+        "(SELECT 1 FROM ai_cf_hosts prior WHERE prior.site_pk = a.site_pk AND prior.hostname = j.value) THEN ? ELSE ? END), " +
+        "CASE WHEN ? THEN MAX(a.reset_hour, ?) END, 1, ?, ?, MAX(a.reset_hour, ?), ? " +
+        "FROM ai_cf_sites a JOIN sites s ON s.id = a.site_id JOIN ai_cf_connections c ON c.team_id = s.team_id AND c.zone_id = ? " +
+        "JOIN json_each(?) j WHERE s.id = ? AND s.team_id = ? AND c.enabled = 1 AND NOT EXISTS " +
+        "(SELECT 1 FROM ai_cf_hosts h WHERE h.site_pk = a.site_pk AND h.hostname = j.value AND h.active = 1)",
+      bindings: [
+        boundary,
+        retentionStart,
+        Number(input.primary),
+        boundary,
+        activeHour,
+        activeHour - 2,
+        retentionStart,
+        now,
+        zoneId,
+        hostsJson,
+        site.siteId,
+        site.teamId,
+      ],
+      tag: "ai_requests.cloudflare.attach_hosts",
+    },
+  );
+  const results = await db.batch(statements);
+  if (results.some((result) => !result.success))
+    throw new Error("cloudflare_site_attach_failed");
+}
+
+export async function detachCloudflareSite(
+  env: Env,
+  { siteId, teamId }: SiteTarget,
+  now = Date.now(),
+): Promise<void> {
+  const db = createDatabaseRuntime(env.DB);
+  await db.run({
+    sql:
+      "UPDATE ai_cf_hosts SET active = 0, end_hour = MAX(first_hour, ?), lease_until_ms = 0 " +
+      "WHERE active = 1 AND site_pk IN (SELECT a.site_pk FROM ai_cf_sites a JOIN sites s ON s.id = a.site_id " +
+      "WHERE s.id = ? AND s.team_id = ?)",
+    bindings: [Math.floor(now / HOUR_MS) + 1, siteId, teamId],
+    tag: "ai_requests.cloudflare.detach_site",
+  });
+}
+
+export async function disableCloudflareZone(
+  env: Env,
+  teamId: string,
+  zoneId: string,
+  now = Date.now(),
+): Promise<void> {
+  const db = createDatabaseRuntime(env.DB);
+  const results = await db.batch([
+    {
+      sql:
+        "UPDATE ai_cf_connections SET enabled = 0, generation = generation + 1, token_ciphertext = '', updated_at_ms = ? " +
+        "WHERE team_id = ? AND zone_id = ? AND enabled = 1",
+      bindings: [now, teamId, zoneId],
+      tag: "ai_requests.cloudflare.disable_connection",
+    },
+    {
+      sql:
+        "UPDATE ai_cf_hosts SET active = 0, end_hour = MAX(first_hour, ?), lease_until_ms = 0 " +
+        "WHERE active = 1 AND connection_id IN (SELECT id FROM ai_cf_connections WHERE team_id = ? AND zone_id = ?)",
+      bindings: [Math.floor(now / HOUR_MS) + 1, teamId, zoneId],
+      tag: "ai_requests.cloudflare.disable_hosts",
+    },
+  ]);
+  if (results.some((result) => !result.success))
+    throw new Error("cloudflare_disconnect_failed");
+}
+
+export async function cloudflareSiteStatus(
+  env: Env,
+  { siteId, teamId }: SiteTarget,
+) {
+  const db = createDatabaseRuntime(env.DB);
+  const { results } = await db.all<{
+    hostname: string;
+    zoneId: string;
+    enabled: number;
+    backfillHour: number;
+    firstHour: number;
+    backfillPending: number;
+    primaryFromHour: number | null;
+    error: string | null;
+    observedAt: number | null;
+  }>({
+    sql:
+      "SELECT h.hostname, c.zone_id AS zoneId, c.enabled, h.backfill_hour AS backfillHour, h.first_hour AS firstHour, " +
+      "(h.recent_backfill_hour >= MAX(h.first_hour, h.initial_hour - 23) OR " +
+      "MAX(h.backfill_hour, h.first_hour) < h.initial_hour - 23) AS backfillPending, " +
+      "h.primary_from_hour AS primaryFromHour, h.last_error AS error, " +
+      "(SELECT MAX(observed_at_ms) FROM ai_cf_hour_state WHERE host_id = h.id) AS observedAt " +
+      "FROM ai_cf_hosts h JOIN ai_cf_sites a ON a.site_pk = h.site_pk JOIN sites s ON s.id = a.site_id " +
+      "JOIN ai_cf_connections c ON c.id = h.connection_id AND c.team_id = s.team_id " +
+      "WHERE s.id = ? AND s.team_id = ? AND h.active = 1 ORDER BY h.hostname",
+    bindings: [siteId, teamId],
+    tag: "ai_requests.cloudflare.site_status",
+  });
+  return results;
+}
+
+export function readCloudflareToken(env: Env, cipher: string): Promise<string> {
+  return decryptSecret(env, cipher, purpose);
+}
+
+export function readStoredCloudflareCapability(
+  json: string,
+): CloudflareCapability {
+  return JSON.parse(json) as CloudflareCapability;
+}
