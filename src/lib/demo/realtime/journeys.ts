@@ -1,4 +1,5 @@
 import { summarizeDemoJourneyPerformance } from "@/lib/demo/analytics";
+import { demoRetentionMembers } from "@/lib/demo/analytics/retention";
 import { findSiteProfile } from "@/lib/demo/data/site-profiles";
 import {
   fnv1a,
@@ -142,8 +143,14 @@ export function generateDemoVisitors(
   const search = normalizeDemoSearch(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
+  const retention =
+    params.analysisType === "retention"
+      ? demoRetentionMembers(siteId, params)
+      : null;
   const analysisVisits = filtered.visits.filter((visit) =>
-    demoFunnelOutcomeMatches(siteId, visit.visitorId, params),
+    retention
+      ? retention.has(visit.visitorId.trim())
+      : demoFunnelOutcomeMatches(siteId, visit.visitorId, params),
   );
   const matchedVisitorIds = search
     ? new Set(

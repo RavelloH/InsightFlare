@@ -91,6 +91,7 @@ import type {
   ReferrersQuery,
   ReferrersResult,
   ReferrerSummaryResult,
+  RetentionBreakdown,
   RetentionResult,
   SessionListSortKey,
   Sort,
@@ -235,6 +236,8 @@ export interface RetentionQuery extends BaseQuery {
    */
   readonly startEvent?: string;
   readonly returnEvent?: string;
+  /** Also splits the visitors by a value of their first visit or event. */
+  readonly breakdown?: RetentionBreakdown;
 }
 
 export interface RevenueReportQuery extends BaseQuery {

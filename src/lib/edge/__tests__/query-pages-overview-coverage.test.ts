@@ -34,6 +34,7 @@ import {
   querySessionPathDimensionFromD1,
   querySessionPathDimensionPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
+import { queryVisitorListPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
 import { queryRetentionFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-retention";
 import {
   queryLatestSiteActivity,
@@ -3950,6 +3951,132 @@ describe("edge overview D1 queries and handlers", () => {
     }
   });
 
+  it("splits cohorts by the value of the first visit and groups the rest", async () => {
+    const database = new DatabaseSync(":memory:");
+    for (const migration of [
+      "migrations/0008_rebuild_analytics.sql",
+      "migrations/0013_add_visit_performance_metrics.sql",
+      "migrations/0019_add_user_identity.sql",
+    ]) {
+      database.exec(readFileSync(migration, "utf8"));
+    }
+    installVisitSiteIdentityFixture(database);
+    installDirectEventFilterTables(database);
+    const env = {
+      DB: {
+        prepare: (sql: string) => ({
+          bind: (...bindings: QueryBinding[]) => ({
+            all: async () => ({
+              results: database.prepare(sql).all(...bindings) as D1Row[],
+            }),
+          }),
+        }),
+      } as unknown as D1Database,
+    } as Env;
+    const insert = database.prepare(`
+      INSERT INTO visits (
+        visit_id, site_id, visitor_id, session_id, status, started_at,
+        last_activity_at, pathname, hostname, referrer_host
+      ) VALUES (?, ?, ?, ?, 'closed', ?, ?, '/', 'example.test', ?)
+    `);
+    const visit = (visitor: string, hour: number, referrer: string) => {
+      const at = baseMs + hour * 60 * 60 * 1000 + 100;
+      insert.run(
+        `${visitor}-${hour}`,
+        siteId,
+        visitor,
+        `session-${visitor}-${hour}`,
+        at,
+        at,
+        referrer,
+      );
+    };
+
+    try {
+      // The later referrer does not move a visitor to another value.
+      visit("a", 0, "search.test");
+      visit("a", 1, "social.test");
+      visit("b", 0, "search.test");
+      visit("c", 0, "");
+      for (let index = 0; index < 8; index += 1)
+        visit(`tail-${index}`, 0, `tail-${index}.test`);
+
+      const result = await queryRetentionFromD1(
+        env,
+        siteId,
+        window,
+        EMPTY_FILTER_DOCUMENT,
+        "hour",
+        { breakdown: "referrer" },
+      );
+
+      expect(result.cohorts).toEqual([
+        {
+          bucket: baseMs,
+          size: 11,
+          periods: [
+            { index: 0, visitors: 11, rate: 1, lastVisitors: 10 },
+            { index: 1, visitors: 1, rate: 1 / 11, lastVisitors: 1 },
+          ],
+        },
+      ]);
+      expect(result.segments?.map((segment) => segment.value)).toEqual([
+        "search.test",
+        "",
+        "tail-0.test",
+        "tail-1.test",
+        "tail-2.test",
+        "tail-3.test",
+        "tail-4.test",
+        "tail-5.test",
+        "",
+      ]);
+      expect(result.segments?.[0]?.cohorts[0]).toMatchObject({
+        size: 2,
+        periods: [
+          { index: 0, visitors: 2 },
+          { index: 1, visitors: 1, rate: 0.5 },
+        ],
+      });
+      expect(result.segments?.at(-1)).toMatchObject({
+        other: true,
+        cohorts: [{ size: 2 }],
+      });
+
+      const members = async (
+        outcome: "returned" | "notReturned",
+        period: number,
+        onOrAfter = false,
+      ) => {
+        const page = await queryVisitorListPageFromD1(
+          env,
+          siteId,
+          window,
+          EMPTY_FILTER_DOCUMENT,
+          {
+            limit: 50,
+            sort: { key: "lastSeenAt", direction: "desc" },
+            analysis: {
+              type: "retention",
+              granularity: "hour",
+              cohort: baseMs,
+              period,
+              outcome,
+              onOrAfter,
+            },
+          },
+        );
+        return page.rows.map((row) => row.visitorId).sort();
+      };
+      await expect(members("returned", 1)).resolves.toEqual(["a"]);
+      await expect(members("notReturned", 1)).resolves.toHaveLength(10);
+      await expect(members("returned", 0, true)).resolves.toHaveLength(11);
+      await expect(members("returned", 2, true)).resolves.toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("uses filtered visits to select retention visitors, then counts their later visits", async () => {
     const database = new DatabaseSync(":memory:");
     for (const migration of [
@@ -4041,8 +4168,8 @@ describe("edge overview D1 queries and handlers", () => {
             bucket: baseMs,
             size: 2,
             periods: [
-              { index: 0, visitors: 2, rate: 1 },
-              { index: 1, visitors: 1, rate: 0.5 },
+              { index: 0, visitors: 2, rate: 1, lastVisitors: 1 },
+              { index: 1, visitors: 1, rate: 0.5, lastVisitors: 1 },
             ],
           },
         ],
@@ -4064,7 +4191,7 @@ describe("edge overview D1 queries and handlers", () => {
             size: 1,
             periods: [
               { index: 0, visitors: 1, rate: 1 },
-              { index: 1, visitors: 1, rate: 1 },
+              { index: 1, visitors: 1, rate: 1, lastVisitors: 1 },
             ],
           },
         ],

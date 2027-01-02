@@ -8,10 +8,17 @@ import {
   type RetentionValueMode,
   toggleRetentionCohort,
 } from "@insightflare/product-ui/retention";
+import { downloadCsv } from "@insightflare/product-ui/tabbed-table";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Clickable } from "@insightflare/ui/clickable";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { PageHeading } from "@insightflare/ui/page-heading";
-import { RiPulseLine, RiRepeat2Line } from "@remixicon/react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import { RiDownloadLine, RiPulseLine, RiRepeat2Line } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
@@ -37,12 +44,23 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
+import { buildRetentionCsv } from "./export";
 import {
   buildRetentionComparisonViewModel,
+  buildRetentionSegmentViewModel,
   buildRetentionViewModel,
   retentionLoadingShape,
 } from "./model";
-import { RetentionBehaviorBar } from "./retention-behavior-bar";
+import {
+  RetentionBehaviorBar,
+  RetentionBreakdownSelect,
+  RetentionCalculationSelect,
+} from "./retention-behavior-bar";
+import {
+  type ListedRetentionCell,
+  RetentionVisitorsDrawer,
+} from "./retention-visitors-drawer";
+import { retentionDimensionLabel, retentionSegmentLabel } from "./segments";
 interface RetentionClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -60,26 +78,55 @@ export function RetentionClientPage({
   pathname,
 }: RetentionClientPageProps) {
   const labels = messages.retention;
-  const viewLabels = useMemo(() => buildRetentionLabels(messages), [messages]);
   const { filters, window: timeWindow } = useDashboardQuery() as {
     filters: FilterDocument;
     window: TimeWindow;
   };
   const filtersKey = useMemo(() => filterQueryKey(filters), [filters]);
-  const comparisonQuery = useDashboardComparisonQuery(timeWindow, filters);
+  const requestedComparison = useDashboardComparisonQuery(timeWindow, filters);
+  const searchParams = useLiveSearchParams();
+  const privateView = !siteId.startsWith(publicDashboardSiteId(""));
+  const breakdownParam = searchParams.get("breakdown");
+  const breakdown =
+    privateView &&
+    (breakdownParam === "referrer" ||
+      breakdownParam === "country" ||
+      breakdownParam === "device")
+      ? breakdownParam
+      : "";
+  // Rows are values rather than dates with a breakdown, which has no
+  // counterpart in another period.
+  const comparisonQuery = breakdown ? null : requestedComparison;
   const comparisonLabel = dashboardComparisonLabel(messages, comparisonQuery);
   const comparisonFiltersKey = useMemo(
     () => (comparisonQuery ? filterQueryKey(comparisonQuery.filters) : "none"),
     [comparisonQuery],
   );
-  const searchParams = useLiveSearchParams();
-  const eventsAvailable = !siteId.startsWith(publicDashboardSiteId(""));
   const eventParam = (name: string): string => {
     const value = searchParams.get(name) ?? "";
-    return eventsAvailable && parseEventKey(value) ? value : "";
+    return privateView && parseEventKey(value) ? value : "";
   };
   const startEvent = eventParam("startEvent");
   const returnEvent = eventParam("returnEvent");
+  const calculation =
+    searchParams.get("retentionMode") === "onOrAfter" ? "onOrAfter" : "exact";
+  const viewLabels = useMemo(() => {
+    let result = buildRetentionLabels(messages);
+    if (breakdown) {
+      const hint = messages.retention.breakdownHint;
+      result = {
+        ...result,
+        cohortDate: retentionDimensionLabel(breakdown, messages.retention),
+        curveSubtitle: hint,
+        matrixSubtitle: hint,
+      };
+    }
+    if (calculation === "onOrAfter") {
+      const hint = messages.retention.onOrAfterHint;
+      result = { ...result, curveSubtitle: hint, matrixSubtitle: hint };
+    }
+    return result;
+  }, [messages, calculation, breakdown]);
   const granularity = timeWindow.interval;
   const setParam = useCallback(
     (name: string, value: string) => {
@@ -120,6 +167,7 @@ export function RetentionClientPage({
       granularity,
       startEvent,
       returnEvent,
+      breakdown,
       filtersKey,
       comparisonQuery?.mode ?? "none",
       comparisonQuery?.window.from ?? null,
@@ -128,7 +176,13 @@ export function RetentionClientPage({
       comparisonFiltersKey,
     ],
     queryFn: async ({ signal }) => {
-      const options = { granularity, startEvent, returnEvent, signal };
+      const options = {
+        granularity,
+        startEvent,
+        returnEvent,
+        breakdown,
+        signal,
+      };
       const currentRequest = fetchRetention(
         siteId,
         timeWindow,
@@ -168,8 +222,17 @@ export function RetentionClientPage({
         labels,
         granularity,
         timeWindow,
+        calculation,
       ),
-    [currentData, locale, messages, labels, granularity, timeWindow],
+    [
+      currentData,
+      locale,
+      messages,
+      labels,
+      granularity,
+      timeWindow,
+      calculation,
+    ],
   );
   const comparisonViewModel = useMemo(() => {
     if (!comparisonQuery || !queryData?.comparison) return null;
@@ -180,6 +243,7 @@ export function RetentionClientPage({
       labels,
       granularity,
       comparisonQuery.window,
+      calculation,
     );
     return buildRetentionComparisonViewModel(
       viewModel,
@@ -189,6 +253,7 @@ export function RetentionClientPage({
       granularity,
     );
   }, [
+    calculation,
     comparisonQuery,
     granularity,
     labels,
@@ -198,19 +263,122 @@ export function RetentionClientPage({
     timeWindow,
     viewModel,
   ]);
+  const segments = currentData?.segments;
+  const segmentViewModel = useMemo(() => {
+    if (!breakdown || !segments) return null;
+    return buildRetentionSegmentViewModel(
+      viewModel,
+      segments.map((segment) => ({
+        label: retentionSegmentLabel(breakdown, segment, locale, messages),
+        viewModel: buildRetentionViewModel(
+          { ok: true, granularity, cohorts: segment.cohorts },
+          locale,
+          messages,
+          labels,
+          granularity,
+          timeWindow,
+          calculation,
+        ),
+      })),
+    );
+  }, [
+    breakdown,
+    segments,
+    viewModel,
+    locale,
+    messages,
+    labels,
+    granularity,
+    timeWindow,
+    calculation,
+  ]);
+  /** What the chart and the matrix list: dates, or breakdown values. */
+  const rowViewModel = segmentViewModel ?? viewModel;
+  const [listedCell, setListedCell] = useState<ListedRetentionCell | null>(
+    null,
+  );
+  const listCell = (bucket: number, index: number) => {
+    const cohort = viewModel.cohorts.find((item) => item.bucket === bucket);
+    const cell = cohort?.cells[index];
+    if (!cohort || !cell) return;
+    setListedCell({
+      cell: {
+        granularity,
+        cohort: bucket,
+        period: index,
+        ...(calculation === "onOrAfter" ? { onOrAfter: true } : {}),
+        ...(startEvent ? { startEvent } : {}),
+        ...(returnEvent ? { returnEvent } : {}),
+      },
+      cohortLabel: cohort.label,
+      size: cohort.size,
+      returned: cell.visitors,
+      partial: Boolean(cell.partial),
+    });
+  };
   const [chartView, setChartView] = useState<RetentionChartView>("curve");
   const [valueMode, setValueMode] = useState<RetentionValueMode>("rate");
   const [selectedPeriod, setSelectedPeriod] = useState<number | null>(null);
-  const [selectedCohorts, setSelectedCohorts] = useState<number[]>([]);
+  const [selectedDates, setSelectedDates] = useState<number[]>([]);
+  // Null until chosen, which shows the largest values.
+  const [selectedValues, setSelectedValues] = useState<number[] | null>(null);
+  const selectedCohorts = useMemo(
+    () => (breakdown ? (selectedValues ?? [1, 2, 3]) : selectedDates),
+    [breakdown, selectedValues, selectedDates],
+  );
+  const toggleRow = (bucket: number) => {
+    if (breakdown)
+      setSelectedValues(toggleRetentionCohort(selectedCohorts, bucket));
+    else setSelectedDates(toggleRetentionCohort(selectedCohorts, bucket));
+    setChartView("curve");
+  };
   // A new range or definition drops the rows that are no longer there.
   const visibleCohorts = useMemo(
     () =>
       selectedCohorts.filter((bucket) =>
-        viewModel.cohorts.some((cohort) => cohort.bucket === bucket),
+        rowViewModel.cohorts.some((cohort) => cohort.bucket === bucket),
       ),
-    [selectedCohorts, viewModel],
+    [selectedCohorts, rowViewModel],
   );
   const isEmpty = !resolvedLoading && !error && viewModel.cohorts.length === 0;
+  const exportCsv = () => {
+    // With a breakdown the file lists each value's cohorts by date.
+    const sides = breakdown
+      ? (segments ?? []).map((segment) => ({
+          name: retentionSegmentLabel(breakdown, segment, locale, messages),
+          viewModel: buildRetentionViewModel(
+            { ok: true, granularity, cohorts: segment.cohorts },
+            locale,
+            messages,
+            labels,
+            granularity,
+            timeWindow,
+            calculation,
+          ),
+        }))
+      : comparisonViewModel
+        ? [
+            {
+              name: messages.dashboardHeader.compareCurrentPeriod,
+              viewModel,
+            },
+            {
+              name: comparisonLabel,
+              viewModel: comparisonViewModel.comparison,
+            },
+          ]
+        : [{ viewModel }];
+    const day = (value: number) => new Date(value).toISOString().slice(0, 10);
+    downloadCsv(
+      `retention-${day(timeWindow.from)}-${day(timeWindow.to)}`,
+      buildRetentionCsv(
+        sides,
+        labels,
+        timeWindow.timeZone,
+        breakdown ? retentionDimensionLabel(breakdown, labels) : undefined,
+      ),
+    );
+  };
   const bodyState = resolvedLoading
     ? "loading"
     : error
@@ -225,17 +393,36 @@ export function RetentionClientPage({
         title={messages.retention.title}
         subtitle={messages.retention.subtitle}
         actions={
-          eventsAvailable ? (
-            <RetentionBehaviorBar
-              siteId={siteId}
-              window={timeWindow}
+          <>
+            {privateView ? (
+              <RetentionBehaviorBar
+                siteId={siteId}
+                window={timeWindow}
+                labels={labels}
+                startEvent={startEvent}
+                returnEvent={returnEvent}
+                onStartEventChange={(value) => setParam("startEvent", value)}
+                onReturnEventChange={(value) => setParam("returnEvent", value)}
+              />
+            ) : null}
+            {privateView ? (
+              <RetentionBreakdownSelect
+                labels={labels}
+                value={breakdown}
+                onChange={(value) => {
+                  setSelectedValues(null);
+                  setParam("breakdown", value);
+                }}
+              />
+            ) : null}
+            <RetentionCalculationSelect
               labels={labels}
-              startEvent={startEvent}
-              returnEvent={returnEvent}
-              onStartEventChange={(value) => setParam("startEvent", value)}
-              onReturnEventChange={(value) => setParam("returnEvent", value)}
+              value={calculation}
+              onChange={(value) =>
+                setParam("retentionMode", value === "exact" ? "" : value)
+              }
             />
-          ) : undefined
+          </>
         }
       />
 
@@ -258,17 +445,20 @@ export function RetentionClientPage({
           <RetentionChart
             locale={locale}
             labels={viewLabels}
-            viewModel={viewModel}
+            viewModel={rowViewModel}
             comparisonViewModel={comparisonViewModel}
             comparisonLabel={comparisonLabel}
             granularity={granularity}
-            view={chartView}
+            view={breakdown ? "curve" : chartView}
+            curveOnly={Boolean(breakdown)}
             onViewChange={setChartView}
             valueMode={valueMode}
             onValueModeChange={setValueMode}
             selectedPeriod={selectedPeriod}
             selectedCohorts={visibleCohorts}
-            onClearCohorts={() => setSelectedCohorts([])}
+            onClearCohorts={() =>
+              breakdown ? setSelectedValues([]) : setSelectedDates([])
+            }
             loading={resolvedLoading}
           />
           <div>
@@ -279,30 +469,44 @@ export function RetentionClientPage({
             <RetentionMatrix
               locale={locale}
               labels={viewLabels}
-              viewModel={viewModel}
-              annotations={annotations}
+              viewModel={rowViewModel}
+              annotations={breakdown ? undefined : annotations}
               annotationWindow={timeWindow}
               comparisonViewModel={comparisonViewModel}
               comparisonLabel={comparisonLabel}
               loading={resolvedLoading}
               loadingShape={loadingShape}
+              actions={
+                resolvedLoading ? null : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Clickable
+                        className="size-6 text-muted-foreground hover:text-foreground"
+                        onClick={exportCsv}
+                        aria-label={labels.exportCsv}
+                      >
+                        <RiDownloadLine className="size-4" />
+                      </Clickable>
+                    </TooltipTrigger>
+                    <TooltipContent>{labels.exportCsv}</TooltipContent>
+                  </Tooltip>
+                )
+              }
               valueMode={valueMode}
               selectedPeriod={selectedPeriod}
-              onSelectPeriod={(index) => {
-                setSelectedPeriod(index);
-                setChartView("trend");
-              }}
-              selectedCohorts={visibleCohorts}
-              onToggleCohort={
-                comparisonViewModel
+              onSelectPeriod={
+                breakdown
                   ? undefined
-                  : (bucket) => {
-                      setSelectedCohorts((current) =>
-                        toggleRetentionCohort(current, bucket),
-                      );
-                      setChartView("curve");
+                  : (index) => {
+                      setSelectedPeriod(index);
+                      setChartView("trend");
                     }
               }
+              selectedCohorts={visibleCohorts}
+              onToggleCohort={comparisonViewModel ? undefined : toggleRow}
+              // Breakdown rows span many dates, and shared dashboards
+              // list no visitors.
+              onSelectCell={privateView && !breakdown ? listCell : undefined}
             />
           </div>
         </div>
@@ -328,6 +532,16 @@ export function RetentionClientPage({
           )}
         </AutoTransition>
       )}
+      <RetentionVisitorsDrawer
+        locale={locale}
+        messages={messages}
+        siteId={siteId}
+        pathname={pathname}
+        window={timeWindow}
+        filters={filters}
+        listed={listedCell}
+        onClose={() => setListedCell(null)}
+      />
     </div>
   );
 }

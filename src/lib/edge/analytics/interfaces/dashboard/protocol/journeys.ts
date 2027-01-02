@@ -6,6 +6,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { queryWindowToTime } from "@/lib/edge/analytics/contract";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import {
   parseEventId,
   parseLimit,
@@ -27,6 +28,39 @@ import {
 } from "@/lib/session-paths/report";
 type JourneyCollectionPath =
   "visitor-events" | "visitor-sessions" | "session-events";
+function parseRetentionCell(url: URL): JourneyAnalysisContext | null {
+  const read = (name: string) => url.searchParams.get(name) || undefined;
+  const granularity = read("granularity");
+  const outcome = read("analysisOutcome");
+  const cohort = Number(read("retentionCohort"));
+  const period = Number(read("retentionPeriod"));
+  const startEvent = read("startEvent");
+  const returnEvent = read("returnEvent");
+  if (
+    granularity !== "minute" &&
+    granularity !== "hour" &&
+    granularity !== "day" &&
+    granularity !== "week" &&
+    granularity !== "month"
+  )
+    return null;
+  if (outcome !== "returned" && outcome !== "notReturned") return null;
+  if (!Number.isSafeInteger(cohort) || read("retentionPeriod") === undefined)
+    return null;
+  if (!Number.isSafeInteger(period) || period < 0) return null;
+  for (const key of [startEvent, returnEvent])
+    if (key !== undefined && !parseEventKey(key)) return null;
+  return {
+    type: "retention",
+    granularity,
+    cohort,
+    period,
+    outcome,
+    ...(read("retentionMode") === "onOrAfter" ? { onOrAfter: true } : {}),
+    ...(startEvent ? { startEvent } : {}),
+    ...(returnEvent ? { returnEvent } : {}),
+  };
+}
 function parseJourneyAnalysisContext(
   url: URL,
 ): JourneyAnalysisContext | undefined | null {
@@ -38,6 +72,7 @@ function parseJourneyAnalysisContext(
     const selection = readSessionPathSelection(read, options);
     return typeof selection === "string" ? null : { type, options, selection };
   }
+  if (type === "retention") return parseRetentionCell(url);
   const id = url.searchParams.get("analysisId")?.trim();
   const stepId = url.searchParams.get("analysisStepId")?.trim();
   const outcome = url.searchParams.get("analysisOutcome")?.trim();
@@ -73,7 +108,13 @@ export async function handleVisitorsContract(
   const filters = parseFilterUrlForAudience(queryContext.policy.audience, url);
   const analysisContext = parseJourneyAnalysisContext(url);
   // Paths belong to sessions.
-  if (analysisContext === null || analysisContext?.type === "path")
+  if (
+    analysisContext === null ||
+    analysisContext?.type === "path" ||
+    // As the report does, shared dashboards name no events and list no cells.
+    (analysisContext?.type === "retention" &&
+      queryContext.policy.audience === "public-share")
+  )
     return badRequest("Invalid analysis context");
   const result = await createEdgeSiteAnalyticsRuntime({ env, siteId }).execute(
     "visitors",

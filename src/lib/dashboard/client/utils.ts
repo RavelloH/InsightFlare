@@ -34,6 +34,17 @@ export function journeyAnalysisParams(
       ...sessionPathParams(context.options),
       ...sessionPathSelectionParams(context.selection),
     };
+  if (context.type === "retention")
+    return {
+      analysisType: "retention",
+      granularity: context.granularity,
+      retentionCohort: String(context.cohort),
+      retentionPeriod: String(context.period),
+      analysisOutcome: context.outcome,
+      ...(context.onOrAfter ? { retentionMode: "onOrAfter" } : {}),
+      ...(context.startEvent ? { startEvent: context.startEvent } : {}),
+      ...(context.returnEvent ? { returnEvent: context.returnEvent } : {}),
+    };
   return {
     analysisType: "funnel",
     analysisId: context.funnelId,

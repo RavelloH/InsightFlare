@@ -66,7 +66,7 @@ describe("mock/analytics-retention coverage", () => {
         {
           bucket: 0,
           size: 2,
-          periods: [{ index: 1, visitors: 1, rate: 0.5 }],
+          periods: [{ index: 1, visitors: 1, rate: 0.5, lastVisitors: 1 }],
         },
       ],
     });
@@ -132,13 +132,13 @@ describe("mock/analytics-retention coverage", () => {
           size: 2,
           periods: [
             { index: 0, visitors: 2, rate: 1 },
-            { index: 1, visitors: 2, rate: 1 },
+            { index: 1, visitors: 2, rate: 1, lastVisitors: 2 },
           ],
         },
         {
           bucket: 3_600_000,
           size: 3,
-          periods: [{ index: 0, visitors: 3, rate: 1 }],
+          periods: [{ index: 0, visitors: 3, rate: 1, lastVisitors: 3 }],
         },
       ],
     });
@@ -178,7 +178,7 @@ describe("mock/analytics-retention coverage", () => {
           size: 1,
           periods: [
             { index: 0, visitors: 1, rate: 1 },
-            { index: 1, visitors: 1, rate: 1 },
+            { index: 1, visitors: 1, rate: 1, lastVisitors: 1 },
           ],
         },
       ],

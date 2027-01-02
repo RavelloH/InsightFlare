@@ -2363,6 +2363,32 @@ retention:
   searchEvents: イベントを検索
   loadingEvents: イベントを読み込み中
   noEvents: イベントがありません
+  exportCsv: CSV を書き出す
+  exportRange: 範囲
+  exportPeriod: 期間番号
+  exportComplete: 期間終了
+  exportYes: はい
+  exportNo: いいえ
+  calculation: 計算方法
+  calculationExact: 期間内
+  calculationOnOrAfter: 期間以降
+  onOrAfterHint: その期間以降に戻った割合です（選択範囲の終わりまで）。早いコホートほど追跡期間が長くなります。
+  breakdown: "内訳"
+  breakdownNone: "内訳なし"
+  breakdownReferrer: "参照元別"
+  breakdownCountry: "国/地域別"
+  breakdownDevice: "デバイス別"
+  dimensionReferrer: "参照元"
+  dimensionCountry: "国/地域"
+  dimensionDevice: "デバイス"
+  segmentOther: "その他"
+  segmentDirect: "ダイレクト"
+  segmentUnknown: "不明"
+  breakdownHint: "各行は流入時の値です。各期間は、その期間を経過した流入日の加重平均です。"
+  cellVisitors: "このセルの訪問者"
+  cellReturned: "再訪問"
+  cellNotReturned: "再訪問なし"
+  cellNotReturnedYet: "未再訪問（期間中）"
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。

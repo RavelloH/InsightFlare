@@ -46,6 +46,17 @@ export async function handleRetentionContract(
       return badRequest(`${name} is not available on shared dashboards`);
     if (!parseEventKey(key)) return badRequest(`Invalid ${name}`);
   }
+  const breakdown = url.searchParams.get("breakdown") || undefined;
+  if (breakdown !== undefined) {
+    if (queryContext.policy.audience === "public-share")
+      return badRequest("breakdown is not available on shared dashboards");
+    if (
+      breakdown !== "referrer" &&
+      breakdown !== "country" &&
+      breakdown !== "device"
+    )
+      return badRequest("Invalid breakdown");
+  }
   const query: RetentionQuery = {
     context: queryContext,
     time: queryWindowToTime(window),
@@ -55,6 +66,7 @@ export async function handleRetentionContract(
       : "week",
     startEvent,
     returnEvent,
+    breakdown,
   };
   const result = await createEdgeSiteAnalyticsRuntime({
     env,
