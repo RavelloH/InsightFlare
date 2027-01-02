@@ -93,16 +93,23 @@ export const isPrice = (path: string) => named(path, ["price"], /单价|單價/)
 /** What a record was marked as at its end, not what it is about. */
 export const isGrade = (path: string) =>
   named(path, ["grade", "level", "tier", "rank"], /等级|等級/);
-/** Where something is, if its values are codes of countries as well. */
-export const isCountry = (path: string) =>
-  named(path, ["country", "nation"], /国家|國家|国$|國$/) &&
-  // Codes of other things in a country look the same. In Chinese a "country or
-  // region" is a country, so that 地区 is not one of them.
-  !named(
-    path,
-    ["state", "province", "region", "city", "language", "lang", "currency"],
-    /州|省|城市|都市|语言|語言|言語|货币|貨幣|通貨/,
+/** What may follow a country in a name that still is about the country. */
+const OF_COUNTRY = ["code", "iso", "iso2", "alpha2", "id", "name", "region"];
+/** Where something is, if its values are codes of countries as well. Codes of
+ * other things in a country, such as its states, look the same. */
+export function isCountry(path: string) {
+  // A key may hold what stands between two of them, and is written out then.
+  const name = path.replaceAll("~1", "/").replaceAll("~0", "~");
+  const parts = words(name).filter(Boolean);
+  const at = parts.findIndex((word) =>
+    ["country", "countries", "nation"].includes(word),
   );
+  return at < 0
+    ? /(国家|國家|国|國)([/_ -]?(地区|地區|地域))?[/_ -]?(代码|代碼|编码|編碼|コード|code)?$/i.test(
+        name,
+      )
+    : parts.slice(at + 1).every((word) => OF_COUNTRY.includes(word));
+}
 /** What a thing is called, which reads better than a code for it. */
 export const isName = (path: string) =>
   ["name", "title", "label", "slug"].includes(words(path).at(-1)!) ||

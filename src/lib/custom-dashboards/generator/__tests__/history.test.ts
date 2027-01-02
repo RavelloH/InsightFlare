@@ -8,6 +8,7 @@ import {
   shownRows,
 } from "@/lib/custom-dashboards/presets/__tests__/business-events";
 import { openPresetDatabase } from "@/lib/custom-dashboards/presets/__tests__/real-data";
+import { isCountry } from "@/lib/custom-dashboards/presets/field-hints";
 import { daily } from "@/lib/custom-dashboards/presets/metric-groups";
 import type { Metric } from "@/lib/custom-dashboards/presets/metrics";
 
@@ -188,6 +189,33 @@ describe("what a link event shows", () => {
     expect(planOf(readOf(words)).cards.map(({ key }) => key)).toContainEqual(
       expect.stringMatching(/^count:by:\/(market:\/product|product:\/market)$/),
     );
+  });
+
+  it("tells by its name whether a field is about countries", () => {
+    for (const path of [
+      "/country",
+      "/countryCode",
+      "/geo/country",
+      "/ship_country_iso2",
+      "/Country~1Region",
+      "/国家",
+      "/国家~1地区",
+      "/访客国家代码",
+      "/国コード",
+    ])
+      expect(isCountry(path), path).toBe(true);
+    for (const path of [
+      "/country_state",
+      "/country_states",
+      "/country~1state",
+      "/country/city",
+      "/countryLanguage",
+      "/state",
+      "/国家_省份",
+      "/国家语言",
+      "/county",
+    ])
+      expect(isCountry(path), path).toBe(false);
   });
 
   it("shows codes of countries as their names, in every chart", () => {
