@@ -52,6 +52,7 @@ import {
   updateNotificationRule,
   type UpdateNotificationRuleInput,
 } from "@/lib/notifications/edge/rule-store";
+import { takeTestTurn } from "@/lib/notifications/edge/test-limit";
 import {
   NO_NOTIFICATION_PLACES,
   type NotificationPlaces,
@@ -514,6 +515,14 @@ export async function handleNotificationTestAdmin(
     ) {
       return forb("Forbidden", undefined, req);
     }
+  }
+
+  if (!(await takeTestTurn(env, `notification-manual-test:${actor.user.id}`))) {
+    return bad(
+      "Wait a minute before sending another test notification",
+      "notification_test_rate_limited",
+      req,
+    );
   }
 
   const payload: {

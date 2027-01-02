@@ -94,6 +94,15 @@ function row(config: Partial<NotificationEmailConfig>) {
 async function jsonOf(response: Response) {
   return (await response.json()) as Record<string, any>;
 }
+function memoryKv() {
+  const values = new Map<string, string>();
+  return {
+    get: vi.fn(async (key: string) => values.get(key) ?? null),
+    put: vi.fn(async (key: string, value: string) => {
+      values.set(key, value);
+    }),
+  } as unknown as KVNamespace;
+}
 describe("admin notification email handlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -350,6 +359,35 @@ describe("admin notification email handlers", () => {
     const sent = JSON.parse(String(fetchMock.mock.calls[0]![1]!.body));
     expect(sent.html).toContain('href="https://app.test/en/app/inbox"');
     expect(sent.text).toContain("https://app.test/en/app/inbox");
+    fetchMock.mockRestore();
+  });
+
+  it("lets only a few test emails follow each other", async () => {
+    const SITE_SETTINGS_KV = memoryKv();
+    const apiKeyEncrypted = await encryptNotificationSecret(
+      createEnv([]),
+      "re_test_secret",
+    );
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}", { status: 500 }));
+    const statuses: string[] = [];
+    for (let turn = 0; turn < 4; turn += 1) {
+      const select = statement({
+        first: row({
+          fromEmail: "noreply@example.test",
+          resend: { apiKeyEncrypted, apiKeyHint: "x", configured: true },
+        }),
+      });
+      const response = await handleNotificationEmailTestAdmin(
+        jsonRequest({ to: "receiver@example.test" }, "POST"),
+        createEnv([select, statement()], { SITE_SETTINGS_KV }),
+      );
+      statuses.push(JSON.stringify(await jsonOf(response)));
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(statuses[3]).toContain("notification_test_rate_limited");
     fetchMock.mockRestore();
   });
 

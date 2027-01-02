@@ -13,8 +13,11 @@ import {
   createNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
+import type * as ImageEndpoint from "@/lib/notifications/edge/chart-image-endpoint";
 import { sendDueDeliveries } from "@/lib/notifications/edge/delivery-sender";
+import type * as Renderer from "@/lib/notifications/edge/email-renderer";
 import {
+  createManualTestNotification,
   runNotificationRuleManually,
   runNotificationTick,
 } from "@/lib/notifications/edge/notification-task";
@@ -23,7 +26,39 @@ import {
   getNotificationRule,
 } from "@/lib/notifications/edge/rule-store";
 import { SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY } from "@/lib/notifications/email-config";
+import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
+import { notificationEmailPreviewMessages } from "@/lib/notifications/preview-data";
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
+
+/** Set to make pictures or the layout of a team mail fail. */
+const broken = vi.hoisted(() => ({ images: false, layout: false }));
+vi.mock(
+  "@/lib/notifications/edge/chart-image-endpoint",
+  async (importOriginal) => {
+    const actual = await importOriginal<typeof ImageEndpoint>();
+    return {
+      ...actual,
+      notificationImageUrl: (
+        ...args: Parameters<typeof actual.notificationImageUrl>
+      ) => {
+        if (broken.images) throw new Error("no picture");
+        return actual.notificationImageUrl(...args);
+      },
+    };
+  },
+);
+vi.mock("@/lib/notifications/edge/email-renderer", async (importOriginal) => {
+  const actual = await importOriginal<typeof Renderer>();
+  return {
+    ...actual,
+    renderChannelEmail: (
+      ...args: Parameters<typeof actual.renderChannelEmail>
+    ) => {
+      if (broken.layout) throw new Error("no layout");
+      return actual.renderChannelEmail(...args);
+    },
+  };
+});
 
 const HOUR = 3600;
 const NOW = Date.parse("2026-12-10T09:00:00Z") / 1000;
@@ -93,7 +128,7 @@ afterEach(() => {
   db.close();
 });
 
-const configureEmail = async () =>
+const configureEmail = async (more: Record<string, unknown> = {}) =>
   upsertConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY, {
     enabled: true,
     provider: "resend",
@@ -102,6 +137,7 @@ const configureEmail = async () =>
       apiKeyEncrypted: await encryptNotificationSecret(env, "re_key"),
       configured: true,
     },
+    ...more,
   });
 
 const teamChannel = (to = "alerts@example.test") =>
@@ -185,7 +221,7 @@ const inbox = () =>
   ) as { email: { status: string; reason?: string } };
 
 describe("mail of rules goes through the queue", () => {
-  beforeEach(configureEmail);
+  beforeEach(() => configureEmail());
 
   it("keeps the request before it asks, once for a member", async () => {
     await personal();
@@ -400,5 +436,124 @@ describe("mail of rules without system email", () => {
     expect(accounts()).toEqual([]);
     expect(channels()).toMatchObject([{ status: "failed" }]);
     expect(inbox().email.status).toBe("skipped");
+  });
+});
+
+describe("what the mail of a team channel may show", () => {
+  const BASE = "https://analytics.example.test";
+  const report = notificationEmailPreviewMessages.report;
+  /** What only the whole message tells. */
+  const DETAILS = ["/pricing", "Google", "notification-image"];
+
+  beforeEach(async () => {
+    broken.images = false;
+    broken.layout = false;
+    await configureEmail({ baseUrl: BASE });
+  });
+
+  /** Sends a report to a team channel and returns the request for it. */
+  const mailed = async (
+    disclosure: "alert" | "summary" | "full",
+    locale = "en",
+  ) => {
+    const mail = await teamChannel();
+    await updateNotificationChannel(env, actor, mail.id, { disclosure });
+    await mixed(mail.id);
+    await queue();
+    db.prepare(
+      `UPDATE notification_deliveries SET type = 'report', data_json = ?,
+         content_json = json_set(content_json, '$.locale', ?)`,
+    ).run(JSON.stringify(report.data), locale);
+    await send(NOW + 60);
+    const request = requests
+      .map(
+        ({ body }) =>
+          JSON.parse(body) as {
+            to: string[];
+            subject: string;
+            text: string;
+            html?: string;
+          },
+      )
+      .find(({ to }) => to[0] === "alerts@example.test")!;
+    const whole = JSON.stringify(request);
+    // Nothing of the member, whatever the level.
+    expect(whole).not.toContain(
+      String(db.prepare("SELECT id FROM notification_messages").get()!.id),
+    );
+    expect(whole).not.toContain("owner@example.test");
+    expect(whole).not.toContain("Daily traffic report");
+    return { ...request, whole };
+  };
+
+  it("shows everything to a channel that may see it", async () => {
+    const { html, whole } = await mailed("full");
+    expect(html).toBeDefined();
+    for (const detail of DETAILS) expect(whole).toContain(detail);
+  });
+
+  it.each(["summary", "alert"] as const)(
+    "shows no rankings, pictures or site links at %s",
+    async (level) => {
+      const { html, whole } = await mailed(level);
+      expect(html).toContain(`${BASE}/en/app/team/notifications`);
+      expect(html).not.toContain("<img");
+      expect(whole).not.toContain("/app/team/one");
+      for (const detail of DETAILS) expect(whole).not.toContain(detail);
+      if (level === "alert") {
+        expect(whole).not.toContain("example.com");
+        expect(whole).not.toMatch(/1,240|3,820/);
+      }
+    },
+  );
+
+  it("does without pictures that cannot be made", async () => {
+    broken.images = true;
+    const { html, whole } = await mailed("full");
+    expect(html).toContain("/pricing");
+    expect(whole).not.toContain("notification-image");
+  });
+
+  it.each(["alert", "summary", "full"] as const)(
+    "falls back to plain text of the same level at %s",
+    async (level) => {
+      broken.layout = true;
+      const { html, text } = await mailed(level);
+      expect(html).toBeUndefined();
+      expect(text).not.toContain("notification-image");
+      expect(text.includes("/pricing")).toBe(level === "full");
+      expect(/1,240|3,820/.test(text)).toBe(level !== "alert");
+    },
+  );
+
+  it.each(["en", "zh", "zh-tw", "ja"] as const)(
+    "is laid out in %s",
+    async (locale) => {
+      const { html, subject } = await mailed("alert", locale);
+      expect(html).toContain(`lang="${locale}`);
+      expect(subject).toBe(
+        NOTIFICATION_EMAIL_MESSAGES[locale].channelAlert.title,
+      );
+    },
+  );
+});
+
+describe("the manual test notification", () => {
+  it("mails made up content only, and leaves the queues alone", async () => {
+    await configureEmail();
+    await createManualTestNotification({
+      env,
+      context,
+      teamId: "team",
+      siteId: "site-1",
+      userId: "owner",
+    });
+    expect(requests).toHaveLength(1);
+    const body = JSON.parse(requests[0]!.body) as Record<string, string>;
+    expect(body.subject).toBe("InsightFlare notification test");
+    expect(body.text).toContain("This is a test notification");
+    expect(body.text).not.toContain("one.example");
+    expect(accounts()).toEqual([]);
+    expect(channels()).toEqual([]);
   });
 });

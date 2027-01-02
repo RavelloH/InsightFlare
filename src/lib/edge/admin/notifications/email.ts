@@ -24,6 +24,7 @@ import {
   buildResendFromAddress,
   sendResendOnce,
 } from "@/lib/notifications/edge/resend-client";
+import { takeTestTurn } from "@/lib/notifications/edge/test-limit";
 import {
   cleanBaseUrl,
   defaultNotificationEmailConfig,
@@ -203,6 +204,16 @@ export async function handleNotificationEmailTestAdmin(
     return bad(
       "Unable to decrypt saved Resend API Key",
       "notification_secret_decryption_failed",
+      req,
+    );
+  }
+
+  if (
+    !(await takeTestTurn(env, `notification-email-admin-test:${actor.user.id}`))
+  ) {
+    return bad(
+      "Wait a minute before sending another test email",
+      "notification_test_rate_limited",
       req,
     );
   }
