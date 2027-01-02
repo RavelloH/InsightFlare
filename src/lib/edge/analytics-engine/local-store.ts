@@ -26,6 +26,7 @@ export function localStore(env: Env): LocalStore | null {
 
 /** Takes the place of the request to the SQL API; its body is a question. */
 export function localStoreFetch(env: Env): typeof fetch | undefined {
+  if (import.meta.env.VITE_LOCAL_OBSERVABILITY !== "1") return undefined;
   const store = localStore(env);
   return store
     ? (_url, init) =>
