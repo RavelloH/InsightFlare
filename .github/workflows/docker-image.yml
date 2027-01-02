@@ -1,0 +1,69 @@
+name: Docker image
+
+# Runs the full E2E tests against the image on both architectures. Started from
+# the tag of a release, it then publishes the image.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Docker E2E
+    if: github.repository == 'RavelloH/InsightFlare'
+    uses: ./.github/workflows/e2e.yml
+    with:
+      runtimes: '["docker","docker-arm64"]'
+
+  publish:
+    name: Publish to GHCR
+    needs: [e2e]
+    # Nothing is published until the maintainer sets this repository variable.
+    if: >-
+      vars.PUBLISH_DOCKER_IMAGE == 'true' &&
+      startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One after the other, so that an older release does not overwrite the
+    # shared tags of a newer one.
+    concurrency:
+      group: docker-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/ravelloh/insightflare
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build and push both architectures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(node -p 'require("./package.json").version')" == "$version" ]]
+
+          # An older release that is published again does not take the shared
+          # tags back from a newer one.
+          releases="$(gh release list --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')"
+          newest() { grep -E "^v$1\.[0-9]+$" <<< "$releases" | sort -V | tail -n 1; }
+          minor="${version%.*}"
+          tags=(--tag "$IMAGE:$version")
+          if [[ "$(newest "${minor//./\\.}")" == "v$version" ]]; then tags+=(--tag "$IMAGE:$minor"); fi
+          if [[ "$(newest '[0-9]+\.[0-9]+')" == "v$version" ]]; then tags+=(--tag "$IMAGE:latest"); fi
+
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          docker buildx build --file docker/Dockerfile --platform linux/amd64,linux/arm64 \
+            --build-arg "COMMIT_SHA=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            "${tags[@]}" --push .
+          docker buildx imagetools inspect "$IMAGE:$version"

@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   release:
@@ -35,3 +36,11 @@ jobs:
             exit 0
           fi
           gh release create "$VERSION" --target "$GITHUB_SHA" --title "Release $VERSION" --notes-file "changelog/$VERSION.md"
+      # A run of its own, so that neither its tests nor a failure hold up the
+      # release. Off until the maintainer sets the variable.
+      - name: Start publishing the Docker image
+        if: vars.PUBLISH_DOCKER_IMAGE == 'true'
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docker-image.yml --ref "$VERSION" || echo "::warning::The Docker image of $VERSION is not published. Run docker-image.yml from its tag."
