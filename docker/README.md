@@ -70,6 +70,9 @@ docker compose -f docker/compose.yaml exec -T insightflare backup - > NAME.tar.z
   uncompressed copy of the databases while the command works, and 256 MB always
   stay free. Otherwise the command refuses. With the application stopped,
   `docker compose run --rm insightflare backup` needs no copy.
+- **Time:** about a minute for a database of 2 GB and five to nine minutes for
+  9 GB, mostly for checking the copy. Collection goes on; reports can take
+  several times as long meanwhile.
 - **Secret:** a secret that was made on the first start is in the file, so that
   the file alone is enough for a restore. Whoever has it can sign in as anybody:
   keep it private. `backup --without-secret` leaves the secret out; read it with
