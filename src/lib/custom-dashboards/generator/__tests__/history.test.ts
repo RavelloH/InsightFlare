@@ -233,6 +233,28 @@ describe("what a link event shows", () => {
         });
       }
     }
+    // And where it is what a thing had last.
+    const last = planOf(
+      read,
+      {},
+      {
+        own: [
+          {
+            id: "last",
+            metric: {
+              operation: "latest",
+              path: "/country",
+              conditions: [],
+              groups: [{ kind: "field", path: "/link_name" }],
+              unit: { kind: "none" },
+            },
+          },
+        ],
+      },
+    ).cards.find(({ key }) => key === "own:last")!.display.recipe;
+    expect(
+      last.styles!.filter(({ style }) => style.valueDisplay === "country"),
+    ).toEqual([expect.objectContaining({ field: last.bind.dimensions![1] })]);
     // A name or any other code is left as it was sent.
     const other = planOf(
       readOf(links.map((row) => ({ ...row, country: row.country + "1" }))),

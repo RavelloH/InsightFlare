@@ -127,15 +127,19 @@ export function displaysOf(
     const entry = profile.at(path);
     return entry !== undefined && countries(entry);
   };
-  const places = metric.groups
-    .filter(({ kind }) => kind !== "time")
-    .flatMap((group, index) =>
-      group.kind === "field" &&
-      bound[index] !== undefined &&
-      isCountries(group.path)
-        ? [bound[index]]
-        : [],
-    );
+  const places = [
+    ...metric.groups.filter(({ kind }) => kind !== "time"),
+    // The last text of each thing stands beside it, as one more column.
+    ...(metric.operation === "latest" && metric.path
+      ? [{ kind: "field" as const, path: metric.path }]
+      : []),
+  ].flatMap((group, index) =>
+    group.kind === "field" &&
+    bound[index] !== undefined &&
+    isCountries(group.path)
+      ? [bound[index]]
+      : [],
+  );
   type Styles = NonNullable<CardRecipe["styles"]>;
   /** Only the first style of a field is looked at, so each has one. */
   const withPlaces = (list: Styles): Styles => [
