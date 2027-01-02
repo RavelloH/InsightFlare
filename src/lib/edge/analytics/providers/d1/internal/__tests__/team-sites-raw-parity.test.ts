@@ -16,6 +16,7 @@ import {
   canvasRuntimeResampleSchema,
 } from "@/lib/analytics/canvas-transforms-schema";
 import { datasetValue, RawObservedVisitHours } from "@/lib/analytics/dataset";
+import { createDatabaseRuntime } from "@/lib/db";
 import {
   createSqliteD1Database,
   type SqliteD1Trace,
@@ -72,6 +73,10 @@ import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/
 import { readTeamOverview } from "@/lib/edge/analytics/providers/d1/operations/team-overview";
 import { readTeamSites } from "@/lib/edge/analytics/providers/d1/operations/team-sites";
 import { readTeamTimeseries } from "@/lib/edge/analytics/providers/d1/operations/team-timeseries";
+import {
+  runAggregationStep,
+  type StepResult,
+} from "@/lib/edge/events/aggregation/pipeline";
 import { runHourlyAggregation } from "@/lib/edge/scheduled-tasks/hourly-rollup";
 import type { Env } from "@/lib/edge/types";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
@@ -7000,6 +7005,594 @@ describe("team raw D1 event observation union parity (migrated SQLite)", () => {
           bounces: 1,
         },
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves exact distinct and bounce parity across both real event/visit pipeline orderings and retries on migrated SQLite", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const hourMs = 3_600_000;
+      const baseMs = Date.UTC(2026, 10, 4, 10, 0);
+      const baseHour = baseMs / hourMs;
+      const scheduledTime = (baseHour + 1 + 12) * hourMs;
+      const oneHourWindow = {
+        startMs: baseMs,
+        endExclusiveMs: baseMs + hourMs,
+        nowMs: baseMs + 24 * hourMs,
+        timeZone: "UTC",
+      };
+
+      db.exec(`
+        INSERT INTO users(id, email, username, system_role)
+          VALUES ('owner-dual', 'owner-dual@example.test', 'owner-dual', 'user');
+        INSERT INTO teams(id, name, slug, owner_user_id)
+          VALUES ('team-dual', 'Dual Pipeline Team', 'team-dual', 'owner-dual');
+        INSERT INTO sites(id, team_id, name, domain, created_at) VALUES
+          ('site-dual-a', 'team-dual', 'Site Dual A', 'duala.example.test', 1),
+          ('site-dual-b', 'team-dual', 'Site Dual B', 'dualb.example.test', 2);
+        INSERT INTO site_identities(site_pk, site_id) VALUES
+          (1, 'site-dual-a'),
+          (2, 'site-dual-b');
+        INSERT INTO event_names(site_pk, id, name) VALUES
+          (1, 801, 'purchase'),
+          (2, 802, 'webhook_paid');
+        INSERT INTO visits(
+          site_pk, site_id, visit_id, session_id, visitor_id, status,
+          started_at, last_activity_at, pathname, hostname, duration_ms
+        ) VALUES
+          (1, 'site-dual-a', 'v-dual-1', 'sess-dual-1', 'vis-dual-1', 'complete',
+            ${baseMs + 60_000}, ${baseMs + 120_000}, '/a', 'duala.example.test', 5000),
+          (1, 'site-dual-a', 'v-dual-2', 'sess-dual-2', 'vis-dual-2', 'complete',
+            ${baseMs + 180_000}, ${baseMs + 240_000}, '/b', 'duala.example.test', 7000);
+      `);
+
+      const d1 = createSqliteD1Database(db);
+      const env = {
+        DB: d1,
+        MAIN_SECRET: "vitest-dual-pipeline-secret",
+      } as Env;
+      const runtime = createDatabaseRuntime(d1);
+
+      const driveEventPipelineToPublish = async (
+        sitePk: number,
+        now: number,
+      ): Promise<StepResult[]> => {
+        const tokens = new Map<number, string>();
+        const results: StepResult[] = [];
+        for (let i = 0; i < 12; i += 1) {
+          const step = await runAggregationStep({
+            db: runtime,
+            sitePk,
+            now: now + i * 1000,
+            tokens,
+          });
+          results.push(step);
+          if (step === "published" || step === "idle") break;
+        }
+        return results;
+      };
+
+      const readRawTruth = (sitePk: number) =>
+        db
+          .prepare(
+            `WITH obs AS (
+               SELECT TRIM(visitor_id) AS v, TRIM(session_id) AS s, 1 AS is_visit
+               FROM visits
+               WHERE site_pk = ? AND started_at >= ? AND started_at < ?
+               UNION ALL
+               SELECT TRIM(COALESCE(ce.visitor_id, v.visitor_id)) AS v,
+                      TRIM(COALESCE(ce.session_id, v.session_id)) AS s,
+                      0 AS is_visit
+               FROM events ce
+               LEFT JOIN visits v ON v.site_pk = ce.site_pk AND v.visit_id = ce.visit_id
+               WHERE ce.site_pk = ? AND ce.occurred_at >= ? AND ce.occurred_at < ?
+             ),
+             sess AS (
+               SELECT s, SUM(is_visit) AS visit_count
+               FROM obs
+               WHERE s != ''
+               GROUP BY s
+             )
+             SELECT
+               (SELECT COALESCE(SUM(is_visit), 0) FROM obs) AS views,
+               (SELECT COUNT(*) FROM sess) AS sessions,
+               (SELECT COUNT(DISTINCT v) FROM obs WHERE v != '') AS visitors,
+               (SELECT COALESCE(SUM(CASE WHEN visit_count = 1 THEN 1 ELSE 0 END), 0) FROM sess) AS bounces`,
+          )
+          .get(
+            sitePk,
+            baseMs,
+            baseMs + hourMs,
+            sitePk,
+            baseMs,
+            baseMs + hourMs,
+          ) as {
+          views: number;
+          sessions: number;
+          visitors: number;
+          bounces: number;
+        };
+
+      // Seal baseHour in both Visit and Event aggregation states.
+      // Site A has 2 visits; Site B has 0 visits & 0 events (sealed empty hour).
+      expect((await runHourlyAggregation(env, scheduledTime)).status).toBe(
+        "success",
+      );
+      db.prepare(
+        `INSERT INTO visit_hourly_aggregation_state(site_id, site_pk, aggregated_until_hour, lag_hours, last_success_at)
+         VALUES ('site-dual-b', 2, ?, 12, unixepoch() + 10)`,
+      ).run(baseHour);
+      db.prepare(
+        `INSERT INTO event_hourly_aggregation_state(site_pk, aggregated_until_hour)
+         VALUES (1, ?), (2, ?)`,
+      ).run(baseHour, baseHour);
+
+      // -----------------------------------------------------------------------
+      // ORDER 1: Event aggregation completes FIRST (claim -> compute -> publish),
+      // clearing event_dirty_hours BEFORE Visit runHourlyAggregation runs.
+      // -----------------------------------------------------------------------
+      db.prepare(
+        `INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES
+          (1, 'ev-dual-late-1', 801, ?, ?, 'server', NULL, 'sess-dual-late-1', 'vis-dual-late-1', '{}', 1, 2),
+          (2, 'ev-dual-b-late-1', 802, ?, ?, 'server', NULL, 'sess-dual-b-1', 'vis-dual-b-1', '{}', 1, 2)`,
+      ).run(
+        baseMs + 300_000,
+        baseMs + 300_000,
+        baseMs + 300_000,
+        baseMs + 300_000,
+      );
+      db.prepare(
+        `INSERT INTO event_dirty_hours(site_pk, hour_bucket) VALUES (1, ?), (2, ?)`,
+      ).run(baseHour, baseHour);
+
+      // While dirty: raw and dashboard both report 3 sessions/visitors, bounce 2/3 for Site A
+      // and 1 session/visitor, bounce 0 for Site B.
+      expect(readRawTruth(1)).toEqual({
+        views: 2,
+        sessions: 3,
+        visitors: 3,
+        bounces: 2,
+      });
+      expect(readRawTruth(2)).toEqual({
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+      });
+      const whileDirty = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a", "site-dual-b"],
+      );
+      const siteADirty = whileDirty.data.sites.find(
+        (s) => s.id === "site-dual-a",
+      )!;
+      const siteBDirty = whileDirty.data.sites.find(
+        (s) => s.id === "site-dual-b",
+      )!;
+      expect(siteADirty.overview).toMatchObject({
+        views: 2,
+        sessions: 3,
+        visitors: 3,
+        bounces: 2,
+      });
+      expect(siteADirty.overview.bounceRate).toBeCloseTo(2 / 3, 6);
+      expect(siteBDirty.overview).toMatchObject({
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+        bounceRate: 0,
+      });
+
+      // Run real Event aggregation pipeline to completion for both sites.
+      const siteAEventSteps = await driveEventPipelineToPublish(
+        1,
+        scheduledTime,
+      );
+      const siteBEventSteps = await driveEventPipelineToPublish(
+        2,
+        scheduledTime,
+      );
+      expect(siteAEventSteps).toContain("published");
+      expect(siteBEventSteps).toContain("published");
+
+      // event_dirty_hours is now empty, while visit_hourly_rollups preserves independent
+      // stale invalidation signals (-2 for existing v2 row, 0 for previously-empty hour).
+      expect(
+        db.prepare("SELECT COUNT(*) AS count FROM event_dirty_hours").get() as {
+          count: number;
+        },
+      ).toEqual({ count: 0 });
+      expect(
+        db
+          .prepare(
+            "SELECT site_pk, schema_version FROM visit_hourly_rollups WHERE hour_bucket = ? ORDER BY site_pk",
+          )
+          .all(baseHour),
+      ).toEqual([
+        { site_pk: 1, schema_version: -2 },
+        { site_pk: 2, schema_version: 0 },
+      ]);
+
+      // Immediately after Event publish (before Visit runHourlyAggregation):
+      // dashboard MUST NOT drop to 2/2 or bounce 1 — exact 3/3 & 2/3 parity holds!
+      const afterEventBeforeVisit = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a", "site-dual-b"],
+      );
+      const siteAAfterEvent = afterEventBeforeVisit.data.sites.find(
+        (s) => s.id === "site-dual-a",
+      )!;
+      const siteBAfterEvent = afterEventBeforeVisit.data.sites.find(
+        (s) => s.id === "site-dual-b",
+      )!;
+      expect(siteAAfterEvent.overview).toMatchObject({
+        views: 2,
+        sessions: 3,
+        visitors: 3,
+        bounces: 2,
+      });
+      expect(siteAAfterEvent.overview.bounceRate).toBeCloseTo(2 / 3, 6);
+      expect(siteBAfterEvent.overview).toMatchObject({
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+        bounceRate: 0,
+      });
+
+      // Inject a transient DB failure on the first Visit runHourlyAggregation attempt
+      // to verify retry safety: stale signal (-2 / 0) and exact dashboard parity survive.
+      let failOnce = true;
+      const flakyDb = {
+        ...d1,
+        prepare: (query: string) => d1.prepare(query),
+        batch: async <T = unknown>(statements: D1PreparedStatement[]) => {
+          if (failOnce) {
+            failOnce = false;
+            throw new Error("simulated transient visit rollup batch failure");
+          }
+          return d1.batch<T>(statements);
+        },
+        exec: (query: string) => d1.exec(query),
+        dump: () => d1.dump(),
+      } as unknown as D1Database;
+      const flakyEnv = { ...env, DB: flakyDb } as Env;
+
+      const failedVisitRun = await runHourlyAggregation(
+        flakyEnv,
+        scheduledTime,
+      );
+      expect(failedVisitRun.status).toBe("partial");
+      expect(failedVisitRun.summary?.sitesFailed).toBe(1);
+      expect(
+        db
+          .prepare(
+            "SELECT schema_version FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({ schema_version: -2 });
+      const afterFailedVisit = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a", "site-dual-b"],
+      );
+      expect(
+        afterFailedVisit.data.sites.find((s) => s.id === "site-dual-a")!
+          .overview,
+      ).toMatchObject({
+        views: 2,
+        sessions: 3,
+        visitors: 3,
+        bounces: 2,
+      });
+
+      // Retry Visit runHourlyAggregation: MUST recompute Site A (not skipped/alreadyCurrent),
+      // restore schema_version = 2, and clear last_error.
+      const visitRetryRun = await runHourlyAggregation(env, scheduledTime);
+      expect(visitRetryRun.status).toBe("success");
+      expect(visitRetryRun.summary?.rollupRowsWritten).toBe(1);
+      expect(
+        db
+          .prepare(
+            "SELECT site_pk, views, sessions, visitors, bounces, schema_version FROM visit_hourly_rollups WHERE hour_bucket = ? ORDER BY site_pk",
+          )
+          .all(baseHour),
+      ).toEqual([
+        {
+          site_pk: 1,
+          views: 2,
+          sessions: 3,
+          visitors: 3,
+          bounces: 2,
+          schema_version: 2,
+        },
+        {
+          site_pk: 2,
+          views: 0,
+          sessions: 1,
+          visitors: 1,
+          bounces: 0,
+          schema_version: 2,
+        },
+      ]);
+      expect(
+        db
+          .prepare(
+            "SELECT last_error FROM visit_hourly_aggregation_state WHERE site_pk = 1",
+          )
+          .get(),
+      ).toEqual({ last_error: null });
+
+      const afterBothOrder1 = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a", "site-dual-b"],
+      );
+      expect(afterBothOrder1.source).toBe("rollup");
+      expect(
+        afterBothOrder1.data.sites.find((s) => s.id === "site-dual-a")!
+          .overview,
+      ).toMatchObject({
+        views: 2,
+        sessions: 3,
+        visitors: 3,
+        bounces: 2,
+      });
+      expect(
+        afterBothOrder1.data.sites.find((s) => s.id === "site-dual-a")!.overview
+          .bounceRate,
+      ).toBeCloseTo(2 / 3, 6);
+      expect(
+        afterBothOrder1.data.sites.find((s) => s.id === "site-dual-b")!
+          .overview,
+      ).toMatchObject({
+        views: 0,
+        sessions: 1,
+        visitors: 1,
+        bounces: 0,
+      });
+
+      // Subsequent Visit run is cleanly skipped (alreadyCurrent).
+      const noopVisitRun = await runHourlyAggregation(env, scheduledTime);
+      expect(noopVisitRun.status).toBe("skipped");
+      expect(noopVisitRun.summary?.sitesAlreadyCurrent).toBe(2);
+      expect(noopVisitRun.summary?.rollupRowsWritten).toBe(0);
+
+      // -----------------------------------------------------------------------
+      // ORDER 2: Visit aggregation runs FIRST, then a concurrent late event
+      // arrives + Event pipeline hits a stale claim retry and publishes SECOND,
+      // then Visit aggregation reconciles.
+      // -----------------------------------------------------------------------
+      db.prepare(
+        `INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES (1, 'ev-dual-late-2', 801, ?, ?, 'server', NULL, 'sess-dual-late-2', 'vis-dual-late-2', '{}', 1, 2)`,
+      ).run(baseMs + 400_000, baseMs + 400_000);
+      db.prepare(
+        `INSERT INTO event_dirty_hours(site_pk, hour_bucket) VALUES (1, ?)`,
+      ).run(baseHour);
+
+      // Visit runs FIRST while event_dirty_hours is present.
+      const visitFirstRun = await runHourlyAggregation(env, scheduledTime);
+      expect(visitFirstRun.status).toBe("success");
+      expect(visitFirstRun.summary?.rollupRowsWritten).toBe(1);
+      expect(
+        db
+          .prepare(
+            "SELECT sessions, visitors, bounces, schema_version FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({ sessions: 4, visitors: 4, bounces: 2, schema_version: 2 });
+
+      // Event starts claiming baseHour, then a 3rd late event arrives mid-claim
+      // (bumping fact_revision and resetting phase/checkpoint just like event-writer.ts).
+      const eventTokens = new Map<number, string>();
+      const claimStep = await runAggregationStep({
+        db: runtime,
+        sitePk: 1,
+        now: scheduledTime + 60_000,
+        tokens: eventTokens,
+      });
+      expect(claimStep).toBe("claimed");
+
+      db.prepare(
+        `INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES (1, 'ev-dual-late-3', 801, ?, ?, 'server', NULL, 'sess-dual-late-3', 'vis-dual-late-3', '{}', 1, 2)`,
+      ).run(baseMs + 500_000, baseMs + 500_000);
+      db.prepare(
+        `UPDATE event_hourly_aggregation_state
+         SET fact_revision = fact_revision + 1, step = 0,
+             cursor_occurred_at = NULL, cursor_event_pk = NULL,
+             checkpoint_json = '{}', phase = 'compute'
+         WHERE site_pk = 1`,
+      ).run();
+
+      // Drive Event pipeline through retry to publish.
+      let publishedOrder2 = false;
+      for (let i = 0; i < 12; i += 1) {
+        const step = await runAggregationStep({
+          db: runtime,
+          sitePk: 1,
+          now: scheduledTime + 70_000 + i * 1000,
+          tokens: eventTokens,
+        });
+        if (step === "published") {
+          publishedOrder2 = true;
+          break;
+        }
+      }
+      expect(publishedOrder2).toBe(true);
+      expect(
+        db.prepare("SELECT COUNT(*) AS count FROM event_dirty_hours").get() as {
+          count: number;
+        },
+      ).toEqual({ count: 0 });
+      expect(
+        db
+          .prepare(
+            "SELECT schema_version FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({ schema_version: -2 });
+
+      // Raw truth is now 5 sessions/visitors, 2 bounces (bounceRate = 2/5 = 0.4).
+      // Dashboard immediately reflects all 5 identities even before Visit reconciles!
+      expect(readRawTruth(1)).toEqual({
+        views: 2,
+        sessions: 5,
+        visitors: 5,
+        bounces: 2,
+      });
+      const beforeVisitReconcile = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a"],
+      );
+      expect(beforeVisitReconcile.data.sites[0]!.overview).toMatchObject({
+        views: 2,
+        sessions: 5,
+        visitors: 5,
+        bounces: 2,
+      });
+      expect(
+        beforeVisitReconcile.data.sites[0]!.overview.bounceRate,
+      ).toBeCloseTo(2 / 5, 6);
+
+      // Visit reconciles stale -2 row back to clean v2 with 5 identities.
+      const visitReconcileRun = await runHourlyAggregation(env, scheduledTime);
+      expect(visitReconcileRun.status).toBe("success");
+      expect(visitReconcileRun.summary?.rollupRowsWritten).toBe(1);
+      expect(
+        db
+          .prepare(
+            "SELECT views, sessions, visitors, bounces, schema_version FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({
+        views: 2,
+        sessions: 5,
+        visitors: 5,
+        bounces: 2,
+        schema_version: 2,
+      });
+      const afterVisitReconcile = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a"],
+      );
+      expect(afterVisitReconcile.source).toBe("rollup");
+      expect(afterVisitReconcile.data.sites[0]!.overview).toMatchObject({
+        views: 2,
+        sessions: 5,
+        visitors: 5,
+        bounces: 2,
+      });
+      expect(
+        afterVisitReconcile.data.sites[0]!.overview.bounceRate,
+      ).toBeCloseTo(2 / 5, 6);
+
+      // -----------------------------------------------------------------------
+      // STALE OVERFLOW (schema_version = 3 -> -3 -> recompute) when Event
+      // completes first: verify stale v3 never serves truncated scalars.
+      // -----------------------------------------------------------------------
+      db.prepare(
+        `UPDATE visit_hourly_rollups
+         SET schema_version = 3, visitor_set_json = '[]', session_counts_json = '[]'
+         WHERE site_pk = 1 AND hour_bucket = ?`,
+      ).run(baseHour);
+      db.prepare(
+        `INSERT INTO events(
+          site_pk, event_id, event_name_id, occurred_at, received_at,
+          source, visit_id, session_id, visitor_id, properties_json,
+          node_count, payload_bytes
+        ) VALUES (1, 'ev-dual-late-4', 801, ?, ?, 'server', NULL, 'sess-dual-late-4', 'vis-dual-late-4', '{}', 1, 2)`,
+      ).run(baseMs + 600_000, baseMs + 600_000);
+      db.prepare(
+        `INSERT INTO event_dirty_hours(site_pk, hour_bucket) VALUES (1, ?)`,
+      ).run(baseHour);
+
+      expect(
+        await driveEventPipelineToPublish(1, scheduledTime + 120_000),
+      ).toContain("published");
+      expect(
+        db
+          .prepare(
+            "SELECT schema_version FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+          )
+          .get(baseHour),
+      ).toEqual({ schema_version: -3 });
+
+      // Immediately after Event publish: stale -3 overflow row forces exact SQL fallback -> 6/6, bounce 2/6.
+      const staleOverflowDash = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a"],
+      );
+      expect(staleOverflowDash.source).toBe("mixed");
+      expect(staleOverflowDash.data.sites[0]!.overview).toMatchObject({
+        views: 2,
+        sessions: 6,
+        visitors: 6,
+        bounces: 2,
+      });
+      expect(staleOverflowDash.data.sites[0]!.overview.bounceRate).toBeCloseTo(
+        2 / 6,
+        6,
+      );
+
+      // Visit runHourlyAggregation reconciles -3 stale row cleanly.
+      const overflowVisitReconcile = await runHourlyAggregation(
+        env,
+        scheduledTime,
+      );
+      expect(overflowVisitReconcile.status).toBe("success");
+      expect(overflowVisitReconcile.summary?.rollupRowsWritten).toBe(1);
+      const finalDash = await queryTeamDashboardForTeam(
+        env,
+        "team-dual",
+        oneHourWindow,
+        "hour",
+        ["site-dual-a"],
+      );
+      expect(finalDash.source).toBe("rollup");
+      expect(finalDash.data.sites[0]!.overview).toMatchObject({
+        views: 2,
+        sessions: 6,
+        visitors: 6,
+        bounces: 2,
+      });
+      expect(finalDash.data.sites[0]!.overview.bounceRate).toBeCloseTo(
+        2 / 6,
+        6,
+      );
     } finally {
       db.close();
     }

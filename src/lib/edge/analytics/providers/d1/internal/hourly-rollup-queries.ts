@@ -4,6 +4,7 @@ import {
   ROLLUP_MAX_INLINE_IDENTITY_BYTES,
   ROLLUP_OVERFLOW_SCHEMA_VERSION,
   ROLLUP_SCHEMA_VERSION,
+  ROLLUP_STALE_EVENT_SCHEMA_VERSION,
   type StoredRollupRow,
 } from "@/lib/edge/analytics/contract/hourly-rollup";
 import { runWithStaticSqlTemplate } from "@/lib/edge/analytics-engine/query-registry";
@@ -570,9 +571,9 @@ async function queryStoredRollupsForSites(
             r.site_id AS siteId,
             r.hour_bucket AS hourBucket,
             r.views,
-            CASE WHEN r.schema_version >= ${ROLLUP_OVERFLOW_SCHEMA_VERSION} THEN r.sessions ELSE 0 END AS overflowSessions,
-            CASE WHEN r.schema_version >= ${ROLLUP_OVERFLOW_SCHEMA_VERSION} THEN r.visitors ELSE 0 END AS overflowVisitors,
-            CASE WHEN r.schema_version >= ${ROLLUP_OVERFLOW_SCHEMA_VERSION} THEN r.bounces ELSE 0 END AS overflowBounces,
+            CASE WHEN ABS(r.schema_version) >= ${ROLLUP_OVERFLOW_SCHEMA_VERSION} THEN r.sessions ELSE 0 END AS overflowSessions,
+            CASE WHEN ABS(r.schema_version) >= ${ROLLUP_OVERFLOW_SCHEMA_VERSION} THEN r.visitors ELSE 0 END AS overflowVisitors,
+            CASE WHEN ABS(r.schema_version) >= ${ROLLUP_OVERFLOW_SCHEMA_VERSION} THEN r.bounces ELSE 0 END AS overflowBounces,
             r.duration_ms_sum AS durationMsSum,
             r.duration_ms_count AS durationMsCount,
             r.visitor_set_json AS visitorSetJson,
@@ -824,9 +825,15 @@ export async function queryOverviewForSitesFromHourlyRollupsPartial(
       if (rollup.rowKind === "event_hour" || rollup.rowKind === "event") {
         sitesWithEventFallback.add(rollup.siteId);
       } else if (
-        Number(rollup.schemaVersion ?? 1) >= ROLLUP_OVERFLOW_SCHEMA_VERSION
+        Math.abs(Number(rollup.schemaVersion ?? 1)) >=
+        ROLLUP_OVERFLOW_SCHEMA_VERSION
       ) {
-        if (!singleCleanHour || storedOverflowBySite.has(rollup.siteId)) {
+        if (
+          Number(rollup.schemaVersion ?? 1) <=
+            ROLLUP_STALE_EVENT_SCHEMA_VERSION ||
+          !singleCleanHour ||
+          storedOverflowBySite.has(rollup.siteId)
+        ) {
           overflowSites.add(rollup.siteId);
         } else {
           storedOverflowBySite.set(rollup.siteId, rollup);
@@ -1604,8 +1611,17 @@ export async function queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
       if (rollup.rowKind === "event_hour" || rollup.rowKind === "event") {
         sitesWithEventFallback.add(rollup.siteId);
       } else if (
-        Number(rollup.schemaVersion ?? 1) >= ROLLUP_OVERFLOW_SCHEMA_VERSION
+        Math.abs(Number(rollup.schemaVersion ?? 1)) >=
+        ROLLUP_OVERFLOW_SCHEMA_VERSION
       ) {
+        if (
+          Number(rollup.schemaVersion ?? 1) <= ROLLUP_STALE_EVENT_SCHEMA_VERSION
+        ) {
+          overflowOverviewSites.add(rollup.siteId);
+          overflowTrendSites.add(rollup.siteId);
+          if (rollup.views !== 0) dimensionCounts = null;
+          continue;
+        }
         const list = storedOverflowRollupsBySite.get(rollup.siteId) ?? [];
         list.push(rollup);
         storedOverflowRollupsBySite.set(rollup.siteId, list);
@@ -2376,9 +2392,14 @@ export async function queryTrendForSitesFromHourlyRollupsPartial(
       if (rollup.rowKind === "event_hour" || rollup.rowKind === "event") {
         sitesWithEventFallback.add(rollup.siteId);
       } else if (
-        Number(rollup.schemaVersion ?? 1) >= ROLLUP_OVERFLOW_SCHEMA_VERSION
+        Math.abs(Number(rollup.schemaVersion ?? 1)) >=
+        ROLLUP_OVERFLOW_SCHEMA_VERSION
       ) {
-        if (!cleanHourlyTrend) {
+        if (
+          Number(rollup.schemaVersion ?? 1) <=
+            ROLLUP_STALE_EVENT_SCHEMA_VERSION ||
+          !cleanHourlyTrend
+        ) {
           overflowSites.add(rollup.siteId);
         } else {
           const list = storedOverflowBySite.get(rollup.siteId) ?? [];

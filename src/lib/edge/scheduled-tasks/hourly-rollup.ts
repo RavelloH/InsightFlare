@@ -4,6 +4,7 @@ import {
   ROLLUP_MAX_INLINE_IDENTITY_BYTES,
   ROLLUP_OVERFLOW_SCHEMA_VERSION,
   ROLLUP_SCHEMA_VERSION,
+  ROLLUP_STALE_EVENT_SCHEMA_VERSION,
   type StoredRollupRow,
 } from "@/lib/edge/analytics/contract/hourly-rollup";
 import type { Env } from "@/lib/edge/types";
@@ -71,10 +72,19 @@ async function listAggregationCandidates(
         st.aggregated_until_hour AS aggregatedUntilHour,
         st.last_error AS lastError,
         (
-          SELECT MIN(d.hour_bucket)
-          FROM event_dirty_hours d
-          WHERE d.site_pk = si.site_pk
-            AND d.hour_bucket <= ?
+          SELECT MIN(hour_bucket)
+          FROM (
+            SELECT MIN(d.hour_bucket) AS hour_bucket
+            FROM event_dirty_hours d
+            WHERE d.site_pk = si.site_pk
+              AND d.hour_bucket <= ?
+            UNION ALL
+            SELECT MIN(r.hour_bucket) AS hour_bucket
+            FROM visit_hourly_rollups r
+            WHERE r.site_pk = si.site_pk
+              AND r.hour_bucket <= ?
+              AND r.schema_version <= ${ROLLUP_STALE_EVENT_SCHEMA_VERSION}
+          )
         ) AS minDirtyEventHour
       FROM sites s
       INNER JOIN site_identities si
@@ -98,7 +108,7 @@ async function listAggregationCandidates(
          )
       ORDER BY COALESCE(st.last_success_at, 0) ASC, s.id ASC
     `,
-    bindings: [endHour, endExclusiveMs, endExclusiveMs],
+    bindings: [endHour, endHour, endExclusiveMs, endExclusiveMs],
     tag: "scheduled-tasks.sites.all",
   });
   return result.results.map((row) => ({
@@ -125,14 +135,23 @@ async function readDirtyEventHours(
 ): Promise<number[]> {
   const result = await createDatabaseRuntime(env.DB).all<HourBucketRow>({
     sql: `
-      SELECT hour_bucket AS hourBucket
-      FROM event_dirty_hours
-      WHERE site_pk = ?
-        AND hour_bucket <= ?
-      ORDER BY hour_bucket ASC
+      SELECT hourBucket
+      FROM (
+        SELECT hour_bucket AS hourBucket
+        FROM event_dirty_hours
+        WHERE site_pk = ?
+          AND hour_bucket <= ?
+        UNION
+        SELECT hour_bucket AS hourBucket
+        FROM visit_hourly_rollups
+        WHERE site_pk = ?
+          AND hour_bucket <= ?
+          AND schema_version <= ${ROLLUP_STALE_EVENT_SCHEMA_VERSION}
+      )
+      ORDER BY hourBucket ASC
       LIMIT ?
     `,
-    bindings: [sitePk, maxHour, ROLLUP_MAX_HOURS_PER_SITE],
+    bindings: [sitePk, maxHour, sitePk, maxHour, ROLLUP_MAX_HOURS_PER_SITE],
     tag: "scheduled_tasks.hourly_rollup.dirty_hours",
   });
   return result.results
@@ -541,7 +560,34 @@ async function recomputeDirtySiteHours(
     sitePk,
     inputCutoffMs,
   );
-  if (statements.length === 0) return 0;
+  const aggregatedHours = new Set(
+    metrics.results.map((row) => Number(row.hourBucket)),
+  );
+  for (const hour of dirtyHours) {
+    if (!aggregatedHours.has(hour)) {
+      statements.push({
+        sql: `
+          DELETE FROM visit_hourly_rollups
+          WHERE site_pk = ?
+            AND hour_bucket = ?
+            AND schema_version <= ${ROLLUP_STALE_EVENT_SCHEMA_VERSION}
+        `,
+        bindings: [sitePk, hour],
+        tag: "scheduled_tasks.hourly_rollup.clear_empty_stale_hour",
+      });
+    }
+  }
+  statements.push({
+    sql: `
+      UPDATE visit_hourly_aggregation_state
+      SET last_run_at = unixepoch(),
+          last_success_at = unixepoch(),
+          last_error = NULL
+      WHERE site_pk = ?
+    `,
+    bindings: [sitePk],
+    tag: "scheduled_tasks.hourly_rollup.update_dirty_state",
+  });
   await createDatabaseRuntime(env.DB).batch(statements);
   return metrics.results.length;
 }

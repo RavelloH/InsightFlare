@@ -1,4 +1,5 @@
 export const ROLLUP_LAG_HOURS = 12;
+export const ROLLUP_STALE_EVENT_SCHEMA_VERSION = 0;
 export const ROLLUP_SCHEMA_VERSION = 2;
 /**
  * Stored when an hour's exact inline identity JSON would exceed
