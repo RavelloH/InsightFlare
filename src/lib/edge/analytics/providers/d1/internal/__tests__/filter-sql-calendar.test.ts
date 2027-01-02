@@ -83,6 +83,152 @@ describe("calendar-based SQL range precision for short intervals", () => {
       Date.parse("2026-01-02T05:00:00Z"),
     );
   });
+
+  it("emits 25 distinct hourly periods and aligned multi-hour periods on 2026-11-01 in America/New_York", () => {
+    const start = Date.parse("2026-11-01T04:00:00.000Z"); // 00:00 EDT
+    const end = Date.parse("2026-11-02T05:00:00.000Z"); // 00:00 EST
+    const edtHour = Date.parse("2026-11-01T05:00:00.000Z"); // 01:00 EDT
+    const estHour = Date.parse("2026-11-01T06:00:00.000Z"); // 01:00 EST
+    const postFoldHour = Date.parse("2026-11-01T07:00:00.000Z"); // 02:00 EST
+
+    const periods = sqlCalendarPeriods(duration("h", 1), {
+      nowMs: end,
+      rangeStartMs: start,
+      rangeEndExclusiveMs: end,
+      timeZone: "America/New_York",
+    });
+
+    expect(periods).toHaveLength(25);
+    expect(periods[1]).toEqual({ start: edtHour, end: estHour });
+    expect(periods[2]).toEqual({ start: estHour, end: postFoldHour });
+    expect(
+      periods.every((period) => period.end - period.start === 3_600_000),
+    ).toBe(true);
+
+    // Multi-hour (2h) partition splits cleanly at the 06:00Z fall-back transition
+    // and stays phase-invariant regardless of shifted window start.
+    const fullWindowMultiHour = sqlCalendarPeriods(duration("h", 2), {
+      nowMs: Date.parse("2026-11-01T10:00:00.000Z"),
+      rangeStartMs: start,
+      rangeEndExclusiveMs: Date.parse("2026-11-01T10:00:00.000Z"),
+      timeZone: "America/New_York",
+    });
+    expect(fullWindowMultiHour).toEqual([
+      {
+        start,
+        end: estHour,
+      },
+      {
+        start: estHour,
+        end: postFoldHour,
+      },
+      {
+        start: postFoldHour,
+        end: Date.parse("2026-11-01T09:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-11-01T09:00:00.000Z"),
+        end: Date.parse("2026-11-01T11:00:00.000Z"),
+      },
+    ]);
+
+    const shiftedWindowMultiHour = sqlCalendarPeriods(duration("h", 2), {
+      nowMs: Date.parse("2026-11-01T08:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-11-01T06:30:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-11-01T08:00:00.000Z"),
+      timeZone: "America/New_York",
+    });
+    expect(shiftedWindowMultiHour).toEqual([
+      {
+        start: estHour,
+        end: postFoldHour,
+      },
+      {
+        start: postFoldHour,
+        end: Date.parse("2026-11-01T09:00:00.000Z"),
+      },
+    ]);
+  });
+
+  it("preserves local-day alignment and short day-tails for 5h and 7h across shifted and cross-day windows", () => {
+    const utcUnshifted = sqlCalendarPeriods(duration("h", 5), {
+      nowMs: Date.parse("2026-05-27T05:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-26T00:00:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-05-27T05:00:00.000Z"),
+      timeZone: "UTC",
+    });
+    expect(utcUnshifted).toEqual([
+      {
+        start: Date.parse("2026-05-26T00:00:00.000Z"),
+        end: Date.parse("2026-05-26T05:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-26T05:00:00.000Z"),
+        end: Date.parse("2026-05-26T10:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-26T10:00:00.000Z"),
+        end: Date.parse("2026-05-26T15:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-26T15:00:00.000Z"),
+        end: Date.parse("2026-05-26T20:00:00.000Z"),
+      },
+      {
+        // 4h short day-tail
+        start: Date.parse("2026-05-26T20:00:00.000Z"),
+        end: Date.parse("2026-05-27T00:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-27T00:00:00.000Z"),
+        end: Date.parse("2026-05-27T05:00:00.000Z"),
+      },
+    ]);
+
+    const utcShifted = sqlCalendarPeriods(duration("h", 5), {
+      nowMs: Date.parse("2026-05-26T10:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-26T02:25:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-05-26T10:00:00.000Z"),
+      timeZone: "UTC",
+    });
+    expect(utcShifted).toEqual(utcUnshifted.slice(0, 2));
+
+    const utc7hCrossDay = sqlCalendarPeriods(duration("h", 7), {
+      nowMs: Date.parse("2026-05-27T07:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-26T21:15:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-05-27T07:00:00.000Z"),
+      timeZone: "UTC",
+    });
+    expect(utc7hCrossDay).toEqual([
+      {
+        // 3h short day-tail
+        start: Date.parse("2026-05-26T21:00:00.000Z"),
+        end: Date.parse("2026-05-27T00:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-27T00:00:00.000Z"),
+        end: Date.parse("2026-05-27T07:00:00.000Z"),
+      },
+    ]);
+
+    // Asia/Kolkata (+05:30): 2026-05-26 00:00 IST = 2026-05-25T18:30Z
+    const kolkata5h = sqlCalendarPeriods(duration("h", 5), {
+      nowMs: Date.parse("2026-05-26T04:30:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-25T20:55:00.000Z"), // 02:25 IST
+      rangeEndExclusiveMs: Date.parse("2026-05-26T04:30:00.000Z"), // 10:00 IST
+      timeZone: "Asia/Kolkata",
+    });
+    expect(kolkata5h).toEqual([
+      {
+        start: Date.parse("2026-05-25T18:30:00.000Z"), // 00:00 IST
+        end: Date.parse("2026-05-25T23:30:00.000Z"), // 05:00 IST
+      },
+      {
+        start: Date.parse("2026-05-25T23:30:00.000Z"), // 05:00 IST
+        end: Date.parse("2026-05-26T04:30:00.000Z"), // 10:00 IST
+      },
+    ]);
+  });
   it("aligns milliseconds, seconds and minutes as genuine elapsed-time buckets", () => {
     const variants = [
       {

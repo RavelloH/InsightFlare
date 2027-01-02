@@ -2461,6 +2461,33 @@ describe("filter evaluator", () => {
     }
   });
 
+  it("keeps 01:xx EDT and 01:xx EST in separate hourly periods on 2026-11-01 in America/New_York", () => {
+    const edtPageMs = Date.parse("2026-11-01T05:30:00.000Z"); // 01:30 EDT
+    const estPageMs = Date.parse("2026-11-01T06:30:00.000Z"); // 01:30 EST
+    const dataset: FilterEvaluationDataset = {
+      pages: [
+        page("edt", edtPageMs, "session-a", "visitor-a"),
+        page("est", estPageMs, "session-a", "visitor-a"),
+      ],
+      events: [],
+      coverageRange: {
+        startMs: Date.parse("2026-11-01T04:00:00.000Z"),
+        endExclusiveMs: Date.parse("2026-11-02T05:00:00.000Z"),
+      },
+    };
+    const result = evaluateFilterDocument(
+      parseFilterDsl("count(periods(PAGE, 1h)) eq 2", analyticsFilterRegistry),
+      dataset,
+      {
+        scope: "visitor",
+        candidateRange: dataset.coverageRange,
+        reportingTimeZone: "America/New_York",
+        capturedAtMs: Date.parse("2026-11-02T05:00:00.000Z"),
+      },
+    );
+    expect(result.matchingScopeEntityIds).toEqual(new Set(["visitor-a"]));
+  });
+
   it("starts natural weeks on Monday in the reporting timezone", () => {
     const sunday = Date.parse("2026-03-08T20:00:00Z");
     const saturday = Date.parse("2026-03-14T20:00:00Z");

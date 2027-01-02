@@ -8,6 +8,8 @@ import {
 } from "@/lib/analytics/calculation";
 import {
   addZonedInterval,
+  nextZonedHourBlock,
+  startOfZonedHourBlock,
   zonedParts,
   zonedTimeToUtcMs,
 } from "@/lib/analytics/time-zone";
@@ -733,17 +735,10 @@ function periodStart(
   timeZone: string,
 ): number {
   const interval = calendarUnit(unit);
-  const parts = zonedParts(timestamp, timeZone);
   if (interval === "hour") {
-    const hour = Math.floor(parts.hour / amount) * amount;
-    return zonedTimeToUtcMs(timeZone, {
-      ...parts,
-      hour,
-      minute: 0,
-      second: 0,
-      millisecond: 0,
-    });
+    return startOfZonedHourBlock(timestamp, amount, timeZone);
   }
+  const parts = zonedParts(timestamp, timeZone);
   if (interval === "month") {
     const monthWidth = amount * (unit === "y" ? 12 : 1);
     const index = parts.year * 12 + parts.month - 1;
@@ -789,6 +784,7 @@ function periodEnd(
   unit: string,
   timeZone: string,
 ): number {
+  if (unit === "h") return nextZonedHourBlock(start, amount, timeZone);
   if (unit === "y")
     return addZonedInterval(start, "month", timeZone, amount * 12);
   return addZonedInterval(start, calendarUnit(unit), timeZone, amount);

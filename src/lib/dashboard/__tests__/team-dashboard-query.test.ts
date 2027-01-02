@@ -194,6 +194,49 @@ describe("team dashboard query helpers", () => {
     ).toEqual({ timestampMs: window.from, views: 3, visitors: 2 });
   });
 
+  it("preserves all 25 distinct hourly buckets without merging counts on 2026-11-01 in America/New_York", () => {
+    const fallBackWindow = {
+      from: Date.parse("2026-11-01T04:00:00.000Z"), // 00:00 EDT
+      to: Date.parse("2026-11-02T05:00:00.000Z"), // 00:00 EST
+      interval: "hour" as const,
+      timeZone: "America/New_York",
+    };
+    const edtHour = Date.parse("2026-11-01T05:00:00.000Z"); // 01:00 EDT
+    const estHour = Date.parse("2026-11-01T06:00:00.000Z"); // 01:00 EST
+    const trend = [
+      {
+        bucket: 1,
+        timestampMs: edtHour,
+        sites: [{ siteId: "site-1", views: 10, visitors: 6 }],
+      },
+      {
+        bucket: 2,
+        timestampMs: estHour,
+        sites: [{ siteId: "site-1", views: 15, visitors: 8 }],
+      },
+    ];
+
+    const aggregate = buildTeamAggregateTrend(trend, fallBackWindow);
+    expect(aggregate).toHaveLength(25);
+    expect(aggregate.find((point) => point.timestampMs === edtHour)).toEqual({
+      timestampMs: edtHour,
+      sites: [{ siteId: "site-1", views: 10, visitors: 6 }],
+    });
+    expect(aggregate.find((point) => point.timestampMs === estHour)).toEqual({
+      timestampMs: estHour,
+      sites: [{ siteId: "site-1", views: 15, visitors: 8 }],
+    });
+
+    const siteTrends = buildTeamSiteTrends(["site-1"], trend, fallBackWindow);
+    expect(siteTrends["site-1"]).toHaveLength(25);
+    expect(
+      siteTrends["site-1"]?.find((point) => point.timestampMs === edtHour),
+    ).toEqual({ timestampMs: edtHour, views: 10, visitors: 6 });
+    expect(
+      siteTrends["site-1"]?.find((point) => point.timestampMs === estHour),
+    ).toEqual({ timestampMs: estHour, views: 15, visitors: 8 });
+  });
+
   it("uses the response contract and rejects unsuccessful team dashboard requests", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);

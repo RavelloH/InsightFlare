@@ -10,7 +10,11 @@ interface ZonedDateTimeParts {
   millisecond: number;
 }
 
+const MINUTE_MS = 60_000;
+const HOUR_MS = 3_600_000;
+
 const partsFormatters = new Map<string, Intl.DateTimeFormat>();
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
 function partsFormatter(timeZone: string): Intl.DateTimeFormat {
   const cached = partsFormatters.get(timeZone);
   if (cached) return cached;
@@ -26,6 +30,76 @@ function partsFormatter(timeZone: string): Intl.DateTimeFormat {
   });
   partsFormatters.set(timeZone, formatter);
   return formatter;
+}
+
+function offsetFormatter(timeZone: string): Intl.DateTimeFormat | null {
+  if (timeZone === "UTC") return null;
+  const cached = offsetFormatters.get(timeZone);
+  if (cached) return cached;
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    timeZoneName: "longOffset",
+  });
+  offsetFormatters.set(timeZone, formatter);
+  return formatter;
+}
+
+function utcOffsetMs(timeZone: string, ms: number): number {
+  const formatter = offsetFormatter(timeZone);
+  if (!formatter) return 0;
+  const name = formatter
+    .formatToParts(ms)
+    .find(({ type }) => type === "timeZoneName")?.value;
+  if (name === "GMT") return 0;
+  const match = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(name ?? "");
+  if (!match) throw new RangeError("Unable to read calendar bucket offset");
+  const [, sign, hours, minutes, seconds] = match;
+  return (
+    (sign === "-" ? -1 : 1) *
+    (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0)) *
+    1000
+  );
+}
+
+function firstOffsetChange(
+  lo: number,
+  hi: number,
+  previousOffset: number,
+  timeZone: string,
+): number {
+  while (hi - lo > 1) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (utcOffsetMs(timeZone, mid) === previousOffset) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+
+function subDayStart(ms: number, widthMs: number, timeZone: string): number {
+  if (!Number.isFinite(ms)) return Number.NaN;
+  if (timeZone === "UTC") return Math.floor(ms / widthMs) * widthMs;
+  const instant = Math.floor(ms);
+  const offset = utcOffsetMs(timeZone, instant);
+  const floor = Math.floor((instant + offset) / widthMs) * widthMs - offset;
+  const prior = utcOffsetMs(timeZone, floor);
+  return prior === offset
+    ? floor
+    : firstOffsetChange(floor, instant, prior, timeZone);
+}
+
+function subDayAddOne(ms: number, widthMs: number, timeZone: string): number {
+  if (!Number.isFinite(ms)) return Number.NaN;
+  if (timeZone === "UTC") return ms + widthMs;
+  const originStart = subDayStart(ms, widthMs, timeZone);
+  const remainder = ms - originStart;
+  const offset = utcOffsetMs(timeZone, originStart);
+  const nextMs =
+    Math.floor((originStart + offset) / widthMs) * widthMs - offset + widthMs;
+  const targetStart =
+    utcOffsetMs(timeZone, nextMs) === offset
+      ? nextMs
+      : firstOffsetChange(originStart, nextMs, offset, timeZone);
+  return targetStart + remainder;
 }
 
 function zonedParts(timestampMs: number, timeZone: string): ZonedDateTimeParts {
@@ -134,12 +208,14 @@ function computeStartOfZonedInterval(
   interval: DashboardInterval,
   timeZone: string,
 ): number {
+  if (interval === "minute") {
+    return subDayStart(timestampMs, MINUTE_MS, timeZone);
+  }
+  if (interval === "hour") {
+    return subDayStart(timestampMs, HOUR_MS, timeZone);
+  }
   const parts = zonedParts(timestampMs, timeZone);
-  if (interval === "minute") parts.second = 0;
-  else if (interval === "hour") {
-    parts.minute = 0;
-    parts.second = 0;
-  } else if (interval === "day") {
+  if (interval === "day") {
     parts.hour = 0;
     parts.minute = 0;
     parts.second = 0;
@@ -169,10 +245,14 @@ function computeAddZonedInterval(
   interval: DashboardInterval,
   timeZone: string,
 ): number {
+  if (interval === "minute") {
+    return subDayAddOne(timestampMs, MINUTE_MS, timeZone);
+  }
+  if (interval === "hour") {
+    return subDayAddOne(timestampMs, HOUR_MS, timeZone);
+  }
   const parts = zonedParts(timestampMs, timeZone);
-  if (interval === "minute") parts.minute += 1;
-  else if (interval === "hour") parts.hour += 1;
-  else if (interval === "day") {
+  if (interval === "day") {
     Object.assign(parts, addCalendarDays(parts, 1));
   } else if (interval === "week") {
     Object.assign(parts, addCalendarDays(parts, 7));

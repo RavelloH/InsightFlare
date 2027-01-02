@@ -10,10 +10,12 @@ import {
   formatTimeZoneOptionLabel,
   formatUtcOffset,
   isValidTimeZone,
+  nextZonedHourBlock,
   normalizeTimeZone,
   resolveReportingTimeZone,
   startOfZonedDay,
   startOfZonedHour,
+  startOfZonedHourBlock,
   startOfZonedInterval,
   startOfZonedMinute,
   startOfZonedMonth,
@@ -614,6 +616,332 @@ describe("Timezone & Calendar Calculation Utilities", () => {
       );
       const parts = zonedParts(result, "Asia/Shanghai");
       expect(parts.hour).toBe(20);
+    });
+
+    it("preserves all 25 distinct hourly instants and minutes across a DST fall-back fold", () => {
+      const zone = "America/New_York";
+      const dayStart = Date.parse("2026-11-01T04:00:00.000Z"); // 00:00 EDT
+      const dayEnd = Date.parse("2026-11-02T05:00:00.000Z"); // 00:00 EST
+      const edtHour = Date.parse("2026-11-01T05:00:00.000Z"); // 01:00 EDT
+      const estHour = Date.parse("2026-11-01T06:00:00.000Z"); // 01:00 EST
+      const postFoldHour = Date.parse("2026-11-01T07:00:00.000Z"); // 02:00 EST
+
+      expect(
+        startOfZonedHour(Date.parse("2026-11-01T05:30:00.000Z"), zone),
+      ).toBe(edtHour);
+      expect(
+        startOfZonedHour(Date.parse("2026-11-01T06:30:00.000Z"), zone),
+      ).toBe(estHour);
+      expect(
+        startOfZonedMinute(Date.parse("2026-11-01T05:30:45.123Z"), zone),
+      ).toBe(Date.parse("2026-11-01T05:30:00.000Z"));
+      expect(
+        startOfZonedMinute(Date.parse("2026-11-01T06:30:45.123Z"), zone),
+      ).toBe(Date.parse("2026-11-01T06:30:00.000Z"));
+
+      // Stepping forward 1 hour at a time across the fall-back day produces 25 distinct hours matching zonedIntervalBuckets
+      const stepped: number[] = [];
+      let cursor = dayStart;
+      while (cursor < dayEnd) {
+        stepped.push(cursor);
+        cursor = addZonedInterval(cursor, "hour", zone, 1);
+      }
+      const backendBuckets = zonedIntervalBuckets({
+        fromMs: dayStart,
+        toMs: dayEnd,
+        interval: "hour",
+        timeZone: zone,
+        maxBuckets: 48,
+      });
+      expect(stepped).toHaveLength(25);
+      expect(stepped).toEqual(backendBuckets.buckets.map((b) => b.startMs));
+      expect(stepped).toContain(edtHour);
+      expect(stepped).toContain(estHour);
+
+      // Stepping backward reverses the fold cleanly
+      expect(addZonedInterval(postFoldHour, "hour", zone, -1)).toBe(estHour);
+      expect(addZonedInterval(estHour, "hour", zone, -1)).toBe(edtHour);
+      expect(addZonedInterval(postFoldHour, "hour", zone, -2)).toBe(edtHour);
+      expect(addZonedInterval(edtHour, "hour", zone, 2)).toBe(postFoldHour);
+      expect(addZonedInterval(estHour, "hour", zone, 0)).toBe(estHour);
+
+      // Minute stepping across the 05:59Z -> 06:00Z -> 06:01Z boundary
+      const beforeFoldMin = Date.parse("2026-11-01T05:59:00.000Z");
+      const foldMin = addZonedInterval(beforeFoldMin, "minute", zone, 1);
+      expect(foldMin).toBe(estHour);
+      expect(addZonedInterval(foldMin, "minute", zone, 1)).toBe(
+        Date.parse("2026-11-01T06:01:00.000Z"),
+      );
+      expect(addZonedInterval(estHour, "minute", zone, -1)).toBe(beforeFoldMin);
+      expect(addZonedInterval(estHour, "minute", zone, 0)).toBe(estHour);
+
+      // Multi-hour block alignment across the fold
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-11-01T05:30:00.000Z"), 2, zone),
+      ).toBe(dayStart);
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-11-01T06:30:00.000Z"), 2, zone),
+      ).toBe(estHour);
+    });
+
+    it("preserves all 23 distinct hourly instants across a DST spring-forward gap", () => {
+      const zone = "America/New_York";
+      const dayStart = Date.parse("2026-03-08T05:00:00.000Z"); // 00:00 EST
+      const dayEnd = Date.parse("2026-03-09T04:00:00.000Z"); // 00:00 EDT
+
+      const stepped: number[] = [];
+      let cursor = dayStart;
+      while (cursor < dayEnd) {
+        stepped.push(cursor);
+        cursor = addZonedInterval(cursor, "hour", zone, 1);
+      }
+      const backendBuckets = zonedIntervalBuckets({
+        fromMs: dayStart,
+        toMs: dayEnd,
+        interval: "hour",
+        timeZone: zone,
+        maxBuckets: 48,
+      });
+      expect(stepped).toHaveLength(23);
+      expect(stepped).toEqual(backendBuckets.buckets.map((b) => b.startMs));
+
+      const beforeGap = Date.parse("2026-03-08T06:00:00.000Z"); // 01:00 EST
+      const afterGap = Date.parse("2026-03-08T07:00:00.000Z"); // 03:00 EDT
+      expect(addZonedInterval(beforeGap, "hour", zone, 1)).toBe(afterGap);
+      expect(addZonedInterval(afterGap, "hour", zone, -1)).toBe(beforeGap);
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-03-08T07:30:00.000Z"), 2, zone),
+      ).toBe(afterGap);
+    });
+
+    it("handles non-hour UTC offsets (Asia/Kolkata) and 30-minute DST shifts (Australia/Lord_Howe)", () => {
+      // Asia/Kolkata (UTC+05:30)
+      const kolkataInstant = Date.parse("2026-05-26T15:14:56.789Z"); // 20:44:56.789 IST
+      const kolkataHour = Date.parse("2026-05-26T14:30:00.000Z"); // 20:00:00.000 IST
+      expect(startOfZonedHour(kolkataInstant, "Asia/Kolkata")).toBe(
+        kolkataHour,
+      );
+      expect(startOfZonedMinute(kolkataInstant, "Asia/Kolkata")).toBe(
+        Date.parse("2026-05-26T15:14:00.000Z"),
+      );
+      expect(addZonedInterval(kolkataHour, "hour", "Asia/Kolkata", 1)).toBe(
+        Date.parse("2026-05-26T15:30:00.000Z"),
+      );
+      expect(addZonedInterval(kolkataHour, "hour", "Asia/Kolkata", -2)).toBe(
+        Date.parse("2026-05-26T12:30:00.000Z"),
+      );
+      expect(startOfZonedHourBlock(kolkataInstant, 2, "Asia/Kolkata")).toBe(
+        kolkataHour,
+      );
+
+      // Australia/Lord_Howe fall-back on 2026-04-05 (02:00 +11:00 -> 01:30 +10:30 at 2026-04-04T15:00Z)
+      const lhZone = "Australia/Lord_Howe";
+      const lhBeforeFall = Date.parse("2026-04-04T14:00:00.000Z"); // 01:00 +11:00
+      const lhFoldStart = Date.parse("2026-04-04T15:00:00.000Z"); // 01:30 +10:30
+      const lhAfterFall = Date.parse("2026-04-04T15:30:00.000Z"); // 02:00 +10:30
+      const lhNextHour = Date.parse("2026-04-04T16:30:00.000Z"); // 03:00 +10:30
+
+      expect(
+        startOfZonedHour(Date.parse("2026-04-04T15:15:00.000Z"), lhZone),
+      ).toBe(lhFoldStart);
+      expect(addZonedInterval(lhBeforeFall, "hour", lhZone, 1)).toBe(
+        lhFoldStart,
+      );
+      expect(addZonedInterval(lhFoldStart, "hour", lhZone, 1)).toBe(
+        lhAfterFall,
+      );
+      expect(addZonedInterval(lhAfterFall, "hour", lhZone, 1)).toBe(lhNextHour);
+      expect(addZonedInterval(lhNextHour, "hour", lhZone, -1)).toBe(
+        lhAfterFall,
+      );
+      expect(addZonedInterval(lhAfterFall, "hour", lhZone, -1)).toBe(
+        lhFoldStart,
+      );
+      expect(addZonedInterval(lhFoldStart, "hour", lhZone, -1)).toBe(
+        lhBeforeFall,
+      );
+
+      // Australia/Lord_Howe spring-forward on 2026-10-04 (02:00 +10:30 -> 02:30 +11:00 at 2026-10-03T15:30Z)
+      const lhBeforeSpring = Date.parse("2026-10-03T14:30:00.000Z"); // 01:00 +10:30
+      const lhSpringStart = Date.parse("2026-10-03T15:30:00.000Z"); // 02:30 +11:00
+      const lhAfterSpring = Date.parse("2026-10-03T16:00:00.000Z"); // 03:00 +11:00
+      expect(
+        startOfZonedHour(Date.parse("2026-10-03T15:45:00.000Z"), lhZone),
+      ).toBe(lhSpringStart);
+      expect(addZonedInterval(lhBeforeSpring, "hour", lhZone, 1)).toBe(
+        lhSpringStart,
+      );
+      expect(addZonedInterval(lhSpringStart, "hour", lhZone, 1)).toBe(
+        lhAfterSpring,
+      );
+      expect(addZonedInterval(lhAfterSpring, "hour", lhZone, -1)).toBe(
+        lhSpringStart,
+      );
+      expect(addZonedInterval(lhSpringStart, "hour", lhZone, -1)).toBe(
+        lhBeforeSpring,
+      );
+    });
+
+    it("falls back to UTC for invalid time zones in sub-day helpers", () => {
+      const ts = Date.parse("2026-11-01T06:34:56.789Z");
+      expect(startOfZonedMinute(ts, "Invalid/Zone")).toBe(
+        startOfZonedMinute(ts, "UTC"),
+      );
+      expect(startOfZonedHour(ts, "Invalid/Zone")).toBe(
+        startOfZonedHour(ts, "UTC"),
+      );
+      expect(addZonedInterval(ts, "hour", "Invalid/Zone", 2)).toBe(
+        addZonedInterval(ts, "hour", "UTC", 2),
+      );
+      expect(startOfZonedHourBlock(ts, 2, "Invalid/Zone")).toBe(
+        startOfZonedHourBlock(ts, 2, "UTC"),
+      );
+      expect(nextZonedHourBlock(ts, 2, "Invalid/Zone")).toBe(
+        nextZonedHourBlock(ts, 2, "UTC"),
+      );
+    });
+
+    it("forms a single non-overlapping multi-hour partition for lookup and iteration across DST and non-hour offsets", () => {
+      const cases = [
+        {
+          name: "UTC cross-day",
+          zone: "UTC",
+          from: "2026-05-26T00:00:00.000Z",
+          to: "2026-05-27T12:00:00.000Z",
+          widths: [1, 2, 3, 5, 7],
+        },
+        {
+          name: "America/New_York fall-back cross-day",
+          zone: "America/New_York",
+          from: "2026-10-31T20:00:00.000Z",
+          to: "2026-11-02T12:00:00.000Z",
+          widths: [1, 2, 3, 5, 7],
+        },
+        {
+          name: "America/New_York spring-forward cross-day",
+          zone: "America/New_York",
+          from: "2026-03-07T20:00:00.000Z",
+          to: "2026-03-09T10:00:00.000Z",
+          widths: [1, 2, 3, 5, 7],
+        },
+        {
+          name: "Australia/Lord_Howe fall-back cross-day",
+          zone: "Australia/Lord_Howe",
+          from: "2026-04-04T08:00:00.000Z",
+          to: "2026-04-05T19:00:00.000Z",
+          widths: [1, 2, 5, 7],
+        },
+        {
+          name: "Australia/Lord_Howe spring-forward cross-day",
+          zone: "Australia/Lord_Howe",
+          from: "2026-10-03T08:00:00.000Z",
+          to: "2026-10-04T19:00:00.000Z",
+          widths: [1, 2, 5, 7],
+        },
+        {
+          name: "Asia/Kolkata (+05:30) cross-day",
+          zone: "Asia/Kolkata",
+          from: "2026-05-25T18:30:00.000Z",
+          to: "2026-05-27T06:30:00.000Z",
+          widths: [1, 2, 3, 5, 7],
+        },
+        {
+          name: "Asia/Kathmandu (+05:45) cross-day",
+          zone: "Asia/Kathmandu",
+          from: "2026-05-25T18:15:00.000Z",
+          to: "2026-05-27T06:15:00.000Z",
+          widths: [1, 2, 5, 7],
+        },
+      ] as const;
+
+      for (const testCase of cases) {
+        const fromMs = Date.parse(testCase.from);
+        const toMs = Date.parse(testCase.to);
+        for (const hours of testCase.widths) {
+          const buckets: Array<{ start: number; end: number }> = [];
+          let cursor = startOfZonedHourBlock(fromMs, hours, testCase.zone);
+          while (cursor < toMs) {
+            const end = nextZonedHourBlock(cursor, hours, testCase.zone);
+            expect(end).toBeGreaterThan(cursor);
+            // Next boundary must be its own block start (contiguous, non-overlapping)
+            expect(startOfZonedHourBlock(end, hours, testCase.zone)).toBe(end);
+            buckets.push({ start: cursor, end });
+            cursor = end;
+          }
+
+          // Every sampled instant inside each bucket resolves back to the exact same [start, end)
+          for (const bucket of buckets) {
+            for (const sample of [
+              bucket.start,
+              Math.floor((bucket.start + bucket.end) / 2),
+              bucket.end - 1,
+            ]) {
+              expect(
+                startOfZonedHourBlock(sample, hours, testCase.zone),
+                `${testCase.name} (${hours}h) start`,
+              ).toBe(bucket.start);
+              expect(
+                nextZonedHourBlock(sample, hours, testCase.zone),
+                `${testCase.name} (${hours}h) next`,
+              ).toBe(bucket.end);
+            }
+          }
+        }
+      }
+    });
+
+    it("preserves local-day alignment and short day-tail semantics for widths not dividing 24", () => {
+      // UTC 2026-05-26: 5h blocks are [00,05), [05,10), [10,15), [15,20), [20,24) (4h short tail)
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T04:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T00:00:00.000Z"));
+      expect(
+        nextZonedHourBlock(Date.parse("2026-05-26T04:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T05:00:00.000Z"));
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T05:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T05:00:00.000Z"));
+      // Short 4h day-tail resets cleanly at next day's 00:00Z
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T20:00:00.000Z"));
+      expect(
+        nextZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-27T00:00:00.000Z"));
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-27T00:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-27T00:00:00.000Z"));
+
+      // UTC 2026-05-26: 7h blocks are [00,07), [07,14), [14,21), [21,24) (3h short tail)
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 7, "UTC"),
+      ).toBe(Date.parse("2026-05-26T21:00:00.000Z"));
+      expect(
+        nextZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 7, "UTC"),
+      ).toBe(Date.parse("2026-05-27T00:00:00.000Z"));
+
+      // Asia/Kolkata (+05:30) 2026-05-26: local 00:00 IST is 2026-05-25T18:30Z
+      expect(
+        startOfZonedHourBlock(
+          Date.parse("2026-05-25T23:00:00.000Z"), // 04:30 IST
+          5,
+          "Asia/Kolkata",
+        ),
+      ).toBe(Date.parse("2026-05-25T18:30:00.000Z")); // 00:00 IST
+      expect(
+        startOfZonedHourBlock(
+          Date.parse("2026-05-26T00:00:00.000Z"), // 05:30 IST
+          5,
+          "Asia/Kolkata",
+        ),
+      ).toBe(Date.parse("2026-05-25T23:30:00.000Z")); // 05:00 IST
+      expect(
+        nextZonedHourBlock(
+          Date.parse("2026-05-26T16:00:00.000Z"), // 21:30 IST -> [20:00, 24:00) IST
+          5,
+          "Asia/Kolkata",
+        ),
+      ).toBe(Date.parse("2026-05-26T18:30:00.000Z")); // 2026-05-27 00:00 IST
     });
   });
 
