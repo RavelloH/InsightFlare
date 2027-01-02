@@ -41,6 +41,10 @@ Set them in the shell or in a file `docker/.env`, and run `up --detach` again.
 The application calls public addresses only. Without HTTPS the session cookie is
 sent without `Secure`, so that signing in works on a home network.
 
+With one report at a time, the database service used 150 to 200 MB of memory in
+tests with databases of 0.3 and 2.4 GB, and about 300 MB with two. Each further
+one adds about 100 MB.
+
 ## Behind a proxy
 
 Put an HTTPS proxy in front of a public server. It should also compress
