@@ -29,9 +29,15 @@ import {
   likelyDirections,
   type Wishes,
 } from "./candidates";
+import { historyOf, withHistory } from "./history";
 import { arrangeCards } from "./layout";
 import { type EventRead, hashOf, profileEvent, widthOf } from "./profile";
-import { CARD_BUDGET, chooseFigures, type Omission } from "./select";
+import {
+  CARD_BUDGET,
+  chooseFigures,
+  type Omission,
+  READ_BUDGET,
+} from "./select";
 import {
   type Answers,
   answerTo,
@@ -209,7 +215,12 @@ export function planAnalysis({
       eventKey: read.eventKey,
       fields: [...read.fields, ...(written?.typed ?? [])],
       metric: candidate.metric,
-      labels: text.labels(candidate.metric),
+      labels: text.labels(
+        // What only says more about a name needs no naming itself.
+        candidate.detailed
+          ? { ...candidate.metric, groups: candidate.metric.groups.slice(0, 1) }
+          : candidate.metric,
+      ),
       others: written?.others,
     });
     return made.ok
@@ -236,6 +247,31 @@ export function planAnalysis({
     core: [...core, ...forced],
     budget,
   });
+  /** What is left of the reads goes to the days behind single numbers. */
+  let spare =
+    READ_BUDGET - chosen.reduce((total, { reads }) => total + reads, 0);
+  const shownMetrics = chosen.map(({ metric }) => metric);
+  const histories = new Map(
+    chosen.flatMap(({ candidate, metric, made }) => {
+      const wanted =
+        spare > 0 && made.card.recipe.chart === "metric"
+          ? historyOf(metric, shownMetrics, profile, days)
+          : null;
+      if (!wanted) return [];
+      const written = own.find(({ id }) => candidate.key === `own:${id}`);
+      const history = compileMetric({
+        siteId,
+        eventKey: read.eventKey,
+        fields: [...read.fields, ...(written?.typed ?? [])],
+        metric: wanted,
+        labels: text.labels(wanted),
+        others: written?.others,
+      });
+      if (!history.ok || history.card.recipe.queries.length > 1) return [];
+      spare--;
+      return [[candidate.key, history.card.recipe] as const];
+    }),
+  );
   const buildable = (card: CompiledMetric, display: Display, size: CardSize) =>
     assembleAnalysis(
       source,
@@ -251,6 +287,12 @@ export function planAnalysis({
       detailed: candidate.detailed,
       name: text.figure(metric),
       days,
+    }).map((entry) => {
+      const history = histories.get(candidate.key);
+      if (!history || entry.id !== "metric") return entry;
+      const both = { ...entry, recipe: withHistory(entry.recipe, history) };
+      // The number is worth more than its days.
+      return buildable(made.card, both, both.size) ? both : entry;
     });
     const order = [
       ...displays.filter(({ id }) => id === wish?.display),

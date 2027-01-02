@@ -273,17 +273,20 @@ it("lets a field be taken back after all of them were chosen", async () => {
       .plan!.fields.splits.filter((choice) => choice.chosen)
       .map(({ path }) => path);
   // The address stands beside the name that it belongs to.
-  const list = "Records by link and target";
+  const listed = () =>
+    design.plan!.cards.some(({ candidate }) => candidate.detailed);
+  expect(titles()).toContain("Records by link");
   expect(chosen()).toEqual(["/form", "/link", "/target"]);
-  expect(titles()).toContain(list);
   const before = titles();
+  expect(listed()).toBe(true);
   await press("target");
   expect(chosen()).toEqual(["/form", "/link"]);
-  expect(titles()).not.toContain(list);
+  expect(listed()).toBe(false);
   await press("target");
   expect(chosen()).toEqual(["/form", "/link", "/target"]);
   // Back where it was, and not with the name crossed by its own address.
   expect(titles()).toEqual(before);
+  expect(listed()).toBe(true);
   await press("link");
   expect(chosen()).toEqual(["/form", "/target"]);
 });
@@ -462,7 +465,7 @@ it("changes, adds, removes and puts back single cards", async () => {
     1,
   );
   await press("Write");
-  expect(titles()).toContain("Different 等级");
+  expect(titles()).toContain("Unique 等级");
   expect(titles()).not.toContain("Records by 等级");
 
   written = count({ operation: "sum", path: "/课程名称" });
@@ -471,9 +474,9 @@ it("changes, adds, removes and puts back single cards", async () => {
   expect(host.textContent).toContain("课程名称 holds no numbers.");
   // What was said about one event is no word about another.
   await show("level");
-  expect(titles()).not.toContain("Different 等级");
+  expect(titles()).not.toContain("Unique 等级");
   await show("quiz");
-  expect(titles()).toContain("Different 等级");
+  expect(titles()).toContain("Unique 等级");
 });
 
 it("lists a few of the figures that are left out, and all on demand", async () => {

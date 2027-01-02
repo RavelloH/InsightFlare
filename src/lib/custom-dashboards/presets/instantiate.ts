@@ -121,7 +121,7 @@ export function checkPresetValues(
 }
 
 /** Replaces dataset ids wherever a value names a dataset. */
-function renameDatasets<T>(value: T, fresh: (id: string) => string): T {
+export function renameDatasets<T>(value: T, fresh: (id: string) => string): T {
   const walk = (item: unknown): unknown => {
     if (Array.isArray(item)) return item.map(walk);
     if (!item || typeof item !== "object") return item;

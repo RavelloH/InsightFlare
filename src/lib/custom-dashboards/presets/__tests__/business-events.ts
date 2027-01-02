@@ -314,7 +314,12 @@ export async function shownRows(
       throw new Error(`${title}: ${JSON.stringify(current.issues)}`);
     datasets = current.datasets;
   }
-  const last = datasets.at(-1)!;
+  // A number may have its days beside it, which are not what it says.
+  const shown =
+    card.visualization.mode === "preset"
+      ? card.visualization.bindings.value?.[0]?.datasetId
+      : undefined;
+  const last = datasets.find(({ id }) => id === shown) ?? datasets.at(-1)!;
   const measures = new Set(
     last.columns.filter(({ role }) => role === "measure").map(({ id }) => id),
   );
