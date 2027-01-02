@@ -50,8 +50,7 @@ const readme = changed.some((file) =>
     file,
   ),
 );
-const docker = changed.includes("docker/Dockerfile");
 appendFileSync(
   process.env.GITHUB_OUTPUT,
-  `version=${version}\nreadme=${readme}\ndocker=${docker}\n`,
+  "version=" + version + "\nreadme=" + readme + "\n",
 );

@@ -32,8 +32,9 @@ updates:
         update-types:
           - version-update:semver-major
 
-  # Node and workerd, pinned in the Dockerfile. CI runs the full Docker E2E for
-  # these pull requests and starts the new image with a volume of the old one.
+  # Node and workerd, pinned in the Dockerfile. CI starts the new image, also with
+  # a volume of the old one. The full Docker E2E only runs by hand and before an
+  # image is published.
   - package-ecosystem: docker
     directory: /docker
     schedule:

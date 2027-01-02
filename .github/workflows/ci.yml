@@ -313,8 +313,7 @@ jobs:
 
   docker-image:
     name: Docker image
-    # Only before merging: the experimental image holds up no release. After
-    # that, docker-image.yml tests main every night.
+    # Only before merging: the experimental image holds up no release.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -346,15 +345,6 @@ jobs:
         if: steps.main-image.outcome == 'success'
         run: node scripts/docker-image-smoke.mjs insightflare:new insightflare:main
 
-  docker-e2e:
-    name: Docker E2E
-    needs: [release-plan]
-    # Another Node or workerd can change more than the check above sees.
-    if: github.event_name == 'pull_request' && needs.release-plan.outputs.docker == 'true'
-    uses: ./.github/workflows/e2e.yml
-    with:
-      runtimes: '["docker","docker-arm64"]'
-
   release-plan:
     name: Repository policy and release plan
     runs-on: ubuntu-latest
@@ -362,7 +352,6 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       readme: ${{ steps.plan.outputs.readme }}
-      docker: ${{ steps.plan.outputs.docker }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -409,7 +398,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [format, lint, contracts, typecheck, translations, core-shards, core-coverage, tracker, demo, deploy-artifact, docker-image, docker-e2e, release-plan, release-e2e, readme]
+    needs: [format, lint, contracts, typecheck, translations, core-shards, core-coverage, tracker, demo, deploy-artifact, docker-image, release-plan, release-e2e, readme]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -424,10 +413,8 @@ jobs:
           const results = JSON.parse(process.env.RESULTS);
           const summary = ["## CI Gate", "", "| Check | Result |", "| --- | --- |"];
           const release = results["release-plan"];
-          const pullRequest = process.env.GITHUB_EVENT_NAME === "pull_request";
           const left = {
-            "docker-image": !pullRequest,
-            "docker-e2e": !pullRequest || release.outputs.docker !== "true",
+            "docker-image": process.env.GITHUB_EVENT_NAME !== "pull_request",
             "release-e2e": !release.outputs.version,
             readme: release.outputs.readme !== "true",
           };

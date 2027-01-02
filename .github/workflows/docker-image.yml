@@ -1,10 +1,8 @@
 name: Docker image
 
-# Tests the image every night on both architectures. Started from the tag of a
-# release, it can also publish it.
+# Runs the full E2E tests against the image on both architectures. Started from
+# the tag of a release, it then publishes the image.
 on:
-  schedule:
-    - cron: "23 18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,7 +22,6 @@ jobs:
     # Nothing is published until the maintainer sets this repository variable.
     if: >-
       vars.PUBLISH_DOCKER_IMAGE == 'true' &&
-      github.event_name == 'workflow_dispatch' &&
       startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30

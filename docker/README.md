@@ -200,11 +200,10 @@ node scripts/docker-image-smoke.mjs insightflare
 
 CI does both for every pull request, the second with the image of `main`.
 
-The E2E tests run against the image every night, when a pull request changes the
-Dockerfile, and from the E2E workflow with its option `docker`. They mount a test
-build of the application. They also add a place for each visitor and an Analytics
-Engine that drops everything, both from `e2e/self-hosted/`, which is not in the
-image:
+The E2E tests run against the image before it is published, and from the E2E
+workflow with its option `docker`. They mount a test build of the application.
+They also add a place for each visitor and an Analytics Engine that drops
+everything, both from `e2e/self-hosted/`, which is not in the image:
 
 ```bash
 docker build -f docker/Dockerfile -t insightflare .

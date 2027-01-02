@@ -6,7 +6,7 @@
 
 # Parts of workerd that this image needs are experimental and may change with
 # any version: run the E2E tests against the image before raising one of the
-# versions below. Dependabot raises them, and CI then runs those tests.
+# versions below.
 
 FROM cloudflare/workerd:1.20261229.1@sha256:fafc10c0ba1101a8a7c11dcea81496206c7b38dc61a3cec114b11b6816fc5997 AS workerd
 
