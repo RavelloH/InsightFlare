@@ -3519,6 +3519,9 @@ notificationCenter:
   preferencesSaveFailed: Failed to save notification preferences.
   detailFields: {}
 notificationEmail:
+  channelTest:
+    title: InsightFlare test message
+    text: This channel can receive notifications. No site data is included.
   common:
     brand: InsightFlare
     date: Date
