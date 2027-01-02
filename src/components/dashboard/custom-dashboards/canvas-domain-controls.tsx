@@ -2,6 +2,7 @@ import { useState } from "react";
 import { revenueCurrencies } from "@insightflare/sdk-core/currencies";
 import { useQuery } from "@tanstack/react-query";
 
+import { revenueDimensionLabels } from "@/components/dashboard/site-pages/revenue/revenue-labels";
 import {
   ATTRIBUTION_COUNTINGS,
   ATTRIBUTION_DIMENSIONS,
@@ -156,12 +157,7 @@ export function CanvasDomainControls({
     ) : null;
 
   if (value.kind === "revenue") {
-    const dimensions: Readonly<Record<string, string>> = {
-      campaign: revenue.campaign,
-      kind: revenue.kind,
-      device: revenue.device,
-      country: revenue.country,
-    };
+    const dimensions = revenueDimensionLabels(messages);
     return (
       <>
         {currency}
@@ -171,7 +167,7 @@ export function CanvasDomainControls({
             value={value.dimension}
             options={REVENUE_DIMENSIONS.map((id) => ({
               id,
-              label: dimensions[id] ?? canvasValueLabel(id, locale),
+              label: dimensions[id],
             }))}
             onChange={(dimension) => apply({ dimension })}
           />

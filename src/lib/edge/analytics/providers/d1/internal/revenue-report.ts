@@ -53,6 +53,7 @@ import {
   queryD1All,
   sessionEntryValueSql,
   timeBucketCase,
+  usesSessionBoundaryFilter,
   visitSourceBindings,
 } from "./core";
 import {
@@ -249,12 +250,14 @@ ${query}`,
   const outsideWindow = purchasesOnly
     ? null
     : await refundedOutsideWindow(env, siteId, window);
-  const outside = outsideWindow
-    ? matchingOrders(
-        siteId,
-        outsideWindow,
-        filtersForWindow(filters, outsideWindow),
-      )
+  // The entry of a session is sought in the range only, and the visit that
+  // began the oldest of these orders' sessions precedes the order.
+  const matched =
+    outsideWindow && usesSessionBoundaryFilter(filters)
+      ? { ...outsideWindow, startMs: outsideWindow.startMs - DAY_MS }
+      : outsideWindow;
+  const outside = matched
+    ? matchingOrders(siteId, matched, filtersForWindow(filters, matched))
     : null;
   const passes = await Promise.all([
     queryD1All<Row>(
@@ -331,6 +334,15 @@ const VISIT_VALUE_SQL: Readonly<
   channel: buildTrafficChannelSqlExpression(),
   referrer: "TRIM(COALESCE(referrer_host, ''))",
   campaign: "TRIM(COALESCE(utm_campaign, ''))",
+  utmSource: "TRIM(COALESCE(utm_source, ''))",
+  utmMedium: "TRIM(COALESCE(utm_medium, ''))",
+  utmContent: "TRIM(COALESCE(utm_content, ''))",
+  utmTerm: "TRIM(COALESCE(utm_term, ''))",
+  // Visitors of the sessions that began on the page.
+  entryPage: "TRIM(COALESCE(pathname, ''))",
+  // Visitors of the page, wherever their sessions began.
+  purchasePage: "TRIM(COALESCE(pathname, ''))",
+  hostname: "TRIM(COALESCE(hostname, ''))",
   country: "TRIM(COALESCE(country, ''))",
   device: "TRIM(COALESCE(device_type, ''))",
 };
@@ -355,7 +367,7 @@ async function visitorsByValue(
     `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
 value_visitors AS (
   ${
-    usesSessionEntryAttribution(expression)
+    dimension === "entryPage" || usesSessionEntryAttribution(expression)
       ? sessionEntryRollupSql(relation, expression)
       : `SELECT ${expression} AS value,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) AS visitors
@@ -394,6 +406,20 @@ function dimensionSql(dimension: RevenueDimension): string {
       return entryColumn("referrer_host");
     case "campaign":
       return entryColumn("utm_campaign");
+    case "utmSource":
+      return entryColumn("utm_source");
+    case "utmMedium":
+      return entryColumn("utm_medium");
+    case "utmContent":
+      return entryColumn("utm_content");
+    case "utmTerm":
+      return entryColumn("utm_term");
+    case "entryPage":
+      return entryColumn("pathname");
+    case "purchasePage":
+      return visitColumn("pathname");
+    case "hostname":
+      return visitColumn("hostname");
     case "country":
       return visitColumn("country");
     case "device":
@@ -528,7 +554,7 @@ async function queryRevenueValueGroups(
 FROM (
   SELECT f.fact, f.currency, f.amount, f.occurred_at, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
     v.visit_id IS NOT NULL AS has_visit, v.country, v.device_type,
-    ${property("ce", "kind")} AS kind
+    v.pathname, v.hostname, ${property("ce", "kind")} AS kind
   FROM revenue_facts f
   LEFT JOIN events ce ON ce.event_pk = f.order_pk
   ${ORDER_VISIT_SQL}

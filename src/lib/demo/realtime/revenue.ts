@@ -64,6 +64,8 @@ export interface DemoRevenueFact {
   readonly fact: "purchase" | "refund";
   readonly identity: RevenueIdentity;
   readonly orderId: string;
+  /** The first path of the session that ordered. */
+  readonly entryPath: string;
   readonly currency: string;
   readonly amount: number;
   /** In the report currency; null without a conversion or a rate. */
@@ -149,6 +151,14 @@ export function demoRevenueFacts(siteId: string, params: Params) {
         (event.properties?.kind as string | undefined) ?? null,
       );
   const withoutVisit = keepsOrdersWithoutVisit(filters);
+  const entries = new Map<string, DemoVisitFact>();
+  for (const visit of events.visits) {
+    const first = entries.get(visit.sessionId);
+    if (!first || visit.startedAt < first.startedAt)
+      entries.set(visit.sessionId, visit);
+  }
+  const entryPathOf = (visit: DemoVisitFact) =>
+    entries.get(visit.sessionId)?.pathname ?? visit.pathname;
   const facts = all.flatMap((event): DemoRevenueFact[] => {
     const orderId = orderOf(event);
     // Without a filter, refunds without an order count too.
@@ -163,6 +173,7 @@ export function demoRevenueFacts(siteId: string, params: Params) {
         fact: event.eventName === "@purchase" ? "purchase" : "refund",
         identity,
         orderId,
+        entryPath: entryPathOf(event.visit),
         currency: String(event.properties?.currency),
         amount: Number(event.properties?.amountMinor),
         converted: null,
@@ -176,6 +187,7 @@ export function demoRevenueFacts(siteId: string, params: Params) {
     facts,
     visits: demoComparableVisits(events.filteredVisits, filters),
     allVisits: events.visits,
+    entryPathOf,
     filtered: Boolean(filters.filterDocument?.root),
   };
 }
@@ -317,11 +329,14 @@ export function demoReporting(
 }
 
 function demoDimension(
-  { event: { visit }, identity, kind }: DemoRevenueFact,
+  { event: { visit }, identity, kind, entryPath }: DemoRevenueFact,
   dimension: RevenueDimension,
 ): string | null {
   if (dimension === "kind") return kind ?? "";
-  return identity === "visit" ? demoVisitValue(visit, dimension) : null;
+  if (identity !== "visit") return null;
+  return dimension === "entryPage"
+    ? entryPath
+    : demoVisitValue(visit, dimension);
 }
 
 function demoRevenueValueGroup(
@@ -352,6 +367,19 @@ export function demoVisitValue(
       return visit.referrerHost;
     case "campaign":
       return visit.utmCampaign ?? "";
+    case "utmSource":
+      return visit.utmSource ?? "";
+    case "utmMedium":
+      return visit.utmMedium ?? "";
+    // The demo sends no content or term.
+    case "utmContent":
+    case "utmTerm":
+      return "";
+    case "entryPage":
+    case "purchasePage":
+      return visit.pathname;
+    case "hostname":
+      return visit.hostname;
     case "country":
       return visit.country;
     case "device":
@@ -526,7 +554,10 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
         value,
         distinctVisitors(
           source.visits.filter(
-            (visit) => demoVisitValue(visit, dimension) === value,
+            (visit) =>
+              (dimension === "entryPage"
+                ? source.entryPathOf(visit)
+                : demoVisitValue(visit, dimension)) === value,
           ),
         ),
       );

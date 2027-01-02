@@ -45901,7 +45901,7 @@
       "post": {
         "operationId": "site.analytics.revenueBreakdown",
         "summary": "Break down revenue by a dimension",
-        "description": "Returns the values with the highest gross revenue for each currency. channel, referrer and campaign are those of the session that ordered, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+        "description": "Returns the values with the highest gross revenue for each currency. channel, referrer, campaign, utmSource, utmMedium, utmContent, utmTerm and entryPage are those of the session that ordered (entryPage is its first path), purchasePage, hostname, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
         "tags": [
           "Analytics"
         ],
@@ -45931,6 +45931,13 @@
                 "channel",
                 "referrer",
                 "campaign",
+                "utmSource",
+                "utmMedium",
+                "utmContent",
+                "utmTerm",
+                "entryPage",
+                "purchasePage",
+                "hostname",
                 "country",
                 "device",
                 "kind"
@@ -46688,6 +46695,13 @@
                             "channel",
                             "referrer",
                             "campaign",
+                            "utmSource",
+                            "utmMedium",
+                            "utmContent",
+                            "utmTerm",
+                            "entryPage",
+                            "purchasePage",
+                            "hostname",
                             "country",
                             "device",
                             "kind"
@@ -86199,6 +86213,13 @@
                                 "channel",
                                 "referrer",
                                 "campaign",
+                                "utmSource",
+                                "utmMedium",
+                                "utmContent",
+                                "utmTerm",
+                                "entryPage",
+                                "purchasePage",
+                                "hostname",
                                 "country",
                                 "device",
                                 "kind"
