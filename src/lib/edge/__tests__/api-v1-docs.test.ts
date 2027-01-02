@@ -49,13 +49,18 @@ type JsonSchemaObject = {
   type?: string | string[];
   format?: string;
   description?: string;
+  default?: unknown;
   enum?: unknown[];
   maxLength?: number;
   minItems?: number;
   maxItems?: number;
   required?: string[];
   properties?: Record<string, JsonSchemaObject>;
+  patternProperties?: Record<string, JsonSchemaObject>;
   items?: JsonSchemaObject;
+  allOf?: JsonSchemaObject[];
+  oneOf?: JsonSchemaObject[];
+  anyOf?: JsonSchemaObject[];
   $ref?: string;
   additionalProperties?: boolean | JsonSchemaObject;
 };
@@ -107,6 +112,92 @@ function walk(value: unknown, visit: (value: unknown) => void) {
   if (value && typeof value === "object") {
     for (const item of Object.values(value)) walk(item, visit);
   }
+}
+
+function findRequiredDefaultedProperties(
+  spec: OpenApiSpec,
+  schema: JsonSchemaObject | undefined,
+  pathPrefix = "",
+  seen = new Set<string>(),
+): string[] {
+  if (!schema) return [];
+  if (schema.$ref) {
+    if (seen.has(schema.$ref)) return [];
+    const nextSeen = new Set(seen);
+    nextSeen.add(schema.$ref);
+    return findRequiredDefaultedProperties(
+      spec,
+      resolvePointer(spec, schema.$ref) as JsonSchemaObject | undefined,
+      pathPrefix,
+      nextSeen,
+    );
+  }
+  const violations: string[] = [];
+  const required = new Set(schema.required ?? []);
+  for (const [propName, propSchema] of Object.entries(
+    schema.properties ?? {},
+  )) {
+    const propPath = pathPrefix ? `${pathPrefix}.${propName}` : propName;
+    const resolvedProp = resolveSchema(spec, propSchema);
+    if (
+      required.has(propName) &&
+      resolvedProp &&
+      Object.hasOwn(resolvedProp, "default")
+    ) {
+      violations.push(propPath);
+    }
+    violations.push(
+      ...findRequiredDefaultedProperties(spec, propSchema, propPath, seen),
+    );
+  }
+  if (schema.items) {
+    violations.push(
+      ...findRequiredDefaultedProperties(
+        spec,
+        schema.items,
+        `${pathPrefix}[]`,
+        seen,
+      ),
+    );
+  }
+  if (
+    schema.additionalProperties &&
+    typeof schema.additionalProperties === "object"
+  ) {
+    violations.push(
+      ...findRequiredDefaultedProperties(
+        spec,
+        schema.additionalProperties,
+        `${pathPrefix}.*`,
+        seen,
+      ),
+    );
+  }
+  for (const [pattern, child] of Object.entries(
+    schema.patternProperties ?? {},
+  )) {
+    violations.push(
+      ...findRequiredDefaultedProperties(
+        spec,
+        child,
+        `${pathPrefix}[${pattern}]`,
+        seen,
+      ),
+    );
+  }
+  for (const combiner of ["allOf", "oneOf", "anyOf"] as const) {
+    schema[combiner]?.forEach((branch, index) => {
+      violations.push(
+        ...findRequiredDefaultedProperties(
+          spec,
+          branch,
+          `${pathPrefix}(${combiner}[${index}])`,
+          seen,
+        ),
+      );
+    });
+  }
+  return violations;
 }
 
 describe("api v1 public docs", () => {
@@ -585,6 +676,134 @@ describe("api v1 public docs", () => {
       ) {
         expect(recipe.requiresConfirmation).toBe(true);
       }
+    }
+  });
+
+  it("serializes request schemas in input mode without requiring defaulted fields", () => {
+    const spec = readJson<OpenApiSpec>("docs/openapi.json");
+    const parameterViolations: string[] = [];
+    const bodyViolations: string[] = [];
+
+    for (const [path, pathItem] of Object.entries(spec.paths)) {
+      for (const [method, operation] of Object.entries(pathItem)) {
+        if (!["get", "post", "patch", "put", "delete"].includes(method)) {
+          continue;
+        }
+        const opLabel = `${method.toUpperCase()} ${path} (${operation.operationId ?? "unknown"})`;
+        for (const rawParam of operation.parameters ?? []) {
+          const param =
+            rawParam && typeof rawParam === "object" && "$ref" in rawParam
+              ? (resolvePointer(
+                  spec,
+                  String((rawParam as { $ref: string }).$ref),
+                ) as
+                  | {
+                      name?: string;
+                      in?: string;
+                      required?: boolean;
+                      schema?: JsonSchemaObject;
+                    }
+                  | undefined)
+              : (rawParam as {
+                  name?: string;
+                  in?: string;
+                  required?: boolean;
+                  schema?: JsonSchemaObject;
+                });
+          const paramSchema = resolveSchema(spec, param?.schema);
+          if (
+            param?.required === true &&
+            paramSchema &&
+            Object.hasOwn(paramSchema, "default")
+          ) {
+            parameterViolations.push(`${opLabel} ${param.in}:${param.name}`);
+          }
+        }
+        const bodySchema =
+          operation.requestBody?.content?.["application/json"]?.schema;
+        for (const propPath of findRequiredDefaultedProperties(
+          spec,
+          bodySchema,
+        )) {
+          bodyViolations.push(`${opLabel} ${propPath}`);
+        }
+      }
+    }
+
+    expect(parameterViolations).toEqual([]);
+    expect(bodyViolations).toEqual([]);
+
+    const queryParam = (path: string, name: string) =>
+      (
+        spec.paths[path]?.get?.parameters as Array<{
+          name?: string;
+          in?: string;
+          required?: boolean;
+          schema?: JsonSchemaObject;
+        }>
+      )?.find(
+        (parameter) => parameter.in === "query" && parameter.name === name,
+      );
+
+    expect(queryParam("/api/v1/team/dashboards", "limit")).toMatchObject({
+      required: false,
+      schema: { default: 20 },
+    });
+    expect(queryParam("/api/v1/team/dashboards", "search")).toMatchObject({
+      required: false,
+      schema: { default: "" },
+    });
+    expect(
+      queryParam("/api/v1/team/dashboards/{dashboardId}", "includeConfig"),
+    ).toMatchObject({
+      required: false,
+      schema: { default: false },
+    });
+    expect(
+      queryParam("/api/v1/projects/{projectId}/custom-analyses", "search"),
+    ).toMatchObject({
+      required: false,
+      schema: { default: "" },
+    });
+    expect(
+      queryParam("/api/v1/projects/{projectId}/custom-analyses", "sort"),
+    ).toMatchObject({
+      required: false,
+      schema: { default: "recent" },
+    });
+    expect(
+      queryParam("/api/v1/projects/{projectId}/custom-analyses", "limit"),
+    ).toMatchObject({
+      required: false,
+      schema: { default: 30 },
+    });
+
+    // Response SharedConfig retains defaulted fields in required, while
+    // request config schemas omit defaulted fields from required.
+    expect(
+      findRequiredDefaultedProperties(
+        spec,
+        spec.components.schemas.SharedConfig,
+      ).length,
+    ).toBeGreaterThan(0);
+
+    for (const [path, method] of [
+      ["/api/v1/projects/{projectId}/custom-analyses", "post"],
+      ["/api/v1/projects/{projectId}/custom-analyses/preview", "post"],
+      ["/api/v1/projects/{projectId}/custom-analyses/{analysisId}", "patch"],
+    ] as const) {
+      const requestSchema =
+        spec.paths[path]?.[method]?.requestBody?.content?.["application/json"]
+          ?.schema;
+      const configRef = requestSchema?.properties?.config?.$ref;
+      expect(configRef).toBeDefined();
+      expect(configRef).not.toBe("#/components/schemas/SharedConfig");
+      expect(
+        findRequiredDefaultedProperties(
+          spec,
+          requestSchema?.properties?.config,
+        ),
+      ).toEqual([]);
     }
   });
 });

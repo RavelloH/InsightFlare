@@ -3459,7 +3459,7 @@ paths:
       parameters:
         - name: limit
           in: query
-          required: true
+          required: false
           schema:
             default: 20
             type: integer
@@ -3476,7 +3476,7 @@ paths:
           description: cursor query parameter.
         - name: search
           in: query
-          required: true
+          required: false
           schema:
             default: ""
             type: string
@@ -3744,7 +3744,7 @@ paths:
           description: dashboardId path parameter.
         - name: includeConfig
           in: query
-          required: true
+          required: false
           schema:
             default: false
             type: boolean
@@ -4053,7 +4053,7 @@ paths:
           description: projectId path parameter.
         - name: search
           in: query
-          required: true
+          required: false
           schema:
             default: ""
             type: string
@@ -4063,6 +4063,7 @@ paths:
           in: query
           required: false
           schema:
+            default: recent
             type: string
             enum:
               - recent
@@ -4070,7 +4071,7 @@ paths:
           description: Order by recent updates or name. Defaults to recent.
         - name: limit
           in: query
-          required: true
+          required: false
           schema:
             default: 30
             type: integer
@@ -4446,10 +4447,9 @@ paths:
                   type: string
                   maxLength: 500
                 config:
-                  $ref: "#/components/schemas/SharedConfig"
+                  $ref: "#/components/schemas/CustomAnalysesConfig"
               required:
                 - name
-                - description
                 - config
               additionalProperties: false
             example:
@@ -5947,7 +5947,7 @@ paths:
                 reference:
                   $ref: "#/components/schemas/CustomAnalysesReference"
                 config:
-                  $ref: "#/components/schemas/SharedConfig"
+                  $ref: "#/components/schemas/CustomAnalysesConfig"
                 cardIds:
                   minItems: 1
                   maxItems: 4
@@ -6826,7 +6826,7 @@ paths:
                   type: string
                   maxLength: 500
                 config:
-                  $ref: "#/components/schemas/SharedConfig"
+                  $ref: "#/components/schemas/CustomAnalysesConfig"
               additionalProperties: false
             example:
               name: Signup activity in November
@@ -9512,8 +9512,6 @@ paths:
                           minLength: 1
                           maxLength: 12288
                         - type: "null"
-                  required:
-                    - limit
                   additionalProperties: false
                   description: Page limit (1–200) and opaque continuation cursor. Both dataset
                     time windows are frozen across pages.
@@ -9533,7 +9531,6 @@ paths:
                         - desc
                   required:
                     - by
-                    - direction
                   additionalProperties: false
                   description: Sort by a current, reference, or change metric, or by `key`.
               required:
@@ -9541,8 +9538,6 @@ paths:
                 - timeZone
                 - current
                 - reference
-                - limit
-                - sort
               additionalProperties: false
               $defs:
                 __schema0:
@@ -11536,8 +11531,6 @@ paths:
                           minLength: 1
                           maxLength: 12288
                         - type: "null"
-                  required:
-                    - limit
                   additionalProperties: false
                   description: Page limit (1–200) and opaque continuation cursor. Both datasets
                     are aggregated before pagination.
@@ -11557,7 +11550,6 @@ paths:
                         - desc
                   required:
                     - by
-                    - direction
                   additionalProperties: false
                   description: Sort field and direction.
               required:
@@ -11565,8 +11557,6 @@ paths:
                 - timeZone
                 - current
                 - reference
-                - limit
-                - sort
               additionalProperties: false
               $defs:
                 __schema0:
@@ -14682,15 +14672,12 @@ paths:
                           minLength: 1
                           maxLength: 12288
                         - type: "null"
-                  required:
-                    - limit
                   additionalProperties: false
                   description: Cursor pagination. Pass `limit`, then send `cursor` from the
                     previous response's `pagination.nextCursor` to fetch the
                     next page.
               required:
                 - timeRange
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -15609,7 +15596,6 @@ paths:
                   $ref: "#/components/schemas/AnalyticsPage"
               required:
                 - timeRange
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -16360,7 +16346,6 @@ paths:
                   $ref: "#/components/schemas/AnalyticsPage"
               required:
                 - timeRange
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -17134,8 +17119,6 @@ paths:
                 - timeRange
                 - primaryDimension
                 - secondaryDimension
-                - primaryLimit
-                - secondaryLimit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -18004,8 +17987,6 @@ paths:
                     path.
               required:
                 - timeRange
-                - page
-                - includeDetails
               additionalProperties: false
               $defs:
                 __schema0:
@@ -18802,10 +18783,6 @@ paths:
                   description: Only referrers containing this text.
               required:
                 - timeRange
-                - sort
-                - direction
-                - page
-                - includeFullUrl
               additionalProperties: false
               $defs:
                 __schema0:
@@ -19583,7 +19560,6 @@ paths:
                   description: Maximum number of rows to return.
               required:
                 - timeRange
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -20368,7 +20344,6 @@ paths:
               required:
                 - timeRange
                 - field
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -26334,8 +26309,6 @@ paths:
                   $ref: "#/components/schemas/AnalyticsPage"
               required:
                 - timeRange
-                - metric
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -27169,8 +27142,6 @@ paths:
                               minLength: 1
                               maxLength: 12288
                             - type: "null"
-                      required:
-                        - limit
                       additionalProperties: false
                     sort:
                       type: object
@@ -27247,9 +27218,7 @@ paths:
                         - session
                         - visitor
                   required:
-                    - grain
                     - measures
-                    - dimensions
                     - source
                     - timeRange
                   additionalProperties: false
@@ -27290,8 +27259,6 @@ paths:
                               minLength: 1
                               maxLength: 12288
                             - type: "null"
-                      required:
-                        - limit
                       additionalProperties: false
                     sort:
                       type: object
@@ -27366,9 +27333,7 @@ paths:
                         - visitor
                   required:
                     - source
-                    - grain
                     - measures
-                    - dimensions
                     - timeRange
                   additionalProperties: false
                 - type: object
@@ -27408,8 +27373,6 @@ paths:
                               minLength: 1
                               maxLength: 12288
                             - type: "null"
-                      required:
-                        - limit
                       additionalProperties: false
                     sort:
                       type: object
@@ -27484,9 +27447,7 @@ paths:
                         - visitor
                   required:
                     - source
-                    - grain
                     - measures
-                    - dimensions
                     - timeRange
                   additionalProperties: false
                 - type: object
@@ -27526,8 +27487,6 @@ paths:
                               minLength: 1
                               maxLength: 12288
                             - type: "null"
-                      required:
-                        - limit
                       additionalProperties: false
                     sort:
                       type: object
@@ -27602,9 +27561,7 @@ paths:
                         - visitor
                   required:
                     - source
-                    - grain
                     - measures
-                    - dimensions
                     - timeRange
                   additionalProperties: false
               $defs:
@@ -29527,7 +29484,6 @@ paths:
               required:
                 - timeRange
                 - interval
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -32427,7 +32383,6 @@ paths:
                   description: Values to list for each currency, 1–200.
               required:
                 - timeRange
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -33407,7 +33362,6 @@ paths:
                   $ref: "#/components/schemas/SiteAnalyticsPage3"
               required:
                 - timeRange
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -34445,11 +34399,6 @@ paths:
               required:
                 - timeRange
                 - conversion
-                - dimension
-                - counting
-                - lookbackDays
-                - limit
-                - models
               additionalProperties: false
               $defs:
                 __schema0:
@@ -35459,10 +35408,6 @@ paths:
               required:
                 - timeRange
                 - conversion
-                - dimension
-                - counting
-                - lookbackDays
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -36554,15 +36499,6 @@ paths:
                     counts include it.
               required:
                 - timeRange
-                - nodes
-                - direction
-                - missed
-                - steps
-                - mergeIds
-                - directories
-                - exclude
-                - through
-                - limit
               additionalProperties: false
               $defs:
                 __schema0:
@@ -37527,8 +37463,6 @@ paths:
                   $ref: "#/components/schemas/SiteAnalyticsPage4"
               required:
                 - timeRange
-                - sort
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -38714,7 +38648,6 @@ paths:
                   $ref: "#/components/schemas/SiteAnalyticsPage2"
               required:
                 - timeRange
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -39536,7 +39469,6 @@ paths:
               required:
                 - timeRange
                 - eventName
-                - interval
               additionalProperties: false
               $defs:
                 __schema0:
@@ -40906,8 +40838,6 @@ paths:
                           minLength: 1
                           maxLength: 12288
                         - type: "null"
-                  required:
-                    - limit
                   additionalProperties: false
                   description: Cursor pagination. Pass `limit`, then send `cursor` from the
                     previous response's `pagination.nextCursor` to fetch the
@@ -40915,7 +40845,6 @@ paths:
               required:
                 - timeRange
                 - eventName
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -41770,8 +41699,6 @@ paths:
                           minLength: 1
                           maxLength: 12288
                         - type: "null"
-                  required:
-                    - limit
                   additionalProperties: false
                   description: Cursor pagination. Pass `limit`, then send `cursor` from the
                     previous response's `pagination.nextCursor` to fetch the
@@ -41781,7 +41708,6 @@ paths:
                 - eventName
                 - fieldPath
                 - fieldValueType
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -43883,8 +43809,6 @@ paths:
                   $ref: "#/components/schemas/SiteAnalyticsPage4"
               required:
                 - timeRange
-                - sort
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -44793,17 +44717,7 @@ paths:
                           type: boolean
                       required:
                         - steps
-                        - more
                       additionalProperties: false
-                  required:
-                    - nodes
-                    - direction
-                    - missed
-                    - steps
-                    - mergeIds
-                    - directories
-                    - exclude
-                    - through
                   additionalProperties: false
                   description: The options of the session path report, without `limit`. Lists all
                     its sessions, or those at the place `at`, or those with
@@ -44839,8 +44753,6 @@ paths:
                   $ref: "#/components/schemas/SiteAnalyticsPage4"
               required:
                 - timeRange
-                - sort
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -45697,7 +45609,6 @@ paths:
               required:
                 - timeRange
                 - visitorId
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -46534,7 +46445,6 @@ paths:
               required:
                 - timeRange
                 - visitorId
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -47383,7 +47293,6 @@ paths:
               required:
                 - timeRange
                 - sessionId
-                - page
               additionalProperties: false
               $defs:
                 __schema0:
@@ -48160,7 +48069,6 @@ paths:
                   description: Maximum number of events and sessions, 1–500.
               required:
                 - timeRange
-                - limit
               additionalProperties: false
             example:
               timeRange:
@@ -50087,7 +49995,6 @@ paths:
               required:
                 - name
                 - domain
-                - publicEnabled
               additionalProperties: false
             example:
               name: Example Docs
@@ -51005,7 +50912,6 @@ paths:
               required:
                 - name
                 - domain
-                - publicEnabled
               additionalProperties: false
             example:
               name: Documentation
@@ -53340,9 +53246,6 @@ paths:
                   description: Ordered steps. Each has an ID, an optional name, and a filter.
               required:
                 - name
-                - filterDslVersion
-                - progressionScope
-                - conversionWindowMs
                 - steps
               additionalProperties: false
             example:
@@ -55328,7 +55231,6 @@ paths:
                   maxLength: 200
                   description: Display name.
               required:
-                - filterDslVersion
                 - filterDsl
                 - name
               additionalProperties: false
@@ -56797,7 +56699,6 @@ paths:
                           - eventId
                           - name
                           - properties
-                        additionalProperties: false
                         description: A confirmed payment. Requires the `events:system:write` scope. If
                           an orderId is sent again, only its first purchase is
                           kept, including its visitId and kind.
@@ -56869,7 +56770,6 @@ paths:
                           - eventId
                           - name
                           - properties
-                        additionalProperties: false
                         description: A confirmed full or partial refund. Requires the
                           `events:system:write` scope.
                       - type: object
@@ -56920,14 +56820,12 @@ paths:
                         required:
                           - eventId
                           - name
-                        additionalProperties: false
                         description: An event of your own. Requires the `events:write` scope.
                   description: Events to store. A single event can instead be sent inline, with
                     its fields next to siteId.
               required:
                 - siteId
                 - events
-              additionalProperties: false
             example:
               siteId: site_8f2c41a9
               events:
@@ -57718,6 +57616,73 @@ components:
         timeZone:
           type: string
           maxLength: 80
+    SharedChannels:
+      type: object
+      propertyNames:
+        type: string
+        enum:
+          - x
+          - y
+          - x2
+          - y2
+          - angle
+          - radius
+          - color
+          - fill
+          - stroke
+          - size
+          - shape
+          - opacity
+          - strokeWidth
+          - series
+          - detail
+          - order
+          - hierarchy
+          - label
+          - tooltip
+          - facet
+          - row
+          - column
+          - location
+          - lat
+          - lon
+      additionalProperties:
+        type: object
+        properties:
+          datasetId:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+          fieldId:
+            type: string
+            minLength: 1
+            maxLength: 64
+        required:
+          - datasetId
+          - fieldId
+        additionalProperties: false
+    SharedBindings:
+      default: {}
+      type: object
+      propertyNames:
+        type: string
+        pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+      additionalProperties:
+        maxItems: 32
+        type: array
+        items:
+          type: object
+          properties:
+            datasetId:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            fieldId:
+              type: string
+              minLength: 1
+              maxLength: 64
+          required:
+            - datasetId
+            - fieldId
+          additionalProperties: false
     SiteAnalyticsPage:
       default:
         limit: 100
@@ -57734,8 +57699,6 @@ components:
               minLength: 1
               maxLength: 12288
             - type: "null"
-      required:
-        - limit
       additionalProperties: false
       description: Cursor pagination. Pass `limit`, then send `cursor` from the
         previous response's `pagination.nextCursor` to fetch the next page.
@@ -57755,8 +57718,6 @@ components:
               minLength: 1
               maxLength: 12288
             - type: "null"
-      required:
-        - limit
       additionalProperties: false
       description: Cursor pagination. Pass `limit`, then send `cursor` from the
         previous response's `pagination.nextCursor` to fetch the next page.
@@ -57776,8 +57737,6 @@ components:
               minLength: 1
               maxLength: 12288
             - type: "null"
-      required:
-        - limit
       additionalProperties: false
       description: Cursor pagination. Pass `limit`, then send `cursor` from the
         previous response's `pagination.nextCursor` to fetch the next page.
@@ -57797,8 +57756,6 @@ components:
               minLength: 1
               maxLength: 12288
             - type: "null"
-      required:
-        - limit
       additionalProperties: false
       description: Cursor pagination. Pass `limit`, then send `cursor` from the
         previous response's `pagination.nextCursor` to fetch the next page.
@@ -57824,6 +57781,108 @@ components:
         returnEvent:
           type: string
           maxLength: 2000
+      additionalProperties: false
+    SharedOptions:
+      default: {}
+      type: object
+      properties:
+        trend:
+          type: string
+          enum:
+            - area
+            - sparkline
+            - off
+        text:
+          type: string
+          maxLength: 262144
+        orientation:
+          type: string
+          enum:
+            - horizontal
+            - vertical
+        stack:
+          type: string
+          enum:
+            - none
+            - grouped
+            - stacked
+            - percent
+            - stream
+        labels:
+          type: string
+          enum:
+            - auto
+            - always
+            - never
+        legend:
+          type: string
+          enum:
+            - auto
+            - show
+            - hide
+        range:
+          type: object
+          properties:
+            min:
+              type: number
+            max:
+              type: number
+          required:
+            - min
+            - max
+          additionalProperties: false
+        target:
+          type: number
+        zeroBaseline:
+          type: boolean
+        interpolation:
+          type: string
+          enum:
+            - linear
+            - step
+            - monotone
+        densityLayout:
+          type: string
+          enum:
+            - curve
+            - violin
+        projection:
+          type: string
+          enum:
+            - flat
+            - globe
+        pairLayout:
+          type: string
+          enum:
+            - dumbbell
+            - slope
+        displayLimit:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        shading:
+          type: string
+          enum:
+            - show
+            - hide
+        waffleCells:
+          type: integer
+          minimum: 10
+          maximum: 100
+        threshold:
+          maxItems: 8
+          type: array
+          items:
+            type: object
+            properties:
+              value:
+                type: number
+              color:
+                $ref: "#/components/schemas/SharedColor"
+            required:
+              - value
+              - color
+            additionalProperties: false
       additionalProperties: false
     SharedSourceParams:
       default: {}
@@ -57879,8 +57938,6 @@ components:
               minLength: 1
               maxLength: 12288
             - type: "null"
-      required:
-        - limit
       additionalProperties: false
       description: Page limit (1–200) and opaque continuation cursor.
     CustomAnalysesReference:
@@ -59494,6 +59551,83 @@ components:
         - screenWidth
         - screenHeight
       additionalProperties: false
+    SharedPerObject:
+      type: object
+      properties:
+        by:
+          oneOf:
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: property
+                path:
+                  type: string
+                  minLength: 2
+                  maxLength: 512
+                valueType:
+                  type: string
+                  enum:
+                    - string
+                    - number
+              required:
+                - kind
+                - path
+                - valueType
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: visitor
+              required:
+                - kind
+              additionalProperties: false
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  const: session
+              required:
+                - kind
+              additionalProperties: false
+        operation:
+          type: string
+          enum:
+            - last
+            - first
+            - min
+            - max
+            - sum
+            - count
+        field:
+          $ref: "#/components/schemas/SharedField4"
+        having:
+          type: object
+          properties:
+            operator:
+              type: string
+              enum:
+                - eq
+                - gt
+                - gte
+                - lt
+                - lte
+            value:
+              anyOf:
+                - type: number
+                - type: string
+                  maxLength: 512
+                - type: boolean
+          required:
+            - operator
+            - value
+          additionalProperties: false
+      required:
+        - by
+        - operation
+        - field
+      additionalProperties: false
     TeamAnalyticsExplorePageObservations:
       type: object
       properties:
@@ -59682,6 +59816,914 @@ components:
         - layout
         - cards
       additionalProperties: false
+    CustomAnalysesConfig:
+      type: object
+      properties:
+        version:
+          type: number
+          const: 2
+        defaults:
+          type: object
+          properties:
+            range:
+              default:
+                preset: 30d
+              type: object
+              properties:
+                preset:
+                  type: string
+                  enum:
+                    - 30m
+                    - 1h
+                    - today
+                    - yesterday
+                    - thisWeek
+                    - thisMonth
+                    - thisYear
+                    - 24h
+                    - 7d
+                    - 30d
+                    - 90d
+                    - 6m
+                    - 12m
+              required:
+                - preset
+              additionalProperties: false
+            filterDsl:
+              default: ""
+              type: string
+              maxLength: 65536
+            scopePreference:
+              default: auto
+              type: string
+              enum:
+                - auto
+                - event
+                - session
+                - visitor
+            comparison:
+              default:
+                mode: off
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum:
+                    - off
+                    - previous
+              required:
+                - mode
+              additionalProperties: false
+          additionalProperties: false
+        layout:
+          type: object
+          properties:
+            baseColumns:
+              type: number
+              const: 6
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  cardId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  size:
+                    type: string
+                    enum:
+                      - cube
+                      - fat
+                      - tall
+                      - bigCube
+                required:
+                  - cardId
+                  - size
+                additionalProperties: false
+            overrides:
+              default: {}
+              type: object
+              propertyNames:
+                type: string
+                enum:
+                  - "2"
+                  - "4"
+              additionalProperties:
+                type: object
+                properties:
+                  order:
+                    type: array
+                    items:
+                      type: string
+                      pattern: ^[A-Za-z0-9_-]{1,64}$
+                  sizes:
+                    default: {}
+                    type: object
+                    propertyNames:
+                      type: string
+                      pattern: ^[A-Za-z0-9_-]{1,64}$
+                    additionalProperties:
+                      type: string
+                      enum:
+                        - cube
+                        - fat
+                        - tall
+                        - bigCube
+                additionalProperties: false
+          required:
+            - baseColumns
+            - items
+          additionalProperties: false
+        cards:
+          maxItems: 256
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+              title:
+                default: ""
+                type: string
+                maxLength: 120
+              description:
+                default: ""
+                type: string
+                maxLength: 500
+              queries:
+                maxItems: 32
+                type: array
+                items:
+                  oneOf:
+                    - type: object
+                      properties:
+                        id:
+                          type: string
+                          pattern: ^[A-Za-z0-9_-]{1,64}$
+                        label:
+                          type: string
+                          maxLength: 80
+                        source:
+                          $ref: "#/components/schemas/SharedSource"
+                        context:
+                          $ref: "#/components/schemas/CustomAnalysesContext"
+                        kind:
+                          type: string
+                          const: fixed
+                        definitionId:
+                          type: string
+                          pattern: ^[a-z][a-z0-9-]*(\.[a-z0-9-]+)*$
+                        shape:
+                          type: string
+                          enum:
+                            - scalar
+                            - time-series
+                            - category-series
+                            - geo-series
+                            - ordered-steps
+                            - matrix
+                            - cohort-matrix
+                            - table
+                        sourceParams:
+                          $ref: "#/components/schemas/SharedSourceParams"
+                        semanticParams:
+                          $ref: "#/components/schemas/SharedSemanticParams"
+                        domain:
+                          oneOf:
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  const: revenue
+                                currency:
+                                  type: string
+                                convertTo:
+                                  type: string
+                                dimension:
+                                  default: channel
+                                  type: string
+                                  enum:
+                                    - channel
+                                    - referrer
+                                    - campaign
+                                    - utmSource
+                                    - utmMedium
+                                    - utmContent
+                                    - utmTerm
+                                    - entryPage
+                                    - purchasePage
+                                    - hostname
+                                    - country
+                                    - device
+                                    - kind
+                                limit:
+                                  default: 20
+                                  type: integer
+                                  minimum: 1
+                                  maximum: 100
+                              required:
+                                - kind
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  const: attribution
+                                conversion:
+                                  oneOf:
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: purchase
+                                        includeRenewals:
+                                          default: false
+                                          type: boolean
+                                      required:
+                                        - kind
+                                      additionalProperties: false
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: event
+                                        eventKey:
+                                          type: string
+                                          maxLength: 200
+                                      required:
+                                        - kind
+                                        - eventKey
+                                      additionalProperties: false
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: page
+                                        path:
+                                          type: string
+                                          maxLength: 2048
+                                          format: starts_with
+                                          pattern: ^\/.*
+                                      required:
+                                        - kind
+                                        - path
+                                      additionalProperties: false
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: goal
+                                        goalId:
+                                          type: string
+                                          minLength: 1
+                                          maxLength: 120
+                                      required:
+                                        - kind
+                                        - goalId
+                                      additionalProperties: false
+                                    - type: object
+                                      properties:
+                                        kind:
+                                          type: string
+                                          const: filter
+                                        expression:
+                                          type: string
+                                          minLength: 1
+                                          maxLength: 16384
+                                      required:
+                                        - kind
+                                        - expression
+                                      additionalProperties: false
+                                dimension:
+                                  default: channel
+                                  type: string
+                                  enum:
+                                    - channel
+                                    - referrer_site
+                                    - referrer
+                                    - platform
+                                    - landing
+                                    - source
+                                    - medium
+                                    - campaign
+                                    - term
+                                    - content
+                                    - country
+                                    - device
+                                counting:
+                                  default: visitor
+                                  type: string
+                                  enum:
+                                    - visitor
+                                    - session
+                                    - every
+                                lookbackDays:
+                                  default: 30
+                                  type: number
+                                  enum:
+                                    - 7
+                                    - 30
+                                    - 90
+                                currency:
+                                  type: string
+                                convertTo:
+                                  type: string
+                                model:
+                                  default: last_non_direct
+                                  type: string
+                                  enum:
+                                    - last_non_direct
+                                    - last
+                                    - first
+                                    - linear
+                                creditedValue:
+                                  type: string
+                                  maxLength: 4000
+                                limit:
+                                  default: 20
+                                  type: integer
+                                  minimum: 1
+                                  maximum: 100
+                              required:
+                                - kind
+                                - conversion
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  const: path
+                                nodes:
+                                  default: pages
+                                  type: string
+                                  enum:
+                                    - pages
+                                    - events
+                                    - both
+                                direction:
+                                  default: forward
+                                  type: string
+                                  enum:
+                                    - forward
+                                    - backward
+                                start:
+                                  type: string
+                                  maxLength: 4096
+                                end:
+                                  type: string
+                                  maxLength: 4096
+                                missed:
+                                  default: false
+                                  type: boolean
+                                steps:
+                                  default: 5
+                                  type: number
+                                  enum:
+                                    - 3
+                                    - 5
+                                    - 7
+                                mergeIds:
+                                  default: true
+                                  type: boolean
+                                directories:
+                                  default: 0
+                                  type: number
+                                  enum:
+                                    - 0
+                                    - 1
+                                    - 2
+                                exclude:
+                                  default: []
+                                  maxItems: 20
+                                  type: array
+                                  items:
+                                    type: string
+                                    maxLength: 4096
+                                through:
+                                  $ref: "#/components/schemas/SharedThrough"
+                                limit:
+                                  default: 20
+                                  type: integer
+                                  minimum: 1
+                                  maximum: 100
+                              required:
+                                - kind
+                              additionalProperties: false
+                      required:
+                        - id
+                        - source
+                        - context
+                        - kind
+                        - definitionId
+                        - shape
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        id:
+                          type: string
+                          pattern: ^[A-Za-z0-9_-]{1,64}$
+                        label:
+                          type: string
+                          maxLength: 80
+                        source:
+                          $ref: "#/components/schemas/SharedSource"
+                        context:
+                          $ref: "#/components/schemas/CustomAnalysesContext"
+                        kind:
+                          type: string
+                          const: explore
+                        definition:
+                          oneOf:
+                            - type: object
+                              properties:
+                                source:
+                                  type: string
+                                  const: visit
+                                grain:
+                                  default: visit
+                                  type: string
+                                  const: visit
+                                measures:
+                                  $ref: "#/components/schemas/SharedMeasures2"
+                                statistics:
+                                  $ref: "#/components/schemas/SharedStatistics"
+                                dimensions:
+                                  $ref: "#/components/schemas/SharedDimensions3"
+                                interval:
+                                  type: string
+                                  enum:
+                                    - minute
+                                    - hour
+                                    - day
+                                    - week
+                                    - month
+                                sort:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 32
+                                      pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                                    direction:
+                                      type: string
+                                      enum:
+                                        - asc
+                                        - desc
+                                  required:
+                                    - id
+                                    - direction
+                                  additionalProperties: false
+                              required:
+                                - source
+                                - measures
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                eventTargets:
+                                  $ref: "#/components/schemas/SharedEventTargets"
+                                grain:
+                                  default: event
+                                  type: string
+                                  enum:
+                                    - event
+                                    - visit
+                                measures:
+                                  $ref: "#/components/schemas/SharedMeasures"
+                                statistics:
+                                  $ref: "#/components/schemas/SharedStatistics4"
+                                statisticRollup:
+                                  type: object
+                                  properties:
+                                    by:
+                                      type: string
+                                      const: visitor
+                                    operation:
+                                      type: string
+                                      enum:
+                                        - count
+                                        - sum
+                                        - avg
+                                        - min
+                                        - max
+                                  required:
+                                    - by
+                                    - operation
+                                  additionalProperties: false
+                                dimensions:
+                                  $ref: "#/components/schemas/SharedDimensions4"
+                                interval:
+                                  type: string
+                                  enum:
+                                    - minute
+                                    - hour
+                                    - day
+                                    - week
+                                    - month
+                                sort:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 32
+                                      pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                                    direction:
+                                      type: string
+                                      enum:
+                                        - asc
+                                        - desc
+                                  required:
+                                    - id
+                                    - direction
+                                  additionalProperties: false
+                                perObject:
+                                  $ref: "#/components/schemas/SharedPerObject"
+                                source:
+                                  type: string
+                                  const: event
+                              required:
+                                - measures
+                                - source
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                source:
+                                  type: string
+                                  const: session
+                                grain:
+                                  default: session
+                                  type: string
+                                  const: session
+                                measures:
+                                  $ref: "#/components/schemas/SharedMeasures4"
+                                statistics:
+                                  $ref: "#/components/schemas/SharedStatistics3"
+                                dimensions:
+                                  $ref: "#/components/schemas/SharedDimensions2"
+                                interval:
+                                  type: string
+                                  enum:
+                                    - minute
+                                    - hour
+                                    - day
+                                    - week
+                                    - month
+                                sort:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 32
+                                      pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                                    direction:
+                                      type: string
+                                      enum:
+                                        - asc
+                                        - desc
+                                  required:
+                                    - id
+                                    - direction
+                                  additionalProperties: false
+                              required:
+                                - source
+                                - measures
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                source:
+                                  type: string
+                                  const: visitor
+                                grain:
+                                  default: visitor
+                                  type: string
+                                  const: visitor
+                                measures:
+                                  $ref: "#/components/schemas/SharedMeasures3"
+                                statistics:
+                                  $ref: "#/components/schemas/SharedStatistics2"
+                                dimensions:
+                                  $ref: "#/components/schemas/SharedDimensions"
+                                interval:
+                                  type: string
+                                  enum:
+                                    - minute
+                                    - hour
+                                    - day
+                                    - week
+                                    - month
+                                sort:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: string
+                                      minLength: 1
+                                      maxLength: 32
+                                      pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                                    direction:
+                                      type: string
+                                      enum:
+                                        - asc
+                                        - desc
+                                  required:
+                                    - id
+                                    - direction
+                                  additionalProperties: false
+                              required:
+                                - source
+                                - measures
+                              additionalProperties: false
+                      required:
+                        - id
+                        - source
+                        - context
+                        - kind
+                        - definition
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        id:
+                          type: string
+                          pattern: ^[A-Za-z0-9_-]{1,64}$
+                        label:
+                          type: string
+                          maxLength: 80
+                        source:
+                          $ref: "#/components/schemas/SharedSource"
+                        context:
+                          $ref: "#/components/schemas/CustomAnalysesContext"
+                        kind:
+                          type: string
+                          const: realtime
+                        definitionId:
+                          type: string
+                          const: realtime.active-visitors
+                        shape:
+                          type: string
+                          const: scalar
+                        sourceParams:
+                          $ref: "#/components/schemas/SharedSourceParams"
+                        semanticParams:
+                          $ref: "#/components/schemas/SharedSemanticParams"
+                      required:
+                        - id
+                        - source
+                        - context
+                        - kind
+                        - definitionId
+                        - shape
+                      additionalProperties: false
+              transforms:
+                maxItems: 16
+                type: array
+                items:
+                  oneOf:
+                    - $ref: "#/components/schemas/SharedTransforms3"
+                    - $ref: "#/components/schemas/SharedTransforms11"
+                    - $ref: "#/components/schemas/SharedTransforms7"
+                    - $ref: "#/components/schemas/SharedTransforms"
+                    - $ref: "#/components/schemas/SharedTransforms12"
+                    - $ref: "#/components/schemas/SharedTransforms8"
+                    - $ref: "#/components/schemas/SharedTransforms2"
+                    - $ref: "#/components/schemas/SharedTransforms4"
+                    - $ref: "#/components/schemas/SharedTransforms10"
+                    - $ref: "#/components/schemas/SharedTransforms6"
+                    - $ref: "#/components/schemas/SharedTransforms9"
+                    - $ref: "#/components/schemas/SharedTransforms13"
+                    - type: object
+                      properties:
+                        id:
+                          type: string
+                          pattern: ^[A-Za-z0-9_-]{1,64}$
+                        kind:
+                          type: string
+                          const: window
+                        inputs:
+                          minItems: 1
+                          maxItems: 1
+                          type: array
+                          items:
+                            type: string
+                            pattern: ^[A-Za-z0-9_-]{1,64}$
+                        params:
+                          type: object
+                          properties:
+                            operation:
+                              type: string
+                              enum:
+                                - cumulativeSum
+                                - cumulativeAvg
+                                - rollingSum
+                                - rollingAvg
+                                - difference
+                                - rateOfChange
+                                - lag
+                                - lead
+                                - rank
+                            fieldId:
+                              type: string
+                              pattern: ^[A-Za-z0-9_-]{1,64}$
+                            as:
+                              type: string
+                              pattern: ^[A-Za-z0-9_-]{1,64}$
+                            partitionBy:
+                              maxItems: 16
+                              type: array
+                              items:
+                                type: string
+                                pattern: ^[A-Za-z0-9_-]{1,64}$
+                            order:
+                              $ref: "#/components/schemas/SharedOrder"
+                            offset:
+                              type: integer
+                              minimum: 1
+                              maximum: 100
+                            frame:
+                              type: integer
+                              minimum: 1
+                              maximum: 100
+                            warmup:
+                              default: "null"
+                              type: string
+                              enum:
+                                - "null"
+                                - partial
+                            gap:
+                              default: availableOnly
+                              type: string
+                              enum:
+                                - availableOnly
+                                - contiguous
+                            bucketEndField:
+                              type: string
+                              pattern: ^[A-Za-z0-9_-]{1,64}$
+                            ties:
+                              default: competition
+                              type: string
+                              enum:
+                                - competition
+                                - dense
+                                - ordinal
+                          required:
+                            - operation
+                            - fieldId
+                            - as
+                            - partitionBy
+                            - order
+                          additionalProperties: false
+                      required:
+                        - id
+                        - kind
+                        - inputs
+                        - params
+                      additionalProperties: false
+                    - $ref: "#/components/schemas/SharedTransforms5"
+              visualization:
+                oneOf:
+                  - type: object
+                    properties:
+                      mode:
+                        type: string
+                        const: preset
+                      presetId:
+                        $ref: "#/components/schemas/SharedValue2"
+                      presetVersion:
+                        type: number
+                        const: 1
+                      bindings:
+                        $ref: "#/components/schemas/SharedBindings"
+                      options:
+                        $ref: "#/components/schemas/SharedOptions"
+                      overrides:
+                        $ref: "#/components/schemas/SharedOverrides"
+                    required:
+                      - mode
+                      - presetId
+                      - presetVersion
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      mode:
+                        type: string
+                        const: spec
+                      specVersion:
+                        type: number
+                        const: 1
+                      coordinate:
+                        type: string
+                        enum:
+                          - metric
+                          - cartesian
+                          - radial
+                          - matrix
+                          - calendar
+                          - hierarchy
+                          - geographic
+                          - funnel
+                          - cohort
+                          - table
+                          - content
+                      layers:
+                        default: []
+                        maxItems: 8
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                            mark:
+                              type: string
+                              enum:
+                                - line
+                                - area
+                                - bar
+                                - point
+                                - rect
+                                - arc
+                                - rule
+                                - band
+                                - tick
+                                - text
+                                - symbol
+                                - path
+                            channels:
+                              $ref: "#/components/schemas/SharedChannels"
+                            axis:
+                              default: left
+                              type: string
+                              enum:
+                                - left
+                                - right
+                            color:
+                              $ref: "#/components/schemas/SharedColor"
+                            reference:
+                              type: object
+                              properties:
+                                value:
+                                  type: number
+                                label:
+                                  type: string
+                                  maxLength: 120
+                              required:
+                                - value
+                              additionalProperties: false
+                          required:
+                            - id
+                            - mark
+                            - channels
+                          additionalProperties: false
+                      scales:
+                        $ref: "#/components/schemas/SharedScales"
+                      composition:
+                        $ref: "#/components/schemas/SharedComposition"
+                      interaction:
+                        default:
+                          hover: true
+                          selection: none
+                          crossFilter: false
+                        type: object
+                        properties:
+                          hover:
+                            default: true
+                            type: boolean
+                          selection:
+                            default: none
+                            type: string
+                            enum:
+                              - none
+                              - category
+                              - range
+                          crossFilter:
+                            default: false
+                            type: boolean
+                        additionalProperties: false
+                      overrides:
+                        $ref: "#/components/schemas/SharedOverrides"
+                      presetHint:
+                        $ref: "#/components/schemas/SharedValue2"
+                      specialized:
+                        $ref: "#/components/schemas/SharedSpecialized"
+                    required:
+                      - mode
+                      - specVersion
+                      - coordinate
+                    additionalProperties: false
+            required:
+              - id
+              - queries
+              - transforms
+              - visualization
+            additionalProperties: false
+      required:
+        - version
+        - defaults
+        - layout
+        - cards
+      additionalProperties: false
     SiteAnalyticsPerformance:
       type: object
       properties:
@@ -59753,46 +60795,7 @@ components:
             - session
             - visitor
         range:
-          anyOf:
-            - type: object
-              properties:
-                preset:
-                  type: string
-                  enum:
-                    - 30m
-                    - 1h
-                    - today
-                    - yesterday
-                    - thisWeek
-                    - thisMonth
-                    - thisYear
-                    - 24h
-                    - 7d
-                    - 30d
-                    - 90d
-                    - 6m
-                    - 12m
-              required:
-                - preset
-              additionalProperties: false
-            - type: object
-              properties:
-                preset:
-                  type: string
-                  const: custom
-                from:
-                  type: integer
-                  minimum: 0
-                  maximum: 8640000000000000
-                to:
-                  type: integer
-                  exclusiveMinimum: 0
-                  maximum: 8640000000000000
-              required:
-                - preset
-                - from
-                - to
-              additionalProperties: false
+          $ref: "#/components/schemas/SharedRange"
         comparison:
           type: string
           enum:
@@ -59807,6 +60810,41 @@ components:
         - filterMode
         - filterDsl
         - scopePreference
+      additionalProperties: false
+    CustomAnalysesContext:
+      type: object
+      properties:
+        filterMode:
+          type: string
+          enum:
+            - inherit
+            - independent
+        filterDsl:
+          default: ""
+          type: string
+          maxLength: 65536
+        scopePreference:
+          default: auto
+          type: string
+          enum:
+            - auto
+            - event
+            - session
+            - visitor
+        range:
+          $ref: "#/components/schemas/SharedRange"
+        comparison:
+          type: string
+          enum:
+            - inherit
+            - off
+            - never
+            - previous
+        operandFilterDsl:
+          type: string
+          maxLength: 65536
+      required:
+        - filterMode
       additionalProperties: false
     SiteAnalyticsValue5:
       type: object
@@ -61446,82 +62484,7 @@ components:
                               - direction
                             additionalProperties: false
                           perObject:
-                            type: object
-                            properties:
-                              by:
-                                oneOf:
-                                  - type: object
-                                    properties:
-                                      kind:
-                                        type: string
-                                        const: property
-                                      path:
-                                        type: string
-                                        minLength: 2
-                                        maxLength: 512
-                                      valueType:
-                                        type: string
-                                        enum:
-                                          - string
-                                          - number
-                                    required:
-                                      - kind
-                                      - path
-                                      - valueType
-                                    additionalProperties: false
-                                  - type: object
-                                    properties:
-                                      kind:
-                                        type: string
-                                        const: visitor
-                                    required:
-                                      - kind
-                                    additionalProperties: false
-                                  - type: object
-                                    properties:
-                                      kind:
-                                        type: string
-                                        const: session
-                                    required:
-                                      - kind
-                                    additionalProperties: false
-                              operation:
-                                type: string
-                                enum:
-                                  - last
-                                  - first
-                                  - min
-                                  - max
-                                  - sum
-                                  - count
-                              field:
-                                $ref: "#/components/schemas/SharedField4"
-                              having:
-                                type: object
-                                properties:
-                                  operator:
-                                    type: string
-                                    enum:
-                                      - eq
-                                      - gt
-                                      - gte
-                                      - lt
-                                      - lte
-                                  value:
-                                    anyOf:
-                                      - type: number
-                                      - type: string
-                                        maxLength: 512
-                                      - type: boolean
-                                required:
-                                  - operator
-                                  - value
-                                additionalProperties: false
-                            required:
-                              - by
-                              - operation
-                              - field
-                            additionalProperties: false
+                            $ref: "#/components/schemas/SharedPerObject"
                           source:
                             type: string
                             const: event
@@ -61670,649 +62633,18 @@ components:
           type: array
           items:
             oneOf:
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: gapFill
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      timeField:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      missing:
-                        type: string
-                        enum:
-                          - empty
-                          - previous
-                          - next
-                          - linear
-                    required:
-                      - timeField
-                      - missing
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: align
-                  inputs:
-                    minItems: 2
-                    maxItems: 2
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      mode:
-                        type: string
-                        enum:
-                          - inner
-                          - left
-                          - full
-                      keys:
-                        maxItems: 8
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            left:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            right:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                          required:
-                            - left
-                            - right
-                          additionalProperties: false
-                      matchAbsent:
-                        type: string
-                        enum:
-                          - never
-                          - tagged
-                      broadcast:
-                        type: string
-                        enum:
-                          - none
-                          - left
-                          - right
-                      rightFields:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            fieldId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            as:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                          required:
-                            - fieldId
-                            - as
-                          additionalProperties: false
-                    required:
-                      - mode
-                      - keys
-                      - matchAbsent
-                      - broadcast
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: project
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      fields:
-                        minItems: 1
-                        maxItems: 32
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            fieldId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            as:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            label:
-                              type: string
-                              maxLength: 80
-                          required:
-                            - fieldId
-                          additionalProperties: false
-                    required:
-                      - fields
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: cast
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      fieldId:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      as:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      mode:
-                        type: string
-                        enum:
-                          - integer-to-text
-                          - text-to-integer
-                          - epoch-ms-to-utc
-                          - utc-to-epoch-ms
-                    required:
-                      - fieldId
-                      - as
-                      - mode
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: union
-                  inputs:
-                    minItems: 2
-                    maxItems: 2
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      mode:
-                        type: string
-                        const: append
-                      source:
-                        type: object
-                        properties:
-                          as:
-                            type: string
-                            pattern: ^[A-Za-z0-9_-]{1,64}$
-                          labels:
-                            type: array
-                            prefixItems:
-                              - type: string
-                                minLength: 1
-                                maxLength: 80
-                              - type: string
-                                minLength: 1
-                                maxLength: 80
-                            items: false
-                            minItems: 2
-                            maxItems: 2
-                        required:
-                          - as
-                          - labels
-                        additionalProperties: false
-                    required:
-                      - mode
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: sort
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      order:
-                        $ref: "#/components/schemas/SharedOrder"
-                      limit:
-                        type: integer
-                        minimum: 1
-                        maximum: 50
-                    required:
-                      - order
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: filter
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    $ref: "#/components/schemas/SharedValue"
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: group
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      keys:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      time:
-                        type: object
-                        properties:
-                          fieldId:
-                            type: string
-                            pattern: ^[A-Za-z0-9_-]{1,64}$
-                          interval:
-                            type: string
-                            enum:
-                              - hour
-                              - day
-                              - week
-                              - month
-                        required:
-                          - fieldId
-                          - interval
-                        additionalProperties: false
-                      measures:
-                        minItems: 1
-                        maxItems: 12
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            fieldId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            as:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            operator:
-                              type: string
-                              enum:
-                                - countRows
-                                - countPresent
-                                - countDistinct
-                                - sum
-                                - avg
-                                - weightedAvg
-                                - ratioOfSums
-                                - pooledVariance
-                                - min
-                                - max
-                            weightFieldId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            denominatorFieldId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            meanFieldId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            where:
-                              $ref: "#/components/schemas/SharedValue"
-                          required:
-                            - as
-                            - operator
-                          additionalProperties: false
-                    required:
-                      - keys
-                      - measures
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: seriesSplit
-                  inputs:
-                    minItems: 1
-                    maxItems: 2
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      seriesField:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      periodKeys:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      weightField:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      limit:
-                        type: integer
-                        minimum: 1
-                        maximum: 20
-                      other:
-                        type: string
-                        enum:
-                          - off
-                          - verified
-                      ranking:
-                        type: object
-                        properties:
-                          seriesField:
-                            type: string
-                            pattern: ^[A-Za-z0-9_-]{1,64}$
-                          weightField:
-                            type: string
-                            pattern: ^[A-Za-z0-9_-]{1,64}$
-                        required:
-                          - seriesField
-                          - weightField
-                        additionalProperties: false
-                    required:
-                      - seriesField
-                      - periodKeys
-                      - weightField
-                      - limit
-                      - other
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: pivot
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      rowFields:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      columnField:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      measures:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                    required:
-                      - rowFields
-                      - columnField
-                      - measures
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: unpivot
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      keyFields:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      fields:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      nameField:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      valueField:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                    required:
-                      - keyFields
-                      - fields
-                      - nameField
-                      - valueField
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: formula
-                  inputs:
-                    minItems: 1
-                    maxItems: 6
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      dialect:
-                        type: string
-                        enum:
-                          - legacy-af
-                          - expr-v1
-                      outputs:
-                        minItems: 1
-                        maxItems: 4
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            fieldId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            label:
-                              type: string
-                              maxLength: 80
-                            expression:
-                              type: string
-                              minLength: 1
-                              maxLength: 256
-                            variables:
-                              maxItems: 12
-                              type: array
-                              items:
-                                type: object
-                                properties:
-                                  name:
-                                    type: string
-                                  ref:
-                                    type: object
-                                    properties:
-                                      datasetId:
-                                        type: string
-                                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                                      fieldId:
-                                        type: string
-                                        minLength: 1
-                                        maxLength: 64
-                                    required:
-                                      - datasetId
-                                      - fieldId
-                                    additionalProperties: false
-                                required:
-                                  - name
-                                  - ref
-                                additionalProperties: false
-                          required:
-                            - fieldId
-                            - expression
-                            - variables
-                          additionalProperties: false
-                    required:
-                      - dialect
-                      - outputs
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
+              - $ref: "#/components/schemas/SharedTransforms3"
+              - $ref: "#/components/schemas/SharedTransforms11"
+              - $ref: "#/components/schemas/SharedTransforms7"
+              - $ref: "#/components/schemas/SharedTransforms"
+              - $ref: "#/components/schemas/SharedTransforms12"
+              - $ref: "#/components/schemas/SharedTransforms8"
+              - $ref: "#/components/schemas/SharedTransforms2"
+              - $ref: "#/components/schemas/SharedTransforms4"
+              - $ref: "#/components/schemas/SharedTransforms10"
+              - $ref: "#/components/schemas/SharedTransforms6"
+              - $ref: "#/components/schemas/SharedTransforms9"
+              - $ref: "#/components/schemas/SharedTransforms13"
               - type: object
                 properties:
                   id:
@@ -62403,56 +62735,7 @@ components:
                   - inputs
                   - params
                 additionalProperties: false
-              - type: object
-                properties:
-                  id:
-                    type: string
-                    pattern: ^[A-Za-z0-9_-]{1,64}$
-                  kind:
-                    type: string
-                    const: normalize
-                  inputs:
-                    minItems: 1
-                    maxItems: 1
-                    type: array
-                    items:
-                      type: string
-                      pattern: ^[A-Za-z0-9_-]{1,64}$
-                  params:
-                    type: object
-                    properties:
-                      method:
-                        type: string
-                        enum:
-                          - minMax
-                          - percentOfTotal
-                          - indexBase100
-                      fieldId:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      as:
-                        type: string
-                        pattern: ^[A-Za-z0-9_-]{1,64}$
-                      partitionBy:
-                        maxItems: 16
-                        type: array
-                        items:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      order:
-                        $ref: "#/components/schemas/SharedOrder"
-                    required:
-                      - method
-                      - fieldId
-                      - as
-                      - partitionBy
-                    additionalProperties: false
-                required:
-                  - id
-                  - kind
-                  - inputs
-                  - params
-                additionalProperties: false
+              - $ref: "#/components/schemas/SharedTransforms5"
         visualization:
           oneOf:
             - type: object
@@ -62466,130 +62749,9 @@ components:
                   type: number
                   const: 1
                 bindings:
-                  default: {}
-                  type: object
-                  propertyNames:
-                    type: string
-                    pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
-                  additionalProperties:
-                    maxItems: 32
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        datasetId:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                        fieldId:
-                          type: string
-                          minLength: 1
-                          maxLength: 64
-                      required:
-                        - datasetId
-                        - fieldId
-                      additionalProperties: false
+                  $ref: "#/components/schemas/SharedBindings"
                 options:
-                  default: {}
-                  type: object
-                  properties:
-                    trend:
-                      type: string
-                      enum:
-                        - area
-                        - sparkline
-                        - off
-                    text:
-                      type: string
-                      maxLength: 262144
-                    orientation:
-                      type: string
-                      enum:
-                        - horizontal
-                        - vertical
-                    stack:
-                      type: string
-                      enum:
-                        - none
-                        - grouped
-                        - stacked
-                        - percent
-                        - stream
-                    labels:
-                      type: string
-                      enum:
-                        - auto
-                        - always
-                        - never
-                    legend:
-                      type: string
-                      enum:
-                        - auto
-                        - show
-                        - hide
-                    range:
-                      type: object
-                      properties:
-                        min:
-                          type: number
-                        max:
-                          type: number
-                      required:
-                        - min
-                        - max
-                      additionalProperties: false
-                    target:
-                      type: number
-                    zeroBaseline:
-                      type: boolean
-                    interpolation:
-                      type: string
-                      enum:
-                        - linear
-                        - step
-                        - monotone
-                    densityLayout:
-                      type: string
-                      enum:
-                        - curve
-                        - violin
-                    projection:
-                      type: string
-                      enum:
-                        - flat
-                        - globe
-                    pairLayout:
-                      type: string
-                      enum:
-                        - dumbbell
-                        - slope
-                    displayLimit:
-                      type: integer
-                      minimum: 1
-                      maximum: 1000
-                    shading:
-                      type: string
-                      enum:
-                        - show
-                        - hide
-                    waffleCells:
-                      type: integer
-                      minimum: 10
-                      maximum: 100
-                    threshold:
-                      maxItems: 8
-                      type: array
-                      items:
-                        type: object
-                        properties:
-                          value:
-                            type: number
-                          color:
-                            $ref: "#/components/schemas/SharedColor"
-                        required:
-                          - value
-                          - color
-                        additionalProperties: false
-                  additionalProperties: false
+                  $ref: "#/components/schemas/SharedOptions"
                 overrides:
                   $ref: "#/components/schemas/SharedOverrides"
               required:
@@ -62648,49 +62810,7 @@ components:
                           - symbol
                           - path
                       channels:
-                        type: object
-                        propertyNames:
-                          type: string
-                          enum:
-                            - x
-                            - y
-                            - x2
-                            - y2
-                            - angle
-                            - radius
-                            - color
-                            - fill
-                            - stroke
-                            - size
-                            - shape
-                            - opacity
-                            - strokeWidth
-                            - series
-                            - detail
-                            - order
-                            - hierarchy
-                            - label
-                            - tooltip
-                            - facet
-                            - row
-                            - column
-                            - location
-                            - lat
-                            - lon
-                        additionalProperties:
-                          type: object
-                          properties:
-                            datasetId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            fieldId:
-                              type: string
-                              minLength: 1
-                              maxLength: 64
-                          required:
-                            - datasetId
-                            - fieldId
-                          additionalProperties: false
+                        $ref: "#/components/schemas/SharedChannels"
                       axis:
                         default: left
                         type: string
@@ -62717,89 +62837,9 @@ components:
                       - axis
                     additionalProperties: false
                 scales:
-                  default: []
-                  maxItems: 5
-                  type: array
-                  items:
-                    type: object
-                    properties:
-                      type:
-                        type: string
-                        enum:
-                          - linear
-                          - log
-                          - symlog
-                          - sqrt
-                          - time
-                          - band
-                          - point
-                          - ordinal
-                          - threshold
-                          - quantize
-                          - quantile
-                      axis:
-                        type: string
-                        enum:
-                          - x
-                          - left
-                          - right
-                          - color
-                          - size
-                      domain:
-                        type: object
-                        properties:
-                          min:
-                            type: number
-                          max:
-                            type: number
-                        required:
-                          - min
-                          - max
-                        additionalProperties: false
-                    required:
-                      - type
-                      - axis
-                    additionalProperties: false
+                  $ref: "#/components/schemas/SharedScales"
                 composition:
-                  default:
-                    kind: single
-                  oneOf:
-                    - type: object
-                      properties:
-                        kind:
-                          type: string
-                          const: single
-                      required:
-                        - kind
-                      additionalProperties: false
-                    - type: object
-                      properties:
-                        kind:
-                          type: string
-                          const: facet
-                        by:
-                          type: object
-                          properties:
-                            datasetId:
-                              type: string
-                              pattern: ^[A-Za-z0-9_-]{1,64}$
-                            fieldId:
-                              type: string
-                              minLength: 1
-                              maxLength: 64
-                          required:
-                            - datasetId
-                            - fieldId
-                          additionalProperties: false
-                        visible:
-                          type: integer
-                          minimum: 1
-                          maximum: 4
-                      required:
-                        - kind
-                        - by
-                        - visible
-                      additionalProperties: false
+                  $ref: "#/components/schemas/SharedComposition"
                 interaction:
                   default:
                     hover: true
@@ -62830,31 +62870,7 @@ components:
                 presetHint:
                   $ref: "#/components/schemas/SharedValue2"
                 specialized:
-                  oneOf:
-                    - type: object
-                      properties:
-                        kind:
-                          type: string
-                          const: funnel
-                        datasetId:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      required:
-                        - kind
-                        - datasetId
-                      additionalProperties: false
-                    - type: object
-                      properties:
-                        kind:
-                          type: string
-                          const: cohort
-                        datasetId:
-                          type: string
-                          pattern: ^[A-Za-z0-9_-]{1,64}$
-                      required:
-                        - kind
-                        - datasetId
-                      additionalProperties: false
+                  $ref: "#/components/schemas/SharedSpecialized"
               required:
                 - mode
                 - specVersion
@@ -63168,6 +63184,712 @@ components:
         - hasMore
         - nextCursor
       additionalProperties: false
+    SharedTransforms:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: cast
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            fieldId:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            as:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            mode:
+              type: string
+              enum:
+                - integer-to-text
+                - text-to-integer
+                - epoch-ms-to-utc
+                - utc-to-epoch-ms
+          required:
+            - fieldId
+            - as
+            - mode
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms2:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: filter
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          $ref: "#/components/schemas/SharedValue"
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms3:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: gapFill
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            timeField:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            missing:
+              type: string
+              enum:
+                - empty
+                - previous
+                - next
+                - linear
+          required:
+            - timeField
+            - missing
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms4:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: group
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            keys:
+              maxItems: 16
+              type: array
+              items:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+            time:
+              type: object
+              properties:
+                fieldId:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{1,64}$
+                interval:
+                  type: string
+                  enum:
+                    - hour
+                    - day
+                    - week
+                    - month
+              required:
+                - fieldId
+                - interval
+              additionalProperties: false
+            measures:
+              minItems: 1
+              maxItems: 12
+              type: array
+              items:
+                type: object
+                properties:
+                  fieldId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  as:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  operator:
+                    type: string
+                    enum:
+                      - countRows
+                      - countPresent
+                      - countDistinct
+                      - sum
+                      - avg
+                      - weightedAvg
+                      - ratioOfSums
+                      - pooledVariance
+                      - min
+                      - max
+                  weightFieldId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  denominatorFieldId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  meanFieldId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  where:
+                    $ref: "#/components/schemas/SharedValue"
+                required:
+                  - as
+                  - operator
+                additionalProperties: false
+          required:
+            - keys
+            - measures
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms5:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: normalize
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            method:
+              type: string
+              enum:
+                - minMax
+                - percentOfTotal
+                - indexBase100
+            fieldId:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            as:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            partitionBy:
+              maxItems: 16
+              type: array
+              items:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+            order:
+              $ref: "#/components/schemas/SharedOrder"
+          required:
+            - method
+            - fieldId
+            - as
+            - partitionBy
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms6:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: pivot
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            rowFields:
+              maxItems: 16
+              type: array
+              items:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+            columnField:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            measures:
+              maxItems: 16
+              type: array
+              items:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+          required:
+            - rowFields
+            - columnField
+            - measures
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms7:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: project
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            fields:
+              minItems: 1
+              maxItems: 32
+              type: array
+              items:
+                type: object
+                properties:
+                  fieldId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  as:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  label:
+                    type: string
+                    maxLength: 80
+                required:
+                  - fieldId
+                additionalProperties: false
+          required:
+            - fields
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms8:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: sort
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            order:
+              $ref: "#/components/schemas/SharedOrder"
+            limit:
+              type: integer
+              minimum: 1
+              maximum: 50
+          required:
+            - order
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms9:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: unpivot
+        inputs:
+          minItems: 1
+          maxItems: 1
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            keyFields:
+              maxItems: 16
+              type: array
+              items:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+            fields:
+              maxItems: 16
+              type: array
+              items:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+            nameField:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            valueField:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+          required:
+            - keyFields
+            - fields
+            - nameField
+            - valueField
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms10:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: seriesSplit
+        inputs:
+          minItems: 1
+          maxItems: 2
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            seriesField:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            periodKeys:
+              maxItems: 16
+              type: array
+              items:
+                type: string
+                pattern: ^[A-Za-z0-9_-]{1,64}$
+            weightField:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+            limit:
+              type: integer
+              minimum: 1
+              maximum: 20
+            other:
+              type: string
+              enum:
+                - off
+                - verified
+            ranking:
+              type: object
+              properties:
+                seriesField:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{1,64}$
+                weightField:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{1,64}$
+              required:
+                - seriesField
+                - weightField
+              additionalProperties: false
+          required:
+            - seriesField
+            - periodKeys
+            - weightField
+            - limit
+            - other
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms11:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: align
+        inputs:
+          minItems: 2
+          maxItems: 2
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            mode:
+              type: string
+              enum:
+                - inner
+                - left
+                - full
+            keys:
+              maxItems: 8
+              type: array
+              items:
+                type: object
+                properties:
+                  left:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  right:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                required:
+                  - left
+                  - right
+                additionalProperties: false
+            matchAbsent:
+              type: string
+              enum:
+                - never
+                - tagged
+            broadcast:
+              type: string
+              enum:
+                - none
+                - left
+                - right
+            rightFields:
+              maxItems: 16
+              type: array
+              items:
+                type: object
+                properties:
+                  fieldId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  as:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                required:
+                  - fieldId
+                  - as
+                additionalProperties: false
+          required:
+            - mode
+            - keys
+            - matchAbsent
+            - broadcast
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms12:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: union
+        inputs:
+          minItems: 2
+          maxItems: 2
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            mode:
+              type: string
+              const: append
+            source:
+              type: object
+              properties:
+                as:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{1,64}$
+                labels:
+                  type: array
+                  prefixItems:
+                    - type: string
+                      minLength: 1
+                      maxLength: 80
+                    - type: string
+                      minLength: 1
+                      maxLength: 80
+                  items: false
+                  minItems: 2
+                  maxItems: 2
+              required:
+                - as
+                - labels
+              additionalProperties: false
+          required:
+            - mode
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
+    SharedTransforms13:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+        kind:
+          type: string
+          const: formula
+        inputs:
+          minItems: 1
+          maxItems: 6
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,64}$
+        params:
+          type: object
+          properties:
+            dialect:
+              type: string
+              enum:
+                - legacy-af
+                - expr-v1
+            outputs:
+              minItems: 1
+              maxItems: 4
+              type: array
+              items:
+                type: object
+                properties:
+                  fieldId:
+                    type: string
+                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                  label:
+                    type: string
+                    maxLength: 80
+                  expression:
+                    type: string
+                    minLength: 1
+                    maxLength: 256
+                  variables:
+                    maxItems: 12
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        ref:
+                          type: object
+                          properties:
+                            datasetId:
+                              type: string
+                              pattern: ^[A-Za-z0-9_-]{1,64}$
+                            fieldId:
+                              type: string
+                              minLength: 1
+                              maxLength: 64
+                          required:
+                            - datasetId
+                            - fieldId
+                          additionalProperties: false
+                      required:
+                        - name
+                        - ref
+                      additionalProperties: false
+                required:
+                  - fieldId
+                  - expression
+                  - variables
+                additionalProperties: false
+          required:
+            - dialect
+            - outputs
+          additionalProperties: false
+      required:
+        - id
+        - kind
+        - inputs
+        - params
+      additionalProperties: false
     SavedFiltersData:
       type: object
       properties:
@@ -63277,7 +63999,6 @@ components:
           description: Maximum number of rows to return.
       required:
         - timeRange
-        - limit
       additionalProperties: false
     AnalyticsComparisonValue2:
       type: object
@@ -63434,6 +64155,47 @@ components:
             - updatedAt
           additionalProperties: false
         - type: "null"
+    SharedRange:
+      anyOf:
+        - type: object
+          properties:
+            preset:
+              type: string
+              enum:
+                - 30m
+                - 1h
+                - today
+                - yesterday
+                - thisWeek
+                - thisMonth
+                - thisYear
+                - 24h
+                - 7d
+                - 30d
+                - 90d
+                - 6m
+                - 12m
+          required:
+            - preset
+          additionalProperties: false
+        - type: object
+          properties:
+            preset:
+              type: string
+              const: custom
+            from:
+              type: integer
+              minimum: 0
+              maximum: 8640000000000000
+            to:
+              type: integer
+              exclusiveMinimum: 0
+              maximum: 8640000000000000
+          required:
+            - preset
+            - from
+            - to
+          additionalProperties: false
     EventsIngestVisitId:
       anyOf:
         - type: string
@@ -63479,6 +64241,50 @@ components:
       description: channel (default), referrer_site (the domains of a known site in
         one), referrer (host), platform (ad platform), landing (path), source,
         medium, campaign, term, content (UTM values), country or device.
+    SharedScales:
+      default: []
+      maxItems: 5
+      type: array
+      items:
+        type: object
+        properties:
+          type:
+            type: string
+            enum:
+              - linear
+              - log
+              - symlog
+              - sqrt
+              - time
+              - band
+              - point
+              - ordinal
+              - threshold
+              - quantize
+              - quantile
+          axis:
+            type: string
+            enum:
+              - x
+              - left
+              - right
+              - color
+              - size
+          domain:
+            type: object
+            properties:
+              min:
+                type: number
+              max:
+                type: number
+            required:
+              - min
+              - max
+            additionalProperties: false
+        required:
+          - type
+          - axis
+        additionalProperties: false
     SharedDimensions:
       default: []
       maxItems: 3
@@ -63661,6 +64467,46 @@ components:
           - ref
           - style
         additionalProperties: false
+    SharedComposition:
+      default:
+        kind: single
+      oneOf:
+        - type: object
+          properties:
+            kind:
+              type: string
+              const: single
+          required:
+            - kind
+          additionalProperties: false
+        - type: object
+          properties:
+            kind:
+              type: string
+              const: facet
+            by:
+              type: object
+              properties:
+                datasetId:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{1,64}$
+                fieldId:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+              required:
+                - datasetId
+                - fieldId
+              additionalProperties: false
+            visible:
+              type: integer
+              minimum: 1
+              maximum: 4
+          required:
+            - kind
+            - by
+            - visible
+          additionalProperties: false
     AnalyticsOverviewMetrics:
       minItems: 1
       maxItems: 20
@@ -63704,7 +64550,6 @@ components:
               type: boolean
           required:
             - kind
-            - includeRenewals
           additionalProperties: false
         - type: object
           properties:
@@ -66432,6 +67277,32 @@ components:
             - semanticType
             - additiveAcrossTime
             - eventKeyRequired
+          additionalProperties: false
+    SharedSpecialized:
+      oneOf:
+        - type: object
+          properties:
+            kind:
+              type: string
+              const: funnel
+            datasetId:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+          required:
+            - kind
+            - datasetId
+          additionalProperties: false
+        - type: object
+          properties:
+            kind:
+              type: string
+              const: cohort
+            datasetId:
+              type: string
+              pattern: ^[A-Za-z0-9_-]{1,64}$
+          required:
+            - kind
+            - datasetId
           additionalProperties: false
     SharedField5:
       oneOf:
