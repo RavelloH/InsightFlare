@@ -33,7 +33,12 @@ import type {
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 
-import { queueChannelDeliveries } from "./channel-deliveries";
+import {
+  type InsightItems,
+  queueChannelDeliveries,
+  queuePersonalDeliveries,
+} from "./channel-deliveries";
+import { listPersonalSendingChannels } from "./channel-store";
 import { loadNotificationChart } from "./chart-data";
 import { notificationRecipientRows } from "./database-projections";
 import { deliverNotificationMessage } from "./delivery";
@@ -153,7 +158,13 @@ async function recipientDrafts(
   env: Env,
   rule: NotificationRule,
   { message, insights }: TriggeredEvaluation,
-): Promise<{ user: NotificationRecipient; draft: NotificationMessageDraft }[]> {
+): Promise<
+  {
+    user: NotificationRecipient;
+    draft: NotificationMessageDraft;
+    items?: InsightItems;
+  }[]
+> {
   const recipients = await resolveNotificationRecipients(env, rule);
   if (!insights || recipients.length === 0)
     return recipients.map((user) => ({ user, draft: message }));
@@ -167,7 +178,7 @@ async function recipientDrafts(
       canAccessMemberSite(user.siteIds ?? [], siteId),
     );
     const draft = insightMessageDraft(rule, items, heard);
-    return draft ? [{ user, draft }] : [];
+    return draft ? [{ user, draft, items }] : [];
   });
 }
 interface TriggeredRun {
@@ -274,7 +285,12 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
     },
   );
 
-  for (const { user, draft: shared } of recipients) {
+  const ownChannels = await listPersonalSendingChannels(
+    env,
+    rule.teamId,
+    recipients.map(({ user }) => user.id),
+  );
+  for (const { user, draft: shared, items } of recipients) {
     const locale = resolveNotificationLocale(user.preferredLocale);
     const overview = await overviewIn(locale);
     const draft = { ...shared, data: { ...shared.data, ...overview } };
@@ -313,6 +329,32 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
       triggeredAt,
       retention,
     });
+    // At once: what this person has heard is not told to them again.
+    try {
+      summary.channelsQueued += await queuePersonalDeliveries(env, {
+        rule,
+        eventKey: input.eventKey,
+        evaluation,
+        ...course,
+        overviewFor: overviewIn,
+        retention,
+        channels: ownChannels.get(user.id) ?? [],
+        user,
+        draft: shared,
+        items,
+      });
+    } catch (error) {
+      // Their email, and everybody after them, are still to be told.
+      await context.logger.error(
+        "notification_delivery_failed",
+        "Personal channel deliveries could not be queued",
+        {
+          ruleId: rule.id,
+          userId: user.id,
+          error: error instanceof Error ? error.name : "unknown",
+        },
+      );
+    }
     summary.messagesCreated += 1;
     summary.inAppCreated += 1;
     await context.logger.info(

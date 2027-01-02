@@ -496,3 +496,108 @@ describe("an email channel of a team", () => {
     ).rejects.toThrow("provider");
   });
 });
+
+describe("the own channels of a member", () => {
+  const person = { user: { id: "member" }, isAdmin: false } as unknown as Actor;
+
+  beforeEach(() => {
+    db.exec(`
+      INSERT INTO users (id, username, email, password_hash, created_at,
+        updated_at)
+      VALUES ('member', 'member', 'member@example.test', 'x', 1, 1);
+      INSERT INTO team_members (team_id, user_id, role, joined_at)
+      VALUES ('team', 'member', 'member', 1);
+    `);
+  });
+
+  const own = (scope: Record<string, unknown> = { teamIds: null }) =>
+    createNotificationChannel(
+      env,
+      person,
+      { userId: "member" },
+      {
+        provider: "webhook",
+        name: "Mine",
+        config: { url: "https://hooks.example.com/mine" },
+        scope,
+      },
+    );
+
+  const forMembers = () =>
+    createNotificationRule(env, actor, {
+      teamId: "team",
+      siteId: null,
+      name: "Rule",
+      type: "health",
+      schedule: DAILY,
+      condition: INSIGHTS,
+      recipient: { mode: "users", userIds: ["member"] } as never,
+    });
+
+  it("is told what their inbox is told, once", async () => {
+    const mine = await own();
+    await forMembers();
+    found("a");
+    const summary = await tick();
+
+    expect(summary).toMatchObject({
+      summary: { messagesCreated: 1, channelsQueued: 1 },
+    });
+    expect(deliveries()).toMatchObject([
+      { channel: mine.id, status: "accepted", sites: ["one.example"] },
+    ]);
+    expect(posted).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails without keeping anything else from being told", async () => {
+    await own();
+    await forMembers();
+    found("a");
+    db.exec(`CREATE TRIGGER broken BEFORE INSERT ON notification_deliveries
+             BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+    const summary = await tick();
+
+    expect(summary).toMatchObject({
+      summary: { messagesCreated: 1, channelsQueued: 0 },
+    });
+    expect(context.logger.error).toHaveBeenCalledWith(
+      "notification_delivery_failed",
+      "Personal channel deliveries could not be queued",
+      expect.objectContaining({ userId: "member" }),
+    );
+  });
+
+  it("takes only the sites and teams it was given", async () => {
+    const two = await own({ teamIds: ["team"], siteIds: ["site-2"] });
+    await forMembers();
+    found("a");
+    found("b", "site-2");
+    await tick();
+
+    expect(deliveries()).toMatchObject([
+      { channel: two.id, sites: ["two.example"] },
+    ]);
+  });
+
+  it.each([
+    [
+      "the site",
+      `UPDATE team_members SET site_ids_json = '["site-2"]'
+       WHERE user_id = 'member'`,
+    ],
+    ["the team", `DELETE FROM team_members WHERE user_id = 'member'`],
+  ])("is not told after its owner lost %s", async (_, change) => {
+    posted.mockResolvedValue(new Response(null, { status: 503 }));
+    await own();
+    await forMembers();
+    found("a");
+    await tick();
+    expect(deliveries()).toMatchObject([{ status: "pending" }]);
+
+    db.exec(change);
+    posted.mockClear();
+    await tick(NOW + HOUR);
+    expect(posted).not.toHaveBeenCalled();
+    expect(deliveries()[0]).toMatchObject({ status: "canceled" });
+  });
+});
