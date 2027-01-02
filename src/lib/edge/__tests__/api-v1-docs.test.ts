@@ -113,10 +113,29 @@ describe("api v1 public docs", () => {
   it("generates an OpenAPI contract without deprecated public API shapes", () => {
     const spec = readJson<OpenApiSpec>("docs/openapi.json");
     const raw = JSON.stringify(spec);
+    const healthOkPaths = new Set(["/healthz", "/.well-known/health"]);
+    const healthOkSchemas = new Set([
+      "HealthResponse",
+      "HealthUnavailableResponse",
+    ]);
+    const rawWithoutHealth = JSON.stringify({
+      ...spec,
+      paths: Object.fromEntries(
+        Object.entries(spec.paths).filter(([path]) => !healthOkPaths.has(path)),
+      ),
+      components: {
+        ...spec.components,
+        schemas: Object.fromEntries(
+          Object.entries(spec.components.schemas).filter(
+            ([name]) => !healthOkSchemas.has(name),
+          ),
+        ),
+      },
+    });
 
     expect(raw).not.toContain("queryName");
     expect(raw).not.toContain("/analytics/{queryName}");
-    expect(raw).not.toContain('"ok"');
+    expect(rawWithoutHealth).not.toContain('"ok"');
     expect(raw).not.toContain("Unix milliseconds");
     expect(raw).not.toContain("Unix ms");
     expect(raw).not.toContain("pageSize");
@@ -318,6 +337,32 @@ describe("api v1 public docs", () => {
 
     expect(spec.paths["/collect"]?.post?.security).toEqual([]);
     expect(spec.paths["/collect"]?.post?.tags).toContain("Ingestion");
+    expect(spec.paths["/healthz"]?.get?.operationId).toBe("getHealth");
+    expect(spec.paths["/healthz"]?.get?.security).toEqual([]);
+    expect(
+      spec.paths["/healthz"]?.get?.responses?.["200"]?.content?.[
+        "application/json"
+      ]?.schema?.$ref,
+    ).toBe("#/components/schemas/HealthResponse");
+    expect(
+      spec.paths["/healthz"]?.get?.responses?.["503"]?.content?.[
+        "application/json"
+      ]?.schema?.$ref,
+    ).toBe("#/components/schemas/HealthUnavailableResponse");
+    expect(spec.paths["/healthz"]?.get?.responses?.["400"]).toBeUndefined();
+    expect(
+      spec.paths["/.well-known/health"]?.get?.responses?.["302"],
+    ).toBeDefined();
+    expect(
+      spec.paths["/.well-known/health"]?.get?.responses?.["200"]?.content?.[
+        "application/json"
+      ]?.schema?.$ref,
+    ).toBe("#/components/schemas/HealthResponse");
+    expect(
+      spec.paths["/.well-known/health"]?.get?.responses?.["503"]?.content?.[
+        "application/json"
+      ]?.schema?.$ref,
+    ).toBe("#/components/schemas/HealthUnavailableResponse");
     expect(spec.paths["/api/private/session"]).toBeUndefined();
     expect(spec.paths["/api/private/admin/api-keys"]).toBeUndefined();
     expect(spec.paths["/api/public/session"]).toBeUndefined();

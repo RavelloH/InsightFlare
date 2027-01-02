@@ -75,6 +75,57 @@ tags:
       API key. The other endpoints are used by the tracking script and are not
       meant for API clients.
 paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Health check
+      description: Returns service readiness and non-secret Cloudflare binding
+        availability. Returns HTTP 200 with ok=true when required bindings (DB,
+        INGEST_DO, SITE_SETTINGS_KV) and a root secret are configured (or in
+        demo mode), and HTTP 503 with ok=false when any required dependency is
+        missing. No authentication required.
+      tags:
+        - Health
+      security: []
+      x-required-scopes: []
+      responses:
+        "200":
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example: &a118
+                ok: true
+                service: insightflare
+                now: 2026-06-26T12:00:00Z
+                bindings:
+                  d1: true
+                  durableObject: true
+                  kv: true
+                  secret: true
+                  taskRunner: true
+                  r2Archive: false
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service is not ready because one or more required bindings or the
+            root secret are missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthUnavailableResponse"
+              example: &a119
+                ok: false
+                service: insightflare
+                now: 2026-06-26T12:00:00Z
+                bindings:
+                  d1: true
+                  durableObject: true
+                  kv: true
+                  secret: false
+                  taskRunner: false
+                  r2Archive: false
   /api/v1/team/analytics/explore:
     post:
       operationId: team.analytics.explore
@@ -57630,8 +57681,29 @@ paths:
       x-required-scopes: []
       security: *a115
       responses:
-        "200": *a116
-        "400": *a117
+        "200":
+          description: Service is ready (after following redirect)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example: *a118
+        "302":
+          description: Redirects to `/healthz` for the live readiness check.
+          headers:
+            Location:
+              description: Target health endpoint path (`/healthz`).
+              schema:
+                type: string
+                enum:
+                  - /healthz
+        "503":
+          description: Service is not ready (after following redirect)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthUnavailableResponse"
+              example: *a119
 components:
   schemas:
     Meta:
@@ -57734,6 +57806,97 @@ components:
         timeZone:
           type: string
           maxLength: 80
+    HealthBindings:
+      type: object
+      description: Boolean readiness flags for required and optional Cloudflare
+        runtime bindings. Never exposes secret values.
+      required:
+        - d1
+        - durableObject
+        - kv
+        - secret
+        - taskRunner
+        - r2Archive
+      additionalProperties: false
+      properties:
+        d1:
+          type: boolean
+          description: Whether the required D1 database binding (DB) is present.
+        durableObject:
+          type: boolean
+          description: Whether the required ingest Durable Object binding (INGEST_DO) is
+            present.
+        kv:
+          type: boolean
+          description: Whether the required site settings KV namespace binding
+            (SITE_SETTINGS_KV) is present.
+        secret:
+          type: boolean
+          description: Whether a non-empty root secret (MAIN_SECRET or legacy
+            DAILY_SALT_SECRET) is configured. Boolean readiness only; secret
+            values are never returned.
+        taskRunner:
+          type: boolean
+          description: Whether the optional background task runner Durable Object binding
+            (TASK_RUNNER_DO) is present.
+        r2Archive:
+          type: boolean
+          description: Whether the optional R2 archive bucket binding (ARCHIVE_BUCKET) is
+            present.
+    HealthResponse:
+      type: object
+      description: Service health readiness response returned with HTTP 200 when all
+        required bindings and root secret are configured or demo mode is active.
+      required:
+        - ok
+        - service
+        - now
+        - bindings
+      additionalProperties: false
+      properties:
+        ok:
+          type: boolean
+          enum:
+            - true
+          description: Always true when the service is ready.
+        service:
+          type: string
+          enum:
+            - insightflare
+          description: Service identifier.
+        now:
+          type: string
+          format: date-time
+          description: Current server timestamp in UTC (ISO 8601).
+        bindings:
+          $ref: "#/components/schemas/HealthBindings"
+    HealthUnavailableResponse:
+      type: object
+      description: Service health readiness response returned with HTTP 503 when one
+        or more required bindings or the root secret are missing.
+      required:
+        - ok
+        - service
+        - now
+        - bindings
+      additionalProperties: false
+      properties:
+        ok:
+          type: boolean
+          enum:
+            - false
+          description: Always false when the service is not ready.
+        service:
+          type: string
+          enum:
+            - insightflare
+          description: Service identifier.
+        now:
+          type: string
+          format: date-time
+          description: Current server timestamp in UTC (ISO 8601).
+        bindings:
+          $ref: "#/components/schemas/HealthBindings"
     SiteAnalyticsPage:
       default:
         limit: 100
@@ -66704,4 +66867,10 @@ components:
       description: Team API key passed as a Bearer token in the Authorization header.
         Create one under API Keys in team management.
   parameters: {}
-  responses: {}
+  responses:
+    InternalError:
+      description: Internal error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"

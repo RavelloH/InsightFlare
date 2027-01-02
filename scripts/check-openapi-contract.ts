@@ -363,6 +363,12 @@ if (
   );
 }
 
+const healthOkSchemas = new Set([
+  "HealthResponse",
+  "HealthUnavailableResponse",
+]);
+const healthOkPaths = new Set(["/healthz", "/.well-known/health"]);
+
 for (const [name, schema] of Object.entries(
   openapi.components?.schemas ?? {},
 )) {
@@ -371,6 +377,7 @@ for (const [name, schema] of Object.entries(
   }
   walk(schema, (value, path) => {
     if (
+      !healthOkSchemas.has(name) &&
       path.at(-1) === "ok" &&
       value &&
       typeof value === "object" &&
@@ -386,9 +393,24 @@ const publicContract = JSON.stringify({
   components: openapi.components,
   skills,
 });
+const publicContractWithoutHealth = JSON.stringify({
+  paths: Object.fromEntries(
+    Object.entries(openapi.paths ?? {}).filter(
+      ([path]) => !healthOkPaths.has(path),
+    ),
+  ),
+  components: {
+    ...openapi.components,
+    schemas: Object.fromEntries(
+      Object.entries(openapi.components?.schemas ?? {}).filter(
+        ([name]) => !healthOkSchemas.has(name),
+      ),
+    ),
+  },
+  skills,
+});
 for (const forbidden of [
   "queryName",
-  '"ok"',
   "Unix milliseconds",
   "Unix ms",
   "pageSize",
@@ -398,6 +420,9 @@ for (const forbidden of [
   if (publicContract.includes(forbidden)) {
     issues.push(`Public contract contains forbidden text: ${forbidden}`);
   }
+}
+if (publicContractWithoutHealth.includes('"ok"')) {
+  issues.push('Public contract contains forbidden text: "ok"');
 }
 
 if (!openapi.info?.description?.includes("ISO 8601 date-time strings")) {

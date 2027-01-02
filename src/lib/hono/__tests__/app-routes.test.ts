@@ -108,7 +108,13 @@ vi.mock("@/lib/edge/auth/session-auth", () => ({
   requireSession: vi.fn(),
 }));
 const { requireSession } = await import("@/lib/edge/auth/session-auth");
-const env = { DB: {}, INGEST_DO: {}, ARCHIVE_BUCKET: {} };
+const env = {
+  DB: {},
+  INGEST_DO: {},
+  SITE_SETTINGS_KV: {},
+  MAIN_SECRET: "test-main-secret",
+  ARCHIVE_BUCKET: {},
+};
 const dispatchQueryRoute = vi.fn();
 const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() };
 const executionCtx = ctx as unknown as ExecutionContext;
@@ -209,6 +215,8 @@ describe("Hono API app routing", () => {
       bindings: {
         d1: true,
         durableObject: true,
+        kv: true,
+        secret: true,
         taskRunner: false,
         r2Archive: true,
       },
@@ -230,6 +238,8 @@ describe("Hono API app routing", () => {
       bindings: {
         d1: true,
         durableObject: true,
+        kv: true,
+        secret: true,
         taskRunner: true,
         r2Archive: true,
       },
@@ -251,6 +261,8 @@ describe("Hono API app routing", () => {
       bindings: {
         d1: false,
         durableObject: false,
+        kv: false,
+        secret: false,
         taskRunner: false,
         r2Archive: false,
       },
@@ -266,13 +278,15 @@ describe("Hono API app routing", () => {
     );
     const body = await response.json();
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(503);
     expect(body).toMatchObject({
-      ok: true,
+      ok: false,
       service: "insightflare",
       bindings: {
         d1: false,
         durableObject: true,
+        kv: true,
+        secret: true,
         taskRunner: false,
         r2Archive: true,
       },
@@ -288,13 +302,15 @@ describe("Hono API app routing", () => {
     );
     const body = await response.json();
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(503);
     expect(body).toMatchObject({
-      ok: true,
+      ok: false,
       service: "insightflare",
       bindings: {
         d1: true,
         durableObject: false,
+        kv: true,
+        secret: true,
         taskRunner: false,
         r2Archive: true,
       },

@@ -773,6 +773,32 @@ const sampleVisitorId = "0a1c1f5b-f529-44be-9f29-9b0b358c0001";
 const sampleSessionId = "de0b8cf1-7fc6-40bd-8127-4c8e9f1c0001";
 const sampleFunnelId = "7c10f7f2-0f8a-4788-b59d-289e69e95000";
 const sampleGeneratedAt = "2026-06-26T12:00:00Z";
+const healthReadyExample = {
+  ok: true,
+  service: "insightflare",
+  now: sampleGeneratedAt,
+  bindings: {
+    d1: true,
+    durableObject: true,
+    kv: true,
+    secret: true,
+    taskRunner: true,
+    r2Archive: false,
+  },
+};
+const healthUnavailableExample = {
+  ok: false,
+  service: "insightflare",
+  now: sampleGeneratedAt,
+  bindings: {
+    d1: true,
+    durableObject: true,
+    kv: true,
+    secret: false,
+    taskRunner: false,
+    r2Archive: false,
+  },
+};
 const sampleTimeRange = {
   from: "2026-05-27T00:00:00Z",
   to: "2026-06-26T00:00:00Z",
@@ -2340,12 +2366,98 @@ function buildSchemas(): Record<string, unknown> {
         },
       },
     }),
+    HealthBindings: {
+      type: "object",
+      description:
+        "Boolean readiness flags for required and optional Cloudflare runtime bindings. Never exposes secret values.",
+      required: [
+        "d1",
+        "durableObject",
+        "kv",
+        "secret",
+        "taskRunner",
+        "r2Archive",
+      ],
+      additionalProperties: false,
+      properties: {
+        d1: {
+          type: "boolean",
+          description:
+            "Whether the required D1 database binding (DB) is present.",
+        },
+        durableObject: {
+          type: "boolean",
+          description:
+            "Whether the required ingest Durable Object binding (INGEST_DO) is present.",
+        },
+        kv: {
+          type: "boolean",
+          description:
+            "Whether the required site settings KV namespace binding (SITE_SETTINGS_KV) is present.",
+        },
+        secret: {
+          type: "boolean",
+          description:
+            "Whether a non-empty root secret (MAIN_SECRET or legacy DAILY_SALT_SECRET) is configured. Boolean readiness only; secret values are never returned.",
+        },
+        taskRunner: {
+          type: "boolean",
+          description:
+            "Whether the optional background task runner Durable Object binding (TASK_RUNNER_DO) is present.",
+        },
+        r2Archive: {
+          type: "boolean",
+          description:
+            "Whether the optional R2 archive bucket binding (ARCHIVE_BUCKET) is present.",
+        },
+      },
+    },
     HealthResponse: {
       type: "object",
-      description: "Service health response.",
+      description:
+        "Service health readiness response returned with HTTP 200 when all required bindings and root secret are configured or demo mode is active.",
+      required: ["ok", "service", "now", "bindings"],
+      additionalProperties: false,
       properties: {
-        status: { type: "string", enum: ["healthy"] },
-        timestamp: iso,
+        ok: {
+          type: "boolean",
+          enum: [true],
+          description: "Always true when the service is ready.",
+        },
+        service: {
+          type: "string",
+          enum: ["insightflare"],
+          description: "Service identifier.",
+        },
+        now: {
+          ...iso,
+          description: "Current server timestamp in UTC (ISO 8601).",
+        },
+        bindings: ref("HealthBindings"),
+      },
+    },
+    HealthUnavailableResponse: {
+      type: "object",
+      description:
+        "Service health readiness response returned with HTTP 503 when one or more required bindings or the root secret are missing.",
+      required: ["ok", "service", "now", "bindings"],
+      additionalProperties: false,
+      properties: {
+        ok: {
+          type: "boolean",
+          enum: [false],
+          description: "Always false when the service is not ready.",
+        },
+        service: {
+          type: "string",
+          enum: ["insightflare"],
+          description: "Service identifier.",
+        },
+        now: {
+          ...iso,
+          description: "Current server timestamp in UTC (ISO 8601).",
+        },
+        bindings: ref("HealthBindings"),
       },
     },
   };
@@ -2362,18 +2474,28 @@ function buildPaths(): OpenAPISpec["paths"] {
 
   return {
     "/healthz": {
-      get: op({
+      get: {
         operationId: "getHealth",
         summary: "Health check",
         description:
-          "Returns service health status. No authentication required.",
+          "Returns service readiness and non-secret Cloudflare binding availability. Returns HTTP 200 with ok=true when required bindings (DB, INGEST_DO, SITE_SETTINGS_KV) and a root secret are configured (or in demo mode), and HTTP 503 with ok=false when any required dependency is missing. No authentication required.",
         tags: ["Health"],
         security: [],
+        "x-required-scopes": [],
         responses: {
-          "200": response("Service is healthy", "HealthResponse"),
-          ...errorResponses("400", "500"),
+          "200": response(
+            "Service is ready",
+            "HealthResponse",
+            healthReadyExample,
+          ),
+          "503": response(
+            "Service is not ready because one or more required bindings or the root secret are missing",
+            "HealthUnavailableResponse",
+            healthUnavailableExample,
+          ),
+          ...errorResponses("500"),
         },
-      }),
+      },
     },
     "/api/v1": {
       get: op({
@@ -3430,7 +3552,8 @@ function responseExampleFor(schemaName: string | null, operationId: string) {
     }),
   };
   const examples: Record<string, unknown> = {
-    HealthResponse: { status: "healthy", timestamp: sampleGeneratedAt },
+    HealthResponse: healthReadyExample,
+    HealthUnavailableResponse: healthUnavailableExample,
     RootDiscoveryResponse: success({
       version: getAppVersion(),
       service: "InsightFlare Analytics API",
@@ -4737,6 +4860,27 @@ function mergeProjectOperations(spec: OpenAPISpec): void {
       summary: "Get service health",
       tag: "Health",
       security: publicRouteSecurity,
+      responses: {
+        "302": {
+          description: "Redirects to `/healthz` for the live readiness check.",
+          headers: {
+            Location: {
+              description: "Target health endpoint path (`/healthz`).",
+              schema: { type: "string", enum: ["/healthz"] },
+            },
+          },
+        },
+        "200": response(
+          "Service is ready (after following redirect)",
+          "HealthResponse",
+          healthReadyExample,
+        ),
+        "503": response(
+          "Service is not ready (after following redirect)",
+          "HealthUnavailableResponse",
+          healthUnavailableExample,
+        ),
+      },
     },
     {
       path: "/.well-known/change-password",
@@ -5112,6 +5256,7 @@ function mergeProjectOperations(spec: OpenAPISpec): void {
  */
 function retainPublishedOperations(spec: OpenAPISpec): void {
   const publishedPaths = new Set([
+    "/healthz",
     "/collect",
     "/script.js",
     "/.well-known/openapi.json",
