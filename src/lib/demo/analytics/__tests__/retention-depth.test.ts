@@ -41,9 +41,15 @@ const startKey = () => {
   );
 };
 
+/** Visit cohorts, then event cohorts. */
+const eventChoices = (): Record<string, string>[] => [
+  {},
+  { startEvent: startKey() },
+];
+
 describe("demo retention breakdown and cell visitors", () => {
   it("splits visits and events by the value visitors entered with", () => {
-    for (const events of [{}, { startEvent: startKey() }]) {
+    for (const events of eventChoices()) {
       const result = report({ ...PARAMS, ...events, breakdown: "country" });
       const segments = result.segments ?? [];
       expect(segments.length).toBeGreaterThan(1);
@@ -55,7 +61,7 @@ describe("demo retention breakdown and cell visitors", () => {
   });
 
   it("splits one cell into visitors who returned and who did not", () => {
-    for (const events of [{}, { startEvent: startKey() }]) {
+    for (const events of eventChoices()) {
       const [cohort] = report({ ...PARAMS, ...events }).cohorts;
       const members = (outcome: string, retentionMode = "") =>
         demoRetentionMembers(SITE, {
