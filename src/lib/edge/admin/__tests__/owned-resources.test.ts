@@ -179,6 +179,104 @@ describe("owned resource lifecycle", () => {
     ]);
   });
 
+  it("deletes a user's accepted, pending, and expired invite tokens on account deletion while preserving other users' tokens", async () => {
+    const { database, env } = fixture();
+    const insertToken = database.prepare(
+      `INSERT INTO account_action_tokens (
+        id, type, token_hash, team_id, user_id, email,
+        created_by_user_id, created_at, expires_at, used_at, used_by_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    // Accepted invite whose original email differs after the user changed their email.
+    insertToken.run(
+      "tok-accepted-old-email",
+      "team_invite",
+      "hash-accepted-old-email",
+      "team-a",
+      null,
+      "member-old@example.test",
+      "owner-a",
+      100,
+      900,
+      200,
+      "member",
+    );
+    // Pending invite matching the user's current email.
+    insertToken.run(
+      "tok-pending-current-email",
+      "team_invite",
+      "hash-pending-current-email",
+      "team-b",
+      null,
+      "member@example.test",
+      "owner-b",
+      100,
+      900,
+      null,
+      null,
+    );
+    // Expired invite matching the user's current email.
+    insertToken.run(
+      "tok-expired-current-email",
+      "team_invite",
+      "hash-expired-current-email",
+      "team-a",
+      null,
+      "member@example.test",
+      "owner-a",
+      100,
+      200,
+      null,
+      null,
+    );
+    // Another user's pending invite (even if created by the deleted user) must stay.
+    insertToken.run(
+      "tok-other-user",
+      "team_invite",
+      "hash-other-user",
+      "team-a",
+      null,
+      "other@example.test",
+      "member",
+      100,
+      900,
+      null,
+      null,
+    );
+    // A token with NULL email belonging to another user must stay.
+    insertToken.run(
+      "tok-other-null-email",
+      "password_reset",
+      "hash-other-null-email",
+      null,
+      "owner-a",
+      null,
+      "owner-a",
+      100,
+      900,
+      null,
+      null,
+    );
+
+    await createD1DatabaseClient(env.DB).batch([
+      ...accountDeletionMutations("member"),
+      compileD1Mutation(
+        deleteFrom(schema.users, (columns) => eq(columns.id, param("member"))),
+      ),
+    ]);
+
+    expect(
+      database
+        .prepare(
+          "SELECT id, email, created_by_user_id AS createdBy FROM account_action_tokens ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { id: "tok-other-null-email", email: null, createdBy: "owner-a" },
+      { id: "tok-other-user", email: "other@example.test", createdBy: null },
+    ]);
+  });
+
   it("keeps the restrict guard: without cleanup the account delete fails", () => {
     const { database } = fixture();
     expect(() =>

@@ -15,6 +15,7 @@ import {
   join,
   limit,
   not,
+  or,
   param,
   project,
   scalar,
@@ -52,6 +53,12 @@ function teamSiteIds(teamId: string) {
   const sites = scan(schema.sites);
   const matching = filter(sites, eq(sites.columns.team_id, param(teamId)));
   return project(matching, { id: matching.columns.id });
+}
+
+function userEmailOf(userId: string) {
+  const users = scan(schema.users);
+  const matching = filter(users, eq(users.columns.id, param(userId)));
+  return scalar(limit(project(matching, { email: matching.columns.email }), 1));
 }
 
 function teamOwnerOf(teamId: string) {
@@ -248,6 +255,15 @@ export function accountDeletionMutations(userId: string): CompiledMutation[] {
         ),
       })),
       { tag: "admin.owned_resources.dashboards.transfer_shared" },
+    ),
+    compileD1Mutation(
+      deleteFrom(schema.account_action_tokens, (columns) =>
+        or(
+          eq(columns.used_by_user_id, param(userId)),
+          eq(columns.email, userEmailOf(userId)),
+        ),
+      ),
+      { tag: "admin.owned_resources.account_action_tokens.delete" },
     ),
   ];
 }
