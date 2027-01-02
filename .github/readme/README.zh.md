@@ -263,6 +263,8 @@ flowchart TD
 
 **免费 Cloudflare 账户实测每日 10,000+ 事件。** 实际用量取决于流量、查询频率、数据规模和套餐限制。
 
+**Workers 日志默认关闭**，错误日志也不记录，以免占用账户的日志额度。需要时设置构建变量 `INSIGHTFLARE_WORKERS_LOGS=1` 并重新部署；从本仓库部署会覆盖在 Cloudflare 控制台里改过的日志设置。系统性能页读取的是 Analytics Engine，不受影响。
+
 [了解部署架构、性能与成本](https://insightflare.net/zh/self-hosting?utm_source=github&utm_medium=referral&utm_campaign=website&utm_content=readme_cost)
 
 ## 隐私与数据自主

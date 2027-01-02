@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { experimental_readRawConfig } from "wrangler";
 
 import { deployWorker } from "./deploy";
 import {
@@ -110,6 +111,52 @@ describe("applyWranglerEnvOverrides", () => {
     expect(result.content).toContain('CUSTOM_FLAG = "enabled"');
     expect(result.content).toContain('database_id = "d1-id"');
     expect(result.content).toContain('id = "kv-id"');
+  });
+
+  it("switches Workers Logs without touching the other log settings", () => {
+    const config = `${BASE_CONFIG}
+[observability]
+[observability.logs]
+enabled = false
+invocation_logs = true
+`;
+    const on = applyWranglerEnvOverrides(config, {
+      INSIGHTFLARE_WORKERS_LOGS: "1",
+    });
+    expect(on.applied).toEqual(["[observability.logs].enabled"]);
+    expect(on.content).toBe(
+      config.replace("enabled = false", "enabled = true"),
+    );
+    expect(
+      applyWranglerEnvOverrides(on.content, {
+        INSIGHTFLARE_WORKERS_LOGS: "off",
+      }).content,
+    ).toBe(config);
+
+    const scoped = applyWranglerEnvOverrides(
+      config,
+      {
+        INSIGHTFLARE_WORKERS_LOGS: "0",
+        INSIGHTFLARE_PRODUCTION_WORKERS_LOGS: "true",
+      },
+      "production",
+    );
+    expect(scoped.content).toBe(
+      `${config}\n[env.production.observability.logs]\nenabled = true\n`,
+    );
+
+    expect(applyWranglerEnvOverrides(config, {}).content).toBe(config);
+    expect(() =>
+      applyWranglerEnvOverrides(config, { INSIGHTFLARE_WORKERS_LOGS: "yes!" }),
+    ).toThrow("INSIGHTFLARE_WORKERS_LOGS must be 1 or 0");
+  });
+
+  it("ships with Workers Logs off and keeps them in the maintainer environment", () => {
+    const { rawConfig } = experimental_readRawConfig({
+      config: path.resolve(import.meta.dirname, "../wrangler.toml"),
+    });
+    expect(rawConfig.observability?.logs?.enabled).toBe(false);
+    expect(rawConfig.env?.ravelloh?.observability?.logs?.enabled).toBe(true);
   });
 
   it("passes through explicit engine rollback and empty site allowlists", () => {
