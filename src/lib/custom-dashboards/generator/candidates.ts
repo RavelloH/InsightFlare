@@ -119,6 +119,26 @@ const countOf = (carrier: string): Pick<Metric, "operation" | "path"> =>
       ? { operation: "visitors" }
       : { operation: "distinct", path: carrier };
 
+/** Whether one of two fields is made from the other, as the address of a thing
+ * is from its name: most of what they could come to together never does. */
+function madeFrom(first: FieldProfile, second: FieldProfile) {
+  const textsOf = ({ field }: FieldProfile) =>
+    field.valueType === "string"
+      ? field.values.flatMap(({ value }) =>
+          value ? [String(value).toLowerCase()] : [],
+        )
+      : [];
+  const [one, other] = [textsOf(first), textsOf(second)];
+  const within = (names: readonly string[], texts: readonly string[]) => {
+    const made = texts.filter((text) => {
+      const parts = text.split(/[^\p{L}\p{N}_-]+/u);
+      return parts.length > 1 && names.some((name) => parts.includes(name));
+    });
+    return made.length > 1 && made.length * 2 >= texts.length;
+  };
+  return within(one, other) || within(other, one);
+}
+
 type Ask = (question: Question) => readonly string[] | undefined;
 type Made = {
   readonly metric: Metric;
@@ -396,7 +416,9 @@ export function collectCandidates(
     fields,
     Infinity,
   );
-  const down = others.find(({ kinds }) => kinds <= CROSSED);
+  const down = others.find(
+    (entry) => entry.kinds <= CROSSED && !madeFrom(across!, entry),
+  );
   if (across && down)
     suggest(
       {

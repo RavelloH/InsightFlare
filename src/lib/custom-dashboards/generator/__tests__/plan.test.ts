@@ -478,7 +478,7 @@ describe("an event of names and places", () => {
     const list = planOf(read).cards.find(
       ({ key }) => key === "count:by:/link_name",
     )!;
-    expect(list.title).toBe("Records by link_name and destination");
+    expect(list.title).toBe("Records by link_name");
     expect(list.displays.map(({ id }) => id)).toEqual(["table"]);
     // Two at once begin with the one that the rest is about.
     expect(keys.find((key) => /^count:by:\/[a-z_]+:\//.test(key))).toMatch(

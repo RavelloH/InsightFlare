@@ -7821,7 +7821,7 @@ customAnalyses:
       count: "Records"
       visitors: "Visitors"
       sessions: "Sessions"
-      distinct: "Different {field}"
+      distinct: "Unique {field}"
       sum: "Total {field}"
       avg: "Average {field}"
       median: "Median {field}"

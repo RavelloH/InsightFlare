@@ -153,7 +153,7 @@ it.each<[string, Partial<Metric> & Pick<Metric, "operation">]>([
     },
   ],
   [
-    "Different account, only Latest remaining ≤ 3200",
+    "Unique account, only Latest remaining ≤ 3200",
     {
       operation: "count",
       each: {
@@ -164,7 +164,7 @@ it.each<[string, Partial<Metric> & Pick<Metric, "operation">]>([
     },
   ],
   [
-    "Different orderId by Latest status and Day",
+    "Unique orderId by Latest status and Day",
     {
       operation: "count",
       each: {
@@ -179,7 +179,7 @@ it.each<[string, Partial<Metric> & Pick<Metric, "operation">]>([
     },
   ],
   [
-    "Different orderId, only First status set",
+    "Unique orderId, only First status set",
     {
       operation: "count",
       each: {
@@ -190,7 +190,7 @@ it.each<[string, Partial<Metric> & Pick<Metric, "operation">]>([
     },
   ],
   [
-    "Different orderId, only records per orderId ≥ …",
+    "Unique orderId, only records per orderId ≥ …",
     { operation: "count", each: { by: "/orderId", keep: "count" } },
   ],
 ])("says what is taken of each object: %s", (text, metric) =>

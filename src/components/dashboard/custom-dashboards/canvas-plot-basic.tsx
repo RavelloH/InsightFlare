@@ -524,11 +524,7 @@ function MetricPlot(props: CanvasPlotProps) {
       ? null
       : [
           covered && covered.toMs > covered.fromMs
-            ? new Intl.DateTimeFormat(props.locale, {
-                month: "short",
-                day: "numeric",
-                timeZone: covered.timeZone,
-              }).formatRange(covered.fromMs, covered.toMs - 1)
+            ? coveredDays(covered, props.locale)
             : null,
           row.base !== null ? `${row.baseLabel} ${row.base}`.trim() : null,
         ]
@@ -592,6 +588,35 @@ function MetricPlot(props: CanvasPlotProps) {
       footnote={footnote}
     />
   );
+}
+
+/** Less than this is told by its days alone, also over the turn of a year. */
+const YEAR_MS = 330 * 86_400_000;
+
+function coveredDays(
+  {
+    fromMs,
+    toMs,
+    timeZone,
+  }: {
+    readonly fromMs: number;
+    readonly toMs: number;
+    readonly timeZone: string;
+  },
+  locale: CanvasPlotProps["locale"],
+) {
+  const format = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    timeZone,
+  });
+  const year = new Intl.DateTimeFormat("en", { year: "numeric", timeZone });
+  const last = toMs - 1;
+  // A range over two years is written with both of them, which no small card
+  // has room for.
+  return toMs - fromMs < YEAR_MS && year.format(fromMs) !== year.format(last)
+    ? `${format.format(fromMs)} – ${format.format(last)}`
+    : format.formatRange(fromMs, last);
 }
 
 interface MetricPoint {
@@ -1042,8 +1067,7 @@ const NARROW_TABLE_CLASS =
 /** The same for the first column beside a longer text, such as a link's name
  * beside where it leads; the longer one takes what room is left. */
 const SHORT_LABEL_COLUMNS = [
-  { units: 6, rem: 6, width: "[&_thead_th:first-child]:w-24" },
-  { units: 9, rem: 7, width: "[&_thead_th:first-child]:w-28" },
+  { units: 9, rem: 6, width: "[&_thead_th:first-child]:w-24" },
   { units: 14, rem: 9, width: "[&_thead_th:first-child]:w-36" },
 ] as const;
 
@@ -1209,7 +1233,6 @@ export function CanvasDataTable({
   // A ranking in a one-column card shortens its labels, which can be read in
   // full on hover, rather than push the value it ranks by out of view.
   const closeUp = narrow && valueFields.length === 1 && !previous.size;
-  const widths = closeUp ? NARROW_TABLE_COLUMNS : TABLE_COLUMNS;
   const longest = (f: CanvasBoundField) =>
     dataset.rows.slice(0, TABLE_BATCH).reduce((most, row) => {
       const cell = canvasShownValue(f, row);
@@ -1228,6 +1251,8 @@ export function CanvasDataTable({
     longest(texts[0]!) > labelUnits
       ? SHORT_LABEL_COLUMNS.find(({ units }) => labelUnits <= units)
       : undefined;
+  const widths =
+    closeUp || (shortLabel && !focus) ? NARROW_TABLE_COLUMNS : TABLE_COLUMNS;
   const columns: TabbedDataTableColumn<CanvasTableRow>[] = [
     ...(labelChange ? [{ field: labelField, change: true }] : []),
     ...valueFields.flatMap((field) => [
@@ -1412,7 +1437,7 @@ export function CanvasDataTable({
           "min-h-0 flex-1",
           CARD_TABLE_CLASS,
           CANVAS_TABLE_CLASS,
-          closeUp && NARROW_TABLE_CLASS,
+          (closeUp || shortLabel) && NARROW_TABLE_CLASS,
           shortLabel?.width,
         )}
         viewportClassName="min-h-0 flex-1 max-h-none"

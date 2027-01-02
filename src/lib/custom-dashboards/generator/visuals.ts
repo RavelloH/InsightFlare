@@ -2,6 +2,7 @@
  * a display only names a chart, its sizes and the fields that are bound. */
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import { getCanvasPreset } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { isCountry } from "@/lib/custom-dashboards/presets/field-hints";
 import { fieldName } from "@/lib/custom-dashboards/presets/metric-text";
 import type {
   CompiledMetric,
@@ -9,7 +10,7 @@ import type {
 } from "@/lib/custom-dashboards/presets/metrics";
 import type { CardRecipe } from "@/lib/custom-dashboards/presets/types";
 
-import type { EventProfile } from "./profile";
+import type { EventProfile, FieldProfile } from "./profile";
 
 export interface Display {
   /** Names it among the displays of one figure. */
@@ -43,6 +44,20 @@ const HIGH = 10;
 /** Wider names than this leave no room for bars in one column. */
 const SHORT_LABEL = 10;
 const LABEL_LENGTH = 80;
+/** A usual name of a country, which its code is shown as. */
+const COUNTRY_NAME = 14;
+
+/** Whether a field holds codes of countries, which read better as names. */
+function countries({ path, field }: FieldProfile) {
+  const texts = field.values.flatMap(({ value }) =>
+    value === null || value === "" ? [] : [String(value)],
+  );
+  return (
+    isCountry(path) &&
+    texts.length > 0 &&
+    texts.every((text) => /^[A-Z][A-Z0-9]$/.test(text))
+  );
+}
 
 /** What the groups of a figure look like, as far as it is known. */
 function shapeOf(metric: Metric, profile: EventProfile) {
@@ -56,7 +71,9 @@ function shapeOf(metric: Metric, profile: EventProfile) {
           // Records without the field are a group of their own.
           rows:
             kept?.values.length ?? entry.kinds + (entry.coverage < 1 ? 1 : 0),
-          longest: entry.longest,
+          longest: countries(entry)
+            ? Math.max(COUNTRY_NAME, entry.longest)
+            : entry.longest,
           counted: entry.counted,
           ordered: group.kind === "field" && group.ordered === true,
         }
@@ -99,24 +116,41 @@ export function displaysOf(
   const value = (recipe.bind.value ?? recipe.bind.values ?? [])[0];
   const styles = recipe.styles ?? [];
   const style = styles.find(({ field }) => field === value)?.style;
-  const written: CardRecipe =
-    value === undefined || style?.label
-      ? recipe
-      : {
-          ...recipe,
-          styles: [
-            ...styles.filter(({ field }) => field !== value),
-            {
-              field: value,
-              style: { ...style, label: name.slice(0, LABEL_LENGTH) },
-            },
-          ],
-        };
   const bound = [
     ...(recipe.bind.dimensions ?? []),
     ...(recipe.bind.category ?? []),
     ...(recipe.bind.series ?? []),
   ];
+  const isCountries = (path: string) => {
+    const entry = profile.at(path);
+    return entry !== undefined && countries(entry);
+  };
+  const flagged = metric.groups
+    .filter(({ kind }) => kind !== "time")
+    .flatMap((group, index) =>
+      group.kind === "field" &&
+      bound[index] !== undefined &&
+      isCountries(group.path)
+        ? {
+            field: bound[index],
+            style: { valueDisplay: "country" as const },
+          }
+        : [],
+    );
+  const named =
+    value === undefined || style?.label
+      ? styles
+      : [
+          ...styles.filter(({ field }) => field !== value),
+          {
+            field: value,
+            style: { ...style, label: name.slice(0, LABEL_LENGTH) },
+          },
+        ];
+  const written: CardRecipe =
+    named === styles && !flagged.length
+      ? recipe
+      : { ...recipe, styles: [...named, ...flagged] };
   const isAddress = (path: string) => {
     const values = profile.at(path)?.field.values ?? [];
     return (
@@ -126,7 +160,7 @@ export function displaysOf(
   };
   /** A table heads its columns with names, not with paths. */
   const headed = [
-    ...(written.styles ?? []),
+    ...named,
     ...metric.groups
       .filter(({ kind }) => kind !== "time")
       .flatMap((group, index) =>
@@ -140,7 +174,9 @@ export function displaysOf(
                 // Without what they all begin with, more of each is seen.
                 ...(isAddress(group.path)
                   ? { valueDisplay: "link" as const }
-                  : {}),
+                  : isCountries(group.path)
+                    ? { valueDisplay: "country" as const }
+                    : {}),
               },
             }
           : [],
@@ -364,9 +400,15 @@ export function displaysOf(
       })
     : [];
   const strips = parts
-    ? display("ratio-bar", ["fat", "tall", "bigCube"], weighed, {
-        fills: ["fat"],
-      })
+    ? // Two parts leave most of a large card empty.
+      display(
+        "ratio-bar",
+        rows <= 2 ? ["fat", "tall"] : ["fat", "tall", "bigCube"],
+        weighed,
+        {
+          fills: ["fat"],
+        },
+      )
     : [];
   const pareto =
     whole && rows >= MANY && rows <= MOST
