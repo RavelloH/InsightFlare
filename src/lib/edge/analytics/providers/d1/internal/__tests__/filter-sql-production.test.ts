@@ -2688,6 +2688,33 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           }),
         ]);
       }
+      // A cell lists the visitors that the filtered report counted.
+      const [entry] = eventRetention.cohorts;
+      for (const events of [
+        {},
+        { startEvent: "custom:purchase", returnEvent: "custom:purchase" },
+      ]) {
+        const report = events.startEvent ? entry : retention.cohorts[0];
+        const page = await queryVisitorListPageFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          ready("visitors"),
+          {
+            limit: 10,
+            sort: { key: "lastSeenAt", direction: "desc" },
+            analysis: {
+              type: "retention",
+              granularity: "minute",
+              cohort: report!.bucket,
+              period: 0,
+              outcome: "returned",
+              ...events,
+            },
+          },
+        );
+        expect(page.rows).toHaveLength(1);
+      }
       const neverReturned = await queryRetentionFromD1(
         env,
         "site-a",

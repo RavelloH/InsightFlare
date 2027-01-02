@@ -1,9 +1,11 @@
 import {
+  attachScopedFilterMetadata,
   createScopedFilterPlan,
   EMPTY_FILTER_DOCUMENT,
   type FilterDocument,
   type FunnelConfigV2,
   type JourneyAnalysisContext,
+  scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
@@ -48,6 +50,7 @@ import {
   visitorListOrderBy,
   whereClauseWithTarget,
 } from "./journey-helpers";
+import { retentionMembershipSql } from "./journey-retention";
 import type { ScopedDatasetSql } from "./scoped-dataset";
 import {
   applyObservationFilterToScopedDataset,
@@ -64,7 +67,7 @@ export type JourneyListAnalysis =
       readonly stepIndex: number;
       readonly outcome?: "converted" | "dropoff";
     }
-  | Extract<JourneyAnalysisContext, { readonly type: "path" }>;
+  | Extract<JourneyAnalysisContext, { readonly type: "path" | "retention" }>;
 export interface VisitorListCursor {
   sortValue: number;
   lastSeenAt?: number;
@@ -344,6 +347,31 @@ function baseAnalysisDataset(
     window,
   });
 }
+/** The observations that the retention report counts, not a visitor list's. */
+function retentionDataset(
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+): ScopedDatasetSql {
+  const metadata = scopedFilterMetadata(filters);
+  const plan =
+    metadata && filters.root !== null
+      ? createScopedFilterPlan("retention", filters, metadata.requestedScope)
+      : null;
+  if (!metadata || !plan)
+    return baseAnalysisDataset(siteId, window, filters, "visitor");
+  // Dataset compilation reads the plan from the document it is given.
+  const prepared = attachScopedFilterMetadata(
+    { ...filters },
+    { ...metadata, resolvedScope: plan.scope, plan },
+  );
+  return compileScopedDatasetSql({
+    filters: prepared,
+    plan,
+    siteIds: [siteId],
+    window,
+  });
+}
 function analysisEntityDataset(
   base: ScopedDatasetSql,
   membership: {
@@ -455,6 +483,13 @@ function analysisDatasetFor(
   analysis: JourneyListAnalysis,
   entity: "visitor" | "session",
 ): ScopedDatasetSql {
+  if (analysis.type === "retention") {
+    const report = retentionDataset(siteId, window, filters);
+    return analysisEntityDataset(
+      report,
+      retentionMembershipSql(report, window, analysis),
+    );
+  }
   const base = baseAnalysisDataset(siteId, window, filters, entity);
   if (analysis.type === "goal") {
     const matched = applyObservationFilterToScopedDataset(

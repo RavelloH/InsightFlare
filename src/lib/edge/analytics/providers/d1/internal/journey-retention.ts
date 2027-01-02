@@ -1,4 +1,5 @@
 import type {
+  JourneyAnalysisContext,
   RetentionBreakdown,
   RetentionCohortResult,
   RetentionResult,
@@ -17,7 +18,7 @@ import {
   timeBucketTimestamp,
   visitSourceBindings,
 } from "./core";
-import { scopedDatasetFor } from "./scoped-dataset";
+import { scopedDatasetFor, type ScopedDatasetSql } from "./scoped-dataset";
 
 export function parseRetentionGranularity(value: string | null): Interval {
   return value === "minute" ||
@@ -330,6 +331,60 @@ ${breakdownSql ?? cohortSql}
     granularity,
     cohorts: assembleCohorts(rows, buckets, true),
     ...(column ? { segments: assembleSegments(rows, buckets, true) } : {}),
+  };
+}
+
+/**
+ * The visitors of one cell, over the observations the report itself reads:
+ * the cohort of a bucket, split by whether they were back in the period.
+ */
+export function retentionMembershipSql(
+  base: Pick<ScopedDatasetSql, "visitRelation" | "eventRelation">,
+  window: QueryWindow,
+  cell: Extract<JourneyAnalysisContext, { readonly type: "retention" }>,
+) {
+  const buckets = buildTimeBuckets(window, cell.granularity);
+  const cohort = buckets.findIndex(
+    (_, index) => timeBucketTimestamp(buckets, index) === cell.cohort,
+  );
+  const byEvent = Boolean(cell.startEvent || cell.returnEvent);
+  const bucket = timeBucketCase(
+    buckets,
+    byEvent ? "source.occurred_at" : "source.started_at",
+    { compactUniform: true },
+  );
+  // No such bucket has no visitors.
+  const target = cohort < 0 ? -1 : cohort + cell.period;
+  const ctes = `
+retention_activity AS MATERIALIZED (
+  SELECT source.site_pk, source.visitor_id, ${bucket.sql} AS bucket${
+    byEvent ? `, ${eventKeySql("source")} AS event_key` : ""
+  }
+  FROM ${byEvent ? base.eventRelation : base.visitRelation} source
+  WHERE source.visitor_id != ''
+),
+retention_members AS MATERIALIZED (
+  SELECT site_pk, visitor_id
+  FROM retention_activity
+  WHERE bucket IS NOT NULL${cell.startEvent ? " AND event_key = ?" : ""}
+  GROUP BY site_pk, visitor_id
+  HAVING MIN(bucket) = ?
+    AND visitor_id ${cell.outcome === "returned" ? "IN" : "NOT IN"} (
+      SELECT visitor_id FROM retention_activity
+      WHERE bucket ${cell.onOrAfter ? ">=" : "="} ?${cell.returnEvent ? " AND event_key = ?" : ""}
+    )
+)`;
+  return {
+    ctes,
+    bindings: [
+      ...bucket.bindings,
+      ...(cell.startEvent ? [cell.startEvent] : []),
+      cohort,
+      target,
+      ...(cell.returnEvent ? [cell.returnEvent] : []),
+    ].map((value) => ({ value })),
+    relation: "retention_members",
+    column: "visitor_id" as const,
   };
 }
 

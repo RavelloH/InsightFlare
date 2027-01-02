@@ -56,6 +56,10 @@ import {
   RetentionBreakdownSelect,
   RetentionCalculationSelect,
 } from "./retention-behavior-bar";
+import {
+  type ListedRetentionCell,
+  RetentionVisitorsDrawer,
+} from "./retention-visitors-drawer";
 import { retentionDimensionLabel, retentionSegmentLabel } from "./segments";
 interface RetentionClientPageProps {
   locale: Locale;
@@ -290,6 +294,28 @@ export function RetentionClientPage({
   ]);
   /** What the chart and the matrix list: dates, or breakdown values. */
   const rowViewModel = segmentViewModel ?? viewModel;
+  const [listedCell, setListedCell] = useState<ListedRetentionCell | null>(
+    null,
+  );
+  const listCell = (bucket: number, index: number) => {
+    const cohort = viewModel.cohorts.find((item) => item.bucket === bucket);
+    const cell = cohort?.cells[index];
+    if (!cohort || !cell) return;
+    setListedCell({
+      cell: {
+        granularity,
+        cohort: bucket,
+        period: index,
+        ...(calculation === "onOrAfter" ? { onOrAfter: true } : {}),
+        ...(startEvent ? { startEvent } : {}),
+        ...(returnEvent ? { returnEvent } : {}),
+      },
+      cohortLabel: cohort.label,
+      size: cohort.size,
+      returned: cell.visitors,
+      partial: Boolean(cell.partial),
+    });
+  };
   const [chartView, setChartView] = useState<RetentionChartView>("curve");
   const [valueMode, setValueMode] = useState<RetentionValueMode>("rate");
   const [selectedPeriod, setSelectedPeriod] = useState<number | null>(null);
@@ -478,6 +504,9 @@ export function RetentionClientPage({
               }
               selectedCohorts={visibleCohorts}
               onToggleCohort={comparisonViewModel ? undefined : toggleRow}
+              // Breakdown rows span many dates, and shared dashboards
+              // list no visitors.
+              onSelectCell={privateView && !breakdown ? listCell : undefined}
             />
           </div>
         </div>
@@ -503,6 +532,16 @@ export function RetentionClientPage({
           )}
         </AutoTransition>
       )}
+      <RetentionVisitorsDrawer
+        locale={locale}
+        messages={messages}
+        siteId={siteId}
+        pathname={pathname}
+        window={timeWindow}
+        filters={filters}
+        listed={listedCell}
+        onClose={() => setListedCell(null)}
+      />
     </div>
   );
 }

@@ -2400,6 +2400,10 @@ retention:
   segmentDirect: "Direct"
   segmentUnknown: "Unknown"
   breakdownHint: "Each row is the value a visitor entered with, averaged over the entry dates that completed the period."
+  cellVisitors: "Visitors of this cell"
+  cellReturned: "Returned"
+  cellNotReturned: "Did not return"
+  cellNotReturnedYet: "Not returned yet"
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.

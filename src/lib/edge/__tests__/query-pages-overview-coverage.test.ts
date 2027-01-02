@@ -34,6 +34,7 @@ import {
   querySessionPathDimensionFromD1,
   querySessionPathDimensionPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/dimensions";
+import { queryVisitorListPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
 import { queryRetentionFromD1 } from "@/lib/edge/analytics/providers/d1/internal/journey-retention";
 import {
   queryLatestSiteActivity,
@@ -3960,6 +3961,7 @@ describe("edge overview D1 queries and handlers", () => {
       database.exec(readFileSync(migration, "utf8"));
     }
     installVisitSiteIdentityFixture(database);
+    installDirectEventFilterTables(database);
     const env = {
       DB: {
         prepare: (sql: string) => ({
@@ -4040,6 +4042,36 @@ describe("edge overview D1 queries and handlers", () => {
         other: true,
         cohorts: [{ size: 2 }],
       });
+
+      const members = async (
+        outcome: "returned" | "notReturned",
+        period: number,
+        onOrAfter = false,
+      ) => {
+        const page = await queryVisitorListPageFromD1(
+          env,
+          siteId,
+          window,
+          EMPTY_FILTER_DOCUMENT,
+          {
+            limit: 50,
+            sort: { key: "lastSeenAt", direction: "desc" },
+            analysis: {
+              type: "retention",
+              granularity: "hour",
+              cohort: baseMs,
+              period,
+              outcome,
+              onOrAfter,
+            },
+          },
+        );
+        return page.rows.map((row) => row.visitorId).sort();
+      };
+      await expect(members("returned", 1)).resolves.toEqual(["a"]);
+      await expect(members("notReturned", 1)).resolves.toHaveLength(10);
+      await expect(members("returned", 0, true)).resolves.toHaveLength(11);
+      await expect(members("returned", 2, true)).resolves.toEqual([]);
     } finally {
       database.close();
     }

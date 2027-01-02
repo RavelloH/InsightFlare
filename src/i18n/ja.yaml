@@ -2385,6 +2385,10 @@ retention:
   segmentDirect: "ダイレクト"
   segmentUnknown: "不明"
   breakdownHint: "各行は流入時の値です。各期間は、その期間を経過した流入日の加重平均です。"
+  cellVisitors: "このセルの訪問者"
+  cellReturned: "再訪問"
+  cellNotReturned: "再訪問なし"
+  cellNotReturnedYet: "未再訪問（期間中）"
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。

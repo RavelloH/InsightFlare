@@ -2384,6 +2384,10 @@ retention:
   segmentDirect: "直接造訪"
   segmentUnknown: "未知"
   breakdownHint: "每一列是訪客進入時的取值，各週期依已走完該週期的進入日期加權平均。"
+  cellVisitors: "此格的訪客"
+  cellReturned: "已回訪"
+  cellNotReturned: "未回訪"
+  cellNotReturnedYet: "尚未回訪"
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現

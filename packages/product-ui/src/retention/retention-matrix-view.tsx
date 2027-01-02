@@ -236,12 +236,14 @@ const RetentionCell = memo(function RetentionCell({
   cohort,
   cell,
   valueMode,
+  onSelect,
 }: {
   locale: string;
   labels: RetentionLabels;
   cohort: RetentionCohortView;
   cell: RetentionCellView;
   valueMode: RetentionValueMode;
+  onSelect?: (bucket: number, index: number) => void;
 }) {
   const tooltipItems = cell.available
     ? [
@@ -288,10 +290,14 @@ const RetentionCell = memo(function RetentionCell({
             className={cn(
               "flex h-8 w-full items-center justify-center font-mono text-[11px] tabular-nums outline-none ring-0 transition-transform hover:scale-[1.035] focus-visible:ring-2 focus-visible:ring-ring/70",
               cell.partial && PARTIAL_CELL,
+              onSelect && "cursor-pointer",
             )}
             data-retention-partial={cell.partial || undefined}
             style={retentionCellStyle(cell.rate, cell.available)}
             aria-label={tooltip}
+            onClick={
+              onSelect ? () => onSelect(cohort.bucket, cell.index) : undefined
+            }
           >
             {valueMode === "count"
               ? numberFormat(locale, cell.visitors)
@@ -443,6 +449,8 @@ export interface RetentionMatrixProps {
   readonly selectedCohorts?: readonly number[];
   /** Makes cohort rows selectable. */
   readonly onToggleCohort?: (bucket: number) => void;
+  /** Makes the cells of single cohorts selectable, outside comparisons. */
+  readonly onSelectCell?: (bucket: number, index: number) => void;
 }
 export const RetentionMatrix = memo(function RetentionMatrix({
   locale,
@@ -461,6 +469,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
   onSelectPeriod,
   selectedCohorts,
   onToggleCohort,
+  onSelectCell,
 }: RetentionMatrixProps) {
   const columns = comparisonViewModel?.columns ?? viewModel.columns;
   const hasComparison = Boolean(comparisonViewModel);
@@ -912,6 +921,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                               cohort={cohort}
                               cell={cell}
                               valueMode={valueMode}
+                              onSelect={onSelectCell}
                             />
                           ))}
                         </tr>

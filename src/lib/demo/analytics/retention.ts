@@ -76,6 +76,73 @@ function demoSegments<T extends { readonly visitorId: string }>(
   ];
 }
 
+/** The visitors of one cell, as the D1 provider picks them. */
+export function demoRetentionMembers(
+  siteId: string,
+  params: Record<string, string | number>,
+): Set<string> {
+  const from = parseDemoNumber(params.from, Date.now() - 30 * 24 * 3600 * 1000);
+  const to = parseDemoNumber(params.to, Date.now());
+  const buckets = buildDemoTimeBuckets(
+    from,
+    to,
+    parseDemoRetentionGranularity(params.granularity),
+    parseDemoTimeZone(params),
+  );
+  const filtered = applyDemoFilters(
+    buildDemoFactDataset(siteId, from, to),
+    parseDemoFilters(params),
+  );
+  const startEvent = demoRetentionEventKey(params.startEvent);
+  const returnEvent = demoRetentionEventKey(params.returnEvent);
+  const observations =
+    startEvent || returnEvent
+      ? createDemoSiteEventFacts(siteId, filtered.visits, from, to).map(
+          (event) => ({
+            visitorId: event.visit.visitorId.trim(),
+            at: event.occurredAt,
+            key: eventKey(event.eventName, !!event.system),
+          }),
+        )
+      : filtered.visits.map((visit) => ({
+          visitorId: visit.visitorId.trim(),
+          at: visit.startedAt,
+          key: "",
+        }));
+  const located = observations.flatMap((item) => {
+    const bucket = findDemoTimeBucketIndex(buckets, item.at);
+    return item.visitorId && bucket !== null ? [{ ...item, bucket }] : [];
+  });
+  const entered = new Map<string, number>();
+  for (const { visitorId, bucket, key } of located) {
+    if (startEvent && key !== startEvent) continue;
+    entered.set(
+      visitorId,
+      Math.min(bucket, entered.get(visitorId) ?? Infinity),
+    );
+  }
+  const cohort = buckets.findIndex(
+    (bucket) => bucket.timestampMs === Number(params.retentionCohort),
+  );
+  const target = cohort + Number(params.retentionPeriod);
+  const onOrAfter = params.retentionMode === "onOrAfter";
+  const returned = new Set(
+    located
+      .filter(
+        ({ bucket, key }) =>
+          (onOrAfter ? bucket >= target : bucket === target) &&
+          (!returnEvent || key === returnEvent),
+      )
+      .map(({ visitorId }) => visitorId),
+  );
+  const wanted = params.analysisOutcome !== "notReturned";
+  return new Set(
+    [...entered]
+      .filter(([id, at]) => at === cohort && returned.has(id) === wanted)
+      .map(([id]) => id),
+  );
+}
+
 export function generateDemoRetention(
   siteId: string,
   params: Record<string, string | number>,
