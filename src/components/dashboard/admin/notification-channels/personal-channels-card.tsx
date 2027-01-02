@@ -1,3 +1,5 @@
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { useQueries } from "@tanstack/react-query";
 
 import { fetchAdminSites } from "@/lib/dashboard-api/client/edge";
@@ -5,7 +7,6 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { NotificationChannelsCard } from "./channels-card";
-import { DeliveryRecordsCard } from "./delivery-records-card";
 import { useNotificationChannels } from "./use-channels";
 
 /** The person's own channels; absent while there is nothing to offer. */
@@ -36,32 +37,31 @@ export function PersonalChannelsCard({
   });
   const sites = siteQueries.flatMap((query) => query.data ?? []);
 
-  if (channels.failed) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {messages.notificationChannels.loadFailed}
-      </p>
-    );
-  }
-  return shown ? (
-    <>
-      <NotificationChannelsCard
-        className={className}
-        locale={locale}
-        messages={messages}
-        teams={teams}
-        sites={sites}
-        sitesReady={siteQueries.every((query) => query.isSuccess)}
-        channels={channels.channels}
-        enabled={channels.enabled}
-        reload={channels.reload}
-      />
-      <DeliveryRecordsCard
-        className={className}
-        locale={locale}
-        messages={messages}
-        userId={userId}
-      />
-    </>
-  ) : null;
+  return (
+    <AutoResizer initial duration={0.2} className={className}>
+      <AutoTransition
+        transitionKey={
+          channels.failed ? "failed" : shown ? "channels" : "hidden"
+        }
+        duration={0.2}
+      >
+        {channels.failed ? (
+          <p className="text-sm text-muted-foreground">
+            {messages.notificationChannels.loadFailed}
+          </p>
+        ) : shown ? (
+          <NotificationChannelsCard
+            locale={locale}
+            messages={messages}
+            teams={teams}
+            sites={sites}
+            sitesReady={siteQueries.every((query) => query.isSuccess)}
+            channels={channels.channels}
+            enabled={channels.enabled}
+            reload={channels.reload}
+          />
+        ) : null}
+      </AutoTransition>
+    </AutoResizer>
+  );
 }

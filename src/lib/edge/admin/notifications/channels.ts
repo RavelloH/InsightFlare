@@ -17,7 +17,7 @@ import {
   testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
-import { listChannelDeliveries } from "@/lib/notifications/edge/delivery-records";
+import { withLastDeliveries } from "@/lib/notifications/edge/last-delivery";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -59,27 +59,6 @@ export async function handleNotificationChannelTestAdmin(
   }
 }
 
-export async function handleNotificationDeliveriesAdmin(
-  req: Request,
-  env: Env,
-  url: URL,
-): Promise<Response> {
-  const actor = await requireActor(env, req);
-  if (actor instanceof Response) return actor;
-  if (req.method !== "GET") return na(req);
-  try {
-    const owner = channelOwner(
-      actor,
-      url.searchParams.get("owner"),
-      url.searchParams.get("teamId"),
-    );
-    const data = await listChannelDeliveries(env, actor, owner);
-    return jsonResponseFor(req, { ok: true, data });
-  } catch (error) {
-    return failure(error, req);
-  }
-}
-
 export async function handleNotificationChannelsAdmin(
   req: Request,
   env: Env,
@@ -97,7 +76,11 @@ export async function handleNotificationChannelsAdmin(
       );
       const data = {
         enabled: notificationChannelsEnabled(env),
-        channels: await listNotificationChannels(env, actor, owner),
+        channels: await withLastDeliveries(
+          env,
+          owner,
+          await listNotificationChannels(env, actor, owner),
+        ),
       };
       return jsonResponseFor(req, { ok: true, data });
     }

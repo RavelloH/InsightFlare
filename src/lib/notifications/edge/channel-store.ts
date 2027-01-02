@@ -60,6 +60,12 @@ export interface NotificationChannelScope {
 
 export type NotificationChannelDisclosure = "alert" | "summary" | "full";
 
+export interface NotificationLastDelivery {
+  status: "accepted" | "failed" | "unknown";
+  /** When it was tried, in seconds. */
+  at: number;
+}
+
 export interface NotificationChannel {
   id: string;
   owner: NotificationChannelOwner;
@@ -76,6 +82,8 @@ export interface NotificationChannel {
   rules: Array<{ id: string; name: string }>;
   createdAt: number;
   updatedAt: number;
+  /** Only given when channels are listed. */
+  lastDelivery?: NotificationLastDelivery | null;
 }
 
 export interface NotificationChannelInput {
@@ -424,6 +432,8 @@ export async function readChannelForSending(env: Env, channelId: string) {
     row && {
       teamId: row.teamId,
       userId: row.userId,
+      name: row.name,
+      provider: row.provider,
       enabled: row.enabled === 1,
       targetVersion: row.targetVersion,
       ...readScope(row.scopeJson),

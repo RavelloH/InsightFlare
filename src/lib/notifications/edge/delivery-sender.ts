@@ -224,9 +224,22 @@ async function teamSites(env: Env, teamId: string): Promise<Set<string>> {
  * What was allowed when it was queued has to be allowed still. Returns where to
  * send it, or why not.
  */
-async function destination(env: Env, delivery: Delivery, now: number) {
-  if (now - delivery.createdAt > STALE_SECONDS) return { reason: "stale" };
+async function destination(
+  env: Env,
+  delivery: Delivery,
+  now: number,
+  log: Record<string, unknown>,
+) {
   const rule = await getNotificationRule(env, delivery.ruleId);
+  const channel = await readChannelForSending(env, delivery.channelId);
+  // For the task log, where a personal channel is not named.
+  Object.assign(log, {
+    rule: rule?.name ?? null,
+    owner: channel ? (channel.userId ? "personal" : "team") : null,
+    provider: channel?.provider ?? null,
+    ...(channel?.teamId ? { channel: channel.name } : {}),
+  });
+  if (now - delivery.createdAt > STALE_SECONDS) return { reason: "stale" };
   if (
     !rule ||
     rule.teamId !== delivery.teamId ||
@@ -235,7 +248,6 @@ async function destination(env: Env, delivery: Delivery, now: number) {
   ) {
     return { reason: "rule_changed" };
   }
-  const channel = await readChannelForSending(env, delivery.channelId);
   if (
     !channel ||
     !channel.enabled ||
@@ -310,9 +322,10 @@ async function send(
   const now = Math.floor(appNow() / 1000);
   const token = await claim(env, delivery, now);
   if (!token) return;
+  const log: Record<string, unknown> = { deliveryId: delivery.id };
   let target: Awaited<ReturnType<typeof destination>>;
   try {
-    target = await destination(env, delivery, now);
+    target = await destination(env, delivery, now, log);
   } catch (error) {
     // Nothing has left yet, so it can safely be tried again.
     const isLast = delivery.attempts + 1 >= ATTEMPTS;
@@ -328,11 +341,20 @@ async function send(
   }
   if ("reason" in target) {
     await settle(env, delivery, token, "canceled", { reason: target.reason });
+    await logger.info(
+      "notification_delivery",
+      "Notification delivery canceled",
+      { ...log, reason: target.reason ?? null },
+    );
     return;
   }
   if (!target.config) {
     stats.failed += 1;
     await settle(env, delivery, token, "failed", {
+      reason: "unreadable_settings",
+    });
+    await logger.info("notification_delivery", "Notification delivery failed", {
+      ...log,
       reason: "unreadable_settings",
     });
     return;
@@ -379,7 +401,7 @@ async function send(
   if (status === "accepted") stats.sent += 1;
   else stats.failed += 1;
   await logger.info("notification_delivery", "Notification delivery tried", {
-    deliveryId: delivery.id,
+    ...log,
     outcome: result.outcome,
     status: result.status ?? null,
   });

@@ -859,62 +859,79 @@ export function RuleFormFields({
                 </p>
               ) : null}
 
-              {channels.length > 0 || onCreateChannel ? (
-                <Field>
-                  <FieldLabel>{copy.teamChannels}</FieldLabel>
-                  <FieldDescription>{copy.teamChannelsHint}</FieldDescription>
-                  {channels.length > 0 ? (
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {channels.map((channel) => (
-                        <label
-                          key={channel.id}
-                          className="flex min-w-0 items-center gap-3 border px-3 py-2 text-sm"
-                        >
-                          <Checkbox
-                            checked={form.channelIds.includes(channel.id)}
-                            // A chosen one can still be taken out.
-                            disabled={
-                              !form.channelIds.includes(channel.id) &&
-                              !channelSeesSite(channel, form.siteId)
-                            }
-                            onCheckedChange={(checked) =>
-                              onChange({
-                                channelIds: checked
-                                  ? [...form.channelIds, channel.id]
-                                  : form.channelIds.filter(
-                                      (id) => id !== channel.id,
-                                    ),
-                              })
-                            }
-                          />
-                          <span className="min-w-0">
-                            <span className="block truncate">
-                              {channel.name}
-                            </span>
-                            {channelSeesSite(channel, form.siteId) ? null : (
-                              <span className="block text-xs text-warning-text">
-                                {copy.channelWithoutSite}
+              <AutoResizer duration={0.2}>
+                {channels.length > 0 || onCreateChannel ? (
+                  <Field>
+                    <FieldLabel>{copy.teamChannels}</FieldLabel>
+                    <FieldDescription>{copy.teamChannelsHint}</FieldDescription>
+                    {channels.length > 0 ? (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {channels.map((channel) => (
+                          <label
+                            key={channel.id}
+                            className="flex min-w-0 items-center gap-3 border px-3 py-2 text-sm"
+                          >
+                            <Checkbox
+                              checked={form.channelIds.includes(channel.id)}
+                              // A chosen one can still be taken out.
+                              disabled={
+                                !form.channelIds.includes(channel.id) &&
+                                !channelSeesSite(channel, form.siteId)
+                              }
+                              onCheckedChange={(checked) =>
+                                onChange({
+                                  channelIds: checked
+                                    ? [...form.channelIds, channel.id]
+                                    : form.channelIds.filter(
+                                        (id) => id !== channel.id,
+                                      ),
+                                })
+                              }
+                            />
+                            <span className="min-w-0">
+                              <span className="block truncate">
+                                {channel.name}
                               </span>
-                            )}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  ) : null}
-                  {onCreateChannel ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="self-start"
-                      onClick={onCreateChannel}
-                    >
-                      <RiAddLine data-icon="inline-start" />
-                      {copy.newChannel}
-                    </Button>
-                  ) : null}
-                </Field>
-              ) : null}
+                              <AutoTransition
+                                as="span"
+                                className="block"
+                                transitionKey={
+                                  channelSeesSite(channel, form.siteId)
+                                    ? "seen"
+                                    : "unseen"
+                                }
+                                duration={0.18}
+                                initial={false}
+                              >
+                                {channelSeesSite(
+                                  channel,
+                                  form.siteId,
+                                ) ? null : (
+                                  <span className="block text-xs text-warning-text">
+                                    {copy.channelWithoutSite}
+                                  </span>
+                                )}
+                              </AutoTransition>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+                    {onCreateChannel ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="self-start"
+                        onClick={onCreateChannel}
+                      >
+                        <RiAddLine data-icon="inline-start" />
+                        {copy.newChannel}
+                      </Button>
+                    ) : null}
+                  </Field>
+                ) : null}
+              </AutoResizer>
             </div>
 
             {metricRule ? (

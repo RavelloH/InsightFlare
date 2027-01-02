@@ -8078,34 +8078,19 @@ notificationChannels:
   testWait: "Wait a minute before testing this channel again"
   enabled: "Enabled"
   disabled: "Disabled"
-  records:
-    title: "Delivery records"
-    subtitle: "The latest messages and what became of them."
-    time: "Time"
-    rule: "Rule"
-    channel: "Channel"
-    result: "Result"
+  lastDelivery:
+    none: "None yet"
     statuses:
-      pending: "Waiting"
-      sending: "Sending"
       accepted: "Accepted"
       failed: "Failed"
       unknown: "Unknown"
-      canceled: "Not sent"
-    reasons:
-      stale: "Waited too long"
-      rule_changed: "The rule changed"
-      channel_changed: "The channel changed"
-      out_of_scope: "Outside what the channel may see"
-      recipient_changed: "No longer a recipient"
-      not_checked: "Permissions could not be checked"
-      unreadable_settings: "Saved settings cannot be read"
   columns:
     name: "Name"
     platform: "Platform"
     scope: "Sites"
     range: "Range"
     rules: "Rules"
+    lastDelivery: "Last delivery"
     status: "Status"
     action: "Actions"
   providers:
