@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { DurableSqlHarness } from "@/lib/edge/ingest/__tests__/v2-harness";
 import { VISIT_TIMEOUT_MS } from "@/lib/edge/ingest/constants";
 import { writeCheckpoint } from "@/lib/edge/ingest/v2/checkpoint";
 import {
   applyDemoteLine,
+  ColdVisitReader,
   promoteColdVisit,
   readColdVisit,
   writeColdDemotion,
@@ -303,5 +304,272 @@ describe("LogDO cold directory corruption guards", () => {
     } finally {
       storage.close();
     }
+  });
+});
+
+describe("LogDO cold tier incremental sizing and indexed lookups", () => {
+  const SEGMENT_TARGET_BYTES = 128 * 1024;
+  const encoder = new TextEncoder();
+
+  function setupVisits(
+    specs: Array<{
+      id: string;
+      startedAt?: number;
+      pathname?: string;
+      userName?: string;
+    }>,
+  ) {
+    const storage = new DurableSqlHarness();
+    initializeWalSchema(storage);
+    initializeWalMeta(storage);
+    const state = createReducerState();
+    for (const [index, spec] of specs.entries()) {
+      const startedAt = spec.startedAt ?? T + index;
+      const pv = pageview(spec.id);
+      pv.startedAt = startedAt;
+      pv.receivedAt = startedAt;
+      if (spec.pathname !== undefined) pv.pathname = spec.pathname;
+      if (spec.userName !== undefined) pv.userName = spec.userName;
+      const line: CoreLine = {
+        s: index + 1,
+        t: startedAt,
+        k: "pv",
+        r: pv,
+        w: 30 * 60_000,
+      };
+      applyCoreLine(state, line);
+      appendWalLine(storage, line);
+    }
+    writeCheckpoint(storage, state);
+    return { storage, state };
+  }
+
+  it("writes cold segments byte-for-byte identical to JSON.stringify({ bucket, items })", () => {
+    const specs = Array.from({ length: 6 }, (_, i) => ({
+      id: `v-${i}`,
+      startedAt: T + (i >= 3 ? 15 * 60_000 : 0) + i,
+      pathname: `/path/${i}`,
+      userName: `user-${i}`,
+    }));
+    const { storage, state } = setupVisits(specs);
+    try {
+      const ids = specs.map((s) => s.id);
+      const line = writeColdDemotion(
+        storage,
+        state,
+        ids,
+        T + 20 * 60_000 + IDLE,
+      )!;
+      const rows = storage.sql
+        .exec("SELECT segment_id, p FROM coldv ORDER BY segment_id ASC")
+        .toArray() as unknown as Array<{ segment_id: number; p: string }>;
+      expect(rows.length).toBe(2);
+      for (const row of rows) {
+        const parsed = JSON.parse(row.p) as {
+          bucket: number;
+          items: unknown[];
+        };
+        expect(row.p).toBe(
+          JSON.stringify({ bucket: parsed.bucket, items: parsed.items }),
+        );
+      }
+      expect(Object.keys(line.b)).toHaveLength(ids.length);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("splits multi-byte UTF-8 payloads using UTF-8 byte length rather than string length", () => {
+    // Each CJK char is 1 UTF-16 code unit but 3 UTF-8 bytes; emoji is 2 UTF-16 code units and 4 UTF-8 bytes.
+    // ~15,000 CJK chars => ~15,000 JS chars, ~45,000 UTF-8 bytes per visit.
+    // 3 visits => ~45,000 JS chars (< 128 KiB if measured by .length), but ~135,000 UTF-8 bytes (> 128 KiB).
+    const utf8Path = `/${"測".repeat(14_000)}${"🚀".repeat(800)}`;
+    const utf8User = "日本語ユーザー🎉".repeat(20);
+    const specs = [
+      { id: "utf8-1", pathname: utf8Path, userName: utf8User },
+      { id: "utf8-2", pathname: utf8Path, userName: utf8User },
+      { id: "utf8-3", pathname: utf8Path, userName: utf8User },
+    ];
+    const { storage, state } = setupVisits(specs);
+    try {
+      const line = writeColdDemotion(
+        storage,
+        state,
+        specs.map((s) => s.id),
+        T + IDLE,
+      )!;
+      const rows = storage.sql
+        .exec("SELECT segment_id, p FROM coldv ORDER BY segment_id ASC")
+        .toArray() as unknown as Array<{ segment_id: number; p: string }>;
+      // First two visits fit (~90 KiB UTF-8), third pushes past 128 KiB UTF-8 so must split into segment 2.
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(encoder.encode(row.p).byteLength).toBeLessThanOrEqual(
+          SEGMENT_TARGET_BYTES,
+        );
+        const parsed = JSON.parse(row.p) as {
+          bucket: number;
+          items: unknown[];
+        };
+        expect(row.p).toBe(
+          JSON.stringify({ bucket: parsed.bucket, items: parsed.items }),
+        );
+      }
+      expect(line.b["utf8-1"]?.[0]).toBe(1);
+      expect(line.b["utf8-2"]?.[0]).toBe(1);
+      expect(line.b["utf8-3"]?.[0]).toBe(2);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("flushes an existing segment before writing a single visit larger than 128 KiB alone", () => {
+    const oversizedPath = `/${"a".repeat(SEGMENT_TARGET_BYTES + 1024)}`;
+    const specs = [
+      { id: "small-before", startedAt: T + 1, pathname: "/before" },
+      { id: "oversized", startedAt: T + 2, pathname: oversizedPath },
+      { id: "small-after", startedAt: T + 3, pathname: "/after" },
+    ];
+    const { storage, state } = setupVisits(specs);
+    try {
+      const line = writeColdDemotion(
+        storage,
+        state,
+        specs.map((s) => s.id),
+        T + IDLE,
+      )!;
+      expect(line.b["small-before"]?.[0]).toBe(1);
+      expect(line.b["oversized"]?.[0]).toBe(2);
+      expect(line.b["small-after"]?.[0]).toBe(3);
+
+      const rows = storage.sql
+        .exec("SELECT segment_id, p FROM coldv ORDER BY segment_id ASC")
+        .toArray() as unknown as Array<{ segment_id: number; p: string }>;
+      expect(rows).toHaveLength(3);
+      expect(encoder.encode(rows[1]!.p).byteLength).toBeGreaterThan(
+        SEGMENT_TARGET_BYTES,
+      );
+
+      applyDemoteLine(state, line);
+      const reader = new ColdVisitReader(storage);
+      for (const spec of specs) {
+        const ref = state.coldDirectory.get(spec.id)!;
+        const loaded = reader.read(spec.id, ref);
+        expect(loaded.pageview.visitId).toBe(spec.id);
+      }
+      expect(reader.segmentsRead).toBe(3);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("serves indexed ColdVisitReader lookups from cache, returns clones, and keeps first duplicate ID", () => {
+    const specs = Array.from({ length: 16 }, (_, i) => ({
+      id: `indexed-${i}`,
+      startedAt: T + i,
+    }));
+    const { storage, state } = setupVisits(specs);
+    try {
+      const line = writeColdDemotion(
+        storage,
+        state,
+        specs.map((s) => s.id),
+        T + IDLE,
+      )!;
+      applyDemoteLine(state, line);
+
+      const reader = new ColdVisitReader(storage);
+      for (const spec of specs) {
+        const ref = state.coldDirectory.get(spec.id)!;
+        const first = reader.read(spec.id, ref);
+        first.pageview.pathname = "/mutated";
+        const second = reader.read(spec.id, ref);
+        expect(second.pageview.pathname).toBe("/page");
+      }
+      expect(reader.segmentsRead).toBe(1);
+      expect(reader.bytesRead).toBeGreaterThan(0);
+
+      // Verify duplicate IDs within a segment keep the first entry (matching Array.prototype.find).
+      const targetRef = state.coldDirectory.get("indexed-0")!;
+      const rawRow = storage.db
+        .prepare("SELECT p FROM coldv WHERE segment_id = ?")
+        .get(targetRef.segmentId) as { p: string };
+      const parsed = JSON.parse(rawRow.p) as {
+        bucket: number;
+        items: Array<{ id: string; dseq: number; visit: unknown }>;
+      };
+      const firstEntry = parsed.items.find((item) => item.id === "indexed-0")!;
+      parsed.items.push({
+        id: "indexed-0",
+        dseq: 999_999,
+        visit: firstEntry.visit,
+      });
+      storage.db
+        .prepare("UPDATE coldv SET p = ? WHERE segment_id = ?")
+        .run(JSON.stringify(parsed), targetRef.segmentId);
+
+      const dupReader = new ColdVisitReader(storage);
+      const loaded = dupReader.read("indexed-0", targetRef);
+      expect(loaded.pageview.visitId).toBe("indexed-0");
+      expect(loaded.lastSeq).toBe(targetRef.dseq);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("scales JSON.stringify and TextEncoder.encode linearly with demoted visit count", () => {
+    function measure(count: number) {
+      const specs = Array.from({ length: count }, (_, i) => ({
+        id: `scale-${i}`,
+        startedAt: T + i,
+        pathname: `/page/${i}`,
+      }));
+      const { storage, state } = setupVisits(specs);
+      let stringifyCalls = 0;
+      let stringifyChars = 0;
+      let encodeCalls = 0;
+      let encodeBytes = 0;
+      const origStringify = JSON.stringify;
+      const origEncode = TextEncoder.prototype.encode;
+      const stringifySpy = vi
+        .spyOn(JSON, "stringify")
+        .mockImplementation((...args: Parameters<typeof JSON.stringify>) => {
+          const result = origStringify.apply(JSON, args);
+          stringifyCalls += 1;
+          stringifyChars += result ? result.length : 0;
+          return result;
+        });
+      const encodeSpy = vi
+        .spyOn(TextEncoder.prototype, "encode")
+        .mockImplementation(function (this: TextEncoder, input?: string) {
+          const result = origEncode.call(this, input);
+          encodeCalls += 1;
+          encodeBytes += result.byteLength;
+          return result;
+        });
+      try {
+        writeColdDemotion(
+          storage,
+          state,
+          specs.map((s) => s.id),
+          T + count + IDLE,
+        );
+        return { stringifyCalls, stringifyChars, encodeCalls, encodeBytes };
+      } finally {
+        stringifySpy.mockRestore();
+        encodeSpy.mockRestore();
+        storage.close();
+      }
+    }
+
+    const small = measure(20);
+    const large = measure(80);
+    // 4x visits should scale call counts and total serialized/encoded payload linearly (~4x, well below quadratic 16x).
+    expect(small.stringifyCalls).toBeLessThanOrEqual(25);
+    expect(large.stringifyCalls).toBeLessThanOrEqual(85);
+    expect(large.stringifyCalls / small.stringifyCalls).toBeLessThan(5);
+    expect(large.encodeCalls / small.encodeCalls).toBeLessThan(5);
+    expect(large.stringifyChars / small.stringifyChars).toBeLessThan(5);
+    expect(large.encodeBytes / small.encodeBytes).toBeLessThan(5);
   });
 });
