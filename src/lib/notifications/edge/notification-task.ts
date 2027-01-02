@@ -41,6 +41,7 @@ import { normalizeNotificationSeverity } from "@/lib/notifications/message-types
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 
+import { queueChannelDeliveries } from "./channel-deliveries";
 import { loadNotificationChart } from "./chart-data";
 import { notificationRecipientRows } from "./database-projections";
 import { deliverNotificationMessage } from "./delivery";
@@ -51,8 +52,7 @@ import {
 import {
   readLiveInsightsForRule,
   readLiveInsightsWindow,
-  readLiveReceipts,
-  readToldInsights,
+  readUnheardInsights,
 } from "./insight-rule";
 import {
   createNotificationMessage,
@@ -85,6 +85,8 @@ export interface NotificationTaskSummary {
   rulesSkipped: number;
   rulesTriggered: number;
   messagesCreated: number;
+  /** Channels that have something to be sent. */
+  channelsQueued: number;
   inAppCreated: number;
   emailAttempted: number;
   emailSent: number;
@@ -103,6 +105,7 @@ function emptySummary(startedAt: number): NotificationTaskSummary {
     rulesSkipped: 0,
     rulesTriggered: 0,
     messagesCreated: 0,
+    channelsQueued: 0,
     inAppCreated: 0,
     emailAttempted: 0,
     emailSent: 0,
@@ -166,28 +169,20 @@ async function recipientDrafts(
   const recipients = await resolveNotificationRecipients(env, rule);
   if (!insights || recipients.length === 0)
     return recipients.map((user) => ({ user, draft: message }));
-  const isLive = "liveUpTo" in insights;
-  const heard = isLive
-    ? { liveUpTo: insights.liveUpTo }
-    : { upTo: insights.upTo };
-  const told = await readToldInsights(
+  const unheard = await readUnheardInsights(
     env,
     rule,
-    isLive ? insights.since : undefined,
+    insights,
+    "user",
     pendingDelivery?.messageId,
   );
-  const toldLive = isLive ? null : insights.toldLive;
-  const receipts =
-    toldLive && toldLive.size > 0
-      ? await readLiveReceipts(env, rule, Math.floor(appNow() / 1000))
-      : null;
+  const heard =
+    "liveUpTo" in insights
+      ? { liveUpTo: insights.liveUpTo }
+      : { upTo: insights.upTo };
   return recipients.flatMap((user) => {
-    const items = insights.items.filter(
-      ({ siteId, changeId, insightId = "" }) =>
-        canAccessMemberSite(user.siteIds ?? [], siteId) &&
-        changeId > (told.get(user.id) ?? 0) &&
-        (receipts?.get(user.id)?.get(insightId) ?? 0) <
-          (toldLive?.get(insightId) ?? Infinity),
+    const items = unheard(user.id).filter(({ siteId }) =>
+      canAccessMemberSite(user.siteIds ?? [], siteId),
     );
     const draft = insightMessageDraft(rule, items, heard);
     return draft ? [{ user, draft }] : [];
@@ -218,6 +213,8 @@ interface TriggeredRun {
   pendingDelivery?: PendingNotificationDelivery;
   /** True when earlier rules already made progress in this invocation. */
   canStopBeforeFirstRecipient?: boolean;
+  /** Names this triggering; a run that is done again names it the same. */
+  eventKey: string;
 }
 
 /** Typical D1 operations per recipient (insert + read message, update + read delivery). */
@@ -225,6 +222,8 @@ const ESTIMATED_RECIPIENT_SUBREQUESTS = 4;
 
 interface DeliverMessagesResult {
   readonly messages: NotificationMessage[];
+  /** Whether anybody, a person or a channel, is told. */
+  readonly told: boolean;
   readonly stopped: boolean;
   readonly stopReason?: ScheduledTaskStopReason;
   readonly lastUserId?: string;
@@ -395,18 +394,20 @@ async function createAndDeliverMessages(
   const recipients = lastUserId
     ? allRecipients.filter(({ user }) => user.id > lastUserId!)
     : allRecipients;
-  if (allRecipients.length === 0) {
+  const hasChannels = (rule.recipient.channels?.length ?? 0) > 0;
+  if (allRecipients.length === 0 && !hasChannels) {
     summary.rulesSkipped += 1;
     await context.logger.warn(
       "notification_rule_skipped",
       "Notification rule has no recipients",
       { ruleId: rule.id, recipientMode: rule.recipient.mode },
     );
-    return { messages: [], stopped: false };
+    return { messages: [], told: false, stopped: false };
   }
-  if (recipients.length === 0) {
+  if (recipients.length === 0 && !hasChannels) {
     return {
       messages: [],
+      told: false,
       stopped: false,
       ...(lastUserId ? { lastUserId } : {}),
     };
@@ -430,6 +431,7 @@ async function createAndDeliverMessages(
   if (context.shouldStop?.()) {
     return {
       messages,
+      told: false,
       stopped: true,
       ...(lastUserId ? { lastUserId } : {}),
       batchId,
@@ -440,6 +442,12 @@ async function createAndDeliverMessages(
   const course = await chartFor(input);
   // Everybody who reads the same language gets the same sentences.
   const overviews = new Map<Locale, { overview?: string[] }>();
+  const overviewIn = async (locale: Locale) => {
+    const overview =
+      overviews.get(locale) ?? (await overviewFor(input, locale));
+    overviews.set(locale, overview);
+    return overview;
+  };
   let stopped = false;
   let stopReason: ScheduledTaskStopReason | undefined;
   let deliveredCount = 0;
@@ -491,9 +499,7 @@ async function createAndDeliverMessages(
       }
       if (!createdMessage || (!alreadyDelivered && evaluation.insights)) {
         const locale = resolveNotificationLocale(user.preferredLocale);
-        const overview =
-          overviews.get(locale) ?? (await overviewFor(input, locale));
-        overviews.set(locale, overview);
+        const overview = await overviewIn(locale);
         const draft = { ...shared, data: { ...shared.data, ...overview } };
         const localized = buildLocalizedNotificationMessageFields({
           draft,
@@ -618,13 +624,68 @@ async function createAndDeliverMessages(
       throw error;
     }
   }
+  if (stopped) {
+    return {
+      messages,
+      told: messages.length > 0,
+      stopped: true,
+      ...(stopReason ? { stopReason } : {}),
+      ...(lastUserId ? { lastUserId } : {}),
+      batchId,
+      ...(pendingDelivery ? { pendingDelivery } : {}),
+    };
+  }
+
+  // After the members: a run that fails on them queues nothing that the next
+  // interval would queue again.
+  let queued = 0;
+  if (hasChannels) {
+    if (context.shouldStop?.()) {
+      return {
+        messages,
+        told: messages.length > 0,
+        stopped: true,
+        ...(lastUserId ? { lastUserId } : {}),
+        batchId,
+      };
+    }
+    try {
+      queued = await queueChannelDeliveries(env, {
+        rule,
+        eventKey: input.eventKey,
+        evaluation,
+        ...course,
+        overviewFor: overviewIn,
+        retention,
+      });
+    } catch (error) {
+      if (isSubrequestLimitError(error)) {
+        return {
+          messages,
+          told: messages.length > 0,
+          stopped: true,
+          stopReason: "subrequest_limit",
+          ...(lastUserId ? { lastUserId } : {}),
+          batchId,
+        };
+      }
+      throw error;
+    }
+    summary.channelsQueued += queued;
+  }
+  if (allRecipients.length === 0 && queued === 0) {
+    summary.rulesSkipped += 1;
+    await context.logger.warn(
+      "notification_rule_skipped",
+      "Notification rule has no recipients",
+      { ruleId: rule.id, recipientMode: rule.recipient.mode },
+    );
+  }
   return {
     messages,
-    stopped,
-    ...(stopReason ? { stopReason } : {}),
+    told: messages.length > 0 || queued > 0,
+    stopped: false,
     ...(lastUserId ? { lastUserId } : {}),
-    ...(stopped ? { batchId } : {}),
-    ...(stopped && pendingDelivery ? { pendingDelivery } : {}),
   };
 }
 interface NotificationTickCheckpoint {
@@ -1002,6 +1063,7 @@ export async function runNotificationTick(
 
       summary.rulesTriggered += 1;
       const delivery = await createAndDeliverMessages({
+        eventKey: `${rule.id}:${rule.nextRunAt}`,
         env,
         context,
         rule,
@@ -1025,18 +1087,13 @@ export async function runNotificationTick(
         activeTriggeredAt = effectiveTriggeredAt;
         activeEvaluation = triggeredEvaluation;
         activePendingDelivery = delivery.pendingDelivery;
-        activeDeliveredAny =
-          resumingDeliveredAny || delivery.messages.length > 0;
+        activeDeliveredAny = resumingDeliveredAny || delivery.told;
         stoppedReason =
           context.shouldStop?.() ?? delivery.stopReason ?? "time_limit";
         break;
       }
       if (isResumingActive) clearActiveRule();
-      if (
-        delivery.messages.length === 0 &&
-        !resumingDeliveredAny &&
-        !resumingUserId
-      ) {
+      if (!delivery.told && !resumingDeliveredAny && !resumingUserId) {
         // Nobody was told, so the rule must not remember having reported it.
         // Insights are only for who was there to hear about them.
         await advanceNotificationRuleSchedule(env, {
@@ -1226,6 +1283,7 @@ export async function sendLiveInsightsWithProgress(
         break;
       }
       const delivery = await createAndDeliverMessages({
+        eventKey: `${rule.id}:live:${liveUpTo}`,
         env,
         context,
         rule,
@@ -1385,7 +1443,8 @@ export async function runNotificationRuleManually(input: {
   }
 
   summary.rulesTriggered = 1;
-  const { messages } = await createAndDeliverMessages({
+  const { messages, told } = await createAndDeliverMessages({
+    eventKey: `${rule.id}:manual:${crypto.randomUUID()}`,
     env,
     context,
     rule,
@@ -1398,7 +1457,7 @@ export async function runNotificationRuleManually(input: {
   });
   await applyNotificationRuleManualRunResult(
     env,
-    messages.length === 0
+    !told
       ? {
           rule,
           checkedAt,

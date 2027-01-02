@@ -3453,6 +3453,9 @@ notificationCenter:
   preferencesSaveFailed: 儲存通知偏好失敗。
   detailFields: {}
 notificationEmail:
+  channelTest:
+    title: InsightFlare 測試訊息
+    text: 此管道可以接收通知。本訊息不包含任何網站資料。
   common:
     brand: InsightFlare
     date: 日期

@@ -3450,6 +3450,9 @@ notificationCenter:
   preferencesSaveFailed: 保存通知偏好失败。
   detailFields: {}
 notificationEmail:
+  channelTest:
+    title: InsightFlare 测试消息
+    text: 此渠道可以接收通知。本消息不包含任何站点数据。
   common:
     brand: InsightFlare
     date: 日期

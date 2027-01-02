@@ -405,6 +405,45 @@ CREATE INDEX idx_notification_channels_team
 CREATE INDEX idx_notification_channels_user
   ON notification_channels(user_id, enabled);
 
+CREATE TABLE notification_deliveries (
+  id TEXT PRIMARY KEY,
+  -- One logical triggering of a rule; a run that is done again adds nothing.
+  event_key TEXT NOT NULL,
+  team_id TEXT NOT NULL,
+  -- Neither rule nor channel is a foreign key: the record outlives both.
+  rule_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  -- Nothing queued for an old target goes to a new one.
+  target_version INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN (
+      'pending', 'sending', 'accepted', 'failed', 'unknown', 'canceled'
+    )),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL,
+  lease_token TEXT,
+  lease_until INTEGER,
+  result_json TEXT NOT NULL DEFAULT '{}',
+  type TEXT NOT NULL,
+  content_json TEXT NOT NULL,
+  data_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_notification_deliveries_due
+  ON notification_deliveries(status, next_attempt_at);
+CREATE UNIQUE INDEX idx_notification_deliveries_event
+  ON notification_deliveries(event_key, channel_id);
+CREATE INDEX idx_notification_deliveries_expires
+  ON notification_deliveries(expires_at);
+CREATE INDEX idx_notification_deliveries_rule
+  ON notification_deliveries(rule_id, created_at);
+CREATE INDEX idx_notification_deliveries_team
+  ON notification_deliveries(team_id, created_at);
+
 CREATE TABLE notification_messages (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL,
@@ -1096,4 +1135,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0069_site_insight_handling.sql'),
   ('0070_expand_dashboard_config_limit.sql'),
   ('0071_seed_site_insights_schedule_state.sql'),
-  ('0072_notification_channels.sql');
+  ('0072_notification_channels.sql'),
+  ('0073_notification_deliveries.sql');

@@ -22,7 +22,10 @@ const STALE_RUNNING_MS = 6 * 60 * 60 * 1000;
 async function deleteExpiredInBatches(
   context: ScheduledTaskContext,
   table:
-    "scheduled_task_run_logs" | "scheduled_task_runs" | "notification_messages",
+    | "scheduled_task_run_logs"
+    | "scheduled_task_runs"
+    | "notification_messages"
+    | "notification_deliveries",
 ): Promise<number> {
   let deleted = 0;
   for (let batch = 0; batch < MAX_DELETE_BATCHES_PER_TABLE; batch += 1) {
@@ -142,8 +145,17 @@ export async function runDatabaseMaintenance(
     context,
     "notification_messages",
   );
+  const deliveriesDeleted = await deleteExpiredInBatches(
+    context,
+    "notification_deliveries",
+  );
 
-  const deleted = { logsDeleted, runsDeleted, notificationsDeleted };
+  const deleted = {
+    logsDeleted,
+    runsDeleted,
+    notificationsDeleted,
+    deliveriesDeleted,
+  };
   let stopped = context.shouldStop?.();
   if (stopped) return stoppedOutcome(context, deleted, stopped);
 

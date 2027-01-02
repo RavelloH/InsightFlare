@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
@@ -11,6 +11,7 @@ import {
   createNotificationChannel,
   deleteNotificationChannel,
   listNotificationChannels,
+  testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
 import {
@@ -135,6 +136,7 @@ describe("notification channels", () => {
       "https://[::1]/",
       "https://nas.local/",
       "https://user:pass@hooks.example.com/",
+      "https://hooks.example.com:22/",
     ]) {
       await expect(webhook({ config: { url } })).rejects.toThrow("config.url");
     }
@@ -258,6 +260,35 @@ describe("notification channels", () => {
     } as unknown as D1Database;
     await expect(ruleWith([channel.id])).rejects.toThrow("FOREIGN KEY");
     expect(stored("SELECT id FROM notification_rules")).toEqual([]);
+  });
+
+  it("tests a saved channel for its managers, once a minute", async () => {
+    const channel = await webhook({ locale: "zh" });
+    const kv = new Map<string, string>();
+    env.SITE_SETTINGS_KV = {
+      get: async (key: string) => kv.get(key) ?? null,
+      put: async (key: string, value: string) => void kv.set(key, value),
+    } as unknown as KVNamespace;
+    const fetched = vi.fn(
+      async (_url: string, _init: RequestInit) => new Response("ok"),
+    );
+    vi.stubGlobal("fetch", fetched);
+
+    await expect(
+      testNotificationChannel(env, other, channel.id),
+    ).rejects.toThrow("Forbidden");
+    await expect(
+      testNotificationChannel(env, owner, channel.id),
+    ).resolves.toEqual({ outcome: "accepted", status: 200 });
+    await expect(
+      testNotificationChannel(env, owner, channel.id),
+    ).rejects.toThrow("Wait a minute");
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetched.mock.calls[0]![1].body as string)).toMatchObject({
+      type: "test",
+      title: "InsightFlare 测试消息",
+    });
+    vi.unstubAllGlobals();
   });
 
   it("never lets a rule refer to another team's channel", async () => {

@@ -10,7 +10,10 @@ import {
   handleLoginTurnstileConfigAdmin,
   handleLoginTurnstileTestAdmin,
 } from "@/lib/edge/admin/auth/login-turnstile";
-import { handleNotificationChannelsAdmin } from "@/lib/edge/admin/notifications/channels";
+import {
+  handleNotificationChannelsAdmin,
+  handleNotificationChannelTestAdmin,
+} from "@/lib/edge/admin/notifications/channels";
 import {
   handleNotificationEmailConfigAdmin,
   handleNotificationEmailTestAdmin,
@@ -108,6 +111,8 @@ export async function executeRealAdminService(
       return handleNotificationEmailPreviewAdmin(request, env, url);
     case "notification-channels":
       return handleNotificationChannelsAdmin(request, env, url);
+    case "notification-channels/test":
+      return handleNotificationChannelTestAdmin(request, env);
     case "notification-rules":
       return handleNotificationRulesAdmin(request, env, url);
     case "notification-rules/preview":
