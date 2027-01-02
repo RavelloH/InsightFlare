@@ -405,6 +405,7 @@ export async function queryRevenueReportFromD1(
   conversion: RevenueConversion | null,
   reporting: RevenueReporting,
   currency?: string,
+  countBuckets = false,
 ): Promise<RevenueReport> {
   const buckets = interval ? buildTimeBuckets(window, interval) : [];
   const bucket = interval
@@ -463,7 +464,7 @@ GROUP BY 1, 2, 3, 4`,
         )
       : null,
     isFiltered(filters) ? null : diagnostics(),
-    interval && countsVisitors(filters)
+    countBuckets && interval && countsVisitors(filters)
       ? queryTrendAggregate(env, siteId, window, interval, filters).then(
           ({ value }) => {
             const counted = new Map(
