@@ -15,6 +15,7 @@ import {
   sort,
   update,
 } from "@/lib/db";
+import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
@@ -35,7 +36,10 @@ import {
   readChannelForSending,
 } from "./channel-store";
 import type { NotificationSendResult } from "./outbound";
-import { getNotificationRule } from "./rule-store";
+import {
+  getNotificationRule,
+  resolveNotificationRecipients,
+} from "./rule-store";
 
 const ATTEMPTS = 4;
 const BATCH = 50;
@@ -186,27 +190,46 @@ async function destination(env: Env, delivery: Delivery, now: number) {
     !rule ||
     rule.teamId !== delivery.teamId ||
     // A rule that is off can still be run by hand.
-    (!rule.enabled && !delivery.eventKey.includes(":manual:")) ||
-    !rule.recipient.channels?.includes(delivery.channelId)
+    (!rule.enabled && !delivery.eventKey.includes(":manual:"))
   ) {
     return { reason: "rule_changed" };
   }
   const channel = await readChannelForSending(env, delivery.channelId);
   if (
     !channel ||
-    channel.teamId !== delivery.teamId ||
     !channel.enabled ||
     channel.targetVersion !== delivery.targetVersion
   ) {
     return { reason: "channel_changed" };
   }
+  // The sites the owner of a personal channel may see; empty means all.
+  let readable: string[] = [];
+  if (channel.userId) {
+    if (channel.teamIds && !channel.teamIds.includes(delivery.teamId)) {
+      return { reason: "out_of_scope" };
+    }
+    // They have to be told by this rule still.
+    const owner = (await resolveNotificationRecipients(env, rule)).find(
+      ({ id }) => id === channel.userId,
+    );
+    if (!owner) return { reason: "recipient_changed" };
+    readable = owner.siteIds ?? [];
+  } else if (
+    channel.teamId !== delivery.teamId ||
+    !rule.recipient.channels?.includes(delivery.channelId)
+  ) {
+    return { reason: "rule_changed" };
+  }
   const { siteIds } = safeParseRecord(delivery.contentJson);
   const own = await teamSites(env, delivery.teamId);
   if (
     !Array.isArray(siteIds) ||
+    // No sites named means numbers of all of them.
+    (siteIds.length === 0 && channel.siteIds !== null) ||
     !siteIds.every(
       (id: string) =>
         own.has(id) &&
+        canAccessMemberSite(readable, id) &&
         (channel.siteIds === null || channel.siteIds.includes(id)),
     )
   ) {
