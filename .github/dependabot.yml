@@ -31,3 +31,17 @@ updates:
       - dependency-name: "*"
         update-types:
           - version-update:semver-major
+
+  # Node and workerd, pinned in the Dockerfile. CI runs the full Docker E2E for
+  # these pull requests and starts the new image with a volume of the old one.
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: monthly
+      time: "10:00"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major

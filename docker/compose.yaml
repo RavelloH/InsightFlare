@@ -1,6 +1,6 @@
 services:
   insightflare:
-    image: insightflare
+    image: ${INSIGHTFLARE_IMAGE:-insightflare}
     build:
       context: ..
       dockerfile: docker/Dockerfile
