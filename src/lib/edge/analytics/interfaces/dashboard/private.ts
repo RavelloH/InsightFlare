@@ -254,6 +254,7 @@ export function executePrivateQuery(
   if (
     input.pathname === "revenue-report" ||
     input.pathname === "revenue-breakdown" ||
+    input.pathname === "revenue-distribution" ||
     input.pathname === "revenue-orders"
   ) {
     const operation = input.pathname;

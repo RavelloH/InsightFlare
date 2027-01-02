@@ -151,6 +151,7 @@ export type QueryOperation =
   | "revenue-report"
   | "revenue-breakdown"
   | "revenue-currency-breakdown"
+  | "revenue-distribution"
   | "revenue-orders"
   | "attribution-report"
   | "attribution-paths"

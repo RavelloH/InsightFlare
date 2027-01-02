@@ -8,6 +8,7 @@ import type {
   AttributionReport,
 } from "@/lib/attribution/report";
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
+import type { RevenueOrderDistribution } from "@/lib/revenue/distribution";
 import type {
   RevenueBreakdown,
   RevenueBreakdownTrend,
@@ -278,6 +279,12 @@ export interface RevenueCurrencyBreakdownQuery extends BaseQuery {
   readonly convert?: string;
   /** Values to list for each currency. */
   readonly limit: number;
+}
+
+export interface RevenueDistributionQuery extends BaseQuery {
+  readonly currency: string;
+  /** Convert all orders to `currency` instead of selecting those in it. */
+  readonly convert: boolean;
 }
 
 export interface RevenueOrdersQuery extends BaseQuery {
@@ -594,6 +601,10 @@ export interface CanonicalOperationMap {
   readonly "revenue-currency-breakdown": {
     readonly query: RevenueCurrencyBreakdownQuery;
     readonly result: RevenueCurrencyBreakdown;
+  };
+  readonly "revenue-distribution": {
+    readonly query: RevenueDistributionQuery;
+    readonly result: RevenueOrderDistribution;
   };
   readonly "revenue-orders": {
     readonly query: RevenueOrdersQuery;

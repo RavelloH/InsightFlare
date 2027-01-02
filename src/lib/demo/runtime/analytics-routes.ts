@@ -45,6 +45,7 @@ import {
 } from "@/lib/demo/realtime/journeys";
 import {
   generateDemoRevenueBreakdown,
+  generateDemoRevenueDistribution,
   generateDemoRevenueOrders,
   generateDemoRevenueReport,
 } from "@/lib/demo/realtime/revenue";
@@ -339,6 +340,8 @@ export function handleDemoAnalyticsRoutes(
       return generateDemoRevenueReport(siteId, params);
     if (path.endsWith("/revenue-breakdown"))
       return generateDemoRevenueBreakdown(siteId, params);
+    if (path.endsWith("/revenue-distribution"))
+      return generateDemoRevenueDistribution(siteId, params);
     if (path.endsWith("/revenue-orders"))
       return generateDemoRevenueOrders(siteId, params);
   }

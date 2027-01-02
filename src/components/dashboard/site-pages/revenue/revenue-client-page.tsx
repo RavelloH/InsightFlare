@@ -53,6 +53,7 @@ import {
   useReportCurrency,
 } from "./revenue-currency";
 import { RevenueCurrencyPicker } from "./revenue-currency-picker";
+import { RevenueDistributionSection } from "./revenue-distribution-section";
 import { RevenueGuide } from "./revenue-guide";
 import { REVENUE_KINDS, revenueKindLabel } from "./revenue-kinds";
 import { createRevenueMetricItems } from "./revenue-metrics";
@@ -405,6 +406,17 @@ export function RevenueClientPage({
         countsVisitors={typeof report?.visitors === "number"}
         enabled={queryReady && Boolean(currency)}
         onSelect={selectRow}
+      />
+      <RevenueDistributionSection
+        locale={locale}
+        messages={messages}
+        siteId={siteId}
+        window={window}
+        filters={filters}
+        currency={currency}
+        converted={converted}
+        exponent={exponent}
+        enabled={queryReady && Boolean(currency)}
       />
       <RevenueOrdersSection
         locale={locale}

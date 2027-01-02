@@ -27,6 +27,7 @@ import { fetchEventRecordDetail } from "@/lib/dashboard/client/data/index";
 import {
   fetchRevenueBreakdown,
   fetchRevenueBreakdownTrend,
+  fetchRevenueDistribution,
   fetchRevenueOrders,
   fetchRevenueReport,
 } from "@/lib/dashboard/client/data/revenue";
@@ -41,6 +42,7 @@ vi.mock("@/lib/dashboard/client/data/revenue", () => ({
   fetchRevenueReport: vi.fn(),
   fetchRevenueBreakdown: vi.fn(),
   fetchRevenueBreakdownTrend: vi.fn(),
+  fetchRevenueDistribution: vi.fn(),
   fetchRevenueOrders: vi.fn(),
 }));
 vi.mock("@/lib/dashboard/client/data/index", async (original) => ({
@@ -651,6 +653,37 @@ describe("RevenueClientPage", () => {
       expect.objectContaining({ currency: "USD", dimension: "channel" }),
     );
     await shows("3.00");
+  });
+
+  it("reads the order amounts only once they are opened", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd]));
+    vi.mocked(fetchRevenueDistribution).mockResolvedValue({
+      currency: "USD",
+      orders: 4,
+      p50Minor: 300,
+      p90Minor: 1200,
+      minimumMinor: 100,
+      maximumMinor: 1200,
+      bands: [
+        { fromMinor: 100, toMinor: 200, orders: 3 },
+        { fromMinor: 1000, toMinor: 2000, orders: 1 },
+      ],
+    });
+    await render();
+    expect(fetchRevenueDistribution).not.toHaveBeenCalled();
+    const toggle = Array.from(
+      container.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((item) => item.textContent === labels.distribution)!;
+    await act(async () => toggle.click());
+    await shows("12.00");
+    expect(container.textContent).toContain("1.00 – <2.00");
+    expect(container.textContent).toContain("75%");
+    expect(fetchRevenueDistribution).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", converted: false }),
+    );
   });
 
   it("reads the currency from the address", async () => {
