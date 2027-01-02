@@ -3462,6 +3462,13 @@ notificationCenter:
   preferencesSaveFailed: 保存通知偏好失败。
   detailFields: {}
 notificationEmail:
+  channelAlert:
+    title: InsightFlare 提醒
+    text: 有一条通知规则被触发，请打开 InsightFlare 查看。
+  channelInsights:
+    title: 洞察更新
+    titleSite: "{site}：洞察更新"
+    text: 洞察 {count} 条，请打开 InsightFlare 查看。
   channelTest:
     title: InsightFlare 测试消息
     text: 此渠道可以接收通知。本消息不包含任何站点数据。
