@@ -224,7 +224,8 @@ function retryDelay(
   // Webhooks and Resend can tell a repeated delivery by its id.
   const again =
     result.outcome === "retryable" ||
-    (result.outcome === "unknown" && provider !== "telegram");
+    (result.outcome === "unknown" &&
+      (provider === "webhook" || provider === "email"));
   if (!again || attempt >= ATTEMPTS) return null;
   const backoff = FIRST_RETRY_SECONDS * 2 ** (attempt - 1);
   return Math.min(

@@ -200,21 +200,24 @@ export function channelContentBlocks({
 export function fitNotificationText(
   blocks: readonly string[],
   limit: number,
+  size: (text: string) => number = (text) => text.length,
 ): string {
   const ending = "\n\n…";
   let text = "";
   for (const [index, block] of blocks.entries()) {
     const next = text ? `${text}\n\n${block}` : block;
     const isLast = index === blocks.length - 1;
-    if (next.length <= limit - (isLast ? 0 : ending.length)) {
+    if (size(next) <= limit - (isLast ? 0 : size(ending))) {
       text = next;
       continue;
     }
     if (text) return `${text}${ending}`;
     // Not even the first one fits; cut between characters, not within.
     let cut = "";
+    let used = size("…");
     for (const character of block) {
-      if (cut.length + character.length >= limit) break;
+      used += size(character);
+      if (used > limit) break;
       cut += character;
     }
     return `${cut}…`;
