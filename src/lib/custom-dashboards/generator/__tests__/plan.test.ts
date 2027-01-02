@@ -501,6 +501,8 @@ describe("an event of names and places", () => {
     expect(JSON.stringify(table.recipe.styles)).toContain(
       '"valueDisplay":"link"',
     );
+    // Long names are cut off in one column.
+    expect(table.fills).toEqual(["bigCube"]);
   });
 });
 

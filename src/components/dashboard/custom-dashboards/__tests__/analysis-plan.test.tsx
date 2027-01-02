@@ -251,6 +251,34 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("lets a field be taken back after all of them were chosen", async () => {
+  const names = ["a", "b", "c"];
+  const rows = Array.from({ length: 30 }, (_, index) => ({
+    link: names[index % 3],
+    target: `https://${[7, 8, 9][index % 3]}.example.net`,
+    form: ["path", "host"][index % 2],
+  }));
+  READS.links = {
+    ...READS.payment!,
+    fields: fieldsOf(rows),
+    context: {
+      ...READS.payment!.context,
+      records: 30,
+      twins: [["/link", "/target"]],
+    },
+  };
+  await act(async () => root.render(<Page name="links" active />));
+  const chosen = () =>
+    design
+      .plan!.fields.splits.filter((choice) => choice.chosen)
+      .map(({ path }) => path);
+  expect(chosen()).toEqual(["/form", "/link"]);
+  await press("target");
+  expect(chosen()).toEqual(["/form", "/link", "/target"]);
+  await press("target");
+  expect(chosen()).toEqual(["/form", "/link"]);
+});
+
 it("says where the records speak against an answer", async () => {
   const rows = Array.from({ length: 40 }, (_, index) => ({
     seconds: [60, 300][index % 2],

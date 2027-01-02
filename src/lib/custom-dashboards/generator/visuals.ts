@@ -273,9 +273,11 @@ export function displaysOf(
       : [...bars, ...line, ...areas];
   }
 
+  // One column has no room for long names, which only a gap is worse than.
+  const wide = bound.length > 1 || longest > SHORT_LABEL * 2;
   const table = display(
     "table",
-    bound.length > 1 || longest > SHORT_LABEL * 2
+    wide
       ? ["bigCube", "tall", "fat"]
       : rows > LOW_ROWS
         ? ["tall", "bigCube", "fat"]
@@ -285,6 +287,7 @@ export function displaysOf(
       options: split ? { shading: "hide" } : {},
       styles: headed,
     },
+    wide ? { fills: ["bigCube"] } : {},
   );
   // Amounts in two currencies are no longer or shorter than each other.
   if (split) return table;

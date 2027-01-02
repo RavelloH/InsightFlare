@@ -231,8 +231,6 @@ function FieldChoices({
 }) {
   const choices = design.plan!.fields[kind];
   const chosen = choices.filter((choice) => choice.chosen);
-  // With everything in use there is nothing to choose.
-  if (chosen.length === choices.length) return null;
   return (
     <fieldset className="min-w-0 space-y-2">
       <legend className="contents">
@@ -348,7 +346,9 @@ export function PlanQuestions({
       (kind === "numbers"
         ? offered.includes("numbers") || offered.includes("states")
         : offered.includes("categories")) &&
-      plan.fields[kind].some(({ chosen }) => !chosen),
+      // With everything in use there is nothing to choose, only to take back.
+      (design.pickedFields(kind) ||
+        plan.fields[kind].some(({ chosen }) => !chosen)),
   );
   return (
     <div className="space-y-6">
