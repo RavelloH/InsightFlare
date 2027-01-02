@@ -23,7 +23,8 @@ export function useNotificationChannels(userId: string, teamId?: string) {
   return {
     enabled: query.data?.enabled ?? false,
     channels: query.data?.channels ?? [],
-    failed: query.isError,
+    loading: query.isPending,
+    failed: query.isError && !query.data,
     reload: () => queryClient.invalidateQueries({ queryKey }),
   };
 }

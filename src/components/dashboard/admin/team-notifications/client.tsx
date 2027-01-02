@@ -714,34 +714,17 @@ function TeamNotificationsClientContent({
         </ResponsiveDialogContent>
       </ResponsiveDialog>
 
-      <AutoResizer initial duration={0.2}>
-        <AutoTransition
-          transitionKey={
-            channels.failed
-              ? "failed"
-              : channels.enabled || channels.channels.length > 0
-                ? "channels"
-                : "hidden"
-          }
-          duration={0.2}
-        >
-          {channels.failed ? (
-            <p className="text-sm text-destructive">
-              {messages.notificationChannels.loadFailed}
-            </p>
-          ) : channels.enabled || channels.channels.length > 0 ? (
-            <NotificationChannelsCard
-              locale={locale}
-              messages={messages}
-              teamId={teamId}
-              sites={sites}
-              channels={channels.channels}
-              enabled={channels.enabled}
-              reload={channels.reload}
-            />
-          ) : null}
-        </AutoTransition>
-      </AutoResizer>
+      <NotificationChannelsCard
+        locale={locale}
+        messages={messages}
+        teamId={teamId}
+        sites={sites}
+        channels={channels.channels}
+        enabled={channels.enabled}
+        loading={channels.loading}
+        failed={channels.failed}
+        reload={channels.reload}
+      />
 
       <ResponsiveDialog
         open={previewDialogOpen}

@@ -167,17 +167,33 @@ describe("the personal channels", () => {
     expect(document.body.textContent).toContain(copy.lastDelivery.none);
   });
 
-  it("stays away while switched off with nothing saved", async () => {
+  it("shows its frame while the channels are loading", async () => {
+    request.mockImplementation((() => new Promise(() => {})) as never);
+    await render();
+    expect(document.body.textContent).toContain(copy.title);
+    expect(document.body.textContent).toContain(messages.common.loading);
+    expect(named(copy.add)[0]).toHaveProperty("disabled", true);
+  });
+
+  it("offers to add the first channel", async () => {
+    list = { enabled: true, channels: [] };
+    await render();
+    expect(document.body.textContent).toContain(copy.empty);
+    await click(copy.add, -1);
+    expect(document.body.textContent).toContain(copy.createTitle);
+  });
+
+  it("goes away while switched off with nothing saved", async () => {
     list = { enabled: false, channels: [] };
     await render();
-    expect(document.body.textContent).toBe("");
+    await vi.waitFor(() => expect(document.body.textContent).toBe(""));
   });
 
   it("says when the channels cannot be loaded", async () => {
     request.mockRejectedValue(new Error("down"));
     await render();
     await vi.waitFor(() =>
-      expect(document.body.textContent).toBe(copy.loadFailed),
+      expect(document.body.textContent).toContain(copy.loadFailed),
     );
   });
 
