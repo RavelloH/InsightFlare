@@ -88,7 +88,7 @@ describe("demo retention breakdown and cell visitors", () => {
     const total = (cohorts: Cohort[]) =>
       cohorts.reduce((sum, cohort) => sum + cohort.size, 0);
     expect(total(users)).toBeLessThan(total(everyone));
-    for (const events of [{}, { startEvent: startKey() }]) {
+    for (const events of eventChoices()) {
       const [cohort] = report({
         ...PARAMS,
         ...events,
