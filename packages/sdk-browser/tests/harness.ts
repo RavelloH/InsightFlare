@@ -45,6 +45,7 @@ export interface LoadOptions {
   activationStart?: () => number;
   navigationStatus?: number;
   readyState?: "loading" | "complete";
+  hidden?: boolean;
   before?: (win: Window) => void;
   monotonicNow?: () => number;
   /** Simulate missing or changed fragment wiring after static assembly. */
@@ -167,7 +168,7 @@ export function load(
   });
   const doc = win.document;
   doc.title = "Start";
-  let visibility: "visible" | "hidden" = "visible";
+  let visibility: "visible" | "hidden" = opts.hidden ? "hidden" : "visible";
   Object.defineProperty(doc, "hidden", {
     configurable: true,
     get: () => visibility == "hidden",
