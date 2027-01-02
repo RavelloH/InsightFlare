@@ -263,6 +263,8 @@ flowchart TD
 
 **無料 Cloudflare アカウントで1日1万件以上のイベントを計測できた実績。** 実際の使用量はトラフィック、クエリ頻度、データ規模、プラン制限に依存します。
 
+**Workers Logs は既定でオフです。** アカウントのログ枠を消費しないよう、エラーログも記録しません。必要な場合はビルド変数 `INSIGHTFLARE_WORKERS_LOGS=1` を設定して再デプロイしてください。このリポジトリからデプロイすると、Cloudflare ダッシュボードで変更したログ設定は上書きされます。システムパフォーマンスは Analytics Engine を読み取るため、影響を受けません。
+
 [デプロイ構成・性能・コストについて](https://insightflare.net/ja/self-hosting?utm_source=github&utm_medium=referral&utm_campaign=website&utm_content=readme_cost)
 
 ## プライバシーとデータ所有

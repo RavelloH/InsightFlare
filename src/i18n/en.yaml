@@ -5363,7 +5363,7 @@ systemPerformance:
     phasesHint: "Phases can overlap, so they don't add up to the total."
     errorDiagnostics: "Error diagnostics"
     diagnosticId: "Diagnostic ID"
-    diagnosticHint: "Safe, bounded diagnostics. Use this ID to search Workers Logs; the corresponding log may have expired or been sampled out."
+    diagnosticHint: "Safe, bounded diagnostics. Use this ID to search Workers Logs; logs may be off, expired or sampled out."
     errorMessageUnavailable: "The original error message cannot be safely included in Analytics Engine."
     fingerprint: "Error fingerprint"
     errorStack: "Stack frames (recorded locations)"

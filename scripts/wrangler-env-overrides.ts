@@ -45,6 +45,15 @@ const KNOWN_VAR_KEYS = [
   "DISABLE_CRON_TASKS",
 ] as const;
 
+const WORKERS_LOGS_KEY = "INSIGHTFLARE_WORKERS_LOGS";
+
+function switchValue(name: string, value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "on"].includes(normalized)) return true;
+  if (["0", "false", "off"].includes(normalized)) return false;
+  throw new Error(`${name} must be 1 or 0`);
+}
+
 function normalizeEnvName(value: string): string {
   return value.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
 }
@@ -94,10 +103,14 @@ function envTablePrefix(wranglerEnv: string | undefined): string {
   return wranglerEnv ? `env.${wranglerEnv}.` : "";
 }
 
+function tomlValue(value: string | boolean): string {
+  return typeof value === "boolean" ? String(value) : tomlString(value);
+}
+
 function replaceKeyLine(
   line: string,
   key: string,
-  value: string,
+  value: string | boolean,
 ): string | null {
   const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = line.match(
@@ -107,7 +120,7 @@ function replaceKeyLine(
   const suffix = match[3] ?? "";
   const commentGap =
     /\s$/.test(match[2] ?? "") && suffix.startsWith("#") ? " " : "";
-  return `${match[1]}${tomlString(value)}${commentGap}${suffix}`;
+  return `${match[1]}${tomlValue(value)}${commentGap}${suffix}`;
 }
 
 function findTableRange(
@@ -137,14 +150,14 @@ function upsertKeyInTable(
   content: string,
   header: string,
   key: string,
-  value: string,
+  value: string | boolean,
 ): string {
   const lines = content.split("\n");
   const range = findTableRange(lines, header);
 
   if (!range) {
     const separator = content.endsWith("\n") ? "\n" : "\n\n";
-    return `${content}${separator}${header}\n${key} = ${tomlString(value)}\n`;
+    return `${content}${separator}${header}\n${key} = ${tomlValue(value)}\n`;
   }
 
   const [start, end] = range;
@@ -157,7 +170,7 @@ function upsertKeyInTable(
     }
   }
 
-  lines.splice(end, 0, `${key} = ${tomlString(value)}`);
+  lines.splice(end, 0, `${key} = ${tomlValue(value)}`);
   return lines.join("\n");
 }
 
@@ -336,6 +349,21 @@ export function applyWranglerEnvOverrides(
       value,
     );
     applied.push(`${tableHeader(prefix, "vars")}.${key}`);
+  }
+
+  const workersLogs = envValue(
+    env,
+    candidateNames(wranglerEnv, [WORKERS_LOGS_KEY]),
+  );
+  if (workersLogs !== undefined) {
+    const header = tableHeader(prefix, "observability.logs");
+    nextContent = upsertKeyInTable(
+      nextContent,
+      header,
+      "enabled",
+      switchValue(WORKERS_LOGS_KEY, workersLogs),
+    );
+    applied.push(`${header}.enabled`);
   }
 
   const d1Name = envValue(

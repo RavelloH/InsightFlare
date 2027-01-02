@@ -5240,7 +5240,7 @@ systemPerformance:
     phasesHint: "各阶段可能重叠，总和不等于总耗时。"
     errorDiagnostics: "错误诊断"
     diagnosticId: "诊断 ID"
-    diagnosticHint: "仅展示受限的安全诊断信息。可使用此 ID 搜索 Workers Logs；对应日志可能已过期或未被采样保留。"
+    diagnosticHint: "仅展示受限的安全诊断信息。可使用此 ID 搜索 Workers Logs；对应日志可能未开启、已过期或未被采样保留。"
     errorMessageUnavailable: "原始错误消息无法安全写入 Analytics Engine。"
     fingerprint: "错误指纹"
     errorStack: "堆栈帧（记录位置）"
