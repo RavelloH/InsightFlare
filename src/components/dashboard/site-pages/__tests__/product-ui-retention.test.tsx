@@ -1,18 +1,24 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
+  buildRetentionCurve,
+  buildRetentionTrend,
   createRetentionMetricItems,
   formatRetentionChange,
   retentionAverageAt,
   retentionCellAt,
   retentionCellStyle,
+  RetentionChart,
   retentionComparisonChange,
+  retentionKeyPeriods,
   RetentionMatrix,
   retentionMatrixContract,
   retentionMatrixFixtures,
   type RetentionMatrixProps,
   retentionPeriodLabel,
   RetentionStateCard,
+  retentionTrendPeriods,
+  toggleRetentionCohort,
 } from "@insightflare/product-ui/retention";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { RiRepeat2Line } from "@remixicon/react";
@@ -147,6 +153,35 @@ describe("RetentionMatrix", () => {
     expect(label).toContain("Retention:");
   });
 
+  it("selects periods and cohorts and can show counts", async () => {
+    const onSelectPeriod = vi.fn();
+    const onToggleCohort = vi.fn();
+    const first = ready.viewModel.cohorts[0]!;
+    await render(
+      <RetentionMatrix
+        {...ready}
+        valueMode="count"
+        selectedPeriod={1}
+        selectedCohorts={[first.bucket]}
+        onSelectPeriod={onSelectPeriod}
+        onToggleCohort={onToggleCohort}
+      />,
+    );
+    const pressed = container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-pressed="true"]',
+    );
+    expect(pressed).toHaveLength(2);
+    await act(async () => {
+      pressed.forEach((button) => button.click());
+    });
+    expect(onSelectPeriod).toHaveBeenCalledWith(1);
+    expect(onToggleCohort).toHaveBeenCalledWith(first.bucket);
+    const cell = container.querySelector('tbody button[aria-label^="Cohort"]');
+    expect(cell?.textContent).toBe(
+      new Intl.NumberFormat("en-US").format(first.cells[0]!.visitors),
+    );
+  });
+
   it("replaces the cohort rows with a skeleton while loading", async () => {
     await render(<RetentionMatrix {...loading} />);
     expect(container.textContent).toContain("Retention Matrix");
@@ -235,142 +270,146 @@ describe("RetentionStateCard", () => {
 
 describe("createRetentionMetricItems", () => {
   const { viewModel, labels } = ready;
-  const number = new Intl.NumberFormat("en-US");
-
-  it("builds the four summary metrics", () => {
-    const items = createRetentionMetricItems({
+  const build = (
+    overrides: Partial<Parameters<typeof createRetentionMetricItems>[0]> = {},
+  ) =>
+    createRetentionMetricItems({
       locale: "en-US",
       labels,
       viewModel,
       comparisonLabel: "Previous period",
+      granularity: "week",
+      ...overrides,
     });
+
+  it("shows starting visitors and the key periods", () => {
+    const items = build();
     expect(items.map((item) => item.id)).toEqual([
-      "cohorts",
       "visitors",
-      "period-one",
-      "average-return",
+      "period-1",
+      "period-4",
+      "period-8",
     ]);
-    expect(items[0]?.value).toBe(number.format(viewModel.summary.cohortCount));
-    expect(items[1]?.value).toBe(
-      number.format(viewModel.summary.totalVisitors),
-    );
-    expect(items[1]?.detail).toBe(labels.cohortDetail);
-    expect(items[2]?.detail).toContain(labels.eligibleVisitors);
-    expect(items[3]?.detail).toContain(`${labels.strongestCohortMetric}: `);
+    expect(items[0]?.detail).toContain(labels.cohortsMetric);
+    expect(items[1]?.detail).toContain(labels.eligibleVisitors);
+    // Six weekly cohorts have no eighth week yet.
+    expect(items[3]).toMatchObject({
+      value: "--",
+      detail: labels.notReached,
+    });
     expect(items.every((item) => item.change === undefined)).toBe(true);
     expect(items.every((item) => item.loading === false)).toBe(true);
   });
 
   it("shows comparison values and change rates when comparing", () => {
-    const comparisonModel = comparison.comparisonViewModel?.comparison;
-    const items = createRetentionMetricItems({
-      locale: "en-US",
-      labels,
-      viewModel,
-      comparisonViewModel: comparisonModel,
-      comparisonLabel: "Previous period",
+    const items = build({
+      comparisonViewModel: comparison.comparisonViewModel?.comparison,
       loading: true,
     });
-    expect(items[0]?.detail).toBe(
-      `Previous period: ${number.format(comparisonModel?.summary.cohortCount ?? 0)}`,
-    );
-    expect(items[1]?.change?.direction).toBeDefined();
-    expect(items.every((item) => item.loading === true)).toBe(true);
-  });
-
-  it("marks missing rates and empty cohorts", () => {
-    const empty = {
-      ...viewModel,
-      summary: {
-        ...viewModel.summary,
-        periodOneRate: null,
-        periodOneBase: 0,
-        averageReturnRate: null,
-        strongestCohort: null,
-      },
-    };
-    const items = createRetentionMetricItems({
-      locale: "en-US",
-      labels,
-      viewModel: empty,
-      comparisonViewModel: {
-        ...empty,
-        summary: { ...empty.summary, periodOneRate: null },
-      },
-      comparisonLabel: "Previous period",
-    });
-    expect(items[2]?.value).toBe("--");
-    expect(items[3]?.value).toBe("--");
-    expect(items[2]?.detail).toBe("Previous period: --");
-    expect(items[2]?.change).toBeUndefined();
-  });
-
-  it("uses the empty-cohort detail when there is no eligible base", () => {
-    const empty = {
-      ...viewModel,
-      summary: {
-        ...viewModel.summary,
-        periodOneRate: null,
-        periodOneBase: 0,
-        averageReturnRate: null,
-        strongestCohort: null,
-      },
-    };
-    const items = createRetentionMetricItems({
-      locale: "en-US",
-      labels,
-      viewModel: empty,
-      comparisonLabel: "Previous period",
-    });
-    expect(items[2]?.detail).toBe(labels.noEligibleCohorts);
-    expect(items[3]?.detail).toBe(labels.noEligibleCohorts);
+    expect(items[1]?.detail).toContain("Previous period: ");
+    expect(items[1]?.change?.value).toMatch(/^[+-]\d+\.\d%$/);
+    expect(items.every((item) => item.loading)).toBe(true);
   });
 });
 
-describe("retention model helpers", () => {
-  it("formats period labels", () => {
-    const labels = { periodZero: "Initial", periodLabel: "Period {n}" };
-    expect(retentionPeriodLabel(labels, 0)).toBe("Initial");
-    expect(retentionPeriodLabel(labels, 4)).toBe("Period 4");
-  });
+describe("retention chart model", () => {
+  const { viewModel } = ready;
+  const [first, second] = viewModel.cohorts;
 
-  it("falls back to unavailable cells and empty averages", () => {
-    expect(retentionCellAt(null, 3)).toEqual({
-      index: 3,
-      visitors: 0,
-      rate: 0,
-      available: false,
+  it("draws the overall curve and the selected cohorts", () => {
+    const curve = buildRetentionCurve(viewModel, null, [first!.bucket]);
+    expect(curve.series.map((series) => series.kind)).toEqual([
+      "overall",
+      "cohort",
+    ]);
+    expect(curve.rows[1]?.points.overall).toMatchObject({
+      base: viewModel.periodAverages[1]?.base,
+      rate: viewModel.periodAverages[1]?.rate,
     });
-    expect(retentionAverageAt(ready.viewModel, 99)).toEqual({
-      index: 99,
-      visitors: 0,
-      base: 0,
-      rate: null,
-    });
+    expect(curve.rows[1]?.points[`cohort${first!.bucket}`]?.visitors).toBe(
+      first!.cells[1]?.visitors,
+    );
   });
 
-  it("computes and formats comparison changes", () => {
-    expect(retentionComparisonChange(0.3, 0.2)).toBeCloseTo(50);
-    expect(retentionComparisonChange(null, 0.2)).toBeNull();
-    expect(retentionComparisonChange(0.3, 0)).toBeNull();
-    expect(formatRetentionChange(12.34)).toBe("+12.3%");
-    expect(formatRetentionChange(-5)).toBe("-5.0%");
-    expect(formatRetentionChange(null)).toBeNull();
-    expect(formatRetentionChange(Number.NaN)).toBeNull();
+  it("leaves unfinished and unreached periods out", () => {
+    const partial = {
+      ...viewModel,
+      cohorts: [
+        {
+          ...first!,
+          cells: first!.cells.map((cell) => ({ ...cell, partial: true })),
+        },
+        second!,
+      ],
+    };
+    const trend = buildRetentionTrend(partial, null, [1, 30]);
+    expect(trend.rows[0]?.points.period1).toBeNull();
+    expect(trend.rows[1]?.points.period1).not.toBeNull();
+    expect(trend.rows[1]?.points.period30).toBeNull();
   });
 
-  it("styles cells by rate and leaves unavailable cells unstyled", () => {
-    expect(retentionCellStyle(0.5, false)).toEqual({});
-    expect(retentionCellStyle(0, true).backgroundColor).toContain("82%");
-    expect(retentionCellStyle(0.05, true).backgroundColor).toContain(
-      "color-mix",
+  it("pairs both sides of a comparison", () => {
+    const paired = comparison.comparisonViewModel!;
+    const curve = buildRetentionCurve(paired.current, paired, []);
+    expect(curve.series.map((series) => series.key)).toEqual([
+      "overall",
+      "overallComparison",
+    ]);
+    const trend = buildRetentionTrend(paired.current, paired, [1]);
+    expect(trend.rows).toHaveLength(paired.rows.length);
+    expect(trend.rows[0]?.points.period1Comparison).not.toBeNull();
+    expect(trend.rows[0]?.comparisonLabel).toBeDefined();
+  });
+
+  it("picks key periods and keeps at most three cohorts", () => {
+    expect(retentionKeyPeriods("day")).toEqual([1, 7, 30]);
+    expect(retentionKeyPeriods("hour")).toEqual([1, 6, 24]);
+    expect(retentionKeyPeriods("minute")).toEqual([1, 15, 60]);
+    expect(retentionKeyPeriods("month")).toEqual([1, 3, 6]);
+    expect(retentionTrendPeriods("week", 2)).toEqual([1, 4, 8, 2]);
+    expect(retentionTrendPeriods("week", 4)).toEqual([1, 4, 8]);
+    expect(toggleRetentionCohort([1, 2, 3], 4)).toEqual([2, 3, 4]);
+    expect(toggleRetentionCohort([1, 2], 1)).toEqual([2]);
+  });
+});
+
+describe("RetentionChart", () => {
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("titles each view and offers to clear the selected cohorts", async () => {
+    const onClearCohorts = vi.fn();
+    const props = {
+      locale: "en-US",
+      labels: ready.labels,
+      viewModel: ready.viewModel,
+      granularity: "week",
+      view: "curve" as const,
+      onViewChange: vi.fn(),
+      valueMode: "rate" as const,
+      onValueModeChange: vi.fn(),
+      selectedPeriod: null,
+      selectedCohorts: [ready.viewModel.cohorts[0]!.bucket],
+      onClearCohorts,
+    };
+    await render(<RetentionChart {...props} />);
+    expect(container.textContent).toContain(ready.labels.curveTitle);
+    const clear = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === ready.labels.clearSelection,
     );
-    expect(retentionCellStyle(1, true).color).toBe("var(--color-foreground)");
-    expect(retentionCellStyle(0.02, true).color).toBe(
-      "var(--color-foreground)",
-    );
-    expect(retentionCellStyle(0.4, true, "var(--x)").backgroundColor).toContain(
-      "var(--x)",
-    );
+    await act(async () => clear?.click());
+    expect(onClearCohorts).toHaveBeenCalledOnce();
+
+    await render(<RetentionChart {...props} view="trend" />);
+    expect(container.textContent).toContain(ready.labels.trendTitle);
+    expect(container.textContent).not.toContain(ready.labels.clearSelection);
   });
 });

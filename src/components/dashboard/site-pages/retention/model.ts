@@ -3,7 +3,6 @@ import type {
   RetentionComparisonRow,
   RetentionComparisonViewModel,
   RetentionLoadingShape,
-  RetentionSummary,
   RetentionViewModel,
 } from "@insightflare/product-ui/retention";
 
@@ -190,13 +189,6 @@ export function buildRetentionViewModel(
     rate: null as number | null,
   }));
 
-  let periodOneVisitors = 0;
-  let periodOneBase = 0;
-  let postPeriodVisitors = 0;
-  let postPeriodBase = 0;
-  let analyzedPeriods = 0;
-  let strongestCohort: RetentionSummary["strongestCohort"] = null;
-
   const cohorts = sourceCohorts.map((cohort) => {
     const size = Math.max(0, Number(cohort.size ?? 0));
     const availableMaxIndex = cohortMaxPeriodIndex(
@@ -221,8 +213,6 @@ export function buildRetentionViewModel(
       ]),
     );
 
-    let cohortPostVisitors = 0;
-    let cohortPostBase = 0;
     const cells = columns.map((index) => {
       const available = index <= availableMaxIndex;
       if (!available) {
@@ -248,19 +238,6 @@ export function buildRetentionViewModel(
         average.base += size;
       }
 
-      if (index === 1) {
-        periodOneVisitors += visitors;
-        periodOneBase += size;
-      }
-
-      if (index > 0) {
-        postPeriodVisitors += visitors;
-        postPeriodBase += size;
-        analyzedPeriods += 1;
-        cohortPostVisitors += visitors;
-        cohortPostBase += size;
-      }
-
       return {
         index,
         visitors,
@@ -275,24 +252,11 @@ export function buildRetentionViewModel(
       Number(cohort.bucket ?? 0),
       window.timeZone,
     );
-    const averagePostRate =
-      cohortPostBase > 0 ? cohortPostVisitors / cohortPostBase : null;
-    if (
-      averagePostRate !== null &&
-      (!strongestCohort || averagePostRate > strongestCohort.rate)
-    ) {
-      strongestCohort = {
-        label,
-        rate: averagePostRate,
-      };
-    }
-
     return {
       bucket: Number(cohort.bucket ?? 0),
       label,
       size,
       cells,
-      averagePostRate,
     };
   });
 
@@ -307,13 +271,6 @@ export function buildRetentionViewModel(
     summary: {
       cohortCount: cohorts.length,
       totalVisitors: cohorts.reduce((sum, cohort) => sum + cohort.size, 0),
-      periodOneRate:
-        periodOneBase > 0 ? periodOneVisitors / periodOneBase : null,
-      periodOneBase,
-      averageReturnRate:
-        postPeriodBase > 0 ? postPeriodVisitors / postPeriodBase : null,
-      analyzedPeriods,
-      strongestCohort,
     },
   };
 }

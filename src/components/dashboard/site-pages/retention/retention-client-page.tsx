@@ -1,8 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   createRetentionMetricItems,
+  RetentionChart,
+  type RetentionChartView,
   RetentionMatrix,
   RetentionStateCard,
+  type RetentionValueMode,
+  toggleRetentionCohort,
 } from "@insightflare/product-ui/retention";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
@@ -162,6 +166,10 @@ export function RetentionClientPage({
     timeWindow,
     viewModel,
   ]);
+  const [chartView, setChartView] = useState<RetentionChartView>("curve");
+  const [valueMode, setValueMode] = useState<RetentionValueMode>("rate");
+  const [selectedPeriod, setSelectedPeriod] = useState<number | null>(null);
+  const [selectedCohorts, setSelectedCohorts] = useState<number[]>([]);
   const isEmpty = !resolvedLoading && !error && viewModel.cohorts.length === 0;
   const bodyState = resolvedLoading
     ? "loading"
@@ -186,6 +194,7 @@ export function RetentionClientPage({
             viewModel,
             comparisonViewModel: comparisonViewModel?.comparison ?? null,
             comparisonLabel,
+            granularity,
             loading: resolvedLoading,
           })}
         />
@@ -193,6 +202,22 @@ export function RetentionClientPage({
 
       {resolvedLoading || (!error && !isEmpty) ? (
         <div className="space-y-4">
+          <RetentionChart
+            locale={locale}
+            labels={viewLabels}
+            viewModel={viewModel}
+            comparisonViewModel={comparisonViewModel}
+            comparisonLabel={comparisonLabel}
+            granularity={granularity}
+            view={chartView}
+            onViewChange={setChartView}
+            valueMode={valueMode}
+            onValueModeChange={setValueMode}
+            selectedPeriod={selectedPeriod}
+            selectedCohorts={selectedCohorts}
+            onClearCohorts={() => setSelectedCohorts([])}
+            loading={resolvedLoading}
+          />
           <div>
             <AnnotationCoverageNotice
               locale={locale}
@@ -208,6 +233,23 @@ export function RetentionClientPage({
               comparisonLabel={comparisonLabel}
               loading={resolvedLoading}
               loadingShape={loadingShape}
+              valueMode={valueMode}
+              selectedPeriod={selectedPeriod}
+              onSelectPeriod={(index) => {
+                setSelectedPeriod(index);
+                setChartView("trend");
+              }}
+              selectedCohorts={selectedCohorts}
+              onToggleCohort={
+                comparisonViewModel
+                  ? undefined
+                  : (bucket) => {
+                      setSelectedCohorts((current) =>
+                        toggleRetentionCohort(current, bucket),
+                      );
+                      setChartView("curve");
+                    }
+              }
             />
           </div>
         </div>

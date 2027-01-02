@@ -2330,14 +2330,6 @@ retention:
   periodLabel: 期間 {n}
   matrixTitle: リテンションマトリクス
   matrixSubtitle: 各行は初回確認コホート、各列は後続期間に戻ってきた割合を示します。
-  cohortsMetric: コホート数
-  visitorsMetric: コホート訪問者数
-  periodOneMetric: 初回再訪
-  averageReturnMetric: 平均再訪
-  strongestCohortMetric: 最良コホート
-  eligibleVisitors: 対象訪問者数
-  periodsAnalyzed: 分析対象期間
-  noEligibleCohorts: 対象コホートがありません
   overallRetention: 全体リテンション
   legendLow: 低
   legendHigh: 高
@@ -2349,8 +2341,21 @@ retention:
   partialPeriod: "期間が未完了のため平均に含めません"
   visitorsDetail: 訪問者
   rateDetail: リテンション
-  cohortDetail: コホート日付
   sizeDetail: コホート人数
+  visitorsMetric: 開始訪問者数
+  cohortsMetric: コホート
+  eligibleVisitors: 人の対象訪問者
+  notReached: まだ観測期間に達していません
+  curveTitle: リテンションカーブ
+  curveSubtitle: 開始後の各期間に戻った割合です。マトリクスの行を選ぶとコホートを重ねて表示します。
+  trendTitle: リテンション推移
+  trendSubtitle: 開始日ごとの各コホートの定着です。マトリクスの列見出しを選ぶとその期間を表示します。
+  viewCurve: カーブ
+  viewTrend: 推移
+  valueRate: 割合
+  valueCount: 人数
+  clearSelection: 選択を解除
+  percentagePoints: ポイント
 geo:
   title: 地域分析
   subtitle: 地域別にトラフィックパフォーマンスを分析します。

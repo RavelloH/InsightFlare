@@ -20,13 +20,18 @@ export interface RetentionLabels {
   readonly compareCurrentPeriod: string;
   readonly cohortsMetric: string;
   readonly visitorsMetric: string;
-  readonly periodOneMetric: string;
-  readonly averageReturnMetric: string;
-  readonly strongestCohortMetric: string;
-  readonly periodsAnalyzed: string;
-  readonly cohortDetail: string;
   readonly eligibleVisitors: string;
-  readonly noEligibleCohorts: string;
+  readonly notReached: string;
+  readonly curveTitle: string;
+  readonly curveSubtitle: string;
+  readonly trendTitle: string;
+  readonly trendSubtitle: string;
+  readonly viewCurve: string;
+  readonly viewTrend: string;
+  readonly valueRate: string;
+  readonly valueCount: string;
+  readonly clearSelection: string;
+  readonly percentagePoints: string;
 }
 export function retentionPeriodLabel(
   labels: Pick<RetentionLabels, "periodZero" | "periodLabel">,
@@ -48,7 +53,6 @@ export interface RetentionCohortView {
   label: string;
   size: number;
   cells: RetentionCellView[];
-  averagePostRate: number | null;
 }
 export interface RetentionPeriodAverage {
   index: number;
@@ -59,14 +63,6 @@ export interface RetentionPeriodAverage {
 export interface RetentionSummary {
   cohortCount: number;
   totalVisitors: number;
-  periodOneRate: number | null;
-  periodOneBase: number;
-  averageReturnRate: number | null;
-  analyzedPeriods: number;
-  strongestCohort: {
-    label: string;
-    rate: number;
-  } | null;
 }
 export interface RetentionViewModel {
   columns: number[];
