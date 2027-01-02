@@ -587,7 +587,11 @@ export async function runNotificationTick(
         cache,
         retention,
       });
-      if (incomplete && retryable) {
+      // Holding back a cooldown or a memory would alert those already told
+      // again, and what an insight rule has told is not queued a second time.
+      const holdable =
+        !evaluation.insights && !evaluation.state && !evaluation.cooldownUntil;
+      if (incomplete && retryable && holdable) {
         summary.rulesFailed += 1;
         continue;
       }

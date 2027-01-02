@@ -956,6 +956,30 @@ describe("notification task", () => {
       },
     );
 
+    it("does not give up a cooldown to queue a channel again", async () => {
+      listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
+      evaluateNotificationRule.mockResolvedValue({
+        status: "triggered",
+        cooldownUntil: 9_000_000_000,
+        message: {
+          type: "threshold",
+          severity: "warning",
+          requiresAttention: true,
+          title: "Traffic threshold",
+          summary: "Summary",
+          bodyText: "Body",
+        },
+      });
+      vi.mocked(queuePersonalDeliveries).mockRejectedValue(new Error("busy"));
+
+      await runNotificationTick(context());
+
+      expect(advanceNotificationRuleSchedule).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ cooldownUntil: 9_000_000_000 }),
+      );
+    });
+
     it("queues, but does not mail, for a message already there", async () => {
       listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
       getNotificationMessage.mockResolvedValue(message());

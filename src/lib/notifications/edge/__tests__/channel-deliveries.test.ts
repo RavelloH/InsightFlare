@@ -584,7 +584,7 @@ describe("the own channels of a member", () => {
 
     expect(await tick()).toMatchObject({
       status: "partial",
-      summary: { messagesCreated: 1, recipientsFailed: 1, rulesFailed: 1 },
+      summary: { messagesCreated: 1, recipientsFailed: 1, rulesFailed: 0 },
     });
     expect(context.logger.error).toHaveBeenCalledWith(
       "notification_delivery_failed",
