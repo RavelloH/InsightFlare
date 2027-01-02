@@ -149,6 +149,86 @@ describe("calendar-based SQL range precision for short intervals", () => {
       },
     ]);
   });
+
+  it("preserves local-day alignment and short day-tails for 5h and 7h across shifted and cross-day windows", () => {
+    const utcUnshifted = sqlCalendarPeriods(duration("h", 5), {
+      nowMs: Date.parse("2026-05-27T05:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-26T00:00:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-05-27T05:00:00.000Z"),
+      timeZone: "UTC",
+    });
+    expect(utcUnshifted).toEqual([
+      {
+        start: Date.parse("2026-05-26T00:00:00.000Z"),
+        end: Date.parse("2026-05-26T05:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-26T05:00:00.000Z"),
+        end: Date.parse("2026-05-26T10:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-26T10:00:00.000Z"),
+        end: Date.parse("2026-05-26T15:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-26T15:00:00.000Z"),
+        end: Date.parse("2026-05-26T20:00:00.000Z"),
+      },
+      {
+        // 4h short day-tail
+        start: Date.parse("2026-05-26T20:00:00.000Z"),
+        end: Date.parse("2026-05-27T00:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-27T00:00:00.000Z"),
+        end: Date.parse("2026-05-27T05:00:00.000Z"),
+      },
+    ]);
+
+    const utcShifted = sqlCalendarPeriods(duration("h", 5), {
+      nowMs: Date.parse("2026-05-26T10:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-26T02:25:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-05-26T10:00:00.000Z"),
+      timeZone: "UTC",
+    });
+    expect(utcShifted).toEqual(utcUnshifted.slice(0, 2));
+
+    const utc7hCrossDay = sqlCalendarPeriods(duration("h", 7), {
+      nowMs: Date.parse("2026-05-27T07:00:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-26T21:15:00.000Z"),
+      rangeEndExclusiveMs: Date.parse("2026-05-27T07:00:00.000Z"),
+      timeZone: "UTC",
+    });
+    expect(utc7hCrossDay).toEqual([
+      {
+        // 3h short day-tail
+        start: Date.parse("2026-05-26T21:00:00.000Z"),
+        end: Date.parse("2026-05-27T00:00:00.000Z"),
+      },
+      {
+        start: Date.parse("2026-05-27T00:00:00.000Z"),
+        end: Date.parse("2026-05-27T07:00:00.000Z"),
+      },
+    ]);
+
+    // Asia/Kolkata (+05:30): 2026-05-26 00:00 IST = 2026-05-25T18:30Z
+    const kolkata5h = sqlCalendarPeriods(duration("h", 5), {
+      nowMs: Date.parse("2026-05-26T04:30:00.000Z"),
+      rangeStartMs: Date.parse("2026-05-25T20:55:00.000Z"), // 02:25 IST
+      rangeEndExclusiveMs: Date.parse("2026-05-26T04:30:00.000Z"), // 10:00 IST
+      timeZone: "Asia/Kolkata",
+    });
+    expect(kolkata5h).toEqual([
+      {
+        start: Date.parse("2026-05-25T18:30:00.000Z"), // 00:00 IST
+        end: Date.parse("2026-05-25T23:30:00.000Z"), // 05:00 IST
+      },
+      {
+        start: Date.parse("2026-05-25T23:30:00.000Z"), // 05:00 IST
+        end: Date.parse("2026-05-26T04:30:00.000Z"), // 10:00 IST
+      },
+    ]);
+  });
   it("aligns milliseconds, seconds and minutes as genuine elapsed-time buckets", () => {
     const variants = [
       {

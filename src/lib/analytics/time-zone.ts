@@ -449,38 +449,91 @@ function findEarliestOffsetChange(
   return null;
 }
 
+function localDayBlockBounds(
+  localMs: number,
+  widthMs: number,
+): { blockStart: number; blockEnd: number } {
+  const localDayStart = Math.floor(localMs / DAY_MS) * DAY_MS;
+  const blockStart =
+    localDayStart + Math.floor((localMs - localDayStart) / widthMs) * widthMs;
+  const blockEnd = Math.min(blockStart + widthMs, localDayStart + DAY_MS);
+  return { blockStart, blockEnd };
+}
+
+function stepBucketClock(
+  start: (ms: number) => number,
+  next: (ms: number) => number,
+  ms: number,
+  amount: number,
+): number {
+  if (!Number.isFinite(ms) || !Number.isFinite(amount)) return Number.NaN;
+  const steps = Math.trunc(amount);
+  if (steps === 0) return ms;
+  const originStart = start(ms);
+  const remainder = ms - originStart;
+  let cursor = originStart;
+  if (steps > 0) {
+    for (let index = 0; index < steps; index += 1) {
+      cursor = next(cursor);
+    }
+  } else {
+    for (let index = 0; index < -steps; index += 1) {
+      cursor = start(cursor - 1);
+    }
+  }
+  return cursor + remainder;
+}
+
 export function createSubDayBucketClock(
   widthMs: number,
   timeZone: string,
 ): SubDayBucketClock {
   if (timeZone === "UTC") {
+    if (DAY_MS % widthMs === 0) {
+      return {
+        start(ms: number) {
+          if (!Number.isFinite(ms)) return Number.NaN;
+          return Math.floor(ms / widthMs) * widthMs;
+        },
+        next(ms: number) {
+          if (!Number.isFinite(ms)) return Number.NaN;
+          return Math.floor(ms / widthMs) * widthMs + widthMs;
+        },
+        add(ms: number, amount: number) {
+          if (!Number.isFinite(ms) || !Number.isFinite(amount)) {
+            return Number.NaN;
+          }
+          const steps = Math.trunc(amount);
+          return steps === 0 ? ms : ms + steps * widthMs;
+        },
+      };
+    }
+
+    const start = (ms: number): number => {
+      if (!Number.isFinite(ms)) return Number.NaN;
+      return localDayBlockBounds(Math.floor(ms), widthMs).blockStart;
+    };
+    const next = (ms: number): number => {
+      if (!Number.isFinite(ms)) return Number.NaN;
+      return localDayBlockBounds(Math.floor(ms), widthMs).blockEnd;
+    };
     return {
-      start(ms: number) {
-        if (!Number.isFinite(ms)) return Number.NaN;
-        return Math.floor(ms / widthMs) * widthMs;
-      },
-      next(ms: number) {
-        if (!Number.isFinite(ms)) return Number.NaN;
-        return Math.floor(ms / widthMs) * widthMs + widthMs;
-      },
-      add(ms: number, amount: number) {
-        if (!Number.isFinite(ms) || !Number.isFinite(amount)) return Number.NaN;
-        const steps = Math.trunc(amount);
-        return steps === 0 ? ms : ms + steps * widthMs;
-      },
+      start,
+      next,
+      add: (ms: number, amount: number) =>
+        stepBucketClock(start, next, ms, amount),
     };
   }
 
   const offsetAtSeconds = createUtcOffsetReader(timeZone);
   const offsetAt = (ms: number) => offsetAtSeconds(ms) * 1000;
-  const floorAtOffset = (ms: number, offset: number) =>
-    Math.floor((ms + offset) / widthMs) * widthMs - offset;
 
   const start = (ms: number): number => {
     if (!Number.isFinite(ms)) return Number.NaN;
     const instant = Math.floor(ms);
     const offset = offsetAt(instant);
-    const floor = floorAtOffset(instant, offset);
+    const floor =
+      localDayBlockBounds(instant + offset, widthMs).blockStart - offset;
     const change = findLatestOffsetChange(floor, instant, offset, offsetAt);
     return change ?? floor;
   };
@@ -489,31 +542,18 @@ export function createSubDayBucketClock(
     if (!Number.isFinite(ms)) return Number.NaN;
     const instant = Math.floor(ms);
     const offset = offsetAt(instant);
-    const nextMs = floorAtOffset(instant, offset) + widthMs;
+    const nextMs =
+      localDayBlockBounds(instant + offset, widthMs).blockEnd - offset;
     const change = findEarliestOffsetChange(instant, nextMs, offset, offsetAt);
     return change ?? nextMs;
   };
 
-  const add = (ms: number, amount: number): number => {
-    if (!Number.isFinite(ms) || !Number.isFinite(amount)) return Number.NaN;
-    const steps = Math.trunc(amount);
-    if (steps === 0) return ms;
-    const originStart = start(ms);
-    const remainder = ms - originStart;
-    let cursor = originStart;
-    if (steps > 0) {
-      for (let index = 0; index < steps; index += 1) {
-        cursor = next(cursor);
-      }
-    } else {
-      for (let index = 0; index < -steps; index += 1) {
-        cursor = start(cursor - 1);
-      }
-    }
-    return cursor + remainder;
+  return {
+    start,
+    next,
+    add: (ms: number, amount: number) =>
+      stepBucketClock(start, next, ms, amount),
   };
-
-  return { start, next, add };
 }
 
 function getResolvedSubDayBucketClock(

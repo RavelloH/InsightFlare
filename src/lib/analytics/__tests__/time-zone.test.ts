@@ -804,46 +804,53 @@ describe("Timezone & Calendar Calculation Utilities", () => {
     it("forms a single non-overlapping multi-hour partition for lookup and iteration across DST and non-hour offsets", () => {
       const cases = [
         {
-          name: "America/New_York fall-back",
+          name: "UTC cross-day",
+          zone: "UTC",
+          from: "2026-05-26T00:00:00.000Z",
+          to: "2026-05-27T12:00:00.000Z",
+          widths: [1, 2, 3, 5, 7],
+        },
+        {
+          name: "America/New_York fall-back cross-day",
           zone: "America/New_York",
-          from: "2026-11-01T04:00:00.000Z",
-          to: "2026-11-01T12:00:00.000Z",
-          widths: [1, 2, 3],
+          from: "2026-10-31T20:00:00.000Z",
+          to: "2026-11-02T12:00:00.000Z",
+          widths: [1, 2, 3, 5, 7],
         },
         {
-          name: "America/New_York spring-forward",
+          name: "America/New_York spring-forward cross-day",
           zone: "America/New_York",
-          from: "2026-03-08T05:00:00.000Z",
-          to: "2026-03-08T13:00:00.000Z",
-          widths: [1, 2, 3],
+          from: "2026-03-07T20:00:00.000Z",
+          to: "2026-03-09T10:00:00.000Z",
+          widths: [1, 2, 3, 5, 7],
         },
         {
-          name: "Australia/Lord_Howe fall-back",
+          name: "Australia/Lord_Howe fall-back cross-day",
           zone: "Australia/Lord_Howe",
-          from: "2026-04-04T13:00:00.000Z",
-          to: "2026-04-04T19:00:00.000Z",
-          widths: [1, 2],
+          from: "2026-04-04T08:00:00.000Z",
+          to: "2026-04-05T19:00:00.000Z",
+          widths: [1, 2, 5, 7],
         },
         {
-          name: "Australia/Lord_Howe spring-forward",
+          name: "Australia/Lord_Howe spring-forward cross-day",
           zone: "Australia/Lord_Howe",
-          from: "2026-10-03T13:30:00.000Z",
-          to: "2026-10-03T19:00:00.000Z",
-          widths: [1, 2],
+          from: "2026-10-03T08:00:00.000Z",
+          to: "2026-10-04T19:00:00.000Z",
+          widths: [1, 2, 5, 7],
         },
         {
-          name: "Asia/Kolkata (+05:30)",
+          name: "Asia/Kolkata (+05:30) cross-day",
           zone: "Asia/Kolkata",
-          from: "2026-05-26T12:30:00.000Z",
-          to: "2026-05-26T20:30:00.000Z",
-          widths: [1, 2, 3],
+          from: "2026-05-25T18:30:00.000Z",
+          to: "2026-05-27T06:30:00.000Z",
+          widths: [1, 2, 3, 5, 7],
         },
         {
-          name: "Asia/Kathmandu (+05:45)",
+          name: "Asia/Kathmandu (+05:45) cross-day",
           zone: "Asia/Kathmandu",
-          from: "2026-05-26T12:15:00.000Z",
-          to: "2026-05-26T20:15:00.000Z",
-          widths: [1, 2],
+          from: "2026-05-25T18:15:00.000Z",
+          to: "2026-05-27T06:15:00.000Z",
+          widths: [1, 2, 5, 7],
         },
       ] as const;
 
@@ -881,6 +888,60 @@ describe("Timezone & Calendar Calculation Utilities", () => {
           }
         }
       }
+    });
+
+    it("preserves local-day alignment and short day-tail semantics for widths not dividing 24", () => {
+      // UTC 2026-05-26: 5h blocks are [00,05), [05,10), [10,15), [15,20), [20,24) (4h short tail)
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T04:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T00:00:00.000Z"));
+      expect(
+        nextZonedHourBlock(Date.parse("2026-05-26T04:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T05:00:00.000Z"));
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T05:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T05:00:00.000Z"));
+      // Short 4h day-tail resets cleanly at next day's 00:00Z
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-26T20:00:00.000Z"));
+      expect(
+        nextZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-27T00:00:00.000Z"));
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-27T00:30:00.000Z"), 5, "UTC"),
+      ).toBe(Date.parse("2026-05-27T00:00:00.000Z"));
+
+      // UTC 2026-05-26: 7h blocks are [00,07), [07,14), [14,21), [21,24) (3h short tail)
+      expect(
+        startOfZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 7, "UTC"),
+      ).toBe(Date.parse("2026-05-26T21:00:00.000Z"));
+      expect(
+        nextZonedHourBlock(Date.parse("2026-05-26T22:30:00.000Z"), 7, "UTC"),
+      ).toBe(Date.parse("2026-05-27T00:00:00.000Z"));
+
+      // Asia/Kolkata (+05:30) 2026-05-26: local 00:00 IST is 2026-05-25T18:30Z
+      expect(
+        startOfZonedHourBlock(
+          Date.parse("2026-05-25T23:00:00.000Z"), // 04:30 IST
+          5,
+          "Asia/Kolkata",
+        ),
+      ).toBe(Date.parse("2026-05-25T18:30:00.000Z")); // 00:00 IST
+      expect(
+        startOfZonedHourBlock(
+          Date.parse("2026-05-26T00:00:00.000Z"), // 05:30 IST
+          5,
+          "Asia/Kolkata",
+        ),
+      ).toBe(Date.parse("2026-05-25T23:30:00.000Z")); // 05:00 IST
+      expect(
+        nextZonedHourBlock(
+          Date.parse("2026-05-26T16:00:00.000Z"), // 21:30 IST -> [20:00, 24:00) IST
+          5,
+          "Asia/Kolkata",
+        ),
+      ).toBe(Date.parse("2026-05-26T18:30:00.000Z")); // 2026-05-27 00:00 IST
     });
   });
 
