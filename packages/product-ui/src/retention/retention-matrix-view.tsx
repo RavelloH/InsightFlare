@@ -246,7 +246,10 @@ const RetentionCell = memo(function RetentionCell({
   const tooltipItems = cell.available
     ? [
         { label: labels.cohortDate, value: cohort.label },
-        { label: labels.sizeDetail, value: numberFormat(locale, cohort.size) },
+        {
+          label: labels.sizeDetail,
+          value: numberFormat(locale, cell.base ?? cohort.size),
+        },
         {
           label: labels.visitorsDetail,
           value: numberFormat(locale, cell.visitors),
@@ -828,6 +831,7 @@ export const RetentionMatrix = memo(function RetentionMatrix({
                           )}
                         >
                           <th
+                            title={cohort.label}
                             className={cn(
                               RETENTION_COHORT_COLUMN,
                               "sticky left-0 z-30 truncate border-b bg-card py-2 pr-2 pl-3 font-mono font-medium group-hover:bg-muted",

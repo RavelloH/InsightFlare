@@ -47,6 +47,8 @@ export interface RetentionCellView {
   available: boolean;
   /** The period has not fully passed, and no average counts it. */
   partial?: boolean;
+  /** What the rate is counted from, when that is not the size of the row. */
+  base?: number;
 }
 export interface RetentionCohortView {
   bucket: number;

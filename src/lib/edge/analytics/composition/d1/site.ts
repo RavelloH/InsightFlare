@@ -900,6 +900,7 @@ export function registerSiteContractProviders(
             {
               startEvent: request.startEvent,
               returnEvent: request.returnEvent,
+              breakdown: request.breakdown,
             },
           ),
         };

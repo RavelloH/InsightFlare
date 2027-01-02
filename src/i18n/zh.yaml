@@ -2369,6 +2369,18 @@ retention:
   calculationExact: 当期回访
   calculationOnOrAfter: 当期或之后
   onOrAfterHint: 在该周期或之后回访过的比例，统计到所选范围末端。越早的群组跟踪时间越长。
+  breakdown: "拆分"
+  breakdownNone: "不拆分"
+  breakdownReferrer: "按来源"
+  breakdownCountry: "按国家/地区"
+  breakdownDevice: "按设备"
+  dimensionReferrer: "来源"
+  dimensionCountry: "国家/地区"
+  dimensionDevice: "设备"
+  segmentOther: "其他"
+  segmentDirect: "直接访问"
+  segmentUnknown: "未知"
+  breakdownHint: "每行是访客进入时的取值，各周期按已走完该周期的进入日期加权平均。"
 geo:
   title: 位置分析
   subtitle: 分析各地点的访问表现

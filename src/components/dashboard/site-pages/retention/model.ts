@@ -300,6 +300,41 @@ export function buildRetentionViewModel(
     },
   };
 }
+/**
+ * One row per value instead of per date: each period is averaged over the
+ * cohorts of that value that have completed it. The overall figures stay.
+ */
+export function buildRetentionSegmentViewModel(
+  overall: RetentionViewModel,
+  segments: readonly {
+    readonly label: string;
+    readonly viewModel: RetentionViewModel;
+  }[],
+): RetentionViewModel {
+  return {
+    columns: overall.columns,
+    periodAverages: overall.periodAverages,
+    summary: overall.summary,
+    cohorts: segments.map(({ label, viewModel }, position) => ({
+      // Rows are told apart by this, and no date starts this early.
+      bucket: position + 1,
+      label,
+      size: viewModel.summary.totalVisitors,
+      cells: overall.columns.map((index) => {
+        const average = viewModel.periodAverages[index];
+        return average && average.rate !== null
+          ? {
+              index,
+              visitors: average.visitors,
+              base: average.base,
+              rate: average.rate,
+              available: true,
+            }
+          : { index, visitors: 0, rate: 0, available: false };
+      }),
+    })),
+  };
+}
 export function retentionCohortPosition(
   window: TimeWindow,
   granularity: RetentionGranularity,

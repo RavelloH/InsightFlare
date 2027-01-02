@@ -2388,6 +2388,18 @@ retention:
   calculationExact: In the period
   calculationOnOrAfter: Period or later
   onOrAfterHint: Share returning in the period or later, up to the end of the range. Earlier cohorts have been followed longer.
+  breakdown: "Breakdown"
+  breakdownNone: "No breakdown"
+  breakdownReferrer: "By source"
+  breakdownCountry: "By country"
+  breakdownDevice: "By device"
+  dimensionReferrer: "Source"
+  dimensionCountry: "Country"
+  dimensionDevice: "Device"
+  segmentOther: "Other"
+  segmentDirect: "Direct"
+  segmentUnknown: "Unknown"
+  breakdownHint: "Each row is the value a visitor entered with, averaged over the entry dates that completed the period."
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.

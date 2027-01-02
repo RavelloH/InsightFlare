@@ -2668,6 +2668,26 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
           returned: cohort.periods.reduce((sum, p) => sum + p.visitors, 0),
         })),
       ).toEqual([{ size: 1, returned: 1 }]);
+      // The same breakdown through a scoped dataset, from visits and events.
+      for (const events of [
+        {},
+        { startEvent: "custom:purchase", returnEvent: "custom:purchase" },
+      ]) {
+        const split = await queryRetentionFromD1(
+          env,
+          "site-a",
+          WINDOW,
+          ready("retention"),
+          "minute",
+          { ...events, breakdown: "country" },
+        );
+        expect(split.segments).toEqual([
+          expect.objectContaining({
+            value: "US",
+            cohorts: [expect.objectContaining({ size: 1 })],
+          }),
+        ]);
+      }
       const neverReturned = await queryRetentionFromD1(
         env,
         "site-a",

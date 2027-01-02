@@ -17,6 +17,7 @@ import {
   eventKey,
   parseEventKey,
 } from "@/lib/edge/analytics/contract/event-identity";
+import type { RetentionBreakdown } from "@/lib/edge/analytics/contract/types";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 function keyName(key: string): string {
@@ -107,6 +108,35 @@ export function RetentionCalculationSelect({
       <SelectContent align="end">
         <SelectItem value="exact">{labels.calculationExact}</SelectItem>
         <SelectItem value="onOrAfter">{labels.calculationOnOrAfter}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function RetentionBreakdownSelect({
+  labels,
+  value,
+  onChange,
+}: {
+  readonly labels: AppMessages["retention"];
+  readonly value: RetentionBreakdown | "";
+  readonly onChange: (value: RetentionBreakdown | "") => void;
+}) {
+  return (
+    <Select
+      value={value || "none"}
+      onValueChange={(next) =>
+        onChange(next === "none" ? "" : (next as RetentionBreakdown))
+      }
+    >
+      <SelectTrigger aria-label={labels.breakdown}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="none">{labels.breakdownNone}</SelectItem>
+        <SelectItem value="referrer">{labels.breakdownReferrer}</SelectItem>
+        <SelectItem value="country">{labels.breakdownCountry}</SelectItem>
+        <SelectItem value="device">{labels.breakdownDevice}</SelectItem>
       </SelectContent>
     </Select>
   );

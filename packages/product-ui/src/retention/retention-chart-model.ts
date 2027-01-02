@@ -125,7 +125,11 @@ function cohortPoint(
   const cell = retentionCellAt(cohort, index);
   // A period that is not over reads low, so the chart leaves it out.
   if (!cohort || !cell.available || cell.partial) return null;
-  return { visitors: cell.visitors, base: cohort.size, rate: cell.rate };
+  return {
+    visitors: cell.visitors,
+    base: cell.base ?? cohort.size,
+    rate: cell.rate,
+  };
 }
 
 function overallPoint(

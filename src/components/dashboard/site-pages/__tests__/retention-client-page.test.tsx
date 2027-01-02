@@ -116,6 +116,41 @@ describe("RetentionClientPage", () => {
     expect(container.textContent).toContain(labels.anyEvent);
   });
 
+  it("lists breakdown values instead of entry dates", async () => {
+    const cohort = (size: number) => ({
+      bucket: START + 3 * DAY,
+      size,
+      periods: [{ index: 0, visitors: size, rate: 1 }],
+    });
+    fetchRetention.mockResolvedValue({
+      granularity: "day",
+      cohorts: [cohort(5)],
+      segments: [
+        { value: "search.test", cohorts: [cohort(3)] },
+        { value: "", cohorts: [cohort(2)] },
+      ],
+    });
+    window.history.replaceState(null, "", "/retention?breakdown=referrer");
+    const labels = await render("site-1");
+    expect(fetchRetention).toHaveBeenLastCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ breakdown: "referrer" }),
+    );
+    // The matrix takes over from its skeleton once that has faded out.
+    const rows = () =>
+      Array.from(container.querySelectorAll("tbody th[title]")).map(
+        (cell) => cell.textContent,
+      );
+    for (let attempt = 0; attempt < 40 && rows().length === 0; attempt += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
+    expect(rows()).toEqual(["search.test", labels.segmentDirect]);
+  });
+
   it("offers no behaviour choice on a shared dashboard", async () => {
     const labels = await render("public:demo");
     expect(fetchRetention).toHaveBeenLastCalledWith(

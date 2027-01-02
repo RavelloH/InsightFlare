@@ -14,6 +14,8 @@ export function buildRetentionCsv(
   sides: readonly RetentionExportSide[],
   labels: AppMessages["retention"],
   timeZone: string,
+  /** Heads the side names, which are always written when given. */
+  sideHeading?: string,
 ): string {
   // Year first, so spreadsheets sort and parse it.
   const date = new Intl.DateTimeFormat("sv-SE", {
@@ -24,10 +26,10 @@ export function buildRetentionCsv(
     hour: "2-digit",
     minute: "2-digit",
   });
-  const compared = sides.length > 1;
+  const compared = sides.length > 1 || sideHeading !== undefined;
   return buildCsv([
     [
-      ...(compared ? [labels.exportRange] : []),
+      ...(compared ? [sideHeading ?? labels.exportRange] : []),
       labels.cohortDate,
       labels.cohortSize,
       labels.exportPeriod,
