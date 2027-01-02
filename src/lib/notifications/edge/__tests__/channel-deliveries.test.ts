@@ -575,7 +575,7 @@ describe("the own channels of a member", () => {
     expect(JSON.stringify(logged)).not.toContain("Mine");
   });
 
-  it("is tried again when it cannot be queued, and told once", async () => {
+  it("tells the app once even when it cannot be queued", async () => {
     await own();
     await forMembers();
     found("a");
@@ -584,7 +584,7 @@ describe("the own channels of a member", () => {
 
     expect(await tick()).toMatchObject({
       status: "partial",
-      summary: { messagesCreated: 0, recipientsFailed: 1, rulesFailed: 1 },
+      summary: { messagesCreated: 1, recipientsFailed: 1, rulesFailed: 1 },
     });
     expect(context.logger.error).toHaveBeenCalledWith(
       "notification_delivery_failed",
@@ -595,10 +595,8 @@ describe("the own channels of a member", () => {
     db.exec("DROP TRIGGER broken");
     expect(await tick(NOW + 1800)).toMatchObject({
       status: "success",
-      summary: { messagesCreated: 1, channelsQueued: 1 },
+      summary: { messagesCreated: 0 },
     });
-    await tick(NOW + 3600);
-    expect(posted).toHaveBeenCalledTimes(1);
   });
 
   it("takes only the sites and teams it was given", async () => {

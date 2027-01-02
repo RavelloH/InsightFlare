@@ -918,7 +918,7 @@ describe("notification task", () => {
       expect(outcome.summary).toMatchObject({ messagesCreated: 1 });
     });
 
-    it("waits with a person whose channels could not be queued", async () => {
+    it("queues again at once what could not be queued", async () => {
       listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
       vi.mocked(queuePersonalDeliveries).mockRejectedValueOnce(
         new Error("busy"),
@@ -926,29 +926,45 @@ describe("notification task", () => {
 
       const outcome = await runNotificationTick(context());
 
-      expect(outcome.status).toBe("partial");
-      expect(outcome.summary).toMatchObject({
-        recipientsFailed: 1,
-        rulesFailed: 1,
-        messagesCreated: 1,
-      });
-      expect(advanceNotificationRuleSchedule).not.toHaveBeenCalled();
+      expect(outcome.status).toBe("success");
+      expect(outcome.summary).toMatchObject({ recipientsFailed: 0 });
+      expect(queuePersonalDeliveries).toHaveBeenCalledTimes(3);
     });
 
-    it("still tells them in the app once no run is left", async () => {
-      listDueNotificationRules.mockResolvedValue([rule()]);
-      vi.mocked(queuePersonalDeliveries).mockRejectedValueOnce(
-        new Error("busy"),
-      );
+    it.each([
+      ["keeps its time", () => rule({ nextRunAt: due() }), 0],
+      [
+        "counts from the end of a cooldown",
+        () => rule({ cooldownUntil: due() }),
+        0,
+      ],
+      ["gives up once no run is left", () => rule(), 1],
+    ])(
+      "tells in the app when channels stay unqueued, and %s",
+      async (_name, dueRule, advanced) => {
+        listDueNotificationRules.mockResolvedValue([dueRule()]);
+        vi.mocked(queuePersonalDeliveries).mockRejectedValue(new Error("busy"));
 
-      const outcome = await runNotificationTick(context());
+        const outcome = await runNotificationTick(context());
 
-      expect(outcome.status).toBe("partial");
-      expect(outcome.summary).toMatchObject({
-        recipientsFailed: 1,
-        rulesFailed: 0,
-        messagesCreated: 2,
-      });
+        expect(outcome.status).toBe("partial");
+        expect(outcome.summary).toMatchObject({
+          recipientsFailed: 2,
+          messagesCreated: 2,
+        });
+        expect(advanceNotificationRuleSchedule).toHaveBeenCalledTimes(advanced);
+      },
+    );
+
+    it("queues, but does not mail, for a message already there", async () => {
+      listDueNotificationRules.mockResolvedValue([rule({ nextRunAt: due() })]);
+      getNotificationMessage.mockResolvedValue(message());
+
+      await runNotificationTick(context());
+
+      expect(queuePersonalDeliveries).toHaveBeenCalledTimes(2);
+      expect(createNotificationMessage).not.toHaveBeenCalled();
+      expect(deliverNotificationMessage).not.toHaveBeenCalled();
       expect(advanceNotificationRuleSchedule).toHaveBeenCalled();
     });
   });

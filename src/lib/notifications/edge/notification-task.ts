@@ -135,6 +135,17 @@ async function messageId(key: string, userId: string): Promise<string> {
   ).join("");
 }
 
+/** Queuing is keyed and may be repeated, unlike a check of the rule. */
+async function queueWithRetry(queue: () => Promise<number>): Promise<number> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await queue();
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
 function collectDeliveryStats(
   summary: NotificationTaskSummary,
   message: NotificationMessage | null,
@@ -220,8 +231,6 @@ interface TriggeredRun {
   retention: ScheduledTaskRetentionConfig;
   /** Names this triggering; a run that is done again names it the same. */
   eventKey: string;
-  /** Whether what cannot be done now is tried again. */
-  retryable: boolean;
 }
 /** The numbers of a message without the many of its chart. */
 function loggedData({ chart: _chart, ...data }: Record<string, unknown> = {}) {
@@ -341,26 +350,54 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
       deliveryKey(input.eventKey, evaluation),
       user.id,
     );
-    // Made by an earlier run: mailing it again could mail it twice.
-    if (await getNotificationMessage(env, id, { includeExpired: true })) {
-      toldBefore += 1;
-      continue;
-    }
-    // Before the message: once that is there, they have heard of it.
-    try {
-      summary.channelsQueued += await queuePersonalDeliveries(env, {
-        rule,
-        eventKey: input.eventKey,
-        evaluation,
-        ...course,
-        overviewFor: overviewIn,
+    const existing = await getNotificationMessage(env, id, {
+      includeExpired: true,
+    });
+    const message =
+      existing ??
+      (await createNotificationMessage(env, {
+        id,
+        teamId: rule.teamId,
+        siteId: rule.siteId,
+        userId: user.id,
+        ruleId: rule.id,
+        runId: context.runId,
+        batchId,
+        type: draft.type,
+        severity: draft.severity,
+        requiresAttention,
+        title: localized.title,
+        summary: localized.summary,
+        bodyText: localized.bodyText,
+        bodyHtml: "",
+        data: {
+          ruleId: rule.id,
+          batchId,
+          ...draft.data,
+          ...course,
+          locale: localized.locale,
+        },
+        triggeredAt,
         retention,
-        channels: ownChannels.get(user.id) ?? [],
-        user,
-        draft: shared,
-        items,
-      });
+      }));
+    // After the message, which must arrive whatever becomes of the channels.
+    try {
+      summary.channelsQueued += await queueWithRetry(() =>
+        queuePersonalDeliveries(env, {
+          rule,
+          eventKey: input.eventKey,
+          evaluation,
+          ...course,
+          overviewFor: overviewIn,
+          retention,
+          channels: ownChannels.get(user.id) ?? [],
+          user,
+          draft: shared,
+          items,
+        }),
+      );
     } catch (error) {
+      incomplete = true;
       summary.recipientsFailed += 1;
       await context.logger.error(
         "notification_delivery_failed",
@@ -371,36 +408,12 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
           error: error instanceof Error ? error.name : "unknown",
         },
       );
-      if (input.retryable) {
-        incomplete = true;
-        continue;
-      }
     }
-    const message = await createNotificationMessage(env, {
-      id,
-      teamId: rule.teamId,
-      siteId: rule.siteId,
-      userId: user.id,
-      ruleId: rule.id,
-      runId: context.runId,
-      batchId,
-      type: draft.type,
-      severity: draft.severity,
-      requiresAttention,
-      title: localized.title,
-      summary: localized.summary,
-      bodyText: localized.bodyText,
-      bodyHtml: "",
-      data: {
-        ruleId: rule.id,
-        batchId,
-        ...draft.data,
-        ...course,
-        locale: localized.locale,
-      },
-      triggeredAt,
-      retention,
-    });
+    // Made by an earlier run: mailing it again could mail it twice.
+    if (existing) {
+      toldBefore += 1;
+      continue;
+    }
     summary.messagesCreated += 1;
     summary.inAppCreated += 1;
     await context.logger.info(
@@ -435,14 +448,16 @@ async function createAndDeliverMessages(input: TriggeredRun): Promise<{
 
   // After the members: a run that fails on them queues nothing that the next
   // interval would queue again.
-  const queued = await queueChannelDeliveries(env, {
-    rule,
-    eventKey: input.eventKey,
-    evaluation,
-    ...course,
-    overviewFor: overviewIn,
-    retention,
-  });
+  const queued = await queueWithRetry(() =>
+    queueChannelDeliveries(env, {
+      rule,
+      eventKey: input.eventKey,
+      evaluation,
+      ...course,
+      overviewFor: overviewIn,
+      retention,
+    }),
+  );
   summary.channelsQueued += queued;
   if (recipients.length === 0 && queued === 0) {
     summary.rulesSkipped += 1;
@@ -494,8 +509,12 @@ export async function runNotificationTick(
   for (const rule of rules) {
     const checkedAt = Math.floor(appNow() / 1000);
     // The schedule keeps its time, so that the next tick repeats this event.
-    const retryable =
-      checkedAt - (rule.nextRunAt ?? checkedAt) < RETRY_WINDOW_SECONDS;
+    // A rule is only looked at once its cooldown is over.
+    const dueSince = Math.max(
+      rule.nextRunAt ?? checkedAt,
+      rule.cooldownUntil ?? 0,
+    );
+    const retryable = checkedAt - dueSince < RETRY_WINDOW_SECONDS;
     try {
       await logger.info(
         "notification_rule_checked",
@@ -557,7 +576,6 @@ export async function runNotificationTick(
 
       summary.rulesTriggered += 1;
       const { told, incomplete } = await createAndDeliverMessages({
-        retryable,
         eventKey: `${rule.id}:${rule.nextRunAt}`,
         env,
         context,
@@ -569,7 +587,7 @@ export async function runNotificationTick(
         cache,
         retention,
       });
-      if (incomplete) {
+      if (incomplete && retryable) {
         summary.rulesFailed += 1;
         continue;
       }
@@ -648,7 +666,6 @@ export async function sendLiveInsights(
     const failedBefore = summary.emailFailed;
     try {
       const { incomplete } = await createAndDeliverMessages({
-        retryable: true,
         eventKey: `${rule.id}:live:${liveUpTo}`,
         env,
         context,
@@ -769,8 +786,6 @@ export async function runNotificationRuleManually(input: {
 
   summary.rulesTriggered = 1;
   const { messages, told } = await createAndDeliverMessages({
-    // Somebody is waiting, and a second run is another event.
-    retryable: false,
     eventKey: `${rule.id}:manual:${crypto.randomUUID()}`,
     env,
     context,
