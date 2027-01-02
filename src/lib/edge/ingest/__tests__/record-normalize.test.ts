@@ -218,6 +218,25 @@ describe("normalizeIngestRecord rejection reasons", () => {
   });
 });
 describe("normalizeIngestRecord pageview records", () => {
+  it.each([
+    ["the EU", { country: "DE", isEUCountry: "1" }, "DE", true],
+    ["a country without the flag", { country: "US" }, "US", false],
+    ["a flag of zero", { country: "US", isEUCountry: "0" }, "US", false],
+    ["no location", null, "", false],
+    ["an unknown country", { country: "XX" }, "XX", false],
+  ])("stores %s as reported", async (_name, cf, country, isEU) => {
+    const { context } = makeContext();
+    const envelope = makeEnvelope({
+      kind: "pageview",
+      visitId: "visit-1",
+      visitorId: "",
+      hostname: "example.com",
+    });
+    envelope.request.cf = cf;
+    const { record } = await normalizeIngestRecord(envelope, context);
+    expect(record).toMatchObject({ country, isEU });
+  });
+
   it("normalizes pageview URL, user, geo, viewport, and EU visitor fields", async () => {
     const { context } = makeContext();
     // 采集端按跟踪强度清空了访客 ID（smart / weak 下的欧盟访客），这里派生每日标识

@@ -7,6 +7,7 @@ import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 
 import { parseBlockingRules } from "@/lib/blocking";
+import { allowsPersistentVisitorId } from "@/lib/edge/collector/tracking-strength";
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
@@ -20,10 +21,6 @@ const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
 // Browsers cannot be purged, so this bounds how long a settings change waits.
 const MAX_SCRIPT_BROWSER_CACHE_TTL_SECONDS = 5 * 60;
-function isEUCountry(request: Request): boolean {
-  const cf = (request as Request & { cf?: { isEUCountry?: boolean } }).cf;
-  return Boolean(cf?.isEUCountry);
-}
 function responseBadRequest(message: string): Response {
   return new Response(message, { status: 400 });
 }
@@ -54,14 +51,6 @@ async function openEdgeCache(name: string): Promise<Cache | null> {
   } catch {
     return null;
   }
-}
-function determineEuMode(
-  trackingStrength: "strong" | "smart" | "weak",
-  requestEuMode: boolean,
-): boolean {
-  if (trackingStrength === "strong") return false;
-  if (trackingStrength === "weak") return true;
-  return requestEuMode;
 }
 function settingsFingerprint(input: {
   trackingStrength: "strong" | "smart" | "weak";
@@ -148,8 +137,7 @@ export async function handleTrackerScriptRequest(
     return responseNotFound();
   }
 
-  const requestEuMode = isEUCountry(request);
-  const euMode = determineEuMode(settings.trackingStrength, requestEuMode);
+  const euMode = !allowsPersistentVisitorId(settings.trackingStrength, request);
   const sessionWindowMinutes = resolveSessionWindowMinutes(env);
   const ttlSeconds = resolveScriptCacheTtlSeconds(env);
   const trackerFeatures = activePlugins(settings.plugins);

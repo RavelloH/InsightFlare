@@ -3103,7 +3103,7 @@ siteSettings:
   trackingStrengthWeak: Weak
   trackingStrengthStrongDescription: Always use high-precision visitor tracking.
     This may conflict with privacy regulations such as GDPR in some regions.
-  trackingStrengthSmartDescription: Automatically switch tracking strength based on the visitor's country.
+  trackingStrengthSmartDescription: Automatically switch tracking strength based on the visitor's country. Visitors whose country is unknown are tracked as in Weak mode.
   trackingStrengthWeakDescription: Always reduce tracking precision. This can
     count the same visitor multiple times across visits and make retention
     impossible.

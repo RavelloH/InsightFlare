@@ -3070,7 +3070,7 @@ siteSettings:
   trackingStrengthSmart: 智能
   trackingStrengthWeak: 弱
   trackingStrengthStrongDescription: 始终进行针对访客的高精度跟踪。这可能违反某些国家的法规，例如 GDPR。
-  trackingStrengthSmartDescription: 自动根据访客所处国家切换跟踪强度。
+  trackingStrengthSmartDescription: 自动根据访客所处国家切换跟踪强度。国家未知时按“弱”处理。
   trackingStrengthWeakDescription: 始终降低对访客的跟踪精度。这可能导致同一访客在不同时间访问时被计数多次、且无法计算留存率。
   botProtectionEnabledLabel: 机器人拦截
   botProtectionEnabledHint: 开启后拦截高置信度机器人请求；关闭后这类请求仍会计入统计。
