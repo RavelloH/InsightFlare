@@ -2119,7 +2119,8 @@ revenue:
   cumulativeGross: "累計購入総額"
   cumulativeOrders: "累計注文数"
   conversionRate: "コンバージョン率"
-  conversionDetail: "訪問者 {visitors} 人中 {buyers} 人が購入"
+  conversionDetail: '訪問者 {visitors} 人中 {buyers} 人が購入（更新を除く）'
+  ordersWithoutVisitor: '訪問者 ID のない注文 {count} 件'
   revenuePerVisitor: "訪問者あたりの収益"
   revenuePerVisitorShort: "訪問者あたり"
   revenuePerVisitorDetail: "購入総額 ÷ 全訪問者数"

@@ -89,6 +89,10 @@ export interface RevenueCurrencyReport {
   readonly averageOrderValueMinor: string | null;
   /** Distinct visitors with an order in this currency. */
   readonly buyers: number;
+  /** Those with an order that is not a renewal, as the conversion rate counts. */
+  readonly conversionBuyers: number;
+  /** Orders without a visitor ID, which no buyer count includes. */
+  readonly ordersWithoutVisitor: number;
   /** Orders by how they are connected to a visitor. */
   readonly identity: Readonly<Record<RevenueIdentity, number>>;
   /** Buckets with a purchase or refund, in order. */
@@ -294,6 +298,8 @@ export function buildRevenueReport(
       readonly identity: RevenueIdentity | null;
       /** Visitors whose first order in the currency is in this group. */
       readonly buyers: number;
+      readonly conversionBuyers: number;
+      readonly ordersWithoutVisitor: number;
     }
   >,
   timestamps: readonly number[],
@@ -308,6 +314,8 @@ export function buildRevenueReport(
       buckets: Map<number, Totals>;
       identity: Record<RevenueIdentity, number>;
       buyers: number;
+      conversionBuyers: number;
+      ordersWithoutVisitor: number;
     }
   >();
   for (const group of groups) {
@@ -318,11 +326,15 @@ export function buildRevenueReport(
         buckets: new Map(),
         identity: { visit: 0, direct: 0, missing: 0, none: 0 },
         buyers: 0,
+        conversionBuyers: 0,
+        ordersWithoutVisitor: 0,
       };
       currencies.set(group.currency, entry);
     }
     entry.total.add(group);
     entry.buyers += group.buyers;
+    entry.conversionBuyers += group.conversionBuyers;
+    entry.ordersWithoutVisitor += group.ordersWithoutVisitor;
     totalsFor(entry.buckets, group.bucket).add(group);
     if (group.fact === "purchase" && group.identity)
       entry.identity[group.identity] += group.facts;
@@ -336,7 +348,7 @@ export function buildRevenueReport(
         ([a, left], [b, right]) =>
           right.total.orders - left.total.orders || byText(a, b),
       )
-      .map(([currency, { total, buckets, identity, buyers }]) => ({
+      .map(([currency, { total, buckets, identity, ...people }]) => ({
         currency,
         exponent: currencyExponent(currency),
         ...total.row(),
@@ -344,7 +356,7 @@ export function buildRevenueReport(
         averageOrderValueMinor: total.orders
           ? divideHalfUp(total.gross, BigInt(total.orders))
           : null,
-        buyers,
+        ...people,
         identity,
         points: [...buckets]
           .sort(([a], [b]) => a - b)

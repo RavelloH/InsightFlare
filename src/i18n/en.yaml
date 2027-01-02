@@ -2128,7 +2128,8 @@ revenue:
   cumulativeGross: "Total gross"
   cumulativeOrders: "Total orders"
   conversionRate: "Conversion rate"
-  conversionDetail: "{buyers} buyers of {visitors} visitors"
+  conversionDetail: '{buyers} of {visitors} visitors bought, renewals aside'
+  ordersWithoutVisitor: '{count} orders without a visitor ID'
   revenuePerVisitor: "Revenue per visitor"
   revenuePerVisitorShort: "Per visitor"
   revenuePerVisitorDetail: "Gross divided by all visitors"

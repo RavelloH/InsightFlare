@@ -413,6 +413,8 @@ export async function queryRevenueReportFromD1(
   const [rows, visitors, checks] = await Promise.all([
     queryRevenueFacts<{
       buyers: number;
+      conversionBuyers: number;
+      ordersWithoutVisitor: number;
       fact: "purchase" | "refund";
       currency: string;
       bucket: number;
@@ -428,13 +430,17 @@ export async function queryRevenueReportFromD1(
       // Counting each visitor at one order lets the groups be added up.
       `SELECT f.fact, f.currency, ${bucket.sql} AS bucket, f.identity,
   count(*) AS facts, CAST(sum(f.amount) AS TEXT) AS amount,
-  sum(f.visitor_id != '' AND f.visitor_order = 1) AS buyers
+  sum(f.visitor_id != '' AND f.visitor_order = 1) AS buyers,
+  sum(f.visitor_id != '' AND f.renewal = 0 AND f.kind_order = 1) AS conversionBuyers,
+  sum(f.fact = 'purchase' AND f.visitor_id = '') AS ordersWithoutVisitor
 FROM (
-  SELECT o.*, row_number() OVER (PARTITION BY o.currency, o.visitor_id) AS visitor_order
+  SELECT o.*, row_number() OVER (PARTITION BY o.currency, o.visitor_id) AS visitor_order,
+    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.renewal) AS kind_order
   FROM (
     SELECT f.fact, f.currency, f.amount, f.occurred_at,
       CASE WHEN f.fact = 'purchase' THEN ${IDENTITY_SQL} END AS identity,
-      COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitor_id
+      COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitor_id,
+      COALESCE(${property("ce", "kind")}, '') = 'renewal' AS renewal
     FROM revenue_facts f
     LEFT JOIN events ce ON ce.event_pk = f.order_pk AND f.fact = 'purchase'
     ${ORDER_VISIT_SQL}

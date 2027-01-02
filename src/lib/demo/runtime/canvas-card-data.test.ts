@@ -95,7 +95,7 @@ it("reads Revenue, Attribution and Paths presets in the isolated Demo project pr
   };
   const amount = generateDemoRevenueReport(siteId, {
     ...params,
-    currency: "USD",
+    convert: "USD",
   });
   const credits = generateDemoAttributionReport(siteId, {
     ...params,

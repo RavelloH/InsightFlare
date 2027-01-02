@@ -77,7 +77,9 @@ const usd: RevenueCurrencyReport = {
   orders: 4,
   refunds: 1,
   averageOrderValueMinor: "2251799813685248",
-  buyers: 2,
+  buyers: 3,
+  conversionBuyers: 2,
+  ordersWithoutVisitor: 0,
   identity: { visit: 1, direct: 1, missing: 1, none: 1 },
   points: [
     { bucket: 1, grossMinor: "300", refundsMinor: "250", orders: 1 },
@@ -196,10 +198,21 @@ describe("revenue numbers", () => {
     const alone = items(80, null);
     expect(alone.conversionRate).toMatchObject({
       value: "2.5%",
-      detail: "2 buyers of 80 visitors",
+      detail: "2 of 80 visitors bought, renewals aside",
     });
+    const [, , , , , rate] = createRevenueMetricItems({
+      locale: "en",
+      labels,
+      report: { ...usd, ordersWithoutVisitor: 3 },
+      previous: null,
+      visitors: 80,
+      previousVisitors: null,
+      exponent: 2,
+      comparisonLabel: "Before",
+    });
+    expect(rate!.detail).toContain("3 orders without a visitor ID");
     expect(alone.revenuePerVisitor!.value).toBe("0.125");
-    const compared = items(80, { ...usd, grossMinor: "1000", buyers: 2 });
+    const compared = items(80, { ...usd, grossMinor: "1000" });
     expect(compared.conversionRate).toMatchObject({
       detail: "Before: 5%",
       change: expect.objectContaining({ value: "-50.0%" }),

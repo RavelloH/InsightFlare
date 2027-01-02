@@ -388,6 +388,19 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
     seen.add(key);
     return 1;
   };
+  const seenNew = new Set<string>();
+  const firstNewOrder = (item: DemoRevenueFact) => {
+    const key = `${currencyOf(item)}:${item.event.visit.visitorId}`;
+    if (
+      item.fact !== "purchase" ||
+      item.identity !== "visit" ||
+      item.kind === "renewal" ||
+      seenNew.has(key)
+    )
+      return 0;
+    seenNew.add(key);
+    return 1;
+  };
   const refunds = source.filtered ? [] : demoRefundIssues(source.facts);
   // One order reported again with another amount, as a retry might.
   const retried = source.filtered
@@ -428,6 +441,9 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
         bucket: bucketOf(item.event.occurredAt),
         identity: item.identity,
         buyers: firstOrder(item),
+        conversionBuyers: firstNewOrder(item),
+        ordersWithoutVisitor:
+          item.fact === "purchase" && item.identity !== "visit" ? 1 : 0,
       })),
       timestamps,
       source.visits && distinctVisitors(source.visits),

@@ -890,7 +890,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueSummary": {
     summary: "Get revenue summary",
     description:
-      "Returns revenue from trusted server-side @purchase and @refund system events for each currency. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done. After a conversion, orders without an exchange rate stay in their own currency. grossMinor and refundsMinor are the purchases and refunds in the range, and netMinor is their difference (analytic net, not accounting revenue). refundRate divides refunds by purchases of the same range and can exceed 1. buyers are visitors with an order, and conversionRate divides them by `visitors`, which is null if the filter selects single events. orderLinks counts orders by their link to a visitor: a recorded visit, only another ID (direct), a visit that was never recorded (missing), or none. A filter selects orders, and refunds follow their order; diagnostics is null with a filter.",
+      "Returns revenue from trusted server-side @purchase and @refund system events for each currency. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done. After a conversion, orders without an exchange rate stay in their own currency. grossMinor and refundsMinor are the purchases and refunds in the range, and netMinor is their difference (analytic net, not accounting revenue). refundRate divides refunds by purchases of the same range and can exceed 1. buyers are visitors with an order. conversionBuyers are those with an order that is not a renewal, and conversionRate divides them by `visitors`, which is null if the filter selects single events. ordersWithoutVisitor counts the orders without a visitor ID, which no buyer count includes. orderLinks counts orders by their link to a visitor: a recorded visit, only another ID (direct), a visit that was never recorded (missing), or none. A filter selects orders, and refunds follow their order; diagnostics is null with a filter.",
     fields: {
       currency:
         "Only orders in this ISO 4217 currency. Not together with convertTo.",
@@ -913,7 +913,9 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
             averageOrderValueMinor: "8660",
             refundRate: 0.03533487297921478,
             buyers: 139,
-            conversionRate: 0.03492462311557789,
+            conversionBuyers: 131,
+            conversionRate: 0.0329145728643216,
+            ordersWithoutVisitor: 9,
             orderLinks: { visit: 141, direct: 6, missing: 1, none: 2 },
           },
         ],
