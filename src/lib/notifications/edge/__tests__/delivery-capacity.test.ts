@@ -1,0 +1,207 @@
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { loadMigrations } from "@/../scripts/schema/database";
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import type { Actor } from "@/lib/edge/admin/auth";
+import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import type { Env } from "@/lib/edge/types";
+import { createNotificationChannel } from "@/lib/notifications/edge/channel-store";
+import { sendDueDeliveries } from "@/lib/notifications/edge/delivery-sender";
+import { createNotificationRule } from "@/lib/notifications/edge/rule-store";
+import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
+
+const NOW = Date.parse("2026-12-10T09:00:00Z") / 1000;
+const actor = { user: { id: "owner" }, isAdmin: true } as unknown as Actor;
+
+const SEED = `
+  PRAGMA foreign_keys = ON;
+  INSERT INTO users (id, username, email, password_hash, created_at, updated_at)
+  VALUES ('owner', 'owner', 'owner@example.test', 'x', 1, 1);
+  INSERT INTO teams (id, name, slug, owner_user_id, created_at, updated_at)
+  VALUES ('team', 'Team', 'team', 'owner', 1, 1);
+  INSERT INTO sites (id, team_id, name, domain, created_at, updated_at)
+  VALUES ('site', 'team', 'One', 'one.example', 1, 1);
+  INSERT INTO team_members (team_id, user_id, role, joined_at)
+  VALUES ('team', 'owner', 'owner', 1);
+`;
+
+let db: DatabaseSync;
+let env: Env;
+let context: ScheduledTaskContext;
+let posted: string[];
+let queries: string[];
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
+  db = new DatabaseSync(":memory:");
+  for (const { sql } of loadMigrations()) db.exec(sql);
+  db.exec(SEED);
+  const d1 = createSqliteD1Database(db);
+  env = {
+    DB: {
+      ...d1,
+      prepare: (sql: string) => {
+        queries.push(sql);
+        return d1.prepare(sql);
+      },
+    },
+    MAIN_SECRET: "test-secret",
+    INSIGHTFLARE_NOTIFICATION_CHANNELS: "1",
+  } as unknown as Env;
+  const log = vi.fn(async () => {});
+  context = {
+    env,
+    logger: { debug: log, info: log, warn: log, error: log },
+    retention: DEFAULT_RETENTION_CONFIG,
+  } as unknown as ScheduledTaskContext;
+  posted = [];
+  queries = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      posted.push((JSON.parse(String(init.body)) as { id: string }).id);
+      return new Response(null, { status: 204 });
+    }),
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  db.close();
+});
+
+async function channels(count: number) {
+  const made: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const { id } = await createNotificationChannel(
+      env,
+      actor,
+      { teamId: "team" },
+      {
+        provider: "webhook",
+        name: `Channel ${index}`,
+        config: { url: `https://hooks.example.com/${index}` },
+      },
+    );
+    made.push(id);
+  }
+  const rule = await createNotificationRule(env, actor, {
+    teamId: "team",
+    siteId: "site",
+    name: "Rule",
+    type: "health",
+    schedule: { kind: "daily", time: "09:00", timezone: "UTC" },
+    condition: { check: "no_data", hours: 6 },
+    recipient: {
+      version: 2,
+      members: null,
+      channels: made.map((channelId) => ({ channelId })),
+    } as never,
+  });
+  return { ids: made, ruleId: rule.id };
+}
+
+/** Puts what waits for a channel straight into the queue. */
+function waiting(
+  ruleId: string,
+  channelId: string,
+  count: number,
+  since = NOW,
+) {
+  const insert = db.prepare(
+    `INSERT INTO notification_deliveries (id, event_key, team_id, rule_id,
+       channel_id, target_version, next_attempt_at, type, content_json,
+       data_json, created_at, updated_at, expires_at)
+     VALUES (?, ?, 'team', ?, ?, 1, ?, 'health',
+       '{"locale":"en","siteIds":["site"]}', '{}', ?, ?, ?)`,
+  );
+  for (let index = 0; index < count; index += 1) {
+    const id = `${channelId}:${since}:${index}`;
+    insert.run(id, id, ruleId, channelId, since, since, since, since + 86_400);
+  }
+}
+
+const statuses = () =>
+  Object.fromEntries(
+    db
+      .prepare(
+        `SELECT status, COUNT(*) AS n FROM notification_deliveries
+         GROUP BY status`,
+      )
+      .all()
+      .map((row) => [String(row.status), Number(row.n)]),
+  );
+
+describe("the queue under load", () => {
+  it("drains a backlog over several ticks, sending each once", async () => {
+    const { ids, ruleId } = await channels(3);
+    for (const id of ids) waiting(ruleId, id, 40);
+    for (const total of [50, 100, 120]) {
+      await sendDueDeliveries(context);
+      expect(posted).toHaveLength(total);
+    }
+    expect(new Set(posted).size).toBe(120);
+    expect(statuses()).toEqual({ accepted: 120 });
+  });
+
+  it("does not let one channel hold back the others", async () => {
+    const { ids, ruleId } = await channels(2);
+    waiting(ruleId, ids[0]!, 120, NOW - 600);
+    waiting(ruleId, ids[1]!, 3);
+    await sendDueDeliveries(context);
+    expect(posted.filter((id) => id.startsWith(ids[1]!))).toHaveLength(3);
+    // The oldest of the busy one go first.
+    expect(posted[0]).toBe(`${ids[0]}:${NOW - 600}:0`);
+  });
+
+  it("sends nothing twice when two ticks overlap", async () => {
+    const { ids, ruleId } = await channels(2);
+    for (const id of ids) waiting(ruleId, id, 10);
+    await Promise.all([sendDueDeliveries(context), sendDueDeliveries(context)]);
+    expect(posted).toHaveLength(20);
+    expect(new Set(posted).size).toBe(20);
+  });
+
+  it("finds what is due through its index", async () => {
+    await sendDueDeliveries(context);
+    const due = queries.find(
+      (sql) => /notification_deliveries/.test(sql) && /^\s*SELECT/i.test(sql),
+    )!;
+    const plan = db
+      .prepare(`EXPLAIN QUERY PLAN ${due}`)
+      .all("pending", NOW, 500)
+      .map((row) => String(row.detail))
+      .join("\n");
+    expect(plan).toContain("idx_notification_deliveries_due");
+    expect(plan).not.toContain("TEMP B-TREE");
+    // An empty queue costs nothing more.
+    expect(queries.filter((sql) => /^\s*SELECT/i.test(sql))).toHaveLength(1);
+  });
+});
+
+describe("a database with data from before the channels", () => {
+  it("is upgraded without touching what is there", () => {
+    const old = new DatabaseSync(":memory:");
+    const migrations = loadMigrations();
+    const first = migrations.findIndex(({ file }) => file.startsWith("0072"));
+    for (const { sql } of migrations.slice(0, first)) old.exec(sql);
+    old.exec(SEED);
+    old.exec(`
+      INSERT INTO notification_rules (id, team_id, site_id, name, type,
+        condition_json, created_at, updated_at)
+      VALUES ('old', 'team', 'site', 'Old', 'health',
+        '{"check":"no_data","hours":6}', 1, 1);
+    `);
+    const tables = ["users", "teams", "sites", "notification_rules"];
+    const read = () =>
+      tables.map((table) => old.prepare(`SELECT * FROM ${table}`).all());
+    const before = read();
+    for (const { sql } of migrations.slice(first)) old.exec(sql);
+    expect(read()).toEqual(before);
+    expect(old.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    old.close();
+  });
+});

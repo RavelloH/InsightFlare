@@ -5,6 +5,7 @@ import {
   createD1DatabaseClient,
   eq,
   filter,
+  inList,
   limit,
   lt,
   lte,
@@ -43,6 +44,8 @@ import {
 
 const ATTEMPTS = 4;
 const BATCH = 50;
+/** How far down the queue channels are looked for. */
+const WINDOW = 500;
 const CONCURRENCY = 2;
 const LEASE_SECONDS = 60;
 const FIRST_RETRY_SECONDS = 60;
@@ -54,6 +57,21 @@ export interface DeliveryStats {
   failed: number;
 }
 
+/** One of each channel in turn, each channel oldest first. */
+function inTurns(queue: readonly { id: unknown; channelId: string }[]) {
+  const seen = new Map<string, number>();
+  return queue
+    .map(({ id, channelId }) => {
+      const turn = seen.get(channelId) ?? 0;
+      seen.set(channelId, turn + 1);
+      return { id: String(id), turn };
+    })
+    .sort((a, b) => a.turn - b.turn)
+    .slice(0, BATCH)
+    .map(({ id }) => id);
+}
+
+/** A channel with much to send must not hold back the others. */
 async function readDue(env: Env, now: number, ruleId?: string) {
   const deliveries = scan(schema.notification_deliveries);
   const { columns } = deliveries;
@@ -68,28 +86,45 @@ async function readDue(env: Env, now: number, ruleId?: string) {
   const oldest = sort(due, [
     { expression: due.columns.next_attempt_at, direction: "ASC" },
   ]);
-  const { results } = await createD1DatabaseClient(env.DB).all(
+  const client = createD1DatabaseClient(env.DB);
+  const queue = await client.all(
     compileD1Query(
       limit(
         project(oldest, {
           id: oldest.columns.id,
-          eventKey: oldest.columns.event_key,
-          teamId: oldest.columns.team_id,
-          ruleId: oldest.columns.rule_id,
           channelId: oldest.columns.channel_id,
-          targetVersion: oldest.columns.target_version,
-          attempts: oldest.columns.attempts,
-          type: oldest.columns.type,
-          contentJson: oldest.columns.content_json,
-          dataJson: oldest.columns.data_json,
-          createdAt: oldest.columns.created_at,
         }),
-        BATCH,
+        WINDOW,
       ),
       { tag: "notifications.deliveries.due" },
     ),
   );
-  return results.map((row) => ({ ...row, id: String(row.id) }));
+  const ids = inTurns(queue.results);
+  if (ids.length === 0) return [];
+  const taken = filter(deliveries, inList(columns.id, ids));
+  const { results } = await client.all(
+    compileD1Query(
+      project(taken, {
+        id: taken.columns.id,
+        eventKey: taken.columns.event_key,
+        teamId: taken.columns.team_id,
+        ruleId: taken.columns.rule_id,
+        channelId: taken.columns.channel_id,
+        targetVersion: taken.columns.target_version,
+        attempts: taken.columns.attempts,
+        type: taken.columns.type,
+        contentJson: taken.columns.content_json,
+        dataJson: taken.columns.data_json,
+        createdAt: taken.columns.created_at,
+      }),
+      { tag: "notifications.deliveries.take" },
+    ),
+  );
+  const rows = new Map(results.map((row) => [String(row.id), row]));
+  return ids.flatMap((id) => {
+    const row = rows.get(id);
+    return row ? [{ ...row, id }] : [];
+  });
 }
 
 type Delivery = Awaited<ReturnType<typeof readDue>>[number];
