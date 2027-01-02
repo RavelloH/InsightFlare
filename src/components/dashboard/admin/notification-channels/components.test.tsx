@@ -1,0 +1,312 @@
+// @vitest-environment happy-dom
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
+import { fetchAdminSites } from "@/lib/dashboard-api/client/edge";
+import { getMessages } from "@/lib/i18n/messages";
+
+import { PersonalChannelsCard } from "./personal-channels-card";
+
+vi.mock("@/lib/dashboard-api/client/admin-service", () => ({
+  requestAdminService: vi.fn(),
+}));
+vi.mock("@/lib/dashboard-api/client/edge", () => ({
+  fetchAdminSites: vi.fn(),
+}));
+vi.mock("@/components/time-zone-provider", () => ({
+  useAccountPreferences: () => ({ timeZone: "UTC" }),
+}));
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
+}));
+vi.mock("@insightflare/ui/auto-resizer", () => ({
+  AutoResizer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("@insightflare/ui/auto-transition", () => ({
+  AutoTransition: ({ children }: { children: ReactNode }) => (
+    <div>{children}</div>
+  ),
+}));
+
+const messages = getMessages("en");
+const copy = messages.notificationChannels;
+
+const channel = {
+  id: "channel-1",
+  owner: { userId: "user-1" },
+  provider: "webhook",
+  name: "Ops",
+  hint: "hooks.example.com/…",
+  enabled: true,
+  scope: { teamIds: ["team-1"], siteIds: ["site-1", "gone-site-id"] },
+  locale: "en",
+  disclosure: "summary",
+  configVersion: 2,
+  rules: [],
+};
+const record = {
+  id: "d1",
+  channelId: "channel-1",
+  channelName: "Ops",
+  ruleName: "Traffic drop",
+  status: "failed",
+  reason: null,
+  httpStatus: 410,
+  attempts: 1,
+  createdAt: 1_800_000_000,
+};
+
+describe("the personal channels", () => {
+  let root: Root;
+  let client: QueryClient;
+  let list: { enabled: boolean; channels: unknown[] };
+  let records: unknown[];
+  let reply: (path: string, method: string) => unknown;
+  const request = vi.mocked(requestAdminService);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    list = { enabled: true, channels: [channel] };
+    records = [record];
+    reply = () => ({});
+    request.mockImplementation((async (
+      path: string,
+      options?: { method?: string },
+    ) => {
+      if (options?.method) return reply(path, options.method);
+      return path.endsWith("deliveries") ? records : list;
+    }) as never);
+    vi.mocked(fetchAdminSites).mockResolvedValue([
+      { id: "site-1", name: "Site", domain: "example.com", teamId: "team-1" },
+    ] as never);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    document.body.replaceChildren();
+  });
+
+  const render = async () => {
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <TooltipProvider>
+              <PersonalChannelsCard
+                locale="en"
+                messages={messages}
+                userId="user-1"
+                teams={[
+                  { id: "team-1", name: "Mine", membershipRole: "owner" },
+                  { id: "team-2", name: "Not joined" },
+                ]}
+              />
+            </TooltipProvider>
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+
+  const named = (text: string) =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>("button,[role=button]"),
+    ).filter(
+      (item) =>
+        item.textContent?.trim() === text ||
+        item.getAttribute("aria-label") === text,
+    );
+  const click = (text: string, index = 0) =>
+    act(async () => {
+      const target = named(text).at(index);
+      expect(target, text).toBeDefined();
+      target!.click();
+    });
+  const press = (labelText: string) =>
+    act(async () => {
+      const label = Array.from(document.querySelectorAll("label")).find(
+        (item) => item.textContent?.trim() === labelText,
+      );
+      expect(label, labelText).toBeDefined();
+      label!
+        .querySelector<HTMLElement>("[role=checkbox],[role=switch]")!
+        .click();
+    });
+  const type = (id: string, value: string) =>
+    act(async () => {
+      const field = document.querySelector<HTMLInputElement>(`#${id}`)!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const writes = () =>
+    request.mock.calls.filter(([, options]) => options?.method);
+
+  it("shows only joined teams and what became of each message", async () => {
+    await render();
+    expect(fetchAdminSites).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("1 teams");
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Traffic drop"),
+    );
+    expect(document.body.textContent).toContain("HTTP 410");
+    expect(document.body.textContent).toContain(copy.records.statuses.failed);
+  });
+
+  it("names a skip reason and leaves out records while there are none", async () => {
+    records = [
+      { ...record, ruleName: null, reason: "unheard_of", httpStatus: null },
+      { ...record, id: "d2", status: "accepted", httpStatus: null },
+    ];
+    await render();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("unheard_of"),
+    );
+    records = [];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await vi.waitFor(() =>
+      expect(document.body.textContent).not.toContain(copy.records.title),
+    );
+  });
+
+  it("stays away while switched off with nothing saved", async () => {
+    list = { enabled: false, channels: [] };
+    await render();
+    expect(document.body.textContent).toBe("");
+  });
+
+  it("says when the channels cannot be loaded", async () => {
+    request.mockRejectedValue(new Error("down"));
+    await render();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toBe(copy.loadFailed),
+    );
+  });
+
+  it("reports what a test message came to", async () => {
+    await render();
+    const test = `${copy.test}: Ops`;
+    reply = () => ({ outcome: "accepted" });
+    await click(test);
+    expect(toast.success).toHaveBeenLastCalledWith(copy.testSent);
+    reply = () => ({ outcome: "unknown" });
+    await click(test);
+    expect(toast.warning).toHaveBeenLastCalledWith(copy.testUnknown);
+    reply = () => ({ outcome: "rejected", status: 403 });
+    await click(test);
+    expect(vi.mocked(toast.error).mock.lastCall?.[0]).toContain("403");
+    reply = () => {
+      throw new Error("Wait a minute");
+    };
+    await click(test);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.testWait);
+  });
+
+  it("deletes a channel after asking", async () => {
+    await render();
+    await click(`${copy.delete}: Ops`);
+    await click(copy.delete, -1);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      method: "DELETE",
+      params: { id: "channel-1" },
+    });
+    expect(toast.success).toHaveBeenLastCalledWith(copy.deleted);
+    reply = () => {
+      throw new Error("Channel is used by rules");
+    };
+    await click(`${copy.delete}: Ops`);
+    await click(copy.delete, -1);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.inUse);
+  });
+
+  it("creates a channel once what it needs is filled in", async () => {
+    await render();
+    await click(copy.add);
+    await click(copy.create);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.nameRequired);
+    await type("channel-name", "Alerts");
+    await click(copy.create);
+    expect(vi.mocked(toast.error).mock.lastCall?.[0]).toContain(
+      copy.fields.url,
+    );
+    await type("channel-url", "https://hooks.example.com/in");
+    await press(copy.allTeams);
+    await click(copy.create);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.teamsRequired);
+    await press("Mine");
+    await press("Mine");
+    await press("Mine");
+    await press(copy.enabledLabel);
+    expect(writes()).toHaveLength(0);
+    await click(copy.create);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      method: "POST",
+      body: {
+        owner: "personal",
+        name: "Alerts",
+        scope: { teamIds: ["team-1"], siteIds: null },
+        enabled: false,
+      },
+    });
+    expect(toast.success).toHaveBeenLastCalledWith(copy.saved);
+  });
+
+  it("confirms a new target and explains each refusal of an edit", async () => {
+    await render();
+    await click(`${copy.edit}: Ops`);
+    // A site that is gone stays listed, so that it can be taken out.
+    expect(document.body.textContent).toContain(copy.keepHint);
+    await press(copy.clearSaved);
+    const refuse = (message: string) => {
+      reply = () => {
+        throw new Error(message);
+      };
+    };
+    refuse("Confirm the new target");
+    await click(copy.save);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    refuse("Invalid notification channel config.url");
+    await click(copy.confirm);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      method: "PATCH",
+      body: {
+        configVersion: 2,
+        config: { signingSecret: null },
+        confirmTargetChange: true,
+      },
+    });
+    expect(vi.mocked(toast.error).mock.lastCall?.[0]).toContain(
+      copy.fields.url,
+    );
+    refuse("Too many notification channels");
+    await click(copy.confirm);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.tooMany);
+    refuse("anything else");
+    await click(copy.confirm);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.saveFailed);
+    refuse("Channel changed, reload it");
+    await click(copy.confirm);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.changedElsewhere);
+    await vi.waitFor(() => expect(named(copy.confirm)).toHaveLength(0));
+  });
+});

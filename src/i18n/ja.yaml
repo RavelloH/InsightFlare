@@ -7967,6 +7967,28 @@ notificationChannels:
   testWait: "1 分待ってからもう一度テストしてください"
   enabled: "有効"
   disabled: "無効"
+  records:
+    title: "送信履歴"
+    subtitle: "最近のメッセージとその結果です。"
+    time: "日時"
+    rule: "ルール"
+    channel: "チャンネル"
+    result: "結果"
+    statuses:
+      pending: "送信待ち"
+      sending: "送信中"
+      accepted: "受理済み"
+      failed: "失敗"
+      unknown: "結果不明"
+      canceled: "未送信"
+    reasons:
+      stale: "待機時間が長すぎました"
+      rule_changed: "ルールが変更されました"
+      channel_changed: "チャンネルが変更されました"
+      out_of_scope: "チャンネルの閲覧範囲外です"
+      recipient_changed: "受信者ではなくなりました"
+      not_checked: "権限を確認できませんでした"
+      unreadable_settings: "保存した設定を読み取れません"
   columns:
     name: "名前"
     platform: "プラットフォーム"

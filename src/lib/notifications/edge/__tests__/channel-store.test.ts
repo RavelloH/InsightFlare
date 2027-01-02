@@ -14,6 +14,7 @@ import {
   testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
+import { listChannelDeliveries } from "@/lib/notifications/edge/delivery-records";
 import {
   createNotificationRule,
   deleteNotificationRule,
@@ -322,6 +323,59 @@ describe("notification channels", () => {
     database.exec("DELETE FROM teams WHERE id = 't'");
     expect(stored("SELECT id FROM notification_channels")).toEqual([]);
     expect(stored("SELECT * FROM notification_rule_channel_refs")).toEqual([]);
+  });
+});
+
+describe("delivery records", () => {
+  function delivery(id: string, teamId: string, channelId: string, at: number) {
+    database
+      .prepare(
+        "INSERT INTO notification_deliveries (id, event_key, team_id, rule_id, channel_id, target_version, status, next_attempt_at, result_json, type, content_json, data_json, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'gone', ?, 1, 'canceled', 0, '{\"reason\":\"stale\"}', 'report', '{}', '{\"body\":\"private\"}', ?, ?, 9999999999)",
+      )
+      .run(id, id, teamId, channelId, at, at);
+  }
+
+  it("tells what became of messages, never what they said", async () => {
+    const channel = await webhook();
+    delivery("d1", "t", channel.id, 1);
+    delivery("d2", "t", channel.id, 2);
+
+    const records = await listChannelDeliveries(env, owner, team);
+    expect(records.map(({ id }) => id)).toEqual(["d2", "d1"]);
+    expect(records[0]).toMatchObject({
+      channelName: "Ops",
+      ruleName: null,
+      reason: "stale",
+      httpStatus: null,
+    });
+    expect(JSON.stringify(records)).not.toContain("private");
+    await expect(listChannelDeliveries(env, other, team)).rejects.toThrow(
+      "Forbidden",
+    );
+  });
+
+  it("keeps one's own apart, and only from teams one is still in", async () => {
+    await webhook();
+    database.exec(
+      "INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES ('t', 'u', 'owner', 1)",
+    );
+    const own = await createNotificationChannel(
+      env,
+      owner,
+      { userId: "u" },
+      {
+        provider: "webhook",
+        name: "Mine",
+        config: { url: "https://hooks.example.com/mine" },
+        scope: { teamIds: null },
+      },
+    );
+    delivery("mine", "t", own.id, 1);
+    delivery("left", "t2", own.id, 2);
+
+    const records = await listChannelDeliveries(env, owner, { userId: "u" });
+    expect(records.map(({ id }) => id)).toEqual(["mine"]);
+    await expect(listChannelDeliveries(env, owner, team)).resolves.toEqual([]);
   });
 });
 
