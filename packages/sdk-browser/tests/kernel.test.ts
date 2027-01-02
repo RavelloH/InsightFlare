@@ -315,6 +315,100 @@ describe("privacy mode", () => {
       "after",
     ]);
   });
+
+  it("skips DNT and GPC reads while disabled and rechecks on live re-grant", async () => {
+    let dntReads = 0;
+    let gpcReads = 0;
+    const options: Record<string, unknown> = { mode: "active" };
+    const t = load(["click"], {
+      options,
+      before: (w) => {
+        Object.defineProperty(w.navigator, "doNotTrack", {
+          configurable: true,
+          get: () => {
+            dntReads++;
+            return null;
+          },
+        });
+        Object.defineProperty(w.navigator, "globalPrivacyControl", {
+          configurable: true,
+          get: () => {
+            gpcReads++;
+            return false;
+          },
+        });
+      },
+    });
+    const button = t.doc.createElement("button");
+    button.setAttribute("data-insightflare-event", "cta");
+    t.doc.body.appendChild(button);
+
+    t.api().setMode("disabled");
+    dntReads = 0;
+    gpcReads = 0;
+    button.click();
+    expect(t.api().track("ignored")).toBe(false);
+    expect(t.api().getMode()).toBe("disabled");
+    expect(dntReads).toBe(0);
+    expect(gpcReads).toBe(0);
+
+    options.mode = "disabled";
+    button.click();
+    expect(t.api().track("ignored-live")).toBe(false);
+    expect(dntReads).toBe(0);
+    expect(gpcReads).toBe(0);
+
+    options.mode = "active";
+    button.click();
+    expect(dntReads).toBeGreaterThan(0);
+    expect(gpcReads).toBeGreaterThan(0);
+    expect((await t.records()).map((record) => record.name)).toEqual(["cta"]);
+  });
+
+  it("runs syncMode once per settle() when spa is enabled", async () => {
+    let dntReads = 0;
+    let gpcReads = 0;
+    const t = load(["pageview", "spa"], {
+      before: (w) => {
+        Object.defineProperty(w.navigator, "doNotTrack", {
+          configurable: true,
+          get: () => {
+            dntReads++;
+            return null;
+          },
+        });
+        Object.defineProperty(w.navigator, "globalPrivacyControl", {
+          configurable: true,
+          get: () => {
+            gpcReads++;
+            return false;
+          },
+        });
+      },
+    });
+
+    // Empty event name executes input() -> settle() and returns before capture().
+    dntReads = 0;
+    gpcReads = 0;
+    expect(t.api().track("")).toBe(false);
+    expect(dntReads).toBe(1);
+    expect(gpcReads).toBe(1);
+
+    // Pending SPA route still commits before the next tracked event.
+    t.win.history.pushState({}, "", "/next");
+    expect(t.api().track("after-route")).toBe(true);
+    const records = await t.records();
+    const routeView = records.find(
+      (record) =>
+        record.kind === "pageview" && record.context.pathname === "/next",
+    );
+    const afterRoute = records.find((record) => record.name === "after-route");
+    expect(routeView).toBeDefined();
+    expect(afterRoute?.identity).toEqual({
+      kind: "visit",
+      visitId: routeView?.visitId,
+    });
+  });
 });
 
 describe("developer hooks", () => {

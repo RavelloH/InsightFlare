@@ -507,7 +507,7 @@ let requested: Mode = "active";
 export function setMode(next: Mode) {
   requested = next;
   if (S.locked_) return;
-  const mode = S.modePolicy_(next);
+  const mode = next == "disabled" ? next : S.modePolicy_(next);
   // A page-owned getter can request a different mode during a policy read.
   if (next != requested || S.mode_ == mode) return;
   // Leaving "active" or disabling forgets everything collected so far.
@@ -537,8 +537,8 @@ export function syncMode() {
 
 /** Live mode plus a pending SPA route, before anything is captured. */
 export const settle = () => {
-  syncMode();
-  if (!visiting) S.pre_?.();
+  if (!visiting && S.pre_) S.pre_();
+  else syncMode();
 };
 
 // ── public API ──

@@ -877,6 +877,130 @@ describe("time spent on a page", () => {
       properties: { activeMs: 5000, visibleMs: 5000, endReason: "leave" },
     });
   });
+
+  it("observes sub-1s live mode withdrawal and re-authorization on wheel and touchmove", async () => {
+    const options: Record<string, unknown> = { mode: "active" };
+    const t = reading({ idleTimeoutMs: 5000 }, ["pageview"], { options });
+    const firstVisitId = t.page.api().getVisitId();
+    expect(firstVisitId).toBeTruthy();
+
+    // Do not call api.getMode()/getVisitId() between transitions so only the
+    // sub-1s wheel and touchmove events can observe the live options changes.
+    t.at(300);
+    options.mode = "disabled";
+    t.act("wheel");
+
+    t.at(700);
+    options.mode = "active";
+    t.act("touchmove");
+
+    t.at(3000);
+    t.page.pagehide();
+
+    const records = await t.page.records();
+    const pageviews = records.filter((record) => record.kind === "pageview");
+    expect(pageviews).toHaveLength(2);
+    expect(pageviews[0].visitId).toBe(firstVisitId);
+    expect(pageviews[1].visitId).toBeTruthy();
+    expect(pageviews[1].visitId).not.toBe(firstVisitId);
+    expect(pageviews[1].previousVisitId).toBeUndefined();
+
+    const rows = await named(t.page, "#engagement");
+    expect(rows).toEqual([
+      expect.objectContaining({
+        identity: { kind: "visit", visitId: pageviews[1].visitId },
+        properties: {
+          activeMs: 2300,
+          visibleMs: 2300,
+          idleMs: 0,
+          endReason: "leave",
+          method: "activity_timeout",
+        },
+      }),
+    ]);
+  });
+
+  it("throttles engagement accounting to once per second on wheel and touchmove bursts", async () => {
+    const t = reading({ idleTimeoutMs: 2000 }, ["pageview"]);
+
+    // Sub-1s bursts do not extend the idle deadline.
+    t.at(500);
+    for (let i = 0; i < 100; i++) {
+      t.act("wheel");
+      t.act("touchmove");
+    }
+    t.at(2500);
+    t.page.pagehide();
+    expect(await t.times()).toEqual([
+      {
+        activeMs: 2000,
+        visibleMs: 2500,
+        idleMs: 500,
+        endReason: "leave",
+        method: "activity_timeout",
+      },
+    ]);
+  });
+
+  it("skips privacy signal reads on scroll while runtime-disabled and resumes on live re-grant", async () => {
+    let dntReads = 0;
+    let gpcReads = 0;
+    const options: Record<string, unknown> = { mode: "active" };
+    const t = reading({ idleTimeoutMs: 5000 }, ["pageview"], {
+      options,
+      before: (w) => {
+        Object.defineProperty(w.navigator, "doNotTrack", {
+          configurable: true,
+          get: () => {
+            dntReads++;
+            return null;
+          },
+        });
+        Object.defineProperty(w.navigator, "globalPrivacyControl", {
+          configurable: true,
+          get: () => {
+            gpcReads++;
+            return false;
+          },
+        });
+      },
+    });
+
+    t.page.api().setMode("disabled");
+    dntReads = 0;
+    gpcReads = 0;
+    t.at(2000);
+    for (let i = 0; i < 5000; i++) {
+      t.act("wheel");
+      t.act("touchmove");
+    }
+    expect(dntReads).toBe(0);
+    expect(gpcReads).toBe(0);
+
+    options.mode = "disabled";
+    t.act("wheel");
+    expect(dntReads).toBe(0);
+    expect(gpcReads).toBe(0);
+
+    // Live re-grant has no active segment, so the next trusted event runs syncMode and resumes.
+    options.mode = "active";
+    t.act("wheel");
+    expect(dntReads).toBeGreaterThan(0);
+    expect(gpcReads).toBeGreaterThan(0);
+    expect(t.page.api().getMode()).toBe("active");
+
+    t.at(4000);
+    t.page.pagehide();
+    expect(await t.times()).toEqual([
+      {
+        activeMs: 2000,
+        visibleMs: 2000,
+        idleMs: 0,
+        endReason: "leave",
+        method: "activity_timeout",
+      },
+    ]);
+  });
 });
 
 describe("pages that do not exist", () => {
