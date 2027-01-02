@@ -9,7 +9,11 @@ import type { DatabaseRuntime } from "@/lib/db";
 
 import type { M3EventRecord } from "./writers/event-writer";
 import type { PlannedEvent } from "./d1-planner";
-import { revenueEventId } from "./revenue-conflicts";
+import {
+  classifyRevenueReplay,
+  isRevenueSystemId,
+  revenueEventId,
+} from "./revenue-conflicts";
 
 /**
  * Classifies planned M3 facts against D1 before their batch is committed.
@@ -105,23 +109,6 @@ export function sameTransportFact(
   );
 }
 
-/** A purchase or refund sent again with only its time or extensions changed. */
-function sameBusinessFact(
-  row: ExistingEventFact,
-  record: M3EventRecord,
-): boolean {
-  if (row.event_name_id !== record.systemId) return false;
-  const fingerprint = businessFingerprint(
-    record.systemId,
-    JSON.parse(record.eventDataJson),
-  );
-  return (
-    fingerprint !== null &&
-    fingerprint ===
-      businessFingerprint(record.systemId, JSON.parse(row.properties_json))
-  );
-}
-
 function chunks<T>(items: readonly T[]): T[][] {
   const out: T[][] = [];
   for (let offset = 0; offset < items.length; offset += CHUNK)
@@ -199,8 +186,26 @@ export async function preflightEvents(
   for (const { seq, record } of events) {
     const row = existing.get(record.eventId);
     if (row) {
-      if (sameTransportFact(row, record) || sameBusinessFact(row, record))
-        result.duplicates.push(seq);
+      const revenueReplay = classifyRevenueReplay({
+        eventId: record.eventId,
+        existingBusiness: isRevenueSystemId(row.event_name_id)
+          ? businessFingerprint(
+              row.event_name_id,
+              JSON.parse(row.properties_json) as Record<string, unknown>,
+            )
+          : null,
+        incomingSystemId: record.systemId,
+        incomingPropertiesJson: record.eventDataJson,
+      });
+      if (revenueReplay.kind === "duplicate") result.duplicates.push(seq);
+      else if (revenueReplay.kind === "conflict")
+        result.conflicts.push({
+          seq,
+          eventId: record.eventId,
+          error: "conflicting_event_id",
+          recordedEventId: revenueReplay.recordedEventId,
+        });
+      else if (sameTransportFact(row, record)) result.duplicates.push(seq);
       else
         result.conflicts.push({
           seq,
