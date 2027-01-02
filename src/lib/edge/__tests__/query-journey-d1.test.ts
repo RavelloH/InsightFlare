@@ -903,6 +903,114 @@ describe("edge journey detail D1 queries", () => {
         views: 0,
         events: 1,
       });
+
+      // Bounded visitor/session lists (including search and sorting) match detail.
+      const visitorFilters = prepareScopedFilters(
+        "visitors",
+        "visitor",
+        null,
+        targetWindow,
+      );
+      const sessionFilters = prepareScopedFilters(
+        "sessions",
+        "session",
+        null,
+        targetWindow,
+      );
+      for (const sort of [
+        { key: "firstSeenAt", direction: "asc" },
+        { key: "firstSeenAt", direction: "desc" },
+        { key: "lastSeenAt", direction: "asc" },
+        { key: "lastSeenAt", direction: "desc" },
+        { key: "sessions", direction: "asc" },
+        { key: "sessions", direction: "desc" },
+        { key: "views", direction: "asc" },
+        { key: "views", direction: "desc" },
+      ] as const) {
+        const listedVisitors = await queryVisitorsFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          visitorFilters,
+          10,
+          undefined,
+          sort,
+        );
+        expect(listedVisitors).toEqual([visitorDetail?.visitor]);
+      }
+      const searchedVisitors = await queryVisitorsFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        visitorFilters,
+        10,
+        undefined,
+        { key: "lastSeenAt", direction: "desc" },
+        "Alice",
+      );
+      expect(searchedVisitors).toEqual([visitorDetail?.visitor]);
+
+      const sessionsByDurationDesc = await querySessionsFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        sessionFilters,
+        10,
+        undefined,
+        { key: "durationMs", direction: "desc" },
+      );
+      expect(sessionsByDurationDesc.map((s) => s.sessionId)).toEqual([
+        "session-direct-span",
+        "session-visit",
+        "session-direct-single",
+      ]);
+      expect(sessionsByDurationDesc[0]).toEqual(spanSession?.session);
+      expect(sessionsByDurationDesc[2]).toEqual(singleSession?.session);
+
+      // Keyset cursor pagination by durationMs matches the unpaged ordering.
+      const pagedByDuration = [];
+      let sessionCursor = null;
+      do {
+        const page = await querySessionListPageFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          sessionFilters,
+          {
+            limit: 1,
+            sort: { key: "durationMs", direction: "desc" },
+            cursor: sessionCursor,
+          },
+        );
+        pagedByDuration.push(...page.rows);
+        sessionCursor = page.nextCursor;
+      } while (sessionCursor);
+      expect(pagedByDuration).toEqual(sessionsByDurationDesc);
+
+      const visitorScopedSessions = await querySessionsFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        sessionFilters,
+        10,
+        { type: "visitor", value: "visitor-mixed" },
+        { key: "startedAt", direction: "desc" },
+      );
+      expect(visitorScopedSessions).toEqual(visitorDetail?.sessions);
+
+      // Unbounded detail preserves existing visit-only behavior.
+      const unboundedVisitor = await queryVisitorDetailFromD1(
+        sqlite.env,
+        siteId,
+        "visitor-mixed",
+        "UTC",
+      );
+      expect(unboundedVisitor?.visitor).toMatchObject({
+        firstSeenAt: visitStartAt,
+        lastSeenAt: visitStartAt,
+        views: 1,
+        sessions: 1,
+      });
     } finally {
       sqlite.close();
     }

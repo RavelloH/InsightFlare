@@ -258,6 +258,54 @@ function pageFactsCtes(
         : "";
   const columns =
     entity === "visitor" ? VISITOR_LIST_COLUMNS : SESSION_LIST_COLUMNS;
+  if (entity === "visitor") {
+    const hasSession = sortKey === "sessions";
+    return {
+      facts: `page_facts AS NOT MATERIALIZED (
+  SELECT
+    visitor_id,
+    COALESCE(NULLIF(TRIM(visit_id), ''), '') AS visit_key${hasSession ? ",\n    session_id" : ""},
+    CASE WHEN MAX(is_visit) = 1 THEN MIN(CASE WHEN is_visit = 1 THEN started_at END) ELSE MIN(started_at) END AS min_started_at,
+    CASE WHEN MAX(is_visit) = 1 THEN MAX(CASE WHEN is_visit = 1 THEN started_at END) ELSE MAX(started_at) END AS max_started_at,
+    SUM(is_visit) AS views,
+    MAX(is_visit) AS is_visit,
+    CASE WHEN MAX(is_visit) = 0 THEN 1 ELSE 0 END AS has_standalone,
+    COUNT(CASE WHEN is_visit = 0 THEN 1 END) AS events
+  FROM (
+    SELECT v.visitor_id, v.visit_id, v.started_at, 1 AS is_visit${visitFacts}
+    FROM ${dataset.visitRelation} v
+    UNION ALL
+    SELECT e.visitor_id, e.visit_id, e.occurred_at, 0${eventFacts}
+    FROM ${dataset.eventRelation} e
+    WHERE e.site_pk IS NOT NULL AND COALESCE(e.visitor_id, '') != ''
+  )
+  WHERE visitor_id != ''
+  GROUP BY visitor_id, COALESCE(NULLIF(TRIM(visit_id), ''), '')${hasSession ? ", session_id" : ""}
+)`,
+      // Few pages list a visitor with standalone events. SQLite settles the
+      // EXISTS before it reads any event, so visit-only pages skip events.
+      details: `filtered_visits AS (
+  SELECT ${columns.map((column) => `v.${column}`).join(", ")}, 1 AS is_visit_observation
+  FROM ${dataset.visitRelation} v
+  WHERE v.visitor_id IN (SELECT visitorId FROM page_entities)
+  UNION ALL
+  SELECT ${columns.map(eventAsVisitColumn).join(", ")}, 0
+  FROM ${dataset.eventRelation} e
+  WHERE EXISTS (SELECT 1 FROM page_entities WHERE hasStandaloneEvent = 1)
+    AND e.visitor_id IN (SELECT visitorId FROM page_entities WHERE hasStandaloneEvent = 1)
+    AND e.site_pk IS NOT NULL
+    AND (
+      TRIM(COALESCE(e.visit_id, '')) = ''
+      OR NOT EXISTS (
+        SELECT 1
+        FROM ${dataset.visitRelation} existing_visit
+        WHERE existing_visit.site_pk = e.site_pk
+          AND existing_visit.visit_id = e.visit_id
+      )
+    )
+)`,
+    };
+  }
   return {
     facts: `page_facts AS NOT MATERIALIZED (
   SELECT v.${id}, v.started_at, 1 AS is_visit${visitFacts}
@@ -292,6 +340,27 @@ function scopedAggregationFilteredVisitsCte(
     /^WHERE\s+(session_id|visitor_id)\s*=/i,
     "WHERE e.$1 =",
   );
+  if (entity === "visitor") {
+    return `scoped_visit_rows AS MATERIALIZED (
+  SELECT v.*, 1 AS is_visit_observation
+  FROM ${dataset.visitRelation} v
+  ${targetClause}
+),
+filtered_visits AS (
+  SELECT * FROM scoped_visit_rows
+  UNION ALL
+  SELECT ${EVENT_ONLY_VISIT_PROJECTION}
+  FROM ${dataset.eventRelation} e
+  INNER JOIN ${dataset.visitorRelation} entity_ids
+    ON entity_ids.site_pk = e.site_pk
+   AND entity_ids.visitor_id = e.visitor_id
+  WHERE (
+    TRIM(COALESCE(e.visit_id, '')) = ''
+    OR e.visit_id NOT IN (SELECT visit_id FROM scoped_visit_rows)
+  )
+  ${eventTargetClause ? eventTargetClause.replace(/^WHERE\s+/i, "AND ") : ""}
+)`;
+  }
   return `filtered_visits AS (
   SELECT v.*, 1 AS is_visit_observation
   FROM ${dataset.visitRelation} v
@@ -299,14 +368,14 @@ function scopedAggregationFilteredVisitsCte(
   UNION ALL
   SELECT ${EVENT_ONLY_VISIT_PROJECTION}
   FROM ${dataset.eventRelation} e
-  INNER JOIN ${entity === "visitor" ? dataset.visitorRelation : dataset.sessionRelation} entity_ids
+  INNER JOIN ${dataset.sessionRelation} entity_ids
     ON entity_ids.site_pk = e.site_pk
    AND entity_ids.${column} = e.${column}
   WHERE NOT EXISTS (
     SELECT 1
     FROM ${dataset.visitRelation} existing_visit
     WHERE existing_visit.site_pk = e.site_pk
-      AND existing_visit.${column} = e.${column}
+      AND existing_visit.session_id = e.session_id
   )
   ${eventTargetClause ? eventTargetClause.replace(/^WHERE\s+/i, "AND ") : ""}
 )`;
