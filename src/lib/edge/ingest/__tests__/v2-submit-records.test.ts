@@ -5,11 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createDatabaseRuntime } from "@/lib/db";
-import { TRAFFIC_FACT_TYPES } from "@/lib/edge/analytics-engine/traffic-schema";
-import {
-  TRAFFIC_FLAG_CLS_PRESENT,
-  TRAFFIC_FLAG_INP_PRESENT,
-} from "@/lib/edge/analytics-engine/traffic-writer";
 import { handleCollectRequest } from "@/lib/edge/collector/collect";
 import { handleSubmitRequest } from "@/lib/edge/collector/submit";
 import { HOUR_MS } from "@/lib/edge/events/aggregation/pipeline";
@@ -23,6 +18,7 @@ import { LogDoEngine, type LogDoHost } from "@/lib/edge/ingest/v2/engine";
 import {
   initializeWalMeta,
   initializeWalSchema,
+  readWalRange,
 } from "@/lib/edge/ingest/v2/wal";
 import type { Env } from "@/lib/edge/types";
 
@@ -96,19 +92,9 @@ function fixture(realtime = false, migrated = false) {
   if (!migrated) d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
   d1.db.exec("INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')");
   const db = createDatabaseRuntime(d1 as unknown as D1Database);
-  const writeDataPoint =
-    vi.fn<
-      (point: {
-        indexes?: string[];
-        blobs?: string[];
-        doubles?: number[];
-      }) => void
-    >();
   const env = {
     DAILY_SALT_SECRET: "test-secret",
     SESSION_WINDOW_MINUTES: "30",
-    TRAFFIC_ANALYTICS: { writeDataPoint },
-    EVENT_ANALYTICS: { writeDataPoint },
     DB: d1 as unknown as D1Database,
     INGEST_DO: {} as DurableObjectNamespace,
   } as Env;
@@ -136,7 +122,6 @@ function fixture(realtime = false, migrated = false) {
       engine = new LogDoEngine(host);
     },
     report: host.report,
-    writeDataPoint,
     socketSend,
     env,
     d1,
@@ -221,7 +206,7 @@ describe("repeated deliveries", () => {
   ];
 
   async function run(path: "/submit" | "/collect", loseReplies: boolean) {
-    const f = fixture(false, true);
+    const f = fixture(true, true);
     // Skip the waits between attempts, but not the limit on an attempt.
     const schedule = globalThis.setTimeout;
     const timer = vi
@@ -283,7 +268,7 @@ describe("repeated deliveries", () => {
           ...row,
           event_id: path === "/submit" ? event_id : typeof event_id,
         })),
-        analytics: f.writeDataPoint.mock.calls.length,
+        messages: f.socketSend.mock.calls.length,
       };
     } finally {
       timer.mockRestore();
@@ -324,7 +309,7 @@ describe("submit records in the LogDO engine", () => {
       numericPathRules: [{ from: "/catalog/{id}", to: "/catalog/:id" }],
     },
   ])(
-    "keeps $label path-policy rejections out of WAL, D1, analytics and realtime after a settings update",
+    "keeps $label path-policy rejections out of WAL, D1 and realtime after a settings update",
     async ({ path, normalized, pathAliases, numericPathRules }) => {
       const f = fixture(true, true);
       try {
@@ -435,7 +420,6 @@ describe("submit records in the LogDO engine", () => {
         expect(
           facts().find((row) => row.event_id === "standalone-fact")?.visit_id,
         ).toBeNull();
-        expect(f.writeDataPoint).toHaveBeenCalled();
         const persisted = { visits: visits(), facts: facts() };
 
         // A cached SDK token still uses the current server-side authorization.
@@ -444,7 +428,6 @@ describe("submit records in the LogDO engine", () => {
           blockedPaths = [blockedPath];
           const seq = f.state().seq;
           forward.mockClear();
-          f.writeDataPoint.mockClear();
           f.socketSend.mockClear();
           const blocked = await send([
             page("not-authorized"),
@@ -467,10 +450,8 @@ describe("submit records in the LogDO engine", () => {
           expect(await blocked.text()).toBe("");
           expect(forward).not.toHaveBeenCalled();
           expect(f.state().seq).toBe(seq);
-          expect(f.writeDataPoint).not.toHaveBeenCalled();
           expect(f.socketSend).not.toHaveBeenCalled();
           await f.engine.forceFlush();
-          expect(f.writeDataPoint).not.toHaveBeenCalled();
           expect(f.socketSend).not.toHaveBeenCalled();
           expect({ visits: visits(), facts: facts() }).toEqual(persisted);
         }
@@ -782,10 +763,6 @@ describe("submit records in the LogDO engine", () => {
               "SELECT n.name,e.properties_json FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
             )
             .get(id);
-        const effects = (id: string) =>
-          f.writeDataPoint.mock.calls.flatMap(([row]) =>
-            row?.blobs?.[1] === id ? [row.blobs[0]] : [],
-          );
         // A site without rules stores the ordinary event as sent.
         await send([page(logical), event("legacy-off", "cta_before_opt_in")]);
         await f.engine.forceFlush();
@@ -829,7 +806,6 @@ describe("submit records in the LogDO engine", () => {
         await send([accepted]);
         await f.engine.forceFlush();
         expect(fact("mapped-once")).toEqual(stored);
-        expect(effects("mapped-once")).toEqual(["cta_public"]);
 
         blockedPaths = ["/form"];
         await send([event("privacy-revoked", "unmatched")]);
@@ -863,7 +839,6 @@ describe("submit records in the LogDO engine", () => {
           name: "cta",
           properties_json: '{"plan":"free","text":"fixture-private-unlisted"}',
         });
-        expect(effects("mapped-once")).toEqual(["cta_public"]);
         expect(
           f.socketSend.mock.calls.filter(([msg]) =>
             msg.includes("mapped-once"),
@@ -995,7 +970,6 @@ describe("submit records in the LogDO engine", () => {
         const properties = { plan: "pro", channel: "newsletter" };
         const projectedName = "newsletter_public";
         const storedName = configured ? projectedName : name;
-        const expectedAE = fault === "lost response" ? [] : [storedName];
         const hasAll = identity === "all" || identity === "derived";
         const visitorId =
           hasAll || identity === "visitor" ? "audit-visitor" : null;
@@ -1082,14 +1056,9 @@ describe("submit records in the LogDO engine", () => {
           expect(response.status).toBe(204);
           expect(await response.text()).toBe("");
         };
-        const analytics = () =>
-          f.writeDataPoint.mock.calls
-            .filter(([row]) => row.blobs?.[1] === eventId)
-            .map(([row]) => row.blobs?.[0]);
         await Promise.all([submit(), submit()]);
-        expect.soft(analytics()).toEqual([]);
         expect(f.state().events.has(eventId)).toBe(true);
-        // Recover the deferred effect from the newly marked, unflushed WAL.
+        // Recover the unflushed fact from the WAL.
         f.restart();
         if (fault === "D1 outage") {
           f.d1.failBeforeBatch = true;
@@ -1099,13 +1068,11 @@ describe("submit records in the LogDO engine", () => {
           expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual(
             [],
           );
-          expect(analytics()).toEqual([]);
           f.d1.failBeforeBatch = false;
           await submit();
         }
         if (fault === "lost response") f.d1.loseResponseAfterCommit = true;
         await f.engine.forceFlush();
-        expect(analytics()).toEqual(expectedAE);
         f.engine.storageEngine.checkpoint();
         f.restart();
         expect(f.state().events.has(eventId)).toBe(true);
@@ -1146,11 +1113,6 @@ describe("submit records in the LogDO engine", () => {
             ),
           },
         ]);
-        expect(
-          f.writeDataPoint.mock.calls
-            .filter(([row]) => row.blobs?.[1] === eventId)
-            .map(([row]) => row.blobs?.[0]),
-        ).toEqual(expectedAE);
 
         const readFact = () =>
           f.d1.db
@@ -1182,11 +1144,9 @@ describe("submit records in the LogDO engine", () => {
         expect(f.state().events.has(eventId)).toBe(false);
         setting = cold;
         await submit();
-        expect.soft(analytics()).toEqual(expectedAE);
         await expect(f.engine.forceFlush()).rejects.toThrow(
           "quarantined records",
         );
-        expect.soft(analytics()).toEqual(expectedAE);
         expect(readFact()).toEqual(originalFact);
         expect(
           f.d1.db.prepare("SELECT occurred_at,received_at FROM events").all(),
@@ -1219,16 +1179,10 @@ describe("submit records in the LogDO engine", () => {
             .prepare("SELECT event_id FROM events WHERE event_id = ?")
             .get(next),
         ).toEqual({ event_id: next });
-        expect(
-          f.writeDataPoint.mock.calls.filter(
-            ([row]) => row.blobs?.[1] === next,
-          ),
-        ).toHaveLength(1);
         const cursor = f.state().cursor;
         await f.engine.alarm();
         expect(f.state().cursor).toBe(cursor);
         expect([...f.state().quarantined]).toEqual(isolated);
-        expect.soft(analytics()).toEqual(expectedAE);
       } finally {
         f.close();
       }
@@ -1262,14 +1216,13 @@ describe("submit records in the LogDO engine", () => {
     );
   }
 
-  it("retains the first standalone fact during a D1 outage and publishes after the scheduled retry", async () => {
+  it("retains the first standalone fact during a D1 outage and stores it once after the scheduled retry", async () => {
     const f = fixture();
     try {
       const event = standaloneBrowserEvent("retry-on-alarm");
       f.d1.failBeforeBatch = true;
       expect((await sendEvents(f, event)).status).toBe(202);
       await expect(f.engine.forceFlush()).rejects.toThrow("injected D1 outage");
-      expect(f.writeDataPoint).not.toHaveBeenCalled();
       expect(f.state().events.has(event.eventId)).toBe(true);
       expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([]);
 
@@ -1279,72 +1232,62 @@ describe("submit records in the LogDO engine", () => {
       expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
         { event_id: event.eventId },
       ]);
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
       expect((await sendEvents(f, event)).status).toBe(202);
       await f.engine.forceFlush();
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+      expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: event.eventId },
+      ]);
     } finally {
       f.close();
     }
   });
 
-  it.each(["lost response", "missing insert rows"])(
-    "does not guess newly inserted standalone IDs from only a stream receipt (%s)",
-    async (failure) => {
-      const f = fixture();
-      try {
-        const event = standaloneBrowserEvent("lost-insert-result");
-        expect((await sendEvents(f, event)).status).toBe(202);
-        if (failure === "lost response") {
-          f.d1.loseResponseAfterCommit = true;
-        } else {
-          const batch = f.d1.batch.bind(f.d1);
-          vi.spyOn(f.d1, "batch").mockImplementationOnce(async (statements) => {
-            const result = await batch(statements);
-            return result.map((row, index) =>
-              statements[index]?.query.includes("RETURNING event_id")
-                ? { success: true, results: [] }
-                : row,
-            );
-          });
-        }
-        await f.engine.forceFlush();
-        expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
-          { event_id: event.eventId },
-        ]);
-        expect(f.writeDataPoint).not.toHaveBeenCalled();
-        f.restart();
-        expect((await sendEvents(f, event)).status).toBe(202);
-        await f.engine.forceFlush();
-        expect(f.writeDataPoint).not.toHaveBeenCalled();
-      } finally {
-        f.close();
-      }
-    },
-  );
-
-  it("does not re-emit staged unmarked WAL and preserves non-target event effects", async () => {
+  it("stores a standalone fact once when the D1 response is lost", async () => {
     const f = fixture();
     try {
-      const { properties, name, ...old } =
-        standaloneBrowserEvent("old-unmarked");
-      f.engine.storageEngine.append({
-        k: "ev",
-        t: now,
-        r: {
-          ...old,
-          v: 4,
-          siteId: "site",
-          eventName: name,
-          eventDataJson: properties,
-        },
-      });
+      const event = standaloneBrowserEvent("lost-insert-result");
+      expect((await sendEvents(f, event)).status).toBe(202);
+      f.d1.loseResponseAfterCommit = true;
+      await f.engine.forceFlush();
+      const stored = [{ event_id: event.eventId }];
+      const facts = () => f.d1.db.prepare("SELECT event_id FROM events").all();
+      expect(facts()).toEqual(stored);
       f.restart();
+      expect((await sendEvents(f, event)).status).toBe(202);
+      await f.engine.forceFlush();
+      expect(facts()).toEqual(stored);
+    } finally {
+      f.close();
+    }
+  });
+
+  it("flushes pending WAL of v0.8 and writes events without its Analytics Engine marker", async () => {
+    const f = fixture();
+    try {
+      for (const marker of [{ deferStandaloneAnalytics: true as const }, {}]) {
+        const { properties, name, ...old } = standaloneBrowserEvent(
+          "deferStandaloneAnalytics" in marker ? "old-marked" : "old-unmarked",
+        );
+        f.engine.storageEngine.append({
+          k: "ev",
+          t: now,
+          r: {
+            ...old,
+            ...marker,
+            v: 4,
+            siteId: "site",
+            eventName: name,
+            eventDataJson: properties,
+          },
+        });
+      }
+      f.restart();
+      const before = f.state().seq;
       expect(
         (
           await sendEvents(
             f,
-            standaloneBrowserEvent("new-marked"),
+            standaloneBrowserEvent("new-browser"),
             { ...standaloneBrowserEvent("trusted-server"), source: "server" },
             {
               ...standaloneBrowserEvent("browser-with-identity"),
@@ -1353,36 +1296,27 @@ describe("submit records in the LogDO engine", () => {
           )
         ).status,
       ).toBe(202);
-      const delivered = () =>
-        f.writeDataPoint.mock.calls.map(([row]) => row.blobs?.[1]);
-      expect(delivered()).toEqual(["trusted-server"]);
+      const { lines } = readWalRange(f.storage, before + 1, f.state().seq, 16);
+      expect(lines).toHaveLength(3);
+      expect(JSON.stringify(lines)).not.toContain("deferStandaloneAnalytics");
       await f.engine.forceFlush();
-      expect(delivered()).toEqual([
-        "trusted-server",
-        "new-marked",
-        "browser-with-identity",
-      ]);
       expect(
         f.d1.db
-          .prepare(
-            "SELECT user_id FROM events WHERE event_id = 'browser-with-identity'",
-          )
-          .get(),
-      ).toEqual({ user_id: "known" });
-      expect(
-        f.d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+          .prepare("SELECT event_id,user_id FROM events ORDER BY event_id")
+          .all(),
       ).toEqual([
-        { event_id: "browser-with-identity" },
-        { event_id: "new-marked" },
-        { event_id: "old-unmarked" },
-        { event_id: "trusted-server" },
+        { event_id: "browser-with-identity", user_id: "known" },
+        { event_id: "new-browser", user_id: null },
+        { event_id: "old-marked", user_id: null },
+        { event_id: "old-unmarked", user_id: null },
+        { event_id: "trusted-server", user_id: null },
       ]);
     } finally {
       f.close();
     }
   });
 
-  it("keeps committed facts and rollups without guessing standalone analytics after a local WAL acknowledgment fails", async () => {
+  it("keeps committed facts and rollups after a local WAL acknowledgment fails", async () => {
     const f = fixture(true, true);
     try {
       const first = standaloneBrowserEvent("wal-ack-uncertain");
@@ -1396,7 +1330,6 @@ describe("submit records in the LogDO engine", () => {
       expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
         { event_id: first.eventId },
       ]);
-      expect(f.writeDataPoint).not.toHaveBeenCalled();
       expect(f.state().cursor).toBe(0);
       f.storage.db.exec("DROP TRIGGER fault_ack");
       f.restart();
@@ -1408,9 +1341,6 @@ describe("submit records in the LogDO engine", () => {
       const second = standaloneBrowserEvent("after-ack-recovery");
       expect((await sendEvents(f, second)).status).toBe(202);
       await f.engine.forceFlush();
-      expect(
-        f.writeDataPoint.mock.calls.map(([point]) => point.blobs?.[1]),
-      ).toEqual([second.eventId]);
       expect(
         f.socketSend.mock.calls.filter(
           ([body]) =>
@@ -1539,7 +1469,6 @@ describe("submit records in the LogDO engine", () => {
           expect((await send(id, [record])).status).toBe(204);
         }
         expect(forward).toHaveBeenCalledTimes(4);
-        expect(f.writeDataPoint).not.toHaveBeenCalled();
         const sql: { query: string; binds: number }[] = [];
         const prepare = f.d1.prepare.bind(f.d1);
         const traced = vi.spyOn(f.d1, "prepare").mockImplementation((query) => {
@@ -1560,9 +1489,6 @@ describe("submit records in the LogDO engine", () => {
         const flushBatches = f.d1.batchCalls - beforeBatches;
         expect(flushBatches).toBe(2);
         expect(
-          sql.filter(({ query }) => query.includes("RETURNING event_id")),
-        ).toHaveLength(2);
-        expect(
           sql.filter(({ query }) => query.includes("e.event_id IN (")),
         ).toHaveLength(2);
         expect(Math.max(...sql.map(({ binds }) => binds))).toBeLessThanOrEqual(
@@ -1576,12 +1502,6 @@ describe("submit records in the LogDO engine", () => {
             totalBinds: sql.reduce((total, row) => total + row.binds, 0),
             maxBinds: Math.max(...sql.map(({ binds }) => binds)),
           });
-        const effects = () =>
-          f.writeDataPoint.mock.calls
-            .filter(([row]) => row.blobs?.[1] === shared)
-            .map(([row]) => row.indexes?.[0])
-            .sort();
-        expect(effects()).toEqual([otherSite, "site"]);
         const facts = () =>
           f.d1.db
             .prepare(
@@ -1630,7 +1550,6 @@ describe("submit records in the LogDO engine", () => {
           expect(r.status).toBe(202);
           await engine.forceFlush();
         }
-        expect(effects()).toEqual([otherSite, "site"]);
         expect(facts()).toEqual(expected);
         expect(
           f.socketSend.mock.calls.filter(([body]) => body.includes(shared)),
@@ -2091,7 +2010,6 @@ describe("submit records in the LogDO engine", () => {
     try {
       await f.engine.ingest(pv("v1", now));
       f.socketSend.mockClear();
-      f.writeDataPoint.mockClear();
 
       // Arrive hidden r2 @ T+300.
       f.setTime(now + 300);
@@ -2117,7 +2035,6 @@ describe("submit records in the LogDO engine", () => {
       expect(f.state().openByVisitor.size).toBe(0);
       const lastSeqAfterR2 = visit(f, "v1")?.lastSeq;
       f.socketSend.mockClear();
-      f.writeDataPoint.mockClear();
 
       // Arrive same-state hidden r4 @ T+250 (backward clock skew, eventAt <= lastActivityAt).
       // Watermark r4 must persist without resetting hiddenAt/grace, duration, presence, or emitting effects.
@@ -2144,7 +2061,6 @@ describe("submit records in the LogDO engine", () => {
       });
       expect(f.state().openByVisitor.size).toBe(0);
       expect(f.socketSend).not.toHaveBeenCalled();
-      expect(f.writeDataPoint).not.toHaveBeenCalled();
 
       // Survives WAL replay (without checkpoint) in SQLite.
       f.restart();
@@ -2320,7 +2236,7 @@ describe("submit records in the LogDO engine", () => {
     }
   });
 
-  it("persists measured zero and excludes impossible latency from D1 and finalized AE facts", async () => {
+  it("persists measured zero and excludes impossible latency from D1", async () => {
     const f = fixture();
     try {
       await f.engine.ingest(pv("v1"));
@@ -2358,15 +2274,6 @@ describe("submit records in the LogDO engine", () => {
           )
           .get(),
       ).toEqual({ perf_lcp_ms: 1000, perf_cls: 0, perf_inp_ms: null });
-      const finalized = f.writeDataPoint.mock.calls.find(
-        ([point]) => point.doubles?.[0] === TRAFFIC_FACT_TYPES.visit_finalized,
-      )?.[0].doubles;
-      expect(finalized).toBeDefined();
-      expect(finalized?.slice(14, 17)).toEqual([1000, 0, 0]);
-      expect(finalized![18] & TRAFFIC_FLAG_CLS_PRESENT).toBe(
-        TRAFFIC_FLAG_CLS_PRESENT,
-      );
-      expect(finalized![18] & TRAFFIC_FLAG_INP_PRESENT).toBe(0);
     } finally {
       f.close();
     }

@@ -262,6 +262,7 @@ const EXTRA: Partial<Record<(typeof DASHBOARD_QUERY_PATHS)[number], string>> = {
   "client-dimension-trend": "dimension=browser",
   "utm-dimension-trend": "dimension=source",
   "revenue-breakdown": "currency=USD&dimension=country",
+  "revenue-distribution": "currency=USD",
   "revenue-orders": "currency=USD",
   "event-type-fields": "eventName=signup",
   "event-type-field-values":

@@ -24,6 +24,7 @@ import {
   type AnnotationOperation,
   executeAuthorizedAnnotationOperation,
 } from "@/lib/api-v1/resources/annotations-service";
+import { parseBlockingRules } from "@/lib/blocking";
 import {
   add,
   and,
@@ -101,6 +102,8 @@ import {
 import { contentVersion } from "@/lib/resources/mutation/version";
 import {
   DEFAULT_SITE_SETTINGS,
+  MAX_LIST_ITEMS,
+  normalizeSiteDomain,
   type SiteScriptSettings,
   type SiteSettingsConfig,
   type TrackingStrength,
@@ -358,6 +361,56 @@ export function trackingSettings(
     trackingStrength: settings.trackingStrength,
     allowedDomains: [...new Set([domain, ...settings.domainWhitelist])],
     excludedPaths: settings.pathBlacklist,
+  };
+}
+class TrackingSettingsValidationError extends Error {}
+
+function normalizeDistinctAllowedDomains(
+  allowedDomains: readonly string[],
+): string[] {
+  const deduped = new Set<string>();
+  const out: string[] = [];
+  for (const entry of allowedDomains) {
+    const normalized = normalizeSiteDomain(entry);
+    if (!normalized || deduped.has(normalized)) continue;
+    deduped.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
+
+function isValidRestAllowedDomains(allowedDomains: readonly string[]): boolean {
+  if (allowedDomains.length === 0) return true;
+  const normalized = normalizeDistinctAllowedDomains(allowedDomains);
+  if (normalized.length > MAX_LIST_ITEMS) return false;
+  const compiled = parseBlockingRules({
+    domainWhitelist: normalized,
+  });
+  return compiled.fields.domains.rules.some((rule) => rule.action === "allow");
+}
+
+function restTrackingSettings(
+  settings: Omit<SiteSettingsConfig, "plugins"> & { plugins: PluginSettings },
+): TrackingSettings {
+  const plugins = activePlugins(settings.plugins);
+  const rules = parseBlockingRules(settings);
+  return {
+    trackPageviews: true,
+    trackQuery: settings.trackQueryParams,
+    trackHash: settings.trackHash,
+    trackCustomEvents: true,
+    trackEngagement: true,
+    trackWebVitals: !!plugins.vitals,
+    autoTrackOutboundLinks: !!plugins.outbound,
+    trackingStrength: settings.trackingStrength,
+    allowedDomains:
+      rules.fields.domains.source === "versioned"
+        ? []
+        : [...settings.domainWhitelist],
+    excludedPaths:
+      rules.fields.paths.source === "versioned"
+        ? []
+        : [...settings.pathBlacklist],
   };
 }
 function visitorIdentificationModeForTrackingStrength(
@@ -974,7 +1027,7 @@ export function createResourceApplicationService(
             DEFAULT_SITE_SETTINGS;
           return ok(
             operation === "settings.tracking.get"
-              ? trackingSettings(existing, site.domain)
+              ? restTrackingSettings(existing)
               : privacySettings(existing, {
                   includeDetails: (
                     input as ApiV1ApplicationOperationMap["settings.privacy.get"]["input"]
@@ -998,18 +1051,42 @@ export function createResourceApplicationService(
         if (operation === "settings.tracking.update") {
           const value =
             input as ApiV1ApplicationOperationMap["settings.tracking.update"]["input"];
+          if (
+            value.allowedDomains !== undefined &&
+            !isValidRestAllowedDomains(value.allowedDomains)
+          ) {
+            return failed("invalid_input") as never;
+          }
           const next = await upsertSiteTrackingConfig(env, site.id, {
             siteDomain: site.domain,
-            settings: {
-              trackQueryParams: value.trackQuery,
-              trackHash: value.trackHash,
-              trackingStrength: value.trackingStrength,
-              domainWhitelist: value.allowedDomains?.slice(1),
-              pathBlacklist: value.excludedPaths,
-              plugins: trackingPlugins(value),
+            resolveSettings: (existing) => {
+              if (
+                value.allowedDomains !== undefined ||
+                value.excludedPaths !== undefined
+              ) {
+                const rules = parseBlockingRules(
+                  existing ?? DEFAULT_SITE_SETTINGS,
+                );
+                if (
+                  (value.allowedDomains !== undefined &&
+                    rules.fields.domains.source === "versioned") ||
+                  (value.excludedPaths !== undefined &&
+                    rules.fields.paths.source === "versioned")
+                ) {
+                  throw new TrackingSettingsValidationError();
+                }
+              }
+              return {
+                trackQueryParams: value.trackQuery,
+                trackHash: value.trackHash,
+                trackingStrength: value.trackingStrength,
+                domainWhitelist: value.allowedDomains,
+                pathBlacklist: value.excludedPaths,
+                plugins: trackingPlugins(value),
+              };
             },
           });
-          return ok(trackingSettings(next, site.domain)) as never;
+          return ok(restTrackingSettings(next)) as never;
         }
         if (operation === "settings.privacy.update") {
           const value =
@@ -1596,7 +1673,8 @@ export function createResourceApplicationService(
     } catch (error) {
       return failed(
         error instanceof InertQueryRulesError ||
-          error instanceof PluginSettingsError
+          error instanceof PluginSettingsError ||
+          error instanceof TrackingSettingsValidationError
           ? "invalid_input"
           : "internal_error",
       ) as never;

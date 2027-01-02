@@ -2,16 +2,21 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createBuilder } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { unstable_getMiniflareWorkerOptions } from "wrangler";
 
 import { SUPPORTED_LOCALES } from "../../src/lib/i18n/config";
 import { buildWorker, prebuildArgs } from "../build";
 import {
   checkEnvironmentVariables,
   hasUsableSecretSource,
+  loadDevVars,
+  resolveCheckEnv,
+  sanitizeWranglerDiagnostic,
   validateSecret,
 } from "../check-env";
 import {
@@ -32,10 +37,12 @@ import {
   migrationArgs,
   runtimeSecretsAvailable,
   shouldPrecheck,
+  withAdjacentTempPrecheckConfig,
 } from "../prebuild";
 import { buildArgs, deployArgs, publishWorker } from "../publish";
 import {
   createRuntime,
+  failedBuildMarkerPath,
   generatedArtifactProvenancePath,
   parseCommonOptions,
   writeGeneratedArtifactProvenance,
@@ -486,6 +493,189 @@ describe("prebuild.ts D1 resolution and secret precheck", () => {
     },
     30_000,
   );
+
+  it("executes local prebuild --skip-sdk with Wrangler-compatible .dev.vars and .dev.vars.<env> exclusivity without leaking secrets", () => {
+    const fixture = createIsolatedWranglerFixture({
+      databaseName: "insightflare",
+      envBlock: { databaseName: "staging-local-db", name: "staging" },
+    });
+    try {
+      const envSpecificSecret = "k4M!9pQ2xV7zR1wN6bT0cH3jU8aF5dL=";
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        [
+          "# Local development secrets",
+          `MAIN_SECRET="${STRONG_SECRET}"`,
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        ["# Staging lacks MAIN_SECRET", "TEST_FLAG=1", ""].join("\n"),
+      );
+
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "CLOUDFLARE_INCLUDE_PROCESS_ENV",
+        "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV",
+        "WORKERS_CI",
+        "INSIGHTFLARE_D1_DATABASE",
+        "INSIGHTFLARE_D1_DATABASE_NAME",
+        "D1_DATABASE_NAME",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "BOOTSTRAP_ADMIN_PASSWORD",
+        "DEMO_MODE",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+
+      // Selected .dev.vars.staging is exclusive: even though base .dev.vars AND process.env
+      // have MAIN_SECRET, real Wrangler staging bindings lack MAIN_SECRET so prebuild must fail.
+      const stagingMissingSecretResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--skip-sdk",
+          "--dry-run",
+          "--env",
+          "staging",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      const missingSecretOutput =
+        stagingMissingSecretResult.stdout + stagingMissingSecretResult.stderr;
+      expect(stagingMissingSecretResult.status, missingSecretOutput).toBe(1);
+      expect(missingSecretOutput).not.toContain(STRONG_SECRET);
+
+      // Providing MAIN_SECRET in .dev.vars.staging passes prebuild without MAIN_SECRET in process.env.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        [
+          "# Staging secrets",
+          `MAIN_SECRET="${envSpecificSecret}"`,
+          'BOOTSTRAP_ADMIN_PASSWORD="strong-local-admin-password"',
+          "",
+        ].join("\n"),
+      );
+      const stagingResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--skip-sdk",
+          "--env",
+          "staging",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      const combinedOutput = stagingResult.stdout + stagingResult.stderr;
+      expect(stagingResult.status, combinedOutput).toBe(0);
+      expect(combinedOutput).not.toContain(envSpecificSecret);
+      expect(combinedOutput).not.toContain("strong-local-admin-password");
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("ignores .dev.vars files during cf target prebuild checks", () => {
+    const fixture = createIsolatedWranglerFixture({
+      databaseName: "insightflare",
+    });
+    try {
+      // A weak secret in .dev.vars would fail checkEnvironmentVariables if loaded on cf target.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET=${SHORT_SECRET}\n`,
+      );
+
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_D1_DATABASE",
+        "INSIGHTFLARE_D1_DATABASE_NAME",
+        "D1_DATABASE_NAME",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "BOOTSTRAP_ADMIN_PASSWORD",
+        "DEMO_MODE",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "cf",
+          "--allow-remote",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("build.ts, publish.ts, and flattened generated deploy artifacts", () => {
@@ -626,6 +816,45 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
                           arg.endsWith(path.join("bin", "vite.js")),
                         )
                       ) {
+                        const generated = path.join(
+                          fixture.dir,
+                          "dist",
+                          "server",
+                          "wrangler.json",
+                        );
+                        fs.mkdirSync(path.dirname(generated), {
+                          recursive: true,
+                        });
+                        fs.writeFileSync(
+                          generated,
+                          JSON.stringify({
+                            d1_databases: [
+                              {
+                                binding: "DB",
+                                database_id:
+                                  "01234567-89ab-cdef-0123-456789abcdef",
+                                database_name: "insightflare",
+                              },
+                            ],
+                            durable_objects: {
+                              bindings: [
+                                {
+                                  class_name: "TaskRunner",
+                                  name: "TASK_RUNNER_DO",
+                                },
+                              ],
+                            },
+                            main: "./index.js",
+                            migrations: [
+                              {
+                                new_sqlite_classes: ["TaskRunner"],
+                                tag: "v5",
+                              },
+                            ],
+                            name: "insightflare",
+                            no_bundle: true,
+                          }),
+                        );
                         const assetsDir = path.join(
                           fixture.dir,
                           "dist",
@@ -789,7 +1018,43 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
     );
     try {
       const generated = path.join(root, "dist", "server", "wrangler.json");
+      const sourceConfig = path.join(root, "wrangler.toml");
       fs.mkdirSync(path.dirname(generated), { recursive: true });
+      fs.writeFileSync(
+        sourceConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-db"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          "[[routes]]",
+          'pattern = "stats.example.org"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "insightflare-staging"',
+          "[[env.staging.durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[env.staging.migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[env.staging.d1_databases]]",
+          'binding = "DB"',
+          'database_name = "staging-db"',
+          'database_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+          "[[env.staging.routes]]",
+          'pattern = "staging.example.org"',
+          "custom_domain = true",
+        ].join("\n") + "\n",
+      );
 
       // Default environment flattened artifact
       fs.writeFileSync(
@@ -808,10 +1073,16 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           },
           main: "./index.js",
           migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare",
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "stats.example.org" }],
         }),
       );
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        sourceConfigPath: sourceConfig,
+        target: "cf",
+      });
       const defaultCalls: string[][] = [];
       await deployWorker(
         deployArgs(
@@ -900,11 +1171,18 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           },
           main: "./index.js",
           migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare-staging",
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "staging.example.org" }],
           targetEnvironment: "staging",
         }),
       );
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        envName: "staging",
+        sourceConfigPath: sourceConfig,
+        target: "cf",
+      });
       const namedCalls: Array<{
         args: string[];
         cloudflareEnv: string | undefined;
@@ -1096,6 +1374,11 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
         root,
       });
       await defaultBuilder.buildApp();
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        sourceConfigPath: configPath,
+        target: "cf",
+      });
 
       const defaultArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
       expect(defaultArtifact.no_bundle).toBe(true);
@@ -1151,6 +1434,12 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
         root,
       });
       await stagingBuilder.buildApp();
+      writeGeneratedArtifactProvenance({
+        artifactPath: generated,
+        envName: "staging",
+        sourceConfigPath: configPath,
+        target: "cf",
+      });
 
       const stagingArtifact = JSON.parse(fs.readFileSync(generated, "utf8"));
       expect(stagingArtifact.no_bundle).toBe(true);
@@ -2495,6 +2784,29 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
       fs.mkdirSync(path.dirname(defaultArtifact), { recursive: true });
       fs.mkdirSync(path.dirname(stagingArtifact), { recursive: true });
 
+      const sourceConfig = path.join(root, "wrangler.toml");
+      fs.writeFileSync(
+        sourceConfig,
+        [
+          'name = "insightflare"',
+          'compatibility_date = "2026-03-01"',
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "[[d1_databases]]",
+          'binding = "DB"',
+          'database_name = "default-db"',
+          'database_id = "01234567-89ab-cdef-0123-456789abcdef"',
+          "[[routes]]",
+          'pattern = "stats.example.org"',
+          "custom_domain = true",
+          "[env.staging]",
+          'name = "insightflare-staging"',
+        ].join("\n") + "\n",
+      );
       fs.writeFileSync(
         defaultArtifact,
         JSON.stringify({
@@ -2511,10 +2823,16 @@ describe("build.ts, publish.ts, and flattened generated deploy artifacts", () =>
           },
           main: "./index.js",
           migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare",
           no_bundle: true,
           routes: [{ custom_domain: true, pattern: "stats.example.org" }],
         }),
       );
+      writeGeneratedArtifactProvenance({
+        artifactPath: defaultArtifact,
+        sourceConfigPath: sourceConfig,
+        target: "cf",
+      });
       fs.writeFileSync(
         stagingArtifact,
         JSON.stringify({
@@ -3488,6 +3806,1234 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
     ).rejects.toThrow(/missing or invalid/);
   });
 
+  it("matches pinned Wrangler local runtime bindings when .dev.vars.<env> is missing, empty, or present and respects process.env rules", async () => {
+    const fixture = createIsolatedWranglerFixture({
+      databaseName: "insightflare",
+      envBlock: { databaseName: "staging-local-db", name: "staging" },
+    });
+    const toNonEmptyStringBindings = (
+      bindings: unknown,
+    ): Record<string, string> => {
+      const result: Record<string, string> = {};
+      if (!bindings || typeof bindings !== "object") {
+        return result;
+      }
+      for (const [key, value] of Object.entries(bindings)) {
+        if (typeof value === "string" && value.length > 0) {
+          result[key] = value;
+        }
+      }
+      return result;
+    };
+
+    try {
+      const stagingSecret = "Z8x#4vB2nM!9qW6eR1tY5uI0oP3aS7dF";
+      vi.stubEnv("DEMO_MODE", undefined);
+      vi.stubEnv("MAIN_SECRET", undefined);
+      vi.stubEnv("DAILY_SALT_SECRET", undefined);
+      vi.stubEnv("BOOTSTRAP_ADMIN_PASSWORD", undefined);
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", undefined);
+      vi.stubEnv("CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV", undefined);
+
+      // 1. Named .dev.vars.staging is MISSING, base .dev.vars has MAIN_SECRET:
+      // Wrangler falls back to .dev.vars for staging (note: quotes are required
+      // when a value contains '#' because Wrangler's dotenv parser treats unquoted '#' as comment).
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET="${STRONG_SECRET}"\n`,
+      );
+      const mfMissingNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfMissingNamed).toEqual({ MAIN_SECRET: STRONG_SECRET });
+      expect(
+        loadDevVars({ configPath: fixture.configPath, envName: "staging" }),
+      ).toEqual(mfMissingNamed);
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfMissingNamed);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+      // process.env is never mutated.
+      expect(process.env.MAIN_SECRET).toBeUndefined();
+
+      // Unquoted '#' is truncated by Wrangler's dotenv parser, so precheck rejects it too.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET=${STRONG_SECRET}\n`,
+      );
+      const mfUnquotedHash = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfUnquotedHash).toEqual({ MAIN_SECRET: "a9F" });
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfUnquotedHash);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // Restore valid quoted secret in base .dev.vars for subsequent staging tests.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET="${STRONG_SECRET}"\n`,
+      );
+
+      // 2. Named .dev.vars.staging is PRESENT with only TEST_FLAG=1 while base .dev.vars
+      // AND process.env both have MAIN_SECRET:
+      // Wrangler selects .dev.vars.staging exclusively (no merge from .dev.vars or process.env).
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        "TEST_FLAG=1\n",
+      );
+      const mfPresentNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfPresentNamed).toEqual({ TEST_FLAG: "1" });
+      expect(
+        loadDevVars({ configPath: fixture.configPath, envName: "staging" }),
+      ).toEqual(mfPresentNamed);
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfPresentNamed);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 3. Named .dev.vars.staging is EMPTY while base .dev.vars AND process.env have MAIN_SECRET:
+      // Wrangler still selects .dev.vars.staging exclusively (empty bindings, no fallback).
+      fs.writeFileSync(path.join(fixture.dir, ".dev.vars.staging"), "");
+      const mfEmptyNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfEmptyNamed).toEqual({});
+      expect(
+        loadDevVars({ configPath: fixture.configPath, envName: "staging" }),
+      ).toEqual(mfEmptyNamed);
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfEmptyNamed);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 4. Named .dev.vars.staging is PRESENT with valid MAIN_SECRET:
+      // Wrangler selects .dev.vars.staging and precheck passes.
+      vi.stubEnv("MAIN_SECRET", undefined);
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars.staging"),
+        `MAIN_SECRET="${stagingSecret}"\n`,
+      );
+      const mfValidNamed = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfValidNamed).toEqual({ MAIN_SECRET: stagingSecret });
+      expect(
+        resolveCheckEnv({
+          configPath: fixture.configPath,
+          envName: "staging",
+        }),
+      ).toEqual(mfValidNamed);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+      expect(process.env.MAIN_SECRET).toBeUndefined();
+
+      // 5. Base .dev.vars selected (default env) with empty/weak secret does NOT pull
+      // missing or overriding secrets from process.env.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        "MAIN_SECRET=\nTEST_FLAG=base\n",
+      );
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfBaseSelected = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfBaseSelected).toEqual({ TEST_FLAG: "base" });
+      expect(resolveCheckEnv({ configPath: fixture.configPath })).toEqual(
+        mfBaseSelected,
+      );
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 6. When NO .dev.vars* files exist:
+      // - CLOUDFLARE_INCLUDE_PROCESS_ENV=true matches real Wrangler runtime bindings.
+      // - Without CLOUDFLARE_INCLUDE_PROCESS_ENV, resolveCheckEnv preserves shell process.env
+      //   fallback for local prebuild callers without .dev.vars files.
+      fs.rmSync(path.join(fixture.dir, ".dev.vars"));
+      fs.rmSync(path.join(fixture.dir, ".dev.vars.staging"));
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", "true");
+      const mfProcessEnv = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(fixture.configPath, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfProcessEnv.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(loadDevVars({ configPath: fixture.configPath }).MAIN_SECRET).toBe(
+        STRONG_SECRET,
+      );
+
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", undefined);
+      expect(
+        resolveCheckEnv({ configPath: fixture.configPath }).MAIN_SECRET,
+      ).toBe(STRONG_SECRET);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: fixture.configPath,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 7. Omitting configPath/devVarsDir (as cf target does) ignores .dev.vars completely.
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET=${SHORT_SECRET}\n`,
+      );
+      vi.stubEnv("MAIN_SECRET", undefined);
+      await expect(
+        checkEnvironmentVariables({
+          runtimeSecretsAvailable: false,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("never lets no-file shell fallback override explicit Wrangler bindings (valid, weak, empty) or [secrets], while preserving missing-binding fallback and named-only positive control", async () => {
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-wrangler-binding-precedence-"),
+    );
+    const toNonEmptyStringBindings = (
+      bindings: unknown,
+    ): Record<string, string> => {
+      const result: Record<string, string> = {};
+      if (!bindings || typeof bindings !== "object") {
+        return result;
+      }
+      for (const [key, value] of Object.entries(bindings)) {
+        if (typeof value === "string" && value.length > 0) {
+          result[key] = value;
+        }
+      }
+      return result;
+    };
+
+    try {
+      const stagingSecret = "Z8x#4vB2nM!9qW6eR1tY5uI0oP3aS7dF";
+      vi.stubEnv("DEMO_MODE", undefined);
+      vi.stubEnv("MAIN_SECRET", undefined);
+      vi.stubEnv("DAILY_SALT_SECRET", undefined);
+      vi.stubEnv("BOOTSTRAP_ADMIN_PASSWORD", undefined);
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", "false");
+      vi.stubEnv("CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV", undefined);
+
+      const writeToml = (filename: string, extraLines: string[]): string => {
+        const configPath = path.join(dir, filename);
+        fs.writeFileSync(
+          configPath,
+          [
+            'name = "insightflare-precedence-fixture"',
+            'compatibility_date = "2026-03-01"',
+            ...extraLines,
+            "",
+          ].join("\n"),
+        );
+        return configPath;
+      };
+
+      // 1. Contradictory binding A: configured valid MAIN_SECRET + shell weak MAIN_SECRET
+      // No .dev.vars/.env and shell import disabled -> runtime is valid, precheck must pass.
+      const validConfiguredConfig = writeToml("wrangler.valid-var.toml", [
+        "[vars]",
+        `MAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+      ]);
+      vi.stubEnv("MAIN_SECRET", SHORT_SECRET);
+      const mfValidConfigured = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(validConfiguredConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfValidConfigured.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(mfValidConfigured)).toBe(true);
+      const resolvedValidConfigured = resolveCheckEnv({
+        configPath: validConfiguredConfig,
+      });
+      expect(resolvedValidConfigured.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(resolvedValidConfigured)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: validConfiguredConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 2. Contradictory binding B: configured weak MAIN_SECRET + shell strong MAIN_SECRET
+      // No .dev.vars/.env and shell import disabled -> runtime is invalid, precheck must reject.
+      const weakConfiguredConfig = writeToml("wrangler.weak-var.toml", [
+        "[vars]",
+        `MAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}`,
+      ]);
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfWeakConfigured = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(weakConfiguredConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfWeakConfigured.MAIN_SECRET).toBe(SHORT_SECRET);
+      expect(hasUsableSecretSource(mfWeakConfigured)).toBe(false);
+      const resolvedWeakConfigured = resolveCheckEnv({
+        configPath: weakConfiguredConfig,
+      });
+      expect(resolvedWeakConfigured.MAIN_SECRET).toBe(SHORT_SECRET);
+      expect(hasUsableSecretSource(resolvedWeakConfigured)).toBe(false);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: weakConfiguredConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 3. Explicitly configured empty MAIN_SECRET = "" + shell strong MAIN_SECRET
+      // Empty configured binding must NOT be replaced by shell fallback.
+      const emptyConfiguredConfig = writeToml("wrangler.empty-var.toml", [
+        "[vars]",
+        'MAIN_SECRET = ""',
+      ]);
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfEmptyConfigured = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(emptyConfiguredConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfEmptyConfigured.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(mfEmptyConfigured)).toBe(false);
+      const resolvedEmptyConfigured = resolveCheckEnv({
+        configPath: emptyConfiguredConfig,
+      });
+      expect(resolvedEmptyConfigured.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(resolvedEmptyConfigured)).toBe(false);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: emptyConfiguredConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 4. Selected [secrets]: honors Wrangler's required secrets allowlist without leaking
+      // unselected shell secrets.
+      const unselectedSecretsConfig = writeToml(
+        "wrangler.secrets-unselected.toml",
+        ["[secrets]", 'required = ["OTHER_SECRET"]'],
+      );
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const mfUnselectedSecrets = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(unselectedSecretsConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfUnselectedSecrets.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(mfUnselectedSecrets)).toBe(false);
+      const resolvedUnselectedSecrets = resolveCheckEnv({
+        configPath: unselectedSecretsConfig,
+      });
+      expect(resolvedUnselectedSecrets.MAIN_SECRET).toBeUndefined();
+      expect(hasUsableSecretSource(resolvedUnselectedSecrets)).toBe(false);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: unselectedSecretsConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      const selectedSecretsConfig = writeToml(
+        "wrangler.secrets-selected.toml",
+        ["[secrets]", 'required = ["MAIN_SECRET"]'],
+      );
+      const mfSelectedSecrets = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(selectedSecretsConfig, undefined)
+          .workerOptions.bindings,
+      );
+      expect(mfSelectedSecrets.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(mfSelectedSecrets)).toBe(true);
+      const resolvedSelectedSecrets = resolveCheckEnv({
+        configPath: selectedSecretsConfig,
+      });
+      expect(resolvedSelectedSecrets.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(resolvedSelectedSecrets)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: selectedSecretsConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 5. Legacy shell-only fallback is preserved ONLY for missing bindings when no
+      // .dev.vars/.env or [secrets] config exists.
+      const missingBindingConfig = writeToml("wrangler.missing-var.toml", []);
+      vi.stubEnv("MAIN_SECRET", STRONG_SECRET);
+      const resolvedMissingBinding = resolveCheckEnv({
+        configPath: missingBindingConfig,
+      });
+      expect(resolvedMissingBinding.MAIN_SECRET).toBe(STRONG_SECRET);
+      expect(hasUsableSecretSource(resolvedMissingBinding)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: missingBindingConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+
+      // 6. Named-only positive control: only .dev.vars.staging exists (no base .dev.vars,
+      // no shell MAIN_SECRET) and supplies valid MAIN_SECRET for --env staging.
+      const namedOnlyDir = path.join(dir, "named-only");
+      fs.mkdirSync(namedOnlyDir, { recursive: true });
+      const namedOnlyConfig = path.join(namedOnlyDir, "wrangler.toml");
+      fs.writeFileSync(
+        namedOnlyConfig,
+        [
+          'name = "insightflare-named-only"',
+          'compatibility_date = "2026-03-01"',
+          "[env.staging]",
+          'name = "insightflare-named-only-staging"',
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(namedOnlyDir, ".dev.vars.staging"),
+        `MAIN_SECRET="${stagingSecret}"\n`,
+      );
+      vi.stubEnv("MAIN_SECRET", undefined);
+      const mfNamedOnly = toNonEmptyStringBindings(
+        unstable_getMiniflareWorkerOptions(namedOnlyConfig, "staging")
+          .workerOptions.bindings,
+      );
+      expect(mfNamedOnly).toEqual({ MAIN_SECRET: stagingSecret });
+      expect(hasUsableSecretSource(mfNamedOnly)).toBe(true);
+      const resolvedNamedOnly = resolveCheckEnv({
+        configPath: namedOnlyConfig,
+        envName: "staging",
+      });
+      expect(resolvedNamedOnly).toEqual(mfNamedOnly);
+      expect(hasUsableSecretSource(resolvedNamedOnly)).toBe(true);
+      await expect(
+        checkEnvironmentVariables({
+          configPath: namedOnlyConfig,
+          envName: "staging",
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects non-text root secret bindings (e.g. JSON number MAIN_SECRET) instead of treating them as absent", async () => {
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-nontext-secret-"),
+    );
+    try {
+      vi.stubEnv("DEMO_MODE", undefined);
+      vi.stubEnv("MAIN_SECRET", undefined);
+      vi.stubEnv("DAILY_SALT_SECRET", undefined);
+      vi.stubEnv("BOOTSTRAP_ADMIN_PASSWORD", undefined);
+      vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", "false");
+
+      // 1. [vars] MAIN_SECRET = 12345 (number/JSON) + valid text DAILY_SALT_SECRET
+      // At runtime rootSecret() stringifies MAIN_SECRET ("12345", length 5) over DAILY_SALT_SECRET.
+      const numericMainConfig = path.join(dir, "wrangler.numeric-main.toml");
+      fs.writeFileSync(
+        numericMainConfig,
+        [
+          'name = "insightflare-numeric-main"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          "MAIN_SECRET = 12345",
+          `DAILY_SALT_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+          "",
+        ].join("\n"),
+      );
+
+      const mfNumericMain = unstable_getMiniflareWorkerOptions(
+        numericMainConfig,
+        undefined,
+      ).workerOptions.bindings as Record<string, unknown>;
+      expect(mfNumericMain.MAIN_SECRET).toBe(12345);
+      expect(mfNumericMain.DAILY_SALT_SECRET).toBe(STRONG_SECRET);
+
+      await expect(
+        checkEnvironmentVariables({
+          configPath: numericMainConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+
+      // 2. Valid text MAIN_SECRET + non-text DAILY_SALT_SECRET = 12345 must also be rejected.
+      const numericSaltConfig = path.join(dir, "wrangler.numeric-salt.toml");
+      fs.writeFileSync(
+        numericSaltConfig,
+        [
+          'name = "insightflare-numeric-salt"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          `MAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+          "DAILY_SALT_SECRET = 12345",
+          "",
+        ].join("\n"),
+      );
+      await expect(
+        checkEnvironmentVariables({
+          configPath: numericSaltConfig,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        }),
+      ).rejects.toThrow(/missing or invalid/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prechecks effective overridden Wrangler config in prebuild while preserving original-dir .dev.vars lookup and dry-run semantics", () => {
+    const fixture = createIsolatedWranglerFixture();
+    try {
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "INSIGHTFLARE_VAR_MAIN_SECRET",
+        "INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+
+      // 1. Weak configured MAIN_SECRET + strong matching shell MAIN_SECRET & INSIGHTFLARE_VAR_MAIN_SECRET
+      // Prebuild resolves the effective override before Stage 1 validation, passes, writes override,
+      // skips D1 migrations on --dry-run, and real Wrangler runtime bindings match STRONG_SECRET.
+      const baseContent = fs.readFileSync(fixture.configPath, "utf8");
+      fs.writeFileSync(
+        fixture.configPath,
+        `${baseContent}\n[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`,
+      );
+
+      const overridePass = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: STRONG_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      const overridePassOutput = overridePass.stdout + overridePass.stderr;
+      expect(overridePass.status, overridePassOutput).toBe(0);
+      expect(overridePassOutput).toContain("D1 migration skipped for dry run.");
+      expect(overridePassOutput).not.toContain(STRONG_SECRET);
+      expect(fs.existsSync(path.join(fixture.dir, ".wrangler"))).toBe(false);
+
+      const mfAfterOverride = unstable_getMiniflareWorkerOptions(
+        fixture.configPath,
+        undefined,
+      ).workerOptions.bindings as Record<string, unknown>;
+      expect(mfAfterOverride.MAIN_SECRET).toBe(STRONG_SECRET);
+
+      // 2. Weak override rejects in Stage 1 without mutating the source config file.
+      const beforeWeakOverride = fs.readFileSync(fixture.configPath, "utf8");
+      const overrideReject = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: SHORT_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      expect(overrideReject.status).not.toBe(0);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        beforeWeakOverride,
+      );
+
+      // 3. Unrelated override preserves .dev.vars lookup relative to the original config directory.
+      fs.writeFileSync(
+        fixture.configPath,
+        `${baseContent}\n[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`,
+      );
+      fs.writeFileSync(
+        path.join(fixture.dir, ".dev.vars"),
+        `MAIN_SECRET="${STRONG_SECRET}"\n`,
+      );
+      const unrelatedOverridePass = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES: "45",
+          },
+        },
+      );
+      const unrelatedOutput =
+        unrelatedOverridePass.stdout + unrelatedOverridePass.stderr;
+      expect(unrelatedOverridePass.status, unrelatedOutput).toBe(0);
+      expect(unrelatedOutput).not.toContain(STRONG_SECRET);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toContain(
+        'SESSION_WINDOW_MINUTES = "45"',
+      );
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("preserves config-relative Dockerfile resolution during local prebuild overrides and cleans up temp configs on success and failure", () => {
+    const fixture = createIsolatedWranglerFixture();
+    try {
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "INSIGHTFLARE_VAR_MAIN_SECRET",
+        "INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const listPrecheckTempFiles = () =>
+        fs
+          .readdirSync(fixture.dir)
+          .filter((name) => name.startsWith(".insightflare-precheck-"));
+
+      const dockerfilePath = path.join(fixture.dir, "Dockerfile");
+      fs.writeFileSync(dockerfilePath, "FROM scratch\n");
+
+      const baseContent = fs.readFileSync(fixture.configPath, "utf8");
+      const containerSection = [
+        "",
+        "[[containers]]",
+        'class_name = "TaskRunner"',
+        'image = "./Dockerfile"',
+        "max_instances = 1",
+        "",
+      ].join("\n");
+
+      // 1. No-override control: valid config with local ./Dockerfile passes cleanly
+      const noOverrideContent = `${baseContent}${containerSection}[vars]\nMAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}\n`;
+      fs.writeFileSync(fixture.configPath, noOverrideContent);
+
+      const noOverrideResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+          },
+        },
+      );
+      const noOverrideOutput =
+        noOverrideResult.stdout + noOverrideResult.stderr;
+      expect(noOverrideResult.status, noOverrideOutput).toBe(0);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        noOverrideContent,
+      );
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 2. Override success control: weak configured MAIN_SECRET + strong override + local ./Dockerfile
+      // Must pass Stage 1 using sibling temp config, apply override, match pinned Wrangler runtime bindings, and clean up temp file.
+      const weakConfiguredContent = `${baseContent}${containerSection}[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`;
+      fs.writeFileSync(fixture.configPath, weakConfiguredContent);
+
+      const overrideSuccessResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: STRONG_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      const overrideSuccessOutput =
+        overrideSuccessResult.stdout + overrideSuccessResult.stderr;
+      expect(overrideSuccessResult.status, overrideSuccessOutput).toBe(0);
+      expect(overrideSuccessOutput).not.toContain(STRONG_SECRET);
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      const mfBindings = unstable_getMiniflareWorkerOptions(
+        fixture.configPath,
+        undefined,
+        { containerBuildId: "test-container-build" },
+      ).workerOptions.bindings as Record<string, unknown>;
+      expect(mfBindings.MAIN_SECRET).toBe(STRONG_SECRET);
+
+      // 3. Override failure (invalid secret): rejects without mutating source config and cleans up sibling temp file
+      const beforeWeakOverride = fs.readFileSync(fixture.configPath, "utf8");
+      const overrideSecretFail = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: SHORT_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      expect(overrideSecretFail.status).not.toBe(0);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        beforeWeakOverride,
+      );
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 4. Override failure (missing ./Dockerfile): proves Wrangler Dockerfile validation is NOT weakened,
+      // reports original config path rather than temp filename, leaves source config intact, and cleans up temp file.
+      fs.rmSync(dockerfilePath, { force: true });
+      const beforeMissingDockerfile = fs.readFileSync(
+        fixture.configPath,
+        "utf8",
+      );
+      const missingDockerfileFail = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES: "45",
+          },
+        },
+      );
+      const missingDockerfileOutput =
+        missingDockerfileFail.stdout + missingDockerfileFail.stderr;
+      expect(missingDockerfileFail.status).not.toBe(0);
+      expect(missingDockerfileOutput).toContain("./Dockerfile");
+      expect(missingDockerfileOutput).toContain(fixture.configPath);
+      expect(missingDockerfileOutput).not.toContain(".insightflare-precheck-");
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        beforeMissingDockerfile,
+      );
+      expect(listPrecheckTempFiles()).toEqual([]);
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("cleans up partially written adjacent precheck temp files on ENOSPC and never deletes unrelated files on EEXIST collision", async () => {
+    const fixture = createIsolatedWranglerFixture();
+    try {
+      const listPrecheckTempFiles = () =>
+        fs
+          .readdirSync(fixture.dir)
+          .filter((name) => name.startsWith(".insightflare-precheck-"));
+
+      const sampleContent = [
+        'name = "insightflare-temp-test"',
+        'compatibility_date = "2026-03-01"',
+        "[vars]",
+        `MAIN_SECRET = ${JSON.stringify(STRONG_SECRET)}`,
+        "",
+      ].join("\n");
+
+      // 1. Success control: creates file adjacent to config with restrictive 0o600 mode (on POSIX) and removes it after callback
+      let seenPath = "";
+      let seenMode: number | undefined;
+      const result = await withAdjacentTempPrecheckConfig(
+        fixture.dir,
+        sampleContent,
+        async (tempConfigPath) => {
+          seenPath = tempConfigPath;
+          expect(path.dirname(tempConfigPath)).toBe(fixture.dir);
+          expect(path.basename(tempConfigPath)).toMatch(
+            /^\.insightflare-precheck-.*\.toml$/,
+          );
+          expect(fs.readFileSync(tempConfigPath, "utf8")).toBe(sampleContent);
+          seenMode = fs.statSync(tempConfigPath).mode & 0o777;
+          return "ok";
+        },
+      );
+      expect(result).toBe("ok");
+      expect(seenPath).not.toBe("");
+      if (process.platform !== "win32") {
+        expect(seenMode).toBe(0o600);
+      }
+      expect(fs.existsSync(seenPath)).toBe(false);
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 2. Partial-write failure (ENOSPC after 73 bytes): closes fd, unlinks partial temp file, does not run callback, propagates ENOSPC
+      const closedFds: number[] = [];
+      let openedFd: number | undefined;
+      let writeAttempts = 0;
+      const callbackSpy = vi.fn(async () => "unreachable");
+      await expect(
+        withAdjacentTempPrecheckConfig(
+          fixture.dir,
+          sampleContent,
+          callbackSpy,
+          {
+            fsOps: {
+              closeSync: (fd) => {
+                closedFds.push(fd);
+                fs.closeSync(fd);
+              },
+              openSync: (filePath, flags, mode) => {
+                openedFd = fs.openSync(filePath, flags, mode);
+                return openedFd;
+              },
+              rmSync: (filePath, rmOptions) => fs.rmSync(filePath, rmOptions),
+              writeSync: ((
+                fd: number,
+                buffer: NodeJS.ArrayBufferView,
+                offset?: number,
+                length?: number,
+              ) => {
+                writeAttempts += 1;
+                if (writeAttempts === 1) {
+                  const partialBytes = Math.min(
+                    73,
+                    length ?? buffer.byteLength,
+                  );
+                  return fs.writeSync(fd, buffer, offset ?? 0, partialBytes);
+                }
+                const enospc = Object.assign(
+                  new Error("ENOSPC: no space left on device, write"),
+                  { code: "ENOSPC" },
+                );
+                throw enospc;
+              }) as typeof fs.writeSync,
+            },
+          },
+        ),
+      ).rejects.toThrow(/ENOSPC/);
+      expect(callbackSpy).not.toHaveBeenCalled();
+      expect(openedFd).toBeTypeOf("number");
+      expect(closedFds).toEqual([openedFd]);
+      expect(listPrecheckTempFiles()).toEqual([]);
+
+      // 3. EEXIST collision: fails without calling callback, closing, or deleting the pre-existing file
+      const collidingName = ".insightflare-precheck-existing-collision.toml";
+      const collidingPath = path.join(fixture.dir, collidingName);
+      const unrelatedSentinel = "# unrelated pre-existing file must survive\n";
+      fs.writeFileSync(collidingPath, unrelatedSentinel, "utf8");
+
+      const rmSpy = vi.fn((filePath: fs.PathLike, rmOptions?: fs.RmOptions) =>
+        fs.rmSync(filePath, rmOptions),
+      );
+      const closeSpy = vi.fn((fd: number) => fs.closeSync(fd));
+      const collisionCallback = vi.fn(async () => "unreachable");
+      await expect(
+        withAdjacentTempPrecheckConfig(
+          fixture.dir,
+          sampleContent,
+          collisionCallback,
+          {
+            fileName: collidingName,
+            fsOps: {
+              closeSync: closeSpy,
+              openSync: (filePath, flags, mode) =>
+                fs.openSync(filePath, flags, mode),
+              rmSync: rmSpy,
+              writeSync: fs.writeSync,
+            },
+          },
+        ),
+      ).rejects.toMatchObject({ code: "EEXIST" });
+      expect(collisionCallback).not.toHaveBeenCalled();
+      expect(closeSpy).not.toHaveBeenCalled();
+      expect(rmSpy).not.toHaveBeenCalled();
+      expect(fs.existsSync(collidingPath)).toBe(true);
+      expect(fs.readFileSync(collidingPath, "utf8")).toBe(unrelatedSentinel);
+      fs.rmSync(collidingPath, { force: true });
+
+      // 4. End-to-end prebuild subprocess with injected partial 73-byte ENOSPC during .insightflare-precheck-*.toml write:
+      // exits 1, leaves no partial temp file, and leaves source config intact.
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "MAIN_SECRET",
+        "DAILY_SALT_SECRET",
+        "DEMO_MODE",
+        "INSIGHTFLARE_VAR_MAIN_SECRET",
+        "INSIGHTFLARE_VAR_SESSION_WINDOW_MINUTES",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+      const baseContent = fs.readFileSync(fixture.configPath, "utf8");
+      const weakConfiguredContent = `${baseContent}\n[vars]\nMAIN_SECRET = ${JSON.stringify(SHORT_SECRET)}\n`;
+      fs.writeFileSync(fixture.configPath, weakConfiguredContent);
+
+      const preloadPath = path.join(fixture.dir, "inject-enospc.cjs");
+      fs.writeFileSync(
+        preloadPath,
+        [
+          'const fs = require("node:fs");',
+          "const origOpenSync = fs.openSync;",
+          "const origWriteSync = fs.writeSync;",
+          "const origCloseSync = fs.closeSync;",
+          "const targetFds = new Map();",
+          "fs.openSync = function patchedOpenSync(filePath, flags, mode) {",
+          "  const fd = origOpenSync.call(fs, filePath, flags, mode);",
+          '  if (typeof filePath === "string" && filePath.includes(".insightflare-precheck-")) {',
+          "    targetFds.set(fd, 0);",
+          "  }",
+          "  return fd;",
+          "};",
+          "fs.writeSync = function patchedWriteSync(fd, buffer, offset, length, position) {",
+          "  if (targetFds.has(fd)) {",
+          "    const count = targetFds.get(fd);",
+          "    targetFds.set(fd, count + 1);",
+          "    if (count === 0) {",
+          "      const partial = Math.min(73, typeof length === 'number' ? length : buffer.byteLength);",
+          "      return origWriteSync.call(fs, fd, buffer, offset ?? 0, partial, position);",
+          "    }",
+          '    const err = new Error("ENOSPC: no space left on device, write");',
+          '    err.code = "ENOSPC";',
+          "    throw err;",
+          "  }",
+          "  return origWriteSync.apply(fs, arguments);",
+          "};",
+          "fs.closeSync = function patchedCloseSync(fd) {",
+          "  targetFds.delete(fd);",
+          "  return origCloseSync.call(fs, fd);",
+          "};",
+          "",
+        ].join("\n"),
+      );
+
+      const enospcPrebuild = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          "--require",
+          preloadPath,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          fixture.configPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: {
+            ...cleanEnv,
+            CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
+            INSIGHTFLARE_VAR_MAIN_SECRET: STRONG_SECRET,
+            MAIN_SECRET: STRONG_SECRET,
+          },
+        },
+      );
+      const enospcOutput = enospcPrebuild.stdout + enospcPrebuild.stderr;
+      expect(enospcPrebuild.status).toBe(1);
+      expect(enospcOutput).toContain("ENOSPC");
+      expect(enospcOutput).not.toContain(STRONG_SECRET);
+      expect(listPrecheckTempFiles()).toEqual([]);
+      expect(fs.readFileSync(fixture.configPath, "utf8")).toBe(
+        weakConfiguredContent,
+      );
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("sanitizes raw values from malformed Wrangler diagnostics in check-env and prebuild stdout/stderr/logs while keeping safe field/path info", async () => {
+    const fixture = createIsolatedWranglerFixture();
+    const syntheticMarker = "SYNTHETIC_WRANGLER_LEAK_MARKER_9f8e7d6c";
+    try {
+      const malformedPath = path.join(fixture.dir, "wrangler.malformed.toml");
+      fs.writeFileSync(
+        malformedPath,
+        [
+          'name = "insightflare-malformed"',
+          'compatibility_date = "2026-03-01"',
+          `vars = ${JSON.stringify(syntheticMarker)}`,
+          "[[durable_objects.bindings]]",
+          'name = "TASK_RUNNER_DO"',
+          'class_name = "TaskRunner"',
+          "[[migrations]]",
+          'tag = "v5"',
+          'new_sqlite_classes = ["TaskRunner"]',
+          "",
+        ].join("\n"),
+      );
+
+      // Direct unit check on sanitizeWranglerDiagnostic (including multiline & configLabel)
+      const directSanitized = sanitizeWranglerDiagnostic(
+        new Error(
+          `Processing /tmp/temp.toml configuration:\n  - The field "vars" should be an object but got "LINE1\\n${syntheticMarker}\\n".\n  - Next safe hint`,
+        ),
+        malformedPath,
+      );
+      expect(directSanitized).toContain(malformedPath);
+      expect(directSanitized).toContain('The field "vars" should be an object');
+      expect(directSanitized).toContain("[REDACTED]");
+      expect(directSanitized).toContain("Next safe hint");
+      expect(directSanitized).not.toContain(syntheticMarker);
+
+      // Direct checkEnvironmentVariables rejects with safe field/path info and no marker
+      let checkErrorMessage = "";
+      try {
+        await checkEnvironmentVariables({
+          configPath: malformedPath,
+          runtimeSecretsAvailable: true,
+          strict: true,
+        });
+      } catch (error: unknown) {
+        checkErrorMessage =
+          error instanceof Error ? error.message : String(error);
+      }
+      expect(checkErrorMessage).toContain('The field "vars"');
+      expect(checkErrorMessage).toContain(malformedPath);
+      expect(checkErrorMessage).not.toContain(syntheticMarker);
+
+      // Full prebuild.ts invocation: marker must be absent from stdout, stderr, and log file
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const stripEnvKeys = new Set([
+        "CF_PAGES",
+        "CF_BUILD_ID",
+        "CF_BUILD_TOKEN",
+        "CLOUDFLARE_BUILD_ID",
+        "CLOUDFLARE_BUILD_TOKEN",
+        "WORKERS_CI",
+        "INSIGHTFLARE_WRANGLER_CONFIG",
+        "INSIGHTFLARE_ENV",
+        "CLOUDFLARE_ENV",
+        "DEMO_MODE",
+      ]);
+      const cleanEnv: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !stripEnvKeys.has(key)),
+      );
+
+      const prebuildResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          path.join(ROOT_DIR, "scripts", "prebuild.ts"),
+          "--target",
+          "local",
+          "--dry-run",
+          "--skip-sdk",
+          "--config",
+          malformedPath,
+        ],
+        {
+          cwd: fixture.dir,
+          encoding: "utf8",
+          env: cleanEnv,
+        },
+      );
+
+      const combinedOutput = prebuildResult.stdout + prebuildResult.stderr;
+      expect(prebuildResult.status).not.toBe(0);
+      expect(combinedOutput).toContain('The field "vars"');
+      expect(combinedOutput).toContain(malformedPath);
+      expect(combinedOutput).not.toContain(syntheticMarker);
+
+      const logPathMatch = combinedOutput.match(/Full log:\s*(.+)/);
+      expect(logPathMatch?.[1]).toBeTruthy();
+      const logContent = fs.readFileSync(logPathMatch![1].trim(), "utf8");
+      expect(logContent).toContain('The field "vars"');
+      expect(logContent).not.toContain(syntheticMarker);
+    } finally {
+      fs.rmSync(fixture.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("aligns package.json MAIN_SECRET deploy metadata with the 32-character requirement", () => {
     const pkg = JSON.parse(
       fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8"),
@@ -3942,6 +5488,1063 @@ describe("check-env.ts secret validation and package.json deploy metadata", () =
       expect(updatedNamedContent).toContain('DISABLE_CRON_TASKS = "1"');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("fails closed on default deployWorker when dist/server/wrangler.json lacks build provenance", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-deploy-missing-provenance-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      fs.mkdirSync(path.dirname(generated), { recursive: true });
+      fs.writeFileSync(
+        generated,
+        JSON.stringify({
+          d1_databases: [
+            {
+              binding: "DB",
+              database_id: "01234567-89ab-cdef-0123-456789abcdef",
+              database_name: "prod-db",
+            },
+          ],
+          durable_objects: {
+            bindings: [{ name: "TASK_RUNNER_DO", class_name: "TaskRunner" }],
+          },
+          main: "./index.js",
+          migrations: [{ tag: "v5", new_sqlite_classes: ["TaskRunner"] }],
+          name: "insightflare-prod",
+          no_bundle: true,
+          routes: [{ custom_domain: true, pattern: "prod.example.org" }],
+        }),
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const defaultCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-demo-missing-provenance.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              defaultCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/no build provenance/);
+      expect(defaultCalls).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes dist/server/wrangler.json and provenance when post-vite build checks fail", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-build-cleanup-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const clientAsset = path.join(root, "dist", "client", "assets", "app.js");
+
+      const emitViteOutput = () => {
+        fs.mkdirSync(path.dirname(generated), { recursive: true });
+        fs.writeFileSync(
+          generated,
+          JSON.stringify({
+            main: "./index.js",
+            name: "insightflare-demo",
+            no_bundle: true,
+          }),
+        );
+        writeGeneratedArtifactProvenance({
+          artifactPath: generated,
+          sourceConfigPath: demoConfig,
+          target: "demo",
+        });
+        fs.mkdirSync(path.dirname(clientAsset), { recursive: true });
+        fs.writeFileSync(clientAsset, "export default 1;\n");
+      };
+
+      // 1. Failure in scripts/prune-server-output.ts removes wrangler.json and provenance while preserving dist/client
+      const pruneFailBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...pruneFailBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                emitViteOutput();
+                return;
+              }
+              if (
+                args.some((arg) =>
+                  arg.endsWith(path.join("scripts", "prune-server-output.ts")),
+                )
+              ) {
+                throw new Error("simulated prune failure");
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/simulated prune failure/);
+      expect(fs.existsSync(generated)).toBe(false);
+      expect(fs.existsSync(provenance)).toBe(false);
+      expect(fs.existsSync(clientAsset)).toBe(true);
+
+      // 2. Failure in verifyClientLocaleChunks removes wrangler.json and provenance while preserving dist/client
+      const localeFailBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...localeFailBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                emitViteOutput();
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Missing per-locale client chunks/);
+      expect(fs.existsSync(generated)).toBe(false);
+      expect(fs.existsSync(provenance)).toBe(false);
+      expect(fs.existsSync(clientAsset)).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks default deploy after failed build, preserves clean/explicit deploy semantics, and recovers after verified rebuild", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-build-fail-deploy-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const marker = failedBuildMarkerPath(root);
+      const assetsDir = path.join(root, "dist", "client", "assets");
+
+      // 1. Intentionally clean/no-build workspace (no dist/, no marker) still allows default source-config fallback.
+      const cleanCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-clean.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            cleanCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(cleanCalls).toEqual([
+        ["deploy", "--config", demoConfig, "--dry-run", "--minify"],
+      ]);
+
+      // 2. Simulated post-Vite prune failure removes generated config/provenance and writes failed-build marker.
+      const emitViteOutput = (withLocaleChunks: boolean) => {
+        fs.mkdirSync(path.dirname(generated), { recursive: true });
+        fs.writeFileSync(
+          generated,
+          JSON.stringify({
+            main: "./index.js",
+            name: "insightflare-demo",
+            no_bundle: true,
+          }),
+        );
+        fs.mkdirSync(assetsDir, { recursive: true });
+        fs.writeFileSync(path.join(assetsDir, "app.js"), "export default 1;\n");
+        if (withLocaleChunks) {
+          for (const locale of SUPPORTED_LOCALES) {
+            fs.writeFileSync(
+              path.join(assetsDir, `locale-${locale}-test.js`),
+              "export default {};\n",
+            );
+          }
+        }
+      };
+
+      const failBuildBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...failBuildBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                emitViteOutput(true);
+                return;
+              }
+              if (
+                args.some((arg) =>
+                  arg.endsWith(path.join("scripts", "prune-server-output.ts")),
+                )
+              ) {
+                throw new Error("original prune failure");
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/original prune failure/);
+      expect(fs.existsSync(generated)).toBe(false);
+      expect(fs.existsSync(provenance)).toBe(false);
+      expect(fs.existsSync(marker)).toBe(true);
+
+      // 3. Consecutive default deploy MUST fail closed before fallback and dispatch zero child commands.
+      const blockedDefaultCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-after-fail.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedDefaultCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/last build failed.*original prune failure/);
+      expect(blockedDefaultCalls).toHaveLength(0);
+
+      // 4. Explicit --config semantics remain unchanged when an operator passes a config explicitly.
+      const explicitCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--config", demoConfig, "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-explicit.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            explicitCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(explicitCalls).toEqual([
+        ["deploy", "--config", demoConfig, "--dry-run", "--minify"],
+      ]);
+
+      // 5. Successful verified rebuild clears the marker and restores default deploy of the generated artifact.
+      const rebuildBase = createRuntime("build", "Build");
+      await buildWorker(
+        ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+        {
+          ...rebuildBase,
+          runCommand: async (_cmd, args) => {
+            if (args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))) {
+              emitViteOutput(true);
+            }
+          },
+        },
+        {},
+        root,
+      );
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(provenance)).toBe(true);
+
+      const recoveredCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-recovered.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            recoveredCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(recoveredCalls).toEqual([
+        ["deploy", "--config", generated, "--dry-run"],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("attempts cleanup independently when removing dist/server/wrangler.json fails with EISDIR and preserves the original build error", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-build-cleanup-eisdir-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const marker = failedBuildMarkerPath(root);
+      const warnings: string[] = [];
+
+      const base = createRuntime("build", "Build");
+      const rlog = Object.assign(Object.create(base.rlog), {
+        warn: (message: unknown) => {
+          warnings.push(String(message));
+        },
+      });
+
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...base,
+            rlog,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                // Real filesystem fault: nonempty directory at dist/server/wrangler.json causes rmSync({ force: true }) to throw ERR_FS_EISDIR.
+                fs.mkdirSync(generated, { recursive: true });
+                fs.writeFileSync(
+                  path.join(generated, "blocker.txt"),
+                  "nonempty-dir",
+                );
+                fs.mkdirSync(path.dirname(provenance), { recursive: true });
+                fs.writeFileSync(provenance, '{"version":1}\n');
+                return;
+              }
+              if (
+                args.some((arg) =>
+                  arg.endsWith(path.join("scripts", "prune-server-output.ts")),
+                )
+              ) {
+                throw new Error("original prune failure");
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/original prune failure/);
+
+      // Original prune failure is preserved, provenance sidecar was independently removed,
+      // cleanup failure was diagnosed separately, and the failed-build marker blocks default deploy.
+      expect(fs.existsSync(provenance)).toBe(false);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(marker)).toBe(true);
+      expect(
+        warnings.some(
+          (line) =>
+            line.includes("Failed to clean up build artifact") &&
+            line.includes(generated),
+        ),
+      ).toBe(true);
+
+      const blockedCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-after-eisdir.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/last build failed.*original prune failure/);
+      expect(blockedCalls).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("persists an in-progress marker outside dist/, blocks default deploy on uncaught process termination at Vite start, and recovers after verified rebuild", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-build-uncaught-exit-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const marker = failedBuildMarkerPath(root);
+      const distDir = path.join(root, "dist");
+      const assetsDir = path.join(root, "dist", "client", "assets");
+
+      // Marker must live outside dist/ so wiping dist/ on rebuild cannot erase it.
+      expect(path.relative(distDir, marker).startsWith("..")).toBe(true);
+
+      // 1. Caught Vite failure records marker and blocks default deploy.
+      const firstFailBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...firstFailBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                // While Vite is running, the in-progress marker already exists and blocks default deploy.
+                expect(fs.existsSync(marker)).toBe(true);
+                const inFlightCalls: string[][] = [];
+                await expect(
+                  deployWorker(
+                    ["--target", "demo", "--dry-run"],
+                    {
+                      logFilePath: path.join(root, "deploy-in-flight.log"),
+                      rlog: { info: vi.fn() },
+                      runCommand: async (_, deployArgs) => {
+                        inFlightCalls.push(deployArgs);
+                      },
+                    },
+                    root,
+                  ),
+                ).rejects.toThrow(/last build did not complete/);
+                expect(inFlightCalls).toHaveLength(0);
+                throw new Error("initial vite failure");
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/initial vite failure/);
+      expect(fs.existsSync(marker)).toBe(true);
+
+      // 2. Start a rebuild in a real child process and abruptly terminate (exit 86) at Vite start.
+      //    The catch block never runs, yet the in-progress marker outside dist/ MUST survive.
+      const tsxCli = path.join(
+        ROOT_DIR,
+        "node_modules",
+        "tsx",
+        "dist",
+        "cli.mjs",
+      );
+      const buildModuleUrl = pathToFileURL(
+        path.join(ROOT_DIR, "scripts", "build.ts"),
+      ).href;
+      const runtimeModuleUrl = pathToFileURL(
+        path.join(ROOT_DIR, "scripts", "shared", "deploy-runtime.ts"),
+      ).href;
+      const crashResult = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          "-e",
+          [
+            `import path from "node:path";`,
+            `import { buildWorker } from ${JSON.stringify(buildModuleUrl)};`,
+            `import { createRuntime } from ${JSON.stringify(runtimeModuleUrl)};`,
+            `(async () => {`,
+            `  const base = createRuntime("build", "Build");`,
+            `  await buildWorker(`,
+            `    ["--target", "demo", "--skip-packages", "--skip-prebuild"],`,
+            `    {`,
+            `      ...base,`,
+            `      runCommand: async (_cmd, args) => {`,
+            `        if (args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))) {`,
+            `          process.exit(86);`,
+            `        }`,
+            `      },`,
+            `    },`,
+            `    {},`,
+            `    ${JSON.stringify(root)},`,
+            `  );`,
+            `})().catch((error) => {`,
+            `  console.error(error);`,
+            `  process.exit(1);`,
+            `});`,
+          ].join("\n"),
+        ],
+        {
+          cwd: ROOT_DIR,
+          encoding: "utf8",
+        },
+      );
+      expect(crashResult.status, crashResult.stderr).toBe(86);
+      expect(fs.existsSync(marker)).toBe(true);
+      expect(fs.existsSync(generated)).toBe(false);
+
+      // 3. Next default dry-run MUST refuse (0 dispatches) instead of falling back to wrangler.demo.toml.
+      const afterCrashCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-after-exit86.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              afterCrashCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/last build did not complete/);
+      expect(afterCrashCalls).toHaveLength(0);
+
+      // 4. Explicit --config still works despite the incomplete-build marker.
+      const explicitCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--config", demoConfig, "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-explicit-after-exit86.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            explicitCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(explicitCalls).toEqual([
+        ["deploy", "--config", demoConfig, "--dry-run", "--minify"],
+      ]);
+
+      // 5. Successful verified rebuild clears the marker and restores default deploy of generated config.
+      const rebuildBase = createRuntime("build", "Build");
+      await buildWorker(
+        ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+        {
+          ...rebuildBase,
+          runCommand: async (_cmd, args) => {
+            if (args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))) {
+              fs.mkdirSync(path.dirname(generated), { recursive: true });
+              fs.writeFileSync(
+                generated,
+                JSON.stringify({
+                  main: "./index.js",
+                  name: "insightflare-demo",
+                  no_bundle: true,
+                }),
+              );
+              fs.mkdirSync(assetsDir, { recursive: true });
+              for (const locale of SUPPORTED_LOCALES) {
+                fs.writeFileSync(
+                  path.join(assetsDir, `locale-${locale}-test.js`),
+                  "export default {};\n",
+                );
+              }
+            }
+          },
+        },
+        {},
+        root,
+      );
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(provenance)).toBe(true);
+
+      const recoveredCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-recovered-after-exit86.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            recoveredCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(recoveredCalls).toEqual([
+        ["deploy", "--config", generated, "--dry-run"],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("fails closed when the in-progress marker cannot be created before build starts and when Vite/prune succeed without dist/server/wrangler.json", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-build-missing-config-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const marker = failedBuildMarkerPath(root);
+      const assetsDir = path.join(root, "dist", "client", "assets");
+
+      // 1. Marker cannot be created (blocker file at .cache): fail closed before wiping dist/ or starting Vite.
+      const sentinelDistFile = path.join(root, "dist", "sentinel.txt");
+      fs.mkdirSync(path.dirname(sentinelDistFile), { recursive: true });
+      fs.writeFileSync(sentinelDistFile, "keep-me\n");
+      fs.writeFileSync(path.dirname(marker), "not-a-directory\n");
+
+      const blockedViteCalls: string[][] = [];
+      const markerFailBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...markerFailBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some(
+                  (arg) =>
+                    arg.endsWith(path.join("bin", "vite.js")) ||
+                    arg.endsWith(
+                      path.join("scripts", "prune-server-output.ts"),
+                    ),
+                )
+              ) {
+                blockedViteCalls.push(args);
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow();
+      expect(blockedViteCalls).toHaveLength(0);
+      expect(fs.existsSync(sentinelDistFile)).toBe(true);
+      fs.rmSync(path.dirname(marker), { force: true });
+
+      // 2. Vite + prune succeed and locale chunks exist, but dist/server/wrangler.json is missing:
+      //    buildWorker MUST fail, keep the marker, and default deploy MUST refuse (0 dispatches).
+      const missingConfigBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+          {
+            ...missingConfigBase,
+            runCommand: async (_cmd, args) => {
+              if (
+                args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))
+              ) {
+                fs.mkdirSync(assetsDir, { recursive: true });
+                for (const locale of SUPPORTED_LOCALES) {
+                  fs.writeFileSync(
+                    path.join(assetsDir, `locale-${locale}-test.js`),
+                    "export default {};\n",
+                  );
+                }
+              }
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Expected generated Wrangler config/);
+      expect(fs.existsSync(generated)).toBe(false);
+      expect(fs.existsSync(provenance)).toBe(false);
+      expect(fs.existsSync(marker)).toBe(true);
+
+      const blockedDefaultCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-after-missing-config.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedDefaultCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(
+        /last build failed.*Expected generated Wrangler config/,
+      );
+      expect(blockedDefaultCalls).toHaveLength(0);
+
+      // 3. Subsequent verified rebuild producing dist/server/wrangler.json + locale chunks clears marker and restores default deploy.
+      const recoverBase = createRuntime("build", "Build");
+      await buildWorker(
+        ["--target", "demo", "--skip-packages", "--skip-prebuild"],
+        {
+          ...recoverBase,
+          runCommand: async (_cmd, args) => {
+            if (args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))) {
+              fs.mkdirSync(path.dirname(generated), { recursive: true });
+              fs.writeFileSync(
+                generated,
+                JSON.stringify({
+                  main: "./index.js",
+                  name: "insightflare-demo",
+                  no_bundle: true,
+                }),
+              );
+              fs.mkdirSync(assetsDir, { recursive: true });
+              for (const locale of SUPPORTED_LOCALES) {
+                fs.writeFileSync(
+                  path.join(assetsDir, `locale-${locale}-test.js`),
+                  "export default {};\n",
+                );
+              }
+            }
+          },
+        },
+        {},
+        root,
+      );
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(provenance)).toBe(true);
+
+      const recoveredCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-recovered-missing-config.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            recoveredCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(recoveredCalls).toEqual([
+        ["deploy", "--config", generated, "--dry-run"],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks default deploy after a real Stage-3 prebuild failure (with no dist or an old verified dist) while preserving clean, validation-error, and explicit --config behavior", async () => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "insightflare-prebuild-fail-deploy-"),
+    );
+    try {
+      const demoConfig = path.join(root, "wrangler.demo.toml");
+      fs.writeFileSync(
+        demoConfig,
+        [
+          'name = "insightflare-demo"',
+          'compatibility_date = "2026-03-01"',
+          "[vars]",
+          'DEMO_MODE = "1"',
+        ].join("\n") + "\n",
+      );
+
+      vi.stubEnv("CLOUDFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_ENV", undefined);
+      vi.stubEnv("INSIGHTFLARE_WRANGLER_CONFIG", undefined);
+
+      const generated = path.join(root, "dist", "server", "wrangler.json");
+      const provenance = generatedArtifactProvenancePath(generated);
+      const marker = failedBuildMarkerPath(root);
+      const buildMetaPath = path.join(root, ".cache", "build-meta.json");
+      const assetsDir = path.join(root, "dist", "client", "assets");
+
+      // 1. Clean never-built control is allowed and falls back to wrangler.demo.toml.
+      const cleanCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-clean-control.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            cleanCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(cleanCalls).toEqual([
+        ["deploy", "--config", demoConfig, "--dry-run", "--minify"],
+      ]);
+
+      // 2. Target/config validation failure happens BEFORE marker creation and leaves the clean workspace untouched.
+      const invalidBase = createRuntime("build", "Build");
+      await expect(
+        buildWorker(
+          ["--target", "invalid-target"],
+          {
+            ...invalidBase,
+            runCommand: async () => {
+              throw new Error("should not execute build stages");
+            },
+          },
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Unsupported target/);
+      expect(fs.existsSync(marker)).toBe(false);
+
+      const createRealPrebuildBuildRuntime = (
+        viteCalls: string[][],
+        emitVerifiedViteOutput: boolean,
+      ) => {
+        const base = createRuntime("build", "Build");
+        return {
+          ...base,
+          runCommand: async (
+            cmd: string,
+            args: string[],
+            cmdEnv?: NodeJS.ProcessEnv,
+            cwd?: string,
+            displayCommand?: string,
+          ) => {
+            if (
+              args.some((arg) =>
+                arg.endsWith(path.join("scripts", "check-skills.ts")),
+              )
+            ) {
+              return;
+            }
+            if (
+              args.some((arg) =>
+                arg.endsWith(path.join("scripts", "prebuild.ts")),
+              )
+            ) {
+              await base.runCommand(cmd, args, cmdEnv, root, displayCommand);
+              return;
+            }
+            if (args.some((arg) => arg.endsWith(path.join("bin", "vite.js")))) {
+              viteCalls.push(args);
+              if (emitVerifiedViteOutput) {
+                fs.mkdirSync(path.dirname(generated), { recursive: true });
+                fs.writeFileSync(
+                  generated,
+                  JSON.stringify({
+                    main: "./index.js",
+                    name: "insightflare-demo",
+                    no_bundle: true,
+                  }),
+                );
+                fs.mkdirSync(assetsDir, { recursive: true });
+                for (const locale of SUPPORTED_LOCALES) {
+                  fs.writeFileSync(
+                    path.join(assetsDir, `locale-${locale}-test.js`),
+                    "export default {};\n",
+                  );
+                }
+              }
+              return;
+            }
+            if (
+              args.some((arg) =>
+                arg.endsWith(path.join("scripts", "prune-server-output.ts")),
+              )
+            ) {
+              return;
+            }
+            await base.runCommand(cmd, args, cmdEnv, cwd, displayCommand);
+          },
+        };
+      };
+
+      // 3. Real Stage-3 prebuild.ts failure with no dist/ (make .cache/build-meta.json a directory):
+      //    prebuild metadata write fails with exit 1, Vite never runs, marker is written,
+      //    and default deployWorker refuses with 0 dispatches.
+      fs.mkdirSync(buildMetaPath, { recursive: true });
+      const viteCallsNoDist: string[][] = [];
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+          createRealPrebuildBuildRuntime(viteCallsNoDist, false),
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Command failed with exit code 1/);
+      expect(viteCallsNoDist).toHaveLength(0);
+      expect(fs.existsSync(marker)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(marker, "utf8"))).toMatchObject({
+        status: "failed",
+        target: "demo",
+      });
+
+      const blockedNoDistCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(root, "deploy-after-prebuild-fail.log"),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedNoDistCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/last build failed/);
+      expect(blockedNoDistCalls).toHaveLength(0);
+
+      // Explicit --config remains allowed.
+      const explicitAfterPrebuildFail: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--config", demoConfig, "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-explicit-prebuild-fail.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            explicitAfterPrebuildFail.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(explicitAfterPrebuildFail).toEqual([
+        ["deploy", "--config", demoConfig, "--dry-run", "--minify"],
+      ]);
+
+      // 4. Remove blocker and run a verified build -> marker clears and default deploy selects dist/server/wrangler.json.
+      fs.rmSync(buildMetaPath, { recursive: true, force: true });
+      const viteCallsFirstSuccess: string[][] = [];
+      await buildWorker(
+        ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+        createRealPrebuildBuildRuntime(viteCallsFirstSuccess, true),
+        {},
+        root,
+      );
+      expect(viteCallsFirstSuccess).toHaveLength(1);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(provenance)).toBe(true);
+
+      // 5. Real Stage-3 prebuild.ts failure with an existing old verified dist/ MUST ALSO block default deploy
+      //    (must not silently select the stale verified artifact).
+      fs.rmSync(buildMetaPath, { recursive: true, force: true });
+      fs.mkdirSync(buildMetaPath, { recursive: true });
+      const viteCallsStaleDist: string[][] = [];
+      await expect(
+        buildWorker(
+          ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+          createRealPrebuildBuildRuntime(viteCallsStaleDist, false),
+          {},
+          root,
+        ),
+      ).rejects.toThrow(/Command failed with exit code 1/);
+      expect(viteCallsStaleDist).toHaveLength(0);
+      expect(fs.existsSync(generated)).toBe(true);
+      expect(fs.existsSync(provenance)).toBe(true);
+      expect(fs.existsSync(marker)).toBe(true);
+
+      const blockedStaleDistCalls: string[][] = [];
+      await expect(
+        deployWorker(
+          ["--target", "demo", "--dry-run"],
+          {
+            logFilePath: path.join(
+              root,
+              "deploy-after-stale-prebuild-fail.log",
+            ),
+            rlog: { info: vi.fn() },
+            runCommand: async (_, args) => {
+              blockedStaleDistCalls.push(args);
+            },
+          },
+          root,
+        ),
+      ).rejects.toThrow(/last build failed/);
+      expect(blockedStaleDistCalls).toHaveLength(0);
+
+      // 6. Removing the blocker and completing a verified rebuild clears the marker and restores default deploy.
+      fs.rmSync(buildMetaPath, { recursive: true, force: true });
+      const viteCallsFinalSuccess: string[][] = [];
+      await buildWorker(
+        ["--target", "demo", "--dry-run", "--skip-packages", "--skip-sdk"],
+        createRealPrebuildBuildRuntime(viteCallsFinalSuccess, true),
+        {},
+        root,
+      );
+      expect(viteCallsFinalSuccess).toHaveLength(1);
+      expect(fs.existsSync(marker)).toBe(false);
+
+      const recoveredCalls: string[][] = [];
+      await deployWorker(
+        ["--target", "demo", "--dry-run"],
+        {
+          logFilePath: path.join(root, "deploy-recovered-prebuild.log"),
+          rlog: { info: vi.fn() },
+          runCommand: async (_, args) => {
+            recoveredCalls.push(args.slice(1));
+          },
+        },
+        root,
+      );
+      expect(recoveredCalls).toEqual([
+        ["deploy", "--config", generated, "--dry-run"],
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
 });

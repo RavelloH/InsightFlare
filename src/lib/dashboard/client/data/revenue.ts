@@ -6,6 +6,7 @@ import {
 import { withFilters } from "@/lib/dashboard/client/utils";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { FilterDocument } from "@/lib/filter-contract";
+import type { RevenueOrderDistribution } from "@/lib/revenue/distribution";
 import type {
   RevenueBreakdown,
   RevenueBreakdownTrend,
@@ -139,6 +140,22 @@ export function fetchRevenueBreakdownTrend(
       interval: window.interval,
     },
     signal,
+  );
+}
+
+export function fetchRevenueDistribution(
+  siteId: string,
+  window: TimeWindow,
+  filters: FilterDocument,
+  options: RevenueCurrencySource & { readonly signal?: AbortSignal },
+): Promise<RevenueOrderDistribution> {
+  return read(
+    "revenue-distribution",
+    siteId,
+    window,
+    filters,
+    currencyParams(options),
+    options.signal,
   );
 }
 

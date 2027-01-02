@@ -14,6 +14,7 @@ import {
   testNotificationChannel,
   updateNotificationChannel,
 } from "@/lib/notifications/edge/channel-store";
+import { withLastDeliveries } from "@/lib/notifications/edge/last-delivery";
 import {
   createNotificationRule,
   deleteNotificationRule,
@@ -36,7 +37,6 @@ beforeEach(() => {
   env = {
     DB: createSqliteD1Database(database),
     MAIN_SECRET: "test-main-secret",
-    INSIGHTFLARE_NOTIFICATION_CHANNELS: "1",
   } as unknown as Env;
   for (const id of ["u", "o", "root"]) {
     database.exec(
@@ -107,16 +107,12 @@ describe("notification channels", () => {
     ).not.toMatch(/secret-path|sign-me/);
   });
 
-  it("is off until switched on, and needs a key to save", async () => {
-    const off = { ...env, INSIGHTFLARE_NOTIFICATION_CHANNELS: undefined };
+  it("needs a key to save", async () => {
     const input = {
       provider: "webhook",
       name: "Ops",
       config: { url: "https://hooks.example.com/" },
     };
-    await expect(
-      createNotificationChannel(off, owner, team, input),
-    ).rejects.toThrow("not enabled");
     await expect(
       createNotificationChannel(
         { ...env, MAIN_SECRET: undefined },
@@ -325,6 +321,70 @@ describe("notification channels", () => {
   });
 });
 
+describe("the latest delivery of a channel", () => {
+  function delivery(
+    id: string,
+    teamId: string,
+    channelId: string,
+    status: string,
+    at: number,
+  ) {
+    database
+      .prepare(
+        "INSERT INTO notification_deliveries (id, event_key, team_id, rule_id, channel_id, target_version, status, next_attempt_at, result_json, type, content_json, data_json, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'gone', ?, 1, ?, 0, '{}', 'report', '{}', '{\"body\":\"private\"}', ?, ?, 9999999999)",
+      )
+      .run(id, id, teamId, channelId, status, at, at);
+  }
+  const latest = async (of: Parameters<typeof withLastDeliveries>[1]) =>
+    withLastDeliveries(env, of, await listNotificationChannels(env, owner, of));
+
+  it("is the newest one that was tried, never what it said", async () => {
+    const channel = await webhook();
+    await expect(latest(team)).resolves.toMatchObject([{ lastDelivery: null }]);
+    delivery("d1", "t", channel.id, "accepted", 1);
+    delivery("d2", "t", channel.id, "failed", 2);
+    // Neither has been tried.
+    delivery("d3", "t", channel.id, "pending", 3);
+    delivery("d4", "t", channel.id, "canceled", 4);
+
+    const channels = await latest(team);
+    expect(channels[0].lastDelivery).toEqual({ status: "failed", at: 2 });
+    expect(JSON.stringify(channels)).not.toContain("private");
+
+    // Tried, and waiting to be tried again.
+    database.exec(
+      "UPDATE notification_deliveries SET attempts = 1 WHERE id = 'd3'",
+    );
+    await expect(latest(team)).resolves.toMatchObject([
+      { lastDelivery: { status: "failed", at: 3 } },
+    ]);
+  });
+
+  it("is only from teams one is still in, for one's own", async () => {
+    database.exec(
+      "INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES ('t', 'u', 'owner', 1)",
+    );
+    const own = await createNotificationChannel(
+      env,
+      owner,
+      { userId: "u" },
+      {
+        provider: "webhook",
+        name: "Mine",
+        config: { url: "https://hooks.example.com/mine" },
+        scope: { teamIds: null },
+      },
+    );
+    delivery("mine", "t", own.id, "accepted", 1);
+    delivery("left", "t2", own.id, "failed", 2);
+
+    await expect(latest({ userId: "u" })).resolves.toMatchObject([
+      { lastDelivery: { status: "accepted", at: 1 } },
+    ]);
+    await expect(latest(team)).resolves.toEqual([]);
+  });
+});
+
 describe("rules that send to channels", () => {
   it("saves version 2 and keeps members-only rules in the old form", async () => {
     const channel = await webhook();
@@ -371,23 +431,6 @@ describe("rules that send to channels", () => {
     expect(
       (await getNotificationRule(env, rule.id))?.recipient.channels,
     ).toEqual([channel.id]);
-  });
-
-  it("keeps saved channels editable after the switch is turned off", async () => {
-    const channel = await webhook();
-    const second = await webhook({ name: "Second" });
-    const rule = await ruleWith([channel.id]);
-    env.INSIGHTFLARE_NOTIFICATION_CHANNELS = undefined;
-    await updateNotificationRule(env, owner, {
-      ruleId: rule.id,
-      recipient: channelRecipient([channel.id]),
-    });
-    await expect(
-      updateNotificationRule(env, owner, {
-        ruleId: rule.id,
-        recipient: channelRecipient([channel.id, second.id]),
-      }),
-    ).rejects.toThrow("not enabled");
   });
 
   it("checks that a channel may see the site of the rule", async () => {
@@ -448,8 +491,12 @@ describe("notification channel admin route", () => {
     expect(created.status).toBe(200);
     const { id } = created.data as { id: string };
 
-    expect((await call("u", "GET", "?teamId=t")).data).toHaveLength(1);
-    expect((await call("u", "GET", "?owner=personal")).data).toEqual([]);
+    expect((await call("u", "GET", "?teamId=t")).data).toMatchObject({
+      channels: [{ id }],
+    });
+    expect((await call("u", "GET", "?owner=personal")).data).toMatchObject({
+      channels: [],
+    });
     expect((await call("u", "GET")).status).toBe(400);
     expect((await call("o", "GET", "?teamId=t")).status).toBe(403);
     expect(

@@ -18,6 +18,7 @@ import {
   queryErrorResponse,
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
+import { visitorIdentityField } from "@/lib/edge/analytics/interfaces/dashboard/protocol/visitor-identity";
 import type { Env } from "@/lib/edge/types";
 import {
   REVENUE_DIMENSIONS,
@@ -29,7 +30,11 @@ import {
 export async function handleRevenueContract(
   env: Env,
   siteId: string,
-  operation: "revenue-report" | "revenue-breakdown" | "revenue-orders",
+  operation:
+    | "revenue-report"
+    | "revenue-breakdown"
+    | "revenue-distribution"
+    | "revenue-orders",
   url: URL,
   ctx?: ResponseContext,
   queryContext = siteQueryContext(siteId, "private-dashboard"),
@@ -56,12 +61,25 @@ export async function handleRevenueContract(
       ...base,
       interval: parseInterval(url),
       convert: target ?? (original === null ? undefined : null),
+      bucketVisitors: true,
+    });
+    if (!result.ok) return queryErrorResponse(result.error);
+    return jsonResponseWith(ctx!, {
+      ok: true,
+      data: { ...result.data, ...(await visitorIdentityField(env, siteId)) },
+    });
+  }
+  if (currency === null) return badRequest("Invalid currency");
+  const convert = target !== null;
+  if (operation === "revenue-distribution") {
+    const result = await runtime.execute(operation, {
+      ...base,
+      currency,
+      convert,
     });
     if (!result.ok) return queryErrorResponse(result.error);
     return jsonResponseWith(ctx!, { ok: true, data: result.data });
   }
-  if (currency === null) return badRequest("Invalid currency");
-  const convert = target !== null;
   if (operation === "revenue-breakdown") {
     const dimension = REVENUE_DIMENSIONS.find(
       (item) => item === url.searchParams.get("dimension"),

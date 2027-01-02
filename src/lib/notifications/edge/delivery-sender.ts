@@ -5,6 +5,7 @@ import {
   createD1DatabaseClient,
   eq,
   filter,
+  inList,
   limit,
   lt,
   lte,
@@ -31,10 +32,7 @@ import {
   type NotificationChannelMessage,
   sendToNotificationChannel,
 } from "./channel-senders";
-import {
-  notificationChannelsEnabled,
-  readChannelForSending,
-} from "./channel-store";
+import { readChannelForSending } from "./channel-store";
 import type { NotificationSendResult } from "./outbound";
 import {
   getNotificationRule,
@@ -43,6 +41,8 @@ import {
 
 const ATTEMPTS = 4;
 const BATCH = 50;
+/** How far down the queue channels are looked for. */
+const WINDOW = 500;
 const CONCURRENCY = 2;
 const LEASE_SECONDS = 60;
 const FIRST_RETRY_SECONDS = 60;
@@ -54,42 +54,78 @@ export interface DeliveryStats {
   failed: number;
 }
 
+/** One of each channel in turn, each channel oldest first. */
+function inTurns(queue: readonly { id: unknown; channelId: string }[]) {
+  const seen = new Map<string, number>();
+  return queue
+    .map(({ id, channelId }) => {
+      const turn = seen.get(channelId) ?? 0;
+      seen.set(channelId, turn + 1);
+      return { id: String(id), turn };
+    })
+    .sort((a, b) => a.turn - b.turn)
+    .slice(0, BATCH)
+    .map(({ id }) => id);
+}
+
+/** A channel with much to send must not hold back the others. */
 async function readDue(env: Env, now: number, ruleId?: string) {
   const deliveries = scan(schema.notification_deliveries);
   const { columns } = deliveries;
-  const due = filter(
-    deliveries,
-    and(
-      eq(columns.status, param("pending")),
-      lte(columns.next_attempt_at, param(now)),
-      ...(ruleId ? [eq(columns.rule_id, param(ruleId))] : []),
-    ),
+  const isDue = and(
+    eq(columns.status, param("pending")),
+    lte(columns.next_attempt_at, param(now)),
+    ...(ruleId ? [eq(columns.rule_id, param(ruleId))] : []),
   );
+  const due = filter(deliveries, isDue);
   const oldest = sort(due, [
     { expression: due.columns.next_attempt_at, direction: "ASC" },
   ]);
-  const { results } = await createD1DatabaseClient(env.DB).all(
+  const client = createD1DatabaseClient(env.DB);
+  const queue = await client.all(
     compileD1Query(
       limit(
         project(oldest, {
           id: oldest.columns.id,
-          eventKey: oldest.columns.event_key,
-          teamId: oldest.columns.team_id,
-          ruleId: oldest.columns.rule_id,
           channelId: oldest.columns.channel_id,
-          targetVersion: oldest.columns.target_version,
-          attempts: oldest.columns.attempts,
-          type: oldest.columns.type,
-          contentJson: oldest.columns.content_json,
-          dataJson: oldest.columns.data_json,
-          createdAt: oldest.columns.created_at,
         }),
-        BATCH,
+        WINDOW,
       ),
       { tag: "notifications.deliveries.due" },
     ),
   );
-  return results.map((row) => ({ ...row, id: String(row.id) }));
+  const ids = inTurns(queue.results);
+  if (ids.length === 0) return [];
+  // By id alone, so that the database does not walk the whole queue again.
+  const taken = filter(deliveries, inList(columns.id, ids));
+  const { results } = await client.all(
+    compileD1Query(
+      project(taken, {
+        id: taken.columns.id,
+        eventKey: taken.columns.event_key,
+        teamId: taken.columns.team_id,
+        ruleId: taken.columns.rule_id,
+        channelId: taken.columns.channel_id,
+        targetVersion: taken.columns.target_version,
+        attempts: taken.columns.attempts,
+        type: taken.columns.type,
+        contentJson: taken.columns.content_json,
+        dataJson: taken.columns.data_json,
+        createdAt: taken.columns.created_at,
+        status: taken.columns.status,
+        nextAttemptAt: taken.columns.next_attempt_at,
+      }),
+      { tag: "notifications.deliveries.take" },
+    ),
+  );
+  const rows = new Map(results.map((row) => [String(row.id), row]));
+  return ids.flatMap((id) => {
+    const row = rows.get(id);
+    // One may have been tried and put off since the queue was read.
+    return row?.status === "pending" && Number(row.nextAttemptAt) <= now
+      ? [{ ...row, id }]
+      : [];
+  });
 }
 
 type Delivery = Awaited<ReturnType<typeof readDue>>[number];
@@ -121,6 +157,8 @@ async function claim(
       update(schema.notification_deliveries, (columns) => ({
         set: {
           status: "sending",
+          // What the last attempt came to says nothing about this one.
+          result_json: "{}",
           attempts: delivery.attempts + 1,
           lease_token: token,
           lease_until: now + LEASE_SECONDS,
@@ -183,9 +221,22 @@ async function teamSites(env: Env, teamId: string): Promise<Set<string>> {
  * What was allowed when it was queued has to be allowed still. Returns where to
  * send it, or why not.
  */
-async function destination(env: Env, delivery: Delivery, now: number) {
-  if (now - delivery.createdAt > STALE_SECONDS) return { reason: "stale" };
+async function destination(
+  env: Env,
+  delivery: Delivery,
+  now: number,
+  log: Record<string, unknown>,
+) {
   const rule = await getNotificationRule(env, delivery.ruleId);
+  const channel = await readChannelForSending(env, delivery.channelId);
+  // For the task log, where a personal channel is not named.
+  Object.assign(log, {
+    rule: rule?.name ?? null,
+    owner: channel ? (channel.userId ? "personal" : "team") : null,
+    provider: channel?.provider ?? null,
+    ...(channel?.teamId ? { channel: channel.name } : {}),
+  });
+  if (now - delivery.createdAt > STALE_SECONDS) return { reason: "stale" };
   if (
     !rule ||
     rule.teamId !== delivery.teamId ||
@@ -194,7 +245,6 @@ async function destination(env: Env, delivery: Delivery, now: number) {
   ) {
     return { reason: "rule_changed" };
   }
-  const channel = await readChannelForSending(env, delivery.channelId);
   if (
     !channel ||
     !channel.enabled ||
@@ -269,9 +319,10 @@ async function send(
   const now = Math.floor(appNow() / 1000);
   const token = await claim(env, delivery, now);
   if (!token) return;
+  const log: Record<string, unknown> = { deliveryId: delivery.id };
   let target: Awaited<ReturnType<typeof destination>>;
   try {
-    target = await destination(env, delivery, now);
+    target = await destination(env, delivery, now, log);
   } catch (error) {
     // Nothing has left yet, so it can safely be tried again.
     const isLast = delivery.attempts + 1 >= ATTEMPTS;
@@ -287,11 +338,20 @@ async function send(
   }
   if ("reason" in target) {
     await settle(env, delivery, token, "canceled", { reason: target.reason });
+    await logger.info(
+      "notification_delivery",
+      "Notification delivery canceled",
+      { ...log, reason: target.reason ?? null },
+    );
     return;
   }
   if (!target.config) {
     stats.failed += 1;
     await settle(env, delivery, token, "failed", {
+      reason: "unreadable_settings",
+    });
+    await logger.info("notification_delivery", "Notification delivery failed", {
+      ...log,
       reason: "unreadable_settings",
     });
     return;
@@ -338,7 +398,7 @@ async function send(
   if (status === "accepted") stats.sent += 1;
   else stats.failed += 1;
   await logger.info("notification_delivery", "Notification delivery tried", {
-    deliveryId: delivery.id,
+    ...log,
     outcome: result.outcome,
     status: result.status ?? null,
   });
@@ -351,7 +411,6 @@ export async function sendDueDeliveries(
 ): Promise<DeliveryStats> {
   const { env, logger } = context;
   const stats: DeliveryStats = { sent: 0, failed: 0 };
-  if (!notificationChannelsEnabled(env)) return stats;
   const now = Math.floor(appNow() / 1000);
   let due: Delivery[];
   try {

@@ -39,10 +39,8 @@ import {
   AnalyticsEngineManualSetup,
 } from "@/components/dashboard/common/analytics-engine-setup-actions";
 import {
-  EVENT_ANALYTICS_DATASET,
   type PublicAnalyticsEngineConfig,
   REQUEST_ANALYTICS_DATASET,
-  TRAFFIC_ANALYTICS_DATASET,
 } from "@/lib/analytics-engine-config";
 import { type SystemSettingsInitialData } from "@/lib/dashboard/management-data";
 import { analyticsEngineSettingsQueryOptions } from "@/lib/dashboard/management-query-options";
@@ -70,8 +68,6 @@ function defaultConfig(): PublicAnalyticsEngineConfig {
     managedByEnvironment: false,
     analyticsEngineEnableUrl: "",
     requestDataset: REQUEST_ANALYTICS_DATASET,
-    trafficDataset: TRAFFIC_ANALYTICS_DATASET,
-    eventDataset: EVENT_ANALYTICS_DATASET,
     apiTokenConfigured: false,
     apiTokenHint: "",
     updatedAt: 0,

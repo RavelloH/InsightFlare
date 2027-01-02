@@ -185,13 +185,25 @@ export function createRevenueMetricItems({
       "conversionRate",
       labels.conversionRate,
       <RiPercentLine />,
-      formatI18nTemplate(labels.conversionDetail, {
-        buyers: numberFormat(locale, report?.buyers ?? 0),
-        visitors: numberFormat(locale, visitors ?? 0),
-      }),
-      (from, count) => (from?.buyers ?? 0) / count,
+      [
+        formatI18nTemplate(labels.conversionDetail, {
+          buyers: numberFormat(locale, report?.conversionBuyers ?? 0),
+          visitors: numberFormat(locale, visitors ?? 0),
+        }),
+        ...(report?.ordersWithoutVisitor
+          ? [
+              formatI18nTemplate(labels.ordersWithoutVisitor, {
+                count: numberFormat(locale, report.ordersWithoutVisitor),
+              }),
+            ]
+          : []),
+      ].join(" · "),
+      (from, count) => (from?.conversionBuyers ?? 0) / count,
       (from, count) =>
-        formatRatio(count ? (from?.buyers ?? 0) / count : null, locale),
+        formatRatio(
+          count ? (from?.conversionBuyers ?? 0) / count : null,
+          locale,
+        ),
     ),
     perVisitor(
       "revenuePerVisitor",

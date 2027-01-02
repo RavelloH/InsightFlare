@@ -13,6 +13,8 @@ export const demoNotFoundResponse = () => demoNotFound();
 export const demoNotificationPreferences: NotificationPreferencesData = {
   inApp: true,
   email: true,
+  emailScope: { teamIds: null, siteIds: null },
+  emailLocale: "",
   webPush: false,
   attention: {
     reportsCreateUnread: false,

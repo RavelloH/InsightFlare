@@ -47,6 +47,7 @@ const ALL_OPERATIONS: readonly QueryOperation[] = [
   "revenue-report",
   "revenue-breakdown",
   "revenue-currency-breakdown",
+  "revenue-distribution",
   "revenue-orders",
   "attribution-report",
   "attribution-paths",

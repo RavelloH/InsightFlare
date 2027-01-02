@@ -1,3 +1,5 @@
+import type { VisitorIdentity } from "@/lib/dashboard/visitor-identity";
+
 import type { PaginatedCollection } from "./pagination";
 import type {
   JourneyPerformanceSummary,
@@ -174,7 +176,7 @@ export interface RetentionData {
   granularity: string;
   cohorts: RetentionCohortData[];
   /** How long the site's visitor IDs last. */
-  visitorIdentity?: "persistent" | "dailyEu" | "daily";
+  visitorIdentity?: VisitorIdentity;
   /** Present with a breakdown, largest value first. */
   segments?: Array<{
     value: string;

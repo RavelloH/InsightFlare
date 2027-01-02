@@ -364,8 +364,23 @@ export const RevenueBreakdownSection = memo(function RevenueBreakdownSection(
       columnLabel: labels[value],
     });
     return {
-      sources: [tab("channel"), tab("referrer"), tab("campaign")] as const,
-      orders: [tab("country"), tab("device"), tab("kind")] as const,
+      sources: [
+        tab("channel"),
+        tab("referrer"),
+        tab("campaign"),
+        tab("utmSource"),
+        tab("utmMedium"),
+        tab("utmContent"),
+        tab("utmTerm"),
+      ] as const,
+      orders: [
+        tab("country"),
+        tab("device"),
+        tab("kind"),
+        tab("entryPage"),
+        tab("purchasePage"),
+        tab("hostname"),
+      ] as const,
     };
   }, [messages]);
   return (

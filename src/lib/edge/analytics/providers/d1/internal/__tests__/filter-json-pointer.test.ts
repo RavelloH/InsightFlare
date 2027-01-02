@@ -4,6 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import {
+  assertD1StatementBudget,
+  countExpandedD1Selects,
+  D1_MAX_EXPANDED_SELECTS,
+} from "@/lib/db";
+import {
   compileExactJsonPointerPredicate,
   jsonPointerSegments,
 } from "@/lib/edge/analytics/providers/d1/internal/filter-json-pointer";
@@ -73,7 +78,7 @@ function matchedEventPks(database: DatabaseSync, expression: string): number[] {
 }
 
 describe("P2 exact event JSON Pointer in SQLite", () => {
-  it("decodes RFC 6901 tokens and only accepts canonical array subscripts", () => {
+  it("decodes RFC 6901 tokens, marks '*' array wildcards, and only accepts canonical array subscripts", () => {
     expect(jsonPointerSegments("/")).toEqual([]);
     expect(jsonPointerSegments("/items/0/a~1b/~0tag/01/*")).toEqual([
       { member: "items", arrayIndex: null },
@@ -81,13 +86,13 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       { member: "a/b", arrayIndex: null },
       { member: "~tag", arrayIndex: null },
       { member: "01", arrayIndex: null },
-      { member: "*", arrayIndex: null },
+      { member: "*", arrayIndex: null, arrayWildcard: true },
     ]);
     expect(() => jsonPointerSegments("/bad~2escape")).toThrow();
     expect(() => jsonPointerSegments("not-a-pointer")).toThrow();
   });
 
-  it("distinguishes distinct array positions, escaped object keys, and literal '*'", () => {
+  it("distinguishes array wildcards, distinct array positions, escaped object keys, and literal '*'", () => {
     const db = databaseWithExpandedPayloads();
     try {
       expect(
@@ -104,7 +109,16 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       ).toEqual([]);
       expect(
         matchedEventPks(db, 'event.payload("/items/*/sku") exists'),
-      ).toEqual([]);
+      ).toEqual([101, 201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") eq "B"'),
+      ).toEqual([101]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") eq "Y"'),
+      ).toEqual([201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/orders/*/items/*/sku") eq "D"'),
+      ).toEqual([101]);
       expect(
         matchedEventPks(db, 'event.payload("/items/0/0") eq "numeric-key"'),
       ).toEqual([101]);
@@ -117,6 +131,9 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       expect(
         matchedEventPks(db, 'event.payload("/*") eq "literal-star"'),
       ).toEqual([101]);
+      expect(
+        matchedEventPks(db, 'event.payload("/*") eq "literal-zero"'),
+      ).toEqual([]);
       expect(matchedEventPks(db, 'event.payload("/nested/a~1b") eq 7')).toEqual(
         [101],
       );
@@ -126,6 +143,87 @@ describe("P2 exact event JSON Pointer in SQLite", () => {
       expect(
         matchedEventPks(db, 'event.payload("/orders/0/items/1/sku") eq "D"'),
       ).toEqual([101]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("handles empty arrays, missing paths, and negated operators across wildcard paths", () => {
+    const db = databaseWithExpandedPayloads();
+    try {
+      db.prepare("INSERT INTO events VALUES (?, ?, ?)").run(
+        301,
+        1,
+        JSON.stringify({ items: [{ sku: "A" }] }),
+      );
+      db.prepare("INSERT INTO events VALUES (?, ?, ?)").run(
+        401,
+        1,
+        JSON.stringify({ items: [] }),
+      );
+      // Empty arrays and missing paths return zero matches for positive predicates and match notExists.
+      expect(
+        matchedEventPks(db, 'event.payload("/empty/*/sku") exists'),
+      ).toEqual([]);
+      expect(
+        matchedEventPks(db, 'event.payload("/empty/*/sku") eq "A"'),
+      ).toEqual([]);
+      expect(
+        matchedEventPks(db, 'event.payload("/empty/*/sku") notExists'),
+      ).toEqual([101, 201, 301, 401]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") notExists'),
+      ).toEqual([401]);
+      expect(
+        matchedEventPks(db, 'event.payload("/missing/*/sku") exists'),
+      ).toEqual([]);
+      expect(
+        matchedEventPks(db, 'event.payload("/missing/*/sku") notExists'),
+      ).toEqual([101, 201, 301, 401]);
+      // Negated operators follow existential parity with Demo mode:
+      // 101 has [A, B], 201 has [X, Y], 301 has [A], 401 has [].
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") neq "A"'),
+      ).toEqual([101, 201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") notIn ["A", "B"]'),
+      ).toEqual([201]);
+      expect(
+        matchedEventPks(db, 'event.payload("/items/*/sku") notIn ["A"]'),
+      ).toEqual([101, 201]);
+
+      // Verify compiled wildcard filter and value projection statements stay within #425 SQL budgets.
+      for (const expression of [
+        'event.payload("/items/*/sku") eq "B"',
+        'event.payload("/orders/*/items/*/sku") eq "D"',
+        'event.payload("/items/*/sku") notIn ["A", "B"]',
+        'event.payload("/items/*/sku") notExists',
+      ]) {
+        const doc = parseFilterDsl(expression, analyticsFilterRegistry);
+        if (!doc.root || doc.root.kind !== "condition") {
+          throw new TypeError("Expected filter condition.");
+        }
+        const compiled = compileExactJsonPointerPredicate(doc.root, "e");
+        const sql = `SELECT e.event_pk FROM events e WHERE ${compiled.sql}`;
+        expect(() =>
+          assertD1StatementBudget({ sql, bindings: [...compiled.bindings] }),
+        ).not.toThrow();
+        expect(countExpandedD1Selects(sql)).toBeLessThanOrEqual(
+          D1_MAX_EXPANDED_SELECTS,
+        );
+      }
+
+      const valueRef = compileJsonPointerValue("e", "/orders/*/items/*/sku");
+      const valueSql = `SELECT ${valueRef.sql} AS v FROM events e`;
+      expect(() =>
+        assertD1StatementBudget({
+          sql: valueSql,
+          bindings: [...valueRef.bindings],
+        }),
+      ).not.toThrow();
+      expect(countExpandedD1Selects(valueSql)).toBeLessThanOrEqual(
+        D1_MAX_EXPANDED_SELECTS,
+      );
     } finally {
       db.close();
     }

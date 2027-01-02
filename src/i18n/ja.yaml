@@ -172,6 +172,8 @@ common:
   sitesFiltered: "{active} / {total} サイトを絞り込み中"
   cumulativeTraffic: 期間累計トラフィック
   cumulativeEvents: 期間累計イベント
+  excludeEuVisitors: '除外する'
+
 ranges:
   last30m: 30分
   last1h: 1時間
@@ -1715,6 +1717,9 @@ attribution:
     baidu: "Baidu 広告"
     yandex: "Yandex Direct"
     none: "広告クリックなし"
+  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、コンバージョンは同じ日の訪問にしか帰属できません。'
+  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、そのコンバージョンは同じ日の訪問にしか帰属できません。'
+
 sessionPaths:
   title: "経路"
   subtitle: "1 回のセッションで訪問者がたどったページとイベントを順番に表示します。"
@@ -2109,12 +2114,30 @@ revenue:
   cumulative: "累計収益"
   viewRevenue: "収益"
   viewComposition: "内訳"
+  compositionMeasure: '内訳の金額'
+  cumulativeNet: '累計純収益'
+  distribution: "注文金額の分布"
+  distributionP50: "P50：注文の半数がこの金額以下"
+  distributionP90: "P90：注文の90%がこの金額以下"
+  distributionNote: "各注文の支払額（{currency}、返金前）を集計します。パーセンタイルは期間内の全注文に対する最近順位法です。"
+  utmSource: "UTM 参照元"
+  utmMedium: "UTM メディア"
+  utmContent: "UTM コンテンツ"
+  utmTerm: "UTM キーワード"
+  entryPage: "入口ページ"
+  purchasePage: "購入ページ"
+  hostname: "ホスト名"
   compositionBy: "内訳の基準"
   otherSeries: "その他"
   cumulativeGross: "累計購入総額"
   cumulativeOrders: "累計注文数"
   conversionRate: "コンバージョン率"
-  conversionDetail: "訪問者 {visitors} 人中 {buyers} 人が購入"
+  viewMetrics: '指標'
+  buyers: '購入者数'
+  netRevenuePerVisitor: '訪問者あたりの純収益'
+  refundRate: '返金額の割合'
+  conversionDetail: '訪問者 {visitors} 人中 {buyers} 人が購入（更新を除く）'
+  ordersWithoutVisitor: '訪問者 ID のない注文 {count} 件'
   revenuePerVisitor: "訪問者あたりの収益"
   revenuePerVisitorShort: "訪問者あたり"
   revenuePerVisitorDetail: "購入総額 ÷ 全訪問者数"
@@ -2150,6 +2173,9 @@ revenue:
       title: "返金の送信"
       description: "返金の完了後に @refund を送信します。一部返金にも対応しています。"
       usage: "orderId と通貨は元の購入と一致させ、返金ごとに異なる refundId を使います。流入元は元の購入から取得するため、訪問 ID は不要です。"
+  identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
+  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は新しい訪問者として数えられます。購入者数、コンバージョン率、訪問者あたりの収益に偏りが出ます。'
+
 goals:
   title: 目標
   subtitle: 再利用可能なイベントまたはページ条件でコンバージョンを測定します。
@@ -2394,7 +2420,7 @@ retention:
   countByUser: 'ログインユーザー単位'
   emptyUserHint: 'user ID を持つ記録だけを数えます。identify() で送信できます。'
   identityDaily: 'このサイトの訪問者 ID は毎日変わるため（弱いトラッキング）、翌日以降の再訪問は識別できません。ログインユーザー単位の集計には影響しません。'
-  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。geo.isEU を false に絞ると除外できます。'
+  identityDailyEu: 'EU の訪問者 ID は毎日変わるため（スマートトラッキング）、翌日以降の再訪問は識別できず、率が低くなります。'
   dailyIdMark: '（日次 ID）'
 geo:
   title: 地域分析
@@ -3491,10 +3517,8 @@ notificationCenter:
   severityFilterLabel: 重要度
   allTypes: すべての種別
   allSeverities: すべての重要度
-  preferencesTitle: 通知設定
-  preferencesDescription: これらの設定は、メール配信と、どのメッセージを要対応として未読のままにするかを制御します。
-  emailNotificationsLabel: メール通知
-  emailNotificationsDescription: ルールが発火したときにメールを送信します。
+  preferencesTitle: "未読設定"
+  preferencesDescription: "未読のまま残すアプリ内メッセージを選びます。"
   reportsUnreadLabel: レポートを未読にする
   reportsUnreadDescription: 作成後のレポートを未読のままにします。
   milestonesUnreadLabel: マイルストーンを未読にする
@@ -4017,7 +4041,12 @@ teamManagement:
     recipientPresetLabel: プリセット
     customRecipientsEmpty: 受信者が選択されていません
     noTeamMembers: 利用可能なチームメンバーがいません。
+    teamChannels: "チームチャンネル"
+    teamChannelsHint: "これらのチャンネルにも送信します。"
+    channelWithoutSite: "このチャンネルの範囲に選択したサイトは含まれません"
+    newChannel: "新規チャンネル"
     recipientKinds:
+      channels: "チャンネルのみ"
       preset: プリセット
       custom: カスタム
     scheduleKinds:
@@ -5070,7 +5099,7 @@ systemSettings:
   subtitle: この InsightFlare デプロイ全体の設定を管理します。
   guide: ガイド
   analyticsEngineTitle: Analytics Engine
-  analyticsEngineDescription: リクエスト監視、システムパフォーマンス、および将来のトラフィック・イベント分析で使用する Analytics Engine の Cloudflare 認証情報を設定します。
+  analyticsEngineDescription: リクエスト監視とシステムパフォーマンスで使用する Analytics Engine の Cloudflare 認証情報を設定します。
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API トークン
   analyticsEngineApiTokenPlaceholder: ガイドを見て Cloudflare API トークンを取得
@@ -5092,7 +5121,7 @@ systemSettings:
     アカウント情報と、Analytics Engine データを読み取れる API トークンが必要です。
   analyticsEngineGuideSteps:
     - Cloudflare Dashboard を開き、対象アカウントに入り、Account ID をコピーします。
-    - Workers & Pages で Analytics Engine を有効化します。Request、Traffic、Event、Invocation Metrics の 4 データセットはデプロイ時に自動作成・バインドされます。
+    - Workers & Pages で Analytics Engine を有効化します。Request と Invocation Metrics の 2 データセットはデプロイ時に自動作成・バインドされます。
     - My Profile → API Tokens に移動し、Custom token を作成します。
     - トークンに Account Analytics の読み取り権限を付与し、現在のアカウントにスコープします。
     - トークンをコピーし、ここに Account ID と API トークンを入力します。
@@ -7901,3 +7930,114 @@ customAnalyses:
     feature: "機能キー"
     content: "コンテンツキー"
     resultCount: "検索結果数"
+
+notificationChannels:
+  emailChannel:
+    defaultTag: "デフォルト"
+    editTitle: "メールチャンネルを編集"
+    dialogDescription: "アカウントのメールアドレスに送信します。"
+    accountLanguage: "アカウントの言語"
+    notConfigured: "システムメールが設定されていません"
+    testSent: "テストメールをメールサービスに渡しました"
+  title: "通知チャンネル"
+  subtitle: "ルールの結果をチャットツールや Webhook などに送信します。"
+  add: "チャンネルを追加"
+  empty: "チャンネルはまだありません。"
+  loadFailed: "通知チャンネルを読み込めませんでした"
+  createTitle: "通知チャンネルを追加"
+  editTitle: "通知チャンネルを編集"
+  dialogDescription: "保存した宛先とキーは暗号化され、再表示されません。"
+  nameLabel: "名前"
+  nameRequired: "名前を入力してください"
+  platformLabel: "プラットフォーム"
+  optional: "任意"
+  keepHint: "空欄の項目は保存済みの値を維持します。"
+  clearSaved: "保存済みの値を削除"
+  scopeLabel: "サイト"
+  scopeDescription: "このチャンネルには選択したサイトの内容だけが送られます。"
+  allSites: "すべてのサイト"
+  siteCount: "{count} サイト"
+  personalSubtitle: "ルールからの通知を自分のチャットツールや Webhook に送信します。"
+  teamsLabel: "チーム"
+  teamsDescription: "このチャンネルは選択したチームの内容だけを受け取ります。"
+  allTeams: "すべてのチーム（今後参加するものを含む）"
+  teamCount: "{count} チーム"
+  unavailableSite: "利用できないサイト"
+  teamsRequired: "チームを1つ以上選択してください"
+  languageLabel: "メッセージの言語"
+  disclosureLabel: "メッセージの詳しさ"
+  enabledLabel: "有効"
+  create: "追加"
+  save: "保存"
+  confirm: "確認して保存"
+  confirmTarget: "{count} 件のルールの送信先が変わります。もう一度保存して確定してください。"
+  saved: "チャンネルを保存しました"
+  saveFailed: "チャンネルを保存できませんでした"
+  changedElsewhere: "別の場所で変更されました。開き直してもう一度お試しください。"
+  tooMany: "これ以上チャンネルを追加できません"
+  invalidField: "次の項目を確認してください：{field}"
+  edit: "編集"
+  delete: "削除"
+  deleteConfirm: "チャンネル {name} を削除しますか？"
+  deleted: "チャンネルを削除しました"
+  deleteFailed: "チャンネルを削除できませんでした"
+  inUse: "このチャンネルはルールで使用中です"
+  test: "テスト送信"
+  testSent: "テストメッセージが受け付けられました"
+  testUnknown: "受信側から応答がありません。届いたかどうかは不明です"
+  testFailed: "テストに失敗しました（ステータス {status}）"
+  testWait: "1 分待ってからもう一度テストしてください"
+  enabled: "有効"
+  disabled: "無効"
+  lastDelivery:
+    none: "最近の記録はありません"
+    statuses:
+      accepted: "受理済み"
+      failed: "失敗"
+      unknown: "結果不明"
+  columns:
+    name: "名前"
+    platform: "プラットフォーム"
+    scope: "サイト"
+    range: "範囲"
+    rules: "ルール"
+    lastDelivery: "直近の送信"
+    status: "状態"
+    action: "操作"
+  providers:
+    webhook: "Webhook"
+    telegram: "Telegram"
+    email: "メール"
+    discord: "Discord"
+    slack: "Slack"
+    ntfy: "ntfy"
+    bark: "Bark"
+    serverchan: "Server酱"
+    feishu: "Feishu"
+    lark: "Lark"
+    wecom: "WeCom"
+    teams: "Microsoft Teams"
+    gotify: "Gotify"
+    apprise: "Apprise"
+  fields:
+    url: "Webhook URL"
+    signingSecret: "署名シークレット"
+    botToken: "Bot Token"
+    chatId: "Chat ID"
+    topicId: "Topic ID"
+    to: "メールアドレス"
+    server: "サーバー"
+    topic: "Topic"
+    token: "アクセストークン"
+    deviceKey: "デバイスキー"
+    sendKey: "SendKey"
+    key: "設定キー"
+    tag: "タグ"
+  disclosures:
+    alert: "通知のみ"
+    summary: "概要"
+    full: "すべて"
+  disclosureHints:
+    alert: "何か起きたことだけを知らせ、サイトや数値は含みません。"
+    summary: "主な数値を追加します。"
+    full: "このプラットフォームで許可される詳細をすべて送ります。"

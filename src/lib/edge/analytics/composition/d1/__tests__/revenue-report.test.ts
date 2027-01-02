@@ -16,6 +16,11 @@ import {
   parseFilterDsl,
   serializeFilterParams,
 } from "@/lib/filter-contract/index";
+import {
+  buildRevenueOrderDistribution,
+  revenueAmountGroups,
+  type RevenueOrderDistribution,
+} from "@/lib/revenue/distribution";
 import { withRevenueRow } from "@/lib/revenue/filters";
 import { type EventOrder, orderTotals } from "@/lib/revenue/order";
 import {
@@ -176,7 +181,11 @@ beforeEach(() => {
 afterEach(() => db.close());
 
 async function read<T>(
-  operation: "revenue-report" | "revenue-breakdown" | "revenue-orders",
+  operation:
+    | "revenue-report"
+    | "revenue-breakdown"
+    | "revenue-distribution"
+    | "revenue-orders",
   params: Record<string, string> = {},
   filter?: string,
 ): Promise<T> {
@@ -238,13 +247,39 @@ describe("revenue report", () => {
       averageOrderValueMinor: "900",
       // One visitor ordered twice, once with only the session ID.
       buyers: 2,
+      // The order of the other visitor is a renewal.
+      conversionBuyers: 1,
+      ordersWithoutVisitor: 3,
       identity: { visit: 2, direct: 1, missing: 1, none: 1 },
       points: [
-        { bucket: 0, grossMinor: "2500", refundsMinor: "50", orders: 4 },
-        { bucket: 1, grossMinor: "2000", refundsMinor: "700", orders: 1 },
-        { bucket: 2, grossMinor: "0", refundsMinor: "2000", orders: 0 },
+        {
+          bucket: 0,
+          grossMinor: "2500",
+          refundsMinor: "50",
+          orders: 4,
+          buyers: 1,
+          conversionBuyers: 1,
+        },
+        // A renewal makes a buyer of the day, but not a conversion.
+        {
+          bucket: 1,
+          grossMinor: "2000",
+          refundsMinor: "700",
+          orders: 1,
+          buyers: 1,
+          conversionBuyers: 0,
+        },
+        {
+          bucket: 2,
+          grossMinor: "0",
+          refundsMinor: "2000",
+          orders: 0,
+          buyers: 0,
+          conversionBuyers: 0,
+        },
       ],
     });
+    expect(report.bucketVisitors).toEqual([1, 1, 0]);
     expect(report.diagnostics).toEqual({
       unmatchedRefunds: 1,
       currencyMismatchedRefunds: 0,
@@ -580,6 +615,69 @@ describe("revenue report", () => {
       ["revenue-orders", { currency: "USD", link: "some" }],
     ] as const)
       await expect(read(operation, params)).rejects.toThrow(/^400/);
+  });
+});
+
+describe("order amount distribution", () => {
+  const distribution = (params: Record<string, string>, filter?: string) =>
+    read<RevenueOrderDistribution>("revenue-distribution", params, filter);
+
+  it("ranks and bands every order of one currency, before refunds", async () => {
+    expect(await distribution({ currency: "USD" })).toEqual({
+      currency: "USD",
+      orders: 5,
+      p50Minor: 600,
+      p90Minor: 2000,
+      minimumMinor: 400,
+      maximumMinor: 2000,
+      bands: [
+        { fromMinor: 200, toMinor: 500, orders: 1 },
+        { fromMinor: 500, toMinor: 1000, orders: 2 },
+        { fromMinor: 1000, toMinor: 2000, orders: 1 },
+        { fromMinor: 2000, toMinor: 5000, orders: 1 },
+      ],
+    });
+  });
+
+  it("groups the same as amounts already at hand, free orders apart", async () => {
+    const amounts = [0, 1, 7, 49, 50, 199, 200, 1_000_000];
+    amounts.forEach((amount, index) =>
+      event(`p-g${index}`, -1, FROM + 100 + index, {
+        orderId: `g${index}`,
+        amountMinor: amount,
+        currency: "GBP",
+      }),
+    );
+    const result = await distribution({ currency: "GBP" });
+    expect(result).toEqual(
+      buildRevenueOrderDistribution(revenueAmountGroups(amounts), "GBP"),
+    );
+    expect(result).toMatchObject({ p50Minor: 49, p90Minor: 1_000_000 });
+    expect(result.bands.slice(0, 3)).toEqual([
+      { fromMinor: 0, toMinor: 1, orders: 1 },
+      { fromMinor: 1, toMinor: 2, orders: 1 },
+      { fromMinor: 2, toMinor: 5, orders: 0 },
+    ]);
+  });
+
+  it("follows filters and conversion, and is empty without orders", async () => {
+    expect(
+      await distribution({ currency: "USD" }, 'geo.country eq "DE"'),
+    ).toMatchObject({ orders: 1, p50Minor: 2000, p90Minor: 2000 });
+    const report = await read<RevenueReport>("revenue-report", {
+      convert: "EUR",
+    });
+    const converted = await distribution({ convert: "EUR" });
+    expect(converted).toMatchObject({
+      currency: "EUR",
+      orders: report.currencies.find((row) => row.currency === "EUR")!.orders,
+    });
+    expect(await distribution({ currency: "CHF" })).toMatchObject({
+      orders: 0,
+      p50Minor: null,
+      p90Minor: null,
+      bands: [],
+    });
   });
 });
 

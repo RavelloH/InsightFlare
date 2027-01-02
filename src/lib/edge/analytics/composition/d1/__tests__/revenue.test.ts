@@ -204,7 +204,9 @@ describe("revenue summary of API v1", () => {
           averageOrderValueMinor: "1200",
           refundRate: 0.2775,
           buyers: 2,
-          conversionRate: 0.5,
+          conversionBuyers: 1,
+          conversionRate: 0.25,
+          ordersWithoutVisitor: 1,
           orderLinks: { visit: 2, direct: 0, missing: 0, none: 1 },
         },
         expect.objectContaining({
@@ -356,17 +358,36 @@ describe("the other revenue endpoints of API v1", () => {
           refundsMinor: "999",
           netMinor: "2601",
           orders: 3,
-          points: [
-            ["2599", "0", "2599", 2],
-            ["1001", "0", "1001", 1],
-            ["0", "999", "-999", 0],
-          ].map(([grossMinor, refundsMinor, netMinor, count], day) => ({
-            timestamp: iso(FROM + day * DAY),
-            grossMinor,
-            refundsMinor,
-            netMinor,
-            orders: count,
-          })),
+          points: (
+            [
+              ["2599", "0", "2599", 2, 1, 1, 4],
+              // The order of this day is a renewal.
+              ["1001", "0", "1001", 1, 1, 0, 1],
+              ["0", "999", "-999", 0, 0, 0, 0],
+            ] as const
+          ).map(
+            (
+              [
+                grossMinor,
+                refundsMinor,
+                netMinor,
+                count,
+                buyers,
+                conversionBuyers,
+                visitors,
+              ],
+              day,
+            ) => ({
+              timestamp: iso(FROM + day * DAY),
+              grossMinor,
+              refundsMinor,
+              netMinor,
+              orders: count,
+              buyers,
+              conversionBuyers,
+              visitors,
+            }),
+          ),
         },
       ],
     });

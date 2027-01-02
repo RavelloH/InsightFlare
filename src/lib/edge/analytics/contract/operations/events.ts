@@ -41,11 +41,9 @@ const eventPropertyPathSchema = z
     (path) =>
       path.startsWith("/") &&
       !/~(?![01])/.test(path) &&
-      path.split("/").length <= 17 &&
-      !path.split("/").includes("*"),
+      path.split("/").length <= 17,
     {
-      message:
-        "Use an exact, bounded JSON Pointer; wildcard array traversal is not an event-grain aggregation.",
+      message: "Use a valid, bounded JSON Pointer.",
     },
   );
 

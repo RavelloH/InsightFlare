@@ -2,12 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   defaultAnalyticsEngineConfig,
-  EVENT_ANALYTICS_DATASET,
   makeSecretHint,
   normalizeAnalyticsEngineConfig,
   redactAnalyticsEngineConfig,
   REQUEST_ANALYTICS_DATASET,
-  TRAFFIC_ANALYTICS_DATASET,
   validateAnalyticsEngineConfig,
   validateAnalyticsEngineUpdateInput,
 } from "@/lib/analytics-engine-config";
@@ -90,8 +88,35 @@ describe("Analytics Engine config helpers", () => {
 
     expect(redactAnalyticsEngineConfig(valid)).toMatchObject({
       requestDataset: REQUEST_ANALYTICS_DATASET,
-      trafficDataset: TRAFFIC_ANALYTICS_DATASET,
-      eventDataset: EVENT_ANALYTICS_DATASET,
+    });
+  });
+
+  it("keeps the credentials of a config saved with the removed dataset fields", () => {
+    const saved = {
+      accountId: "442fe5198bff93bdf60d4223d9618033",
+      apiTokenEncrypted: "v1:secret",
+      apiTokenHint: "••••cdef",
+      configured: true,
+      updatedAt: 123,
+      updatedByUserId: "admin-1",
+    };
+    const loaded = normalizeAnalyticsEngineConfig({
+      ...saved,
+      requestDataset: REQUEST_ANALYTICS_DATASET,
+      trafficDataset: "insightflare_traffic_events",
+      eventDataset: "insightflare_event_facts",
+    });
+    expect(loaded).toEqual(saved);
+    expect(validateAnalyticsEngineConfig(loaded)).toBeNull();
+    expect(redactAnalyticsEngineConfig(loaded)).toEqual({
+      accountId: saved.accountId,
+      analyticsEngineDisabled: false,
+      analyticsEngineEnableUrl: "",
+      requestDataset: REQUEST_ANALYTICS_DATASET,
+      apiTokenConfigured: true,
+      apiTokenHint: saved.apiTokenHint,
+      managedByEnvironment: false,
+      updatedAt: 123,
     });
   });
 });

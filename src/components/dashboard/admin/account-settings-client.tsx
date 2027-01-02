@@ -35,9 +35,10 @@ import {
   RiSave3Line,
   RiUserSettingsLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { PersonalChannelsCard } from "@/components/dashboard/admin/notification-channels/personal-channels-card";
 import { useAccountPreferences } from "@/components/time-zone-provider";
 import { readAccountPreferences } from "@/lib/account-preferences";
 import {
@@ -71,6 +72,7 @@ interface AccountSettingsClientProps {
   user: AccountUserData;
   initialData?: AccountNotificationPreferencesInitialData | null;
   deferredData?: Promise<AccountNotificationPreferencesInitialData | null> | null;
+  teams?: Array<{ id: string; name: string }>;
 }
 type TimeZoneMode = "browser" | "custom";
 type PreferredLocale = "" | Locale;
@@ -83,7 +85,6 @@ function sameNotificationPreferences(
   const normalizedRight = normalizeNotificationPreferencesData(right);
   return (
     normalizedLeft.inApp === normalizedRight.inApp &&
-    normalizedLeft.email === normalizedRight.email &&
     normalizedLeft.webPush === normalizedRight.webPush &&
     normalizedLeft.attention.reportsCreateUnread ===
       normalizedRight.attention.reportsCreateUnread &&
@@ -97,6 +98,7 @@ export function AccountSettingsClient({
   locale,
   messages,
   user,
+  teams = [],
   initialData = null,
   deferredData,
 }: AccountSettingsClientProps) {
@@ -144,6 +146,7 @@ export function AccountSettingsClient({
   const [notificationPreferencesSaving, setNotificationPreferencesSaving] =
     useState(false);
   const appliedNotificationPreferencesUserIdRef = useRef<string | null>(null);
+  const queryClient = useQueryClient();
   const notificationPreferencesQuery = useQuery({
     ...accountPreferencesQueryOptions(user.id, deferredData),
     initialData: initialData?.preferences,
@@ -393,12 +396,17 @@ export function AccountSettingsClient({
         "notifications/preferences",
         {
           method: "PATCH",
-          body: draftNotificationPreferences,
+          // The email channel saves its own part.
+          body: { attention: draftNotificationPreferences.attention },
         },
       );
       const normalized = normalizeNotificationPreferencesData(saved);
       setNotificationPreferences(normalized);
       setDraftNotificationPreferences(normalized);
+      queryClient.setQueryData(
+        accountPreferencesQueryOptions(user.id).queryKey,
+        normalized,
+      );
       toast.success(notificationCopy.preferencesSaved);
       router.refresh();
     } catch {
@@ -759,25 +767,6 @@ export function AccountSettingsClient({
                     <div className="grid gap-4 md:grid-cols-2">
                       <Field>
                         <FieldLabel>
-                          {notificationCopy.emailNotificationsLabel}
-                        </FieldLabel>
-                        <div className="flex items-start gap-3">
-                          <Checkbox
-                            checked={draftNotificationPreferences.email}
-                            disabled={notificationPreferencesSaving}
-                            onCheckedChange={(checked) =>
-                              updateDraftNotificationPreferences({
-                                email: !!checked,
-                              })
-                            }
-                          />
-                          <FieldDescription>
-                            {notificationCopy.emailNotificationsDescription}
-                          </FieldDescription>
-                        </div>
-                      </Field>
-                      <Field>
-                        <FieldLabel>
                           {notificationCopy.reportsUnreadLabel}
                         </FieldLabel>
                         <div className="flex items-start gap-3">
@@ -878,6 +867,15 @@ export function AccountSettingsClient({
             </AutoResizer>
           </CardContent>
         </Card>
+
+        <PersonalChannelsCard
+          className="lg:col-span-2"
+          locale={locale}
+          messages={messages}
+          userId={user.id}
+          email={profileUser.email}
+          teams={teams}
+        />
 
         <Card className="h-full overflow-visible lg:col-span-2">
           <CardHeader>

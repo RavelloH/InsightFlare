@@ -158,7 +158,24 @@ describe("RetentionClientPage", () => {
       cohorts: [],
     });
     const labels = await render("site-1");
+    // The notice fades in once the empty placeholder has faded out.
+    for (
+      let attempt = 0;
+      attempt < 40 && !container.textContent?.includes(labels.identityDailyEu);
+      attempt += 1
+    ) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
     expect(container.textContent).toContain(labels.identityDailyEu);
+    const exclude = Array.from(container.querySelectorAll("p *")).find(
+      (node) => node.textContent === getMessages("en").common.excludeEuVisitors,
+    );
+    await act(async () => {
+      (exclude as HTMLElement).click();
+    });
+    expect(window.location.search).toContain("geo.isEU");
   });
 
   it("offers no behaviour choice on a shared dashboard", async () => {

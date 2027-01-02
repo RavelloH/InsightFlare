@@ -116,6 +116,31 @@ describe("mock — handleDemoRequest", () => {
     expect(states.reduce((sum, count) => sum + count, 0)).toBe(total.orders);
   });
 
+  it("spreads every demo order over the amount bands", () => {
+    const request = (path: string) =>
+      handleDemoRequest({
+        path: `/api/private/${path}`,
+        params: {
+          ...ANALYTICS_PARAMS,
+          siteId: "demo-site-002",
+          convert: "CNY",
+        },
+      }) as { data: any };
+    const [total] = (request("revenue-report").data as RevenueReport)
+      .currencies;
+    const { orders, bands, p50Minor, p90Minor } = request(
+      "revenue-distribution",
+    ).data;
+    expect(orders).toBe(total!.orders);
+    expect(
+      bands.reduce(
+        (sum: number, band: { orders: number }) => sum + band.orders,
+        0,
+      ),
+    ).toBe(orders);
+    expect(p90Minor).toBeGreaterThanOrEqual(p50Minor);
+  });
+
   it("converts demo revenue to one currency", () => {
     const request = (path: string, extra: Record<string, string | number>) =>
       handleDemoRequest({

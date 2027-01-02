@@ -2443,3 +2443,101 @@ describe("binned statistic projection", () => {
     expect(result.byKey.get("[]")?.h).toMatchObject({ inRange: 2 });
   });
 });
+
+describe("Event Explore wildcard property reads", () => {
+  it("resolves /items/*/sku deterministically for populated arrays and missing for empty arrays", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec("INSERT INTO event_names(id,site_pk,name) VALUES (10,1,'cart')");
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "cart-1",
+        eventNameId: 10,
+        occurredAt: 135,
+        properties: {
+          items: [{ sku: "SKU-A" }, { sku: "SKU-B" }],
+          "*": "literal-star",
+        },
+      });
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "cart-2",
+        eventNameId: 10,
+        occurredAt: 145,
+        properties: {
+          items: [{ qty: 2 }, { sku: "SKU-C" }],
+        },
+      });
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "cart-3",
+        eventNameId: 10,
+        occurredAt: 155,
+        properties: {
+          items: [],
+        },
+      });
+      const result = await queryEventExploreFromD1(
+        env,
+        "site-a",
+        query({
+          eventTargets: ["cart"],
+          dimensions: [
+            {
+              id: "sku",
+              field: {
+                kind: "property",
+                path: "/items/*/sku",
+                valueType: "string",
+              },
+            },
+          ],
+          measures: [{ id: "events", operation: "count", entity: "event" }],
+        }),
+      );
+      expect(result.source).toBe("raw");
+      const byValue = new Map(
+        result.value.rows.map((row) => [
+          row.dimensions.sku?.kind === "value"
+            ? String(row.dimensions.sku.value)
+            : row.dimensions.sku?.kind,
+          row.measures.events,
+        ]),
+      );
+      expect(byValue.get("SKU-A")).toBe(1);
+      expect(byValue.get("SKU-C")).toBe(1);
+      expect(byValue.get("missing")).toBe(1);
+
+      const starResult = await queryEventExploreFromD1(
+        env,
+        "site-a",
+        query({
+          eventTargets: ["cart"],
+          dimensions: [
+            {
+              id: "star",
+              field: {
+                kind: "property",
+                path: "/*",
+                valueType: "string",
+              },
+            },
+          ],
+          measures: [{ id: "events", operation: "count", entity: "event" }],
+        }),
+      );
+      const starByValue = new Map(
+        starResult.value.rows.map((row) => [
+          row.dimensions.star?.kind === "value"
+            ? String(row.dimensions.star.value)
+            : row.dimensions.star?.kind,
+          row.measures.events,
+        ]),
+      );
+      expect(starByValue.get("literal-star")).toBe(1);
+      expect(starByValue.get("missing")).toBe(2);
+    } finally {
+      db.close();
+    }
+  });
+});

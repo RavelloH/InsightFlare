@@ -3,7 +3,7 @@ import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Checkbox } from "@insightflare/ui/checkbox";
-import { Field, FieldLabel } from "@insightflare/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@insightflare/ui/field";
 import { Input } from "@insightflare/ui/input";
 import {
   Select,
@@ -14,6 +14,7 @@ import {
 } from "@insightflare/ui/select";
 import { RiAddLine } from "@remixicon/react";
 
+import { channelSeesSite } from "@/components/dashboard/admin/notification-channels/model";
 import type { DescribedRule } from "@/lib/ai/rule-description";
 import {
   buildTimeZoneOptions,
@@ -27,6 +28,7 @@ import {
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import type { NotificationChannel } from "@/lib/notifications/edge/channel-store";
 import { MAX_METRIC_CONDITIONS } from "@/lib/notifications/metric-condition";
 import { cn } from "@/lib/utils";
 
@@ -89,6 +91,9 @@ export function RuleFormFields({
   sites,
   members,
   currentUserId,
+  channels,
+  channelNames,
+  onCreateChannel,
   onChange,
   onEditFilter,
   onDescribed,
@@ -100,6 +105,9 @@ export function RuleFormFields({
   sites: SiteData[];
   members: MemberData[];
   currentUserId: string;
+  channels: NotificationChannel[];
+  channelNames: Map<string, string>;
+  onCreateChannel: () => void;
   onChange: (patch: Partial<RuleFormState>) => void;
   /** The filter editor is a dialog of its own, next to this form. */
   onEditFilter: (conditionId: string) => void;
@@ -723,7 +731,11 @@ export function RuleFormFields({
                   <Select
                     value={form.recipientKind}
                     onValueChange={(value) => {
-                      if (value === "preset" || value === "custom") {
+                      if (
+                        value === "preset" ||
+                        value === "custom" ||
+                        value === "channels"
+                      ) {
                         onChange({
                           recipientKind: value,
                           recipientUserIds:
@@ -744,6 +756,9 @@ export function RuleFormFields({
                       </SelectItem>
                       <SelectItem value="custom">
                         {copy.recipientKinds.custom}
+                      </SelectItem>
+                      <SelectItem value="channels">
+                        {copy.recipientKinds.channels}
                       </SelectItem>
                     </SelectContent>
                   </Select>
@@ -838,6 +853,74 @@ export function RuleFormFields({
                   )}
                 </p>
               ) : null}
+
+              {/* Room for focus rings, which the resizer would cut off. */}
+              <AutoResizer duration={0.2} className="-mx-1">
+                <Field className="px-1 py-0.5">
+                  <FieldLabel>{copy.teamChannels}</FieldLabel>
+                  <FieldDescription>{copy.teamChannelsHint}</FieldDescription>
+                  {channels.length > 0 ? (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {channels.map((channel) => (
+                        <label
+                          key={channel.id}
+                          className="flex min-w-0 items-center gap-3 border px-3 py-2 text-sm"
+                        >
+                          <Checkbox
+                            checked={form.channelIds.includes(channel.id)}
+                            // A chosen one can still be taken out.
+                            disabled={
+                              !form.channelIds.includes(channel.id) &&
+                              !channelSeesSite(channel, form.siteId)
+                            }
+                            onCheckedChange={(checked) =>
+                              onChange({
+                                channelIds: checked
+                                  ? [...form.channelIds, channel.id]
+                                  : form.channelIds.filter(
+                                      (id) => id !== channel.id,
+                                    ),
+                              })
+                            }
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate">
+                              {channel.name}
+                            </span>
+                            <AutoTransition
+                              as="span"
+                              className="block"
+                              transitionKey={
+                                channelSeesSite(channel, form.siteId)
+                                  ? "seen"
+                                  : "unseen"
+                              }
+                              duration={0.18}
+                              initial={false}
+                            >
+                              {channelSeesSite(channel, form.siteId) ? null : (
+                                <span className="block text-xs text-warning-text">
+                                  {copy.channelWithoutSite}
+                                </span>
+                              )}
+                            </AutoTransition>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="self-start"
+                    onClick={onCreateChannel}
+                  >
+                    <RiAddLine data-icon="inline-start" />
+                    {copy.newChannel}
+                  </Button>
+                </Field>
+              </AutoResizer>
             </div>
 
             {metricRule ? (
@@ -949,6 +1032,7 @@ export function RuleFormFields({
                   form.recipientKind,
                   form.recipientPreset,
                   form.recipientUserIds.join(","),
+                  form.channelIds.join(","),
                   form.scheduleKind,
                   form.reportType,
                   form.combinator,
@@ -997,7 +1081,12 @@ export function RuleFormFields({
                         {copy.recipientLabel}
                       </p>
                       <p className="mt-1 text-foreground">
-                        {recipientTextFromForm(copy, form, memberByUserId)}
+                        {recipientTextFromForm(
+                          copy,
+                          form,
+                          memberByUserId,
+                          channelNames,
+                        )}
                       </p>
                     </div>
                     {metricRule ? (

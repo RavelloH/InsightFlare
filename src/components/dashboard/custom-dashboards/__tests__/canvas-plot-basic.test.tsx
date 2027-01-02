@@ -746,7 +746,8 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(draw("docs", long, "bigCube")).toContain(`${short}24`);
     // The header's own narrow width is not left on the longer one.
     expect(draw("docs", long, "bigCube")).toMatch(/<th[^>]* w-auto/);
-    expect(draw("docs-home", long, "bigCube")).toContain(`${short}28`);
+    expect(draw("docs-home", long, "bigCube")).toContain(`${short}24`);
+    expect(draw("docs-and-home", long, "bigCube")).toContain(`${short}36`);
     // Two long ones share the room, and so do two short ones.
     expect(draw(long, `${long}/more`, "bigCube")).not.toContain(short);
     expect(draw("docs", "en", "bigCube")).not.toContain(short);

@@ -37,6 +37,10 @@ import type {
 import { demoOperatingSystemLabel } from "@/lib/demo/realtime/visit-helpers";
 import type { FilterExpression } from "@/lib/filter-contract";
 import {
+  buildRevenueOrderDistribution,
+  revenueAmountGroups,
+} from "@/lib/revenue/distribution";
+import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
   buildRevenueCurrencyBreakdown,
@@ -60,6 +64,8 @@ export interface DemoRevenueFact {
   readonly fact: "purchase" | "refund";
   readonly identity: RevenueIdentity;
   readonly orderId: string;
+  /** The first path of the session that ordered. */
+  readonly entryPath: string;
   readonly currency: string;
   readonly amount: number;
   /** In the report currency; null without a conversion or a rate. */
@@ -113,7 +119,11 @@ export function demoSiteEvents(siteId: string, params: Params) {
     return null;
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filtered = applyDemoFilters(dataset, { ...filters, siteId });
+  const filtered = applyDemoFilters(dataset, {
+    ...filters,
+    siteId,
+    eventDomain: true,
+  });
   const all = createDemoSiteEventFacts(siteId, filtered.visits, from, to);
   return {
     from,
@@ -145,6 +155,14 @@ export function demoRevenueFacts(siteId: string, params: Params) {
         (event.properties?.kind as string | undefined) ?? null,
       );
   const withoutVisit = keepsOrdersWithoutVisit(filters);
+  const entries = new Map<string, DemoVisitFact>();
+  for (const visit of events.visits) {
+    const first = entries.get(visit.sessionId);
+    if (!first || visit.startedAt < first.startedAt)
+      entries.set(visit.sessionId, visit);
+  }
+  const entryPathOf = (visit: DemoVisitFact) =>
+    entries.get(visit.sessionId)?.pathname ?? visit.pathname;
   const facts = all.flatMap((event): DemoRevenueFact[] => {
     const orderId = orderOf(event);
     // Without a filter, refunds without an order count too.
@@ -159,6 +177,7 @@ export function demoRevenueFacts(siteId: string, params: Params) {
         fact: event.eventName === "@purchase" ? "purchase" : "refund",
         identity,
         orderId,
+        entryPath: entryPathOf(event.visit),
         currency: String(event.properties?.currency),
         amount: Number(event.properties?.amountMinor),
         converted: null,
@@ -172,6 +191,7 @@ export function demoRevenueFacts(siteId: string, params: Params) {
     facts,
     visits: demoComparableVisits(events.filteredVisits, filters),
     allVisits: events.visits,
+    entryPathOf,
     filtered: Boolean(filters.filterDocument?.root),
   };
 }
@@ -313,11 +333,14 @@ export function demoReporting(
 }
 
 function demoDimension(
-  { event: { visit }, identity, kind }: DemoRevenueFact,
+  { event: { visit }, identity, kind, entryPath }: DemoRevenueFact,
   dimension: RevenueDimension,
 ): string | null {
   if (dimension === "kind") return kind ?? "";
-  return identity === "visit" ? demoVisitValue(visit, dimension) : null;
+  if (identity !== "visit") return null;
+  return dimension === "entryPage"
+    ? entryPath
+    : demoVisitValue(visit, dimension);
 }
 
 function demoRevenueValueGroup(
@@ -348,6 +371,19 @@ export function demoVisitValue(
       return visit.referrerHost;
     case "campaign":
       return visit.utmCampaign ?? "";
+    case "utmSource":
+      return visit.utmSource ?? "";
+    case "utmMedium":
+      return visit.utmMedium ?? "";
+    // The demo sends no content or term.
+    case "utmContent":
+    case "utmTerm":
+      return "";
+    case "entryPage":
+    case "purchasePage":
+      return visit.pathname;
+    case "hostname":
+      return visit.hostname;
     case "country":
       return visit.country;
     case "device":
@@ -386,6 +422,38 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
     if (item.fact !== "purchase" || item.identity !== "visit" || seen.has(key))
       return 0;
     seen.add(key);
+    return 1;
+  };
+  const seenNew = new Set<string>();
+  const firstNewOrder = (item: DemoRevenueFact) => {
+    const key = `${currencyOf(item)}:${item.event.visit.visitorId}`;
+    if (
+      item.fact !== "purchase" ||
+      item.identity !== "visit" ||
+      item.kind === "renewal" ||
+      seenNew.has(key)
+    )
+      return 0;
+    seenNew.add(key);
+    return 1;
+  };
+  const seenInBucket = new Set<string>();
+  /** As `firstOrder` and `firstNewOrder`, once in each bucket. */
+  const firstInBucket = (item: DemoRevenueFact, renewals: boolean) => {
+    if (
+      item.fact !== "purchase" ||
+      item.identity !== "visit" ||
+      (!renewals && item.kind === "renewal")
+    )
+      return 0;
+    const key = [
+      renewals,
+      currencyOf(item),
+      bucketOf(item.event.occurredAt),
+      item.event.visit.visitorId,
+    ].join(":");
+    if (seenInBucket.has(key)) return 0;
+    seenInBucket.add(key);
     return 1;
   };
   const refunds = source.filtered ? [] : demoRefundIssues(source.facts);
@@ -428,9 +496,22 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
         bucket: bucketOf(item.event.occurredAt),
         identity: item.identity,
         buyers: firstOrder(item),
+        conversionBuyers: firstNewOrder(item),
+        bucketBuyers: firstInBucket(item, true),
+        bucketConversionBuyers: firstInBucket(item, false),
+        ordersWithoutVisitor:
+          item.fact === "purchase" && item.identity !== "visit" ? 1 : 0,
       })),
       timestamps,
       source.visits && distinctVisitors(source.visits),
+      source.visits &&
+        timestamps.map((_, bucket) =>
+          distinctVisitors(
+            source.visits!.filter(
+              (visit) => bucketOf(visit.startedAt) === bucket,
+            ),
+          ),
+        ),
       source.filtered
         ? null
         : {
@@ -477,7 +558,10 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
         value,
         distinctVisitors(
           source.visits.filter(
-            (visit) => demoVisitValue(visit, dimension) === value,
+            (visit) =>
+              (dimension === "entryPage"
+                ? source.entryPathOf(visit)
+                : demoVisitValue(visit, dimension)) === value,
           ),
         ),
       );
@@ -520,6 +604,30 @@ export function generateDemoRevenueCurrencyBreakdown(
         parseDemoLimit(params.limit, 20, 1, 100),
       ),
     },
+  };
+}
+
+export function generateDemoRevenueDistribution(
+  siteId: string,
+  params: Params,
+) {
+  const source = demoRevenueFacts(siteId, params);
+  if (!source) return demoBadRequest("Invalid time window");
+  const selected = demoCurrencyFacts(source.facts, params);
+  if (!selected) return demoBadRequest("Invalid currency");
+  const amounts = selected.facts
+    .filter(
+      (item) =>
+        item.fact === "purchase" &&
+        (!selected.converted || item.converted !== null),
+    )
+    .map((item) => item.converted ?? item.amount);
+  return {
+    ok: true,
+    data: buildRevenueOrderDistribution(
+      revenueAmountGroups(amounts),
+      selected.currency,
+    ),
   };
 }
 

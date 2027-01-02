@@ -907,7 +907,10 @@ function ShareList({
   compared,
   onSelect,
   tiled = false,
+  dense = false,
 }: {
+  /** Rows closer together, where a few more than fit would be out of sight. */
+  readonly dense?: boolean;
   /** Short rows in as many columns as fit, for a list under a chart. */
   readonly tiled?: boolean;
   readonly slices: readonly CanvasShareSlice[];
@@ -948,7 +951,7 @@ function ShareList({
                 {...(pick ? { type: "button" as const, onClick: pick } : {})}
                 className={cn(
                   "flex w-full items-center gap-2 px-1 text-left",
-                  tiled ? "h-6" : "h-7",
+                  tiled ? "h-6" : dense ? "h-5" : "h-7",
                   pick && "cursor-pointer",
                 )}
               >
@@ -1179,6 +1182,7 @@ export function CanvasShareRingChart({
           onHold={setHighlight}
           compared={comparisonData.length > 0}
           onSelect={onSelect}
+          dense={size === "fat" && !focus && slices.length > 4}
         />
       </div>
     </div>

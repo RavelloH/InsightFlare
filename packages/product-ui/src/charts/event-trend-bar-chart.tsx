@@ -14,6 +14,7 @@ import {
   BarChart,
   CartesianGrid,
   Customized,
+  ReferenceLine,
   XAxis,
   YAxis,
 } from "recharts";
@@ -76,6 +77,8 @@ export interface EventTrendLegendProps {
   comparisonLabel?: string;
   formatValue?: (value: number) => string;
   onSelectEvent?: (eventName: string) => void;
+  /** Keep values below zero. */
+  signed?: boolean;
 }
 export interface EventTrendBarChartProps extends ChartAnnotationOptions {
   data: ReadonlyArray<EventTrendChartDataPoint>;
@@ -99,6 +102,8 @@ export interface EventTrendBarChartProps extends ChartAnnotationOptions {
   formatValue?: (value: number) => string;
   formatAxisValue?: (value: number) => string;
   onSelectEvent?: (eventName: string) => void;
+  /** Keeps values below zero and stacks them under the zero line. */
+  signed?: boolean;
   className?: string;
 }
 export function createEventTrendChartSeries(
@@ -269,6 +274,27 @@ export function createEventTrendRenderData(
 
   return rows;
 }
+/** Amounts below zero are kept only where a chart asks for them. */
+function chartValue(value: unknown, signed: boolean): number {
+  const number = Number(value ?? 0);
+  return signed ? number : Math.max(0, number);
+}
+
+/** What the parts of a stack reach above and below zero. */
+function stackExtents(
+  row: EventTrendChartDataPoint,
+  keys: readonly string[],
+): [number, number] {
+  let above = 0;
+  let below = 0;
+  for (const key of keys) {
+    const value = Number(row[key] ?? 0);
+    if (value > 0) above += value;
+    else below += value;
+  }
+  return [above, below];
+}
+
 function comparisonDataKey(key: string): string {
   return `${COMPARISON_DATA_PREFIX}${key}`;
 }
@@ -283,6 +309,7 @@ function createEventTrendComparisonRenderData(
   comparisonTo: number,
   interval: DashboardInterval,
   timeZone: string,
+  signed: boolean,
 ): EventTrendComparisonChartDataPoint[] {
   const currentRenderData = createEventTrendRenderData(
     data,
@@ -311,22 +338,19 @@ function createEventTrendComparisonRenderData(
     const point: EventTrendComparisonChartDataPoint = {
       timestampMs:
         currentPoint?.timestampMs ?? comparisonPoint?.timestampMs ?? 0,
-      totalEvents: Math.max(0, Number(currentPoint?.totalEvents ?? 0)),
+      totalEvents: chartValue(currentPoint?.totalEvents, signed),
       comparisonTimestampMs:
         comparisonPoint?.timestampMs ?? currentPoint?.timestampMs ?? 0,
-      comparisonTotalEvents: Math.max(
-        0,
-        Number(comparisonPoint?.totalEvents ?? 0),
-      ),
+      comparisonTotalEvents: chartValue(comparisonPoint?.totalEvents, signed),
     };
 
     for (const item of series) {
-      point[item.key] = Math.max(0, Number(currentPoint?.[item.key] ?? 0));
+      point[item.key] = chartValue(currentPoint?.[item.key], signed);
     }
     for (const item of comparisonSeries) {
-      point[comparisonDataKey(item.key)] = Math.max(
-        0,
-        Number(comparisonPoint?.[item.key] ?? 0),
+      point[comparisonDataKey(item.key)] = chartValue(
+        comparisonPoint?.[item.key],
+        signed,
       );
     }
 
@@ -345,7 +369,9 @@ function EventTrendTooltip({
   comparisonSeries,
   comparisonLabel,
   formatValue = (value) => numberFormat(locale, value),
+  signed = false,
 }: {
+  signed?: boolean;
   active?: boolean;
   payload?: Array<{
     dataKey?: string | number;
@@ -372,7 +398,7 @@ function EventTrendTooltip({
     ? series.find((item) => item.key === activeSeriesKey)
     : undefined;
   const activeValue = activeSeries
-    ? Math.max(0, Number(row[activeSeries.key] ?? 0))
+    ? chartValue(row[activeSeries.key], signed)
     : null;
   const hasComparison = Boolean(comparisonSeries?.length);
   const comparisonRow = row as EventTrendComparisonChartDataPoint;
@@ -380,24 +406,21 @@ function EventTrendTooltip({
     ? comparisonSeries?.find((item) => item.key === activeSeriesKey)
     : undefined;
   const comparisonValue = comparisonItem
-    ? Math.max(
-        0,
-        Number(comparisonRow[comparisonDataKey(comparisonItem.key)] ?? 0),
-      )
+    ? chartValue(comparisonRow[comparisonDataKey(comparisonItem.key)], signed)
     : null;
   const currentLabel = currentPeriodLabel ?? "Current period";
   const resolvedComparisonLabel = comparisonLabel ?? "Comparison";
 
   if (hasComparison) {
-    const comparisonTotal = Math.max(
-      0,
-      Number(comparisonRow.comparisonTotalEvents ?? 0),
+    const comparisonTotal = chartValue(
+      comparisonRow.comparisonTotalEvents,
+      signed,
     );
     const totalRows = [
       {
         label: `${currentLabel} · ${totalLabel}`,
         color: "var(--color-chart-1)",
-        value: Math.max(0, Number(row.totalEvents ?? 0)),
+        value: chartValue(row.totalEvents, signed),
       },
       {
         label: `${resolvedComparisonLabel} · ${totalLabel}`,
@@ -467,7 +490,7 @@ function EventTrendTooltip({
           <span className="text-muted-foreground">{totalLabel}</span>
         </div>
         <span className="font-mono font-semibold tabular-nums text-foreground">
-          {formatValue(Math.max(0, Number(row.totalEvents ?? 0)))}
+          {formatValue(chartValue(row.totalEvents, signed))}
         </span>
       </div>
       {activeSeries && activeValue !== null ? (
@@ -502,6 +525,7 @@ export const EventTrendLegend = memo(function EventTrendLegend({
   comparisonLabel,
   formatValue = (value) => numberFormat(locale, value),
   onSelectEvent,
+  signed = false,
 }: EventTrendLegendProps) {
   const totals = useMemo(() => {
     const nextTotals: Record<string, number> = {};
@@ -511,12 +535,11 @@ export const EventTrendLegend = memo(function EventTrendLegend({
     for (const point of data) {
       for (const item of series) {
         nextTotals[item.key] =
-          (nextTotals[item.key] ?? 0) +
-          Math.max(0, Number(point[item.key] ?? 0));
+          (nextTotals[item.key] ?? 0) + chartValue(point[item.key], signed);
       }
     }
     return nextTotals;
-  }, [data, series]);
+  }, [data, series, signed]);
   const hasComparison = Boolean(comparisonData && comparisonSeries?.length);
 
   return (
@@ -526,7 +549,7 @@ export const EventTrendLegend = memo(function EventTrendLegend({
         label: item.displayLabel,
         color: item.color,
         value: formatValue(
-          Math.max(0, Number((hoveredPoint ?? totals)[item.key] ?? 0)),
+          chartValue((hoveredPoint ?? totals)[item.key], signed),
         ),
         onSelect:
           !item.isOther && onSelectEvent
@@ -575,6 +598,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
   formatValue,
   formatAxisValue,
   onSelectEvent,
+  signed = false,
   className,
   annotations,
   annotationRange,
@@ -602,6 +626,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
             comparisonTo,
             interval,
             timeZone,
+            signed,
           )
         : createEventTrendRenderData(
             data,
@@ -621,6 +646,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
       hasComparison,
       interval,
       series,
+      signed,
       timeZone,
       to,
     ],
@@ -638,7 +664,16 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
     return (value: number) => formatter.format(value);
   }, [formatAxisValue, locale]);
   const yAxisWidth = useMemo(() => {
-    const labels = chartData.map((row) => {
+    const keys = series.map((item) => item.key);
+    const comparisonKeys = (comparisonSeries ?? []).map((item) =>
+      comparisonDataKey(item.key),
+    );
+    const labels = chartData.flatMap((row) => {
+      if (signed)
+        return [
+          ...stackExtents(row, keys),
+          ...stackExtents(row, comparisonKeys),
+        ].map(formatAxis);
       const currentTotal = Math.max(0, Number(row.totalEvents ?? 0));
       const comparisonTotal = hasComparison
         ? Math.max(
@@ -649,10 +684,10 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
             ),
           )
         : 0;
-      return formatAxis(Math.max(currentTotal, comparisonTotal));
+      return [formatAxis(Math.max(currentTotal, comparisonTotal))];
     });
     return calculateChartYAxisWidth(labels, 4);
-  }, [chartData, formatAxis, hasComparison]);
+  }, [chartData, comparisonSeries, formatAxis, hasComparison, series, signed]);
   const chartConfig = useMemo(() => {
     const config = series.reduce((result, item) => {
       result[item.key] = {
@@ -735,6 +770,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
             config={chartConfig}
           >
             <BarChart
+              stackOffset={signed ? "sign" : "none"}
               accessibilityLayer
               data={chartData}
               margin={chartPlotMargin(true, 12)}
@@ -807,11 +843,15 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
                   ))}
                 </defs>
               ) : null}
+              {signed ? (
+                <ReferenceLine y={0} stroke="var(--color-border)" />
+              ) : null}
               <ChartTooltip
                 allowEscapeViewBox={{ x: false, y: true }}
                 wrapperStyle={{ zIndex: 20 }}
                 content={
                   <EventTrendTooltip
+                    signed={signed}
                     activeSeriesKey={hoveredSeriesKey}
                     comparisonLabel={comparisonLabel}
                     comparisonSeries={
@@ -900,6 +940,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
       </div>
 
       <EventTrendLegend
+        signed={signed}
         data={data}
         series={series}
         hoveredPoint={hoveredPoint}

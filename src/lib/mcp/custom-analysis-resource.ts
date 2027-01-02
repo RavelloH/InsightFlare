@@ -26,6 +26,7 @@ import {
 
 import { compactMcpCanvasCardResource } from "./canvas-card-wire";
 import { schemas, type Tool } from "./contract";
+import { mcpPermissionDeniedError } from "./errors";
 import { extra } from "./operations";
 
 function unbox<T>(
@@ -174,7 +175,7 @@ export async function runMcpCustomAnalysis(
       ? { definition: detail, data, version: detail.version }
       : { data };
   }
-  if (!access.site.canManage) throw Error("unavailable");
+  if (!access.site.canManage) throw mcpPermissionDeniedError();
   if (operation.name === "delete_resource") {
     const { id, confirmId, expectedVersion } = operation.input;
     if (!confirmId) {

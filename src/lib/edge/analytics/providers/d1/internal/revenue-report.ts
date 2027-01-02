@@ -21,6 +21,10 @@ import {
 } from "@/lib/pagination";
 import type { CurrencyDay } from "@/lib/revenue/conversion";
 import {
+  buildRevenueOrderDistribution,
+  type RevenueOrderDistribution,
+} from "@/lib/revenue/distribution";
+import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
   buildRevenueCurrencyBreakdown,
@@ -49,13 +53,14 @@ import {
   queryD1All,
   sessionEntryValueSql,
   timeBucketCase,
+  usesSessionBoundaryFilter,
   visitSourceBindings,
 } from "./core";
 import {
   sessionEntryRollupSql,
   usesSessionEntryAttribution,
 } from "./core-dimensions";
-import { queryOverviewAggregate } from "./overview";
+import { queryOverviewAggregate, queryTrendAggregate } from "./overview";
 import { scopedDatasetFor } from "./scoped-dataset";
 
 const PURCHASE = SYSTEM_EVENT_IDS["@purchase"];
@@ -215,6 +220,8 @@ async function queryRevenueFacts<Row extends object>(
   conversion: RevenueConversion | null,
   select: string,
   bindings: readonly Binding[],
+  /** Skips the pass for refunds of orders from before the window. */
+  purchasesOnly = false,
 ): Promise<Row[]> {
   const range = [window.startMs, window.endExclusiveMs];
   const facts = conversion ? "revenue_source" : "revenue_facts";
@@ -240,13 +247,17 @@ ${query}`,
     );
   }
   const inside = matchingOrders(siteId, window, filters);
-  const outsideWindow = await refundedOutsideWindow(env, siteId, window);
-  const outside = outsideWindow
-    ? matchingOrders(
-        siteId,
-        outsideWindow,
-        filtersForWindow(filters, outsideWindow),
-      )
+  const outsideWindow = purchasesOnly
+    ? null
+    : await refundedOutsideWindow(env, siteId, window);
+  // The entry of a session is sought in the range only, and the visit that
+  // began the oldest of these orders' sessions precedes the order.
+  const matched =
+    outsideWindow && usesSessionBoundaryFilter(filters)
+      ? { ...outsideWindow, startMs: outsideWindow.startMs - DAY_MS }
+      : outsideWindow;
+  const outside = matched
+    ? matchingOrders(siteId, matched, filtersForWindow(filters, matched))
     : null;
   const passes = await Promise.all([
     queryD1All<Row>(
@@ -323,6 +334,15 @@ const VISIT_VALUE_SQL: Readonly<
   channel: buildTrafficChannelSqlExpression(),
   referrer: "TRIM(COALESCE(referrer_host, ''))",
   campaign: "TRIM(COALESCE(utm_campaign, ''))",
+  utmSource: "TRIM(COALESCE(utm_source, ''))",
+  utmMedium: "TRIM(COALESCE(utm_medium, ''))",
+  utmContent: "TRIM(COALESCE(utm_content, ''))",
+  utmTerm: "TRIM(COALESCE(utm_term, ''))",
+  // Visitors of the sessions that began on the page.
+  entryPage: "TRIM(COALESCE(pathname, ''))",
+  // Visitors of the page, wherever their sessions began.
+  purchasePage: "TRIM(COALESCE(pathname, ''))",
+  hostname: "TRIM(COALESCE(hostname, ''))",
   country: "TRIM(COALESCE(country, ''))",
   device: "TRIM(COALESCE(device_type, ''))",
 };
@@ -347,7 +367,7 @@ async function visitorsByValue(
     `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
 value_visitors AS (
   ${
-    usesSessionEntryAttribution(expression)
+    dimension === "entryPage" || usesSessionEntryAttribution(expression)
       ? sessionEntryRollupSql(relation, expression)
       : `SELECT ${expression} AS value,
     count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) AS visitors
@@ -386,6 +406,20 @@ function dimensionSql(dimension: RevenueDimension): string {
       return entryColumn("referrer_host");
     case "campaign":
       return entryColumn("utm_campaign");
+    case "utmSource":
+      return entryColumn("utm_source");
+    case "utmMedium":
+      return entryColumn("utm_medium");
+    case "utmContent":
+      return entryColumn("utm_content");
+    case "utmTerm":
+      return entryColumn("utm_term");
+    case "entryPage":
+      return entryColumn("pathname");
+    case "purchasePage":
+      return visitColumn("pathname");
+    case "hostname":
+      return visitColumn("hostname");
     case "country":
       return visitColumn("country");
     case "device":
@@ -405,14 +439,22 @@ export async function queryRevenueReportFromD1(
   conversion: RevenueConversion | null,
   reporting: RevenueReporting,
   currency?: string,
+  {
+    bucketVisitors: countBuckets = false,
+    amountsOnly = false,
+  }: { bucketVisitors?: boolean; amountsOnly?: boolean } = {},
 ): Promise<RevenueReport> {
   const buckets = interval ? buildTimeBuckets(window, interval) : [];
   const bucket = interval
     ? timeBucketCase(buckets, "f.occurred_at", { compactUniform: true })
     : { sql: "0", bindings: [] };
-  const [rows, visitors, checks] = await Promise.all([
+  const [rows, visitors, checks, bucketVisitors] = await Promise.all([
     queryRevenueFacts<{
       buyers: number;
+      conversionBuyers: number;
+      ordersWithoutVisitor: number;
+      bucketBuyers: number;
+      bucketConversionBuyers: number;
       fact: "purchase" | "refund";
       currency: string;
       bucket: number;
@@ -426,15 +468,24 @@ export async function queryRevenueReportFromD1(
       filters,
       conversion,
       // Counting each visitor at one order lets the groups be added up.
-      `SELECT f.fact, f.currency, ${bucket.sql} AS bucket, f.identity,
+      `SELECT f.fact, f.currency, f.bucket, f.identity,
   count(*) AS facts, CAST(sum(f.amount) AS TEXT) AS amount,
-  sum(f.visitor_id != '' AND f.visitor_order = 1) AS buyers
+  sum(f.visitor_id != '' AND f.visitor_order = 1) AS buyers,
+  sum(f.visitor_id != '' AND f.renewal = 0 AND f.kind_order = 1) AS conversionBuyers,
+  sum(f.fact = 'purchase' AND f.visitor_id = '') AS ordersWithoutVisitor,
+  sum(f.visitor_id != '' AND f.bucket_order = 1) AS bucketBuyers,
+  sum(f.visitor_id != '' AND f.renewal = 0 AND f.bucket_kind_order = 1) AS bucketConversionBuyers
 FROM (
-  SELECT o.*, row_number() OVER (PARTITION BY o.currency, o.visitor_id) AS visitor_order
+  SELECT o.*, row_number() OVER (PARTITION BY o.currency, o.visitor_id) AS visitor_order,
+    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.renewal) AS kind_order,
+    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.bucket) AS bucket_order,
+    row_number() OVER (PARTITION BY o.currency, o.visitor_id, o.renewal, o.bucket) AS bucket_kind_order
   FROM (
     SELECT f.fact, f.currency, f.amount, f.occurred_at,
       CASE WHEN f.fact = 'purchase' THEN ${IDENTITY_SQL} END AS identity,
-      COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitor_id
+      COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitor_id,
+      COALESCE(${property("ce", "kind")}, '') = 'renewal' AS renewal,
+      ${bucket.sql} AS bucket
     FROM revenue_facts f
     LEFT JOIN events ce ON ce.event_pk = f.order_pk AND f.fact = 'purchase'
     ${ORDER_VISIT_SQL}
@@ -444,17 +495,28 @@ FROM (
 GROUP BY 1, 2, 3, 4`,
       [...bucket.bindings, ...(currency ? [currency] : [])],
     ),
-    countsVisitors(filters)
+    !amountsOnly && countsVisitors(filters)
       ? queryOverviewAggregate(env, siteId, window, filters).then(
           ({ value }) => value.visitors,
         )
       : null,
-    isFiltered(filters) ? null : diagnostics(),
+    amountsOnly || isFiltered(filters) ? null : diagnostics(),
+    countBuckets && interval && countsVisitors(filters)
+      ? queryTrendAggregate(env, siteId, window, interval, filters).then(
+          ({ value }) => {
+            const counted = new Map(
+              value.map((row) => [row.timestampMs, row.visitors]),
+            );
+            return buckets.map((item) => counted.get(item.timestampMs) ?? 0);
+          },
+        )
+      : null,
   ]);
   return buildRevenueReport(
     rows.map((row) => ({ ...row, amount: BigInt(row.amount) })),
     buckets.map((item) => item.timestampMs),
     visitors,
+    bucketVisitors,
     checks,
     reporting,
   );
@@ -492,7 +554,7 @@ async function queryRevenueValueGroups(
 FROM (
   SELECT f.fact, f.currency, f.amount, f.occurred_at, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
     v.visit_id IS NOT NULL AS has_visit, v.country, v.device_type,
-    ${property("ce", "kind")} AS kind
+    v.pathname, v.hostname, ${property("ce", "kind")} AS kind
   FROM revenue_facts f
   LEFT JOIN events ce ON ce.event_pk = f.order_pk
   ${ORDER_VISIT_SQL}
@@ -601,6 +663,54 @@ export async function queryRevenueCurrencyBreakdownFromD1(
     filters,
     dimension,
     buildRevenueCurrencyBreakdown(groups, limit),
+  );
+}
+
+/** Every order of the window in `currency`, not only a page of them. */
+export async function queryRevenueDistributionFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  currency: string,
+  conversion: RevenueConversion | null,
+): Promise<RevenueOrderDistribution> {
+  const rows = await queryRevenueFacts<{
+    digits: number;
+    step: number;
+    orders: number;
+    minimumMinor: number;
+    maximumMinor: number;
+    p50Minor: number | null;
+    p90Minor: number | null;
+  }>(
+    env,
+    siteId,
+    window,
+    filters,
+    conversion,
+    `SELECT CASE WHEN o.amount < 1 THEN 0 ELSE length(CAST(o.amount AS TEXT)) END AS digits,
+  CASE WHEN substr(CAST(o.amount AS TEXT), 1, 1) >= '5' THEN 5
+    WHEN substr(CAST(o.amount AS TEXT), 1, 1) >= '2' THEN 2 ELSE 1 END AS step,
+  count(*) AS orders, min(o.amount) AS minimumMinor, max(o.amount) AS maximumMinor,
+  min(CASE WHEN o.position * 100 >= o.total * 50 THEN o.amount END) AS p50Minor,
+  min(CASE WHEN o.position * 100 >= o.total * 90 THEN o.amount END) AS p90Minor
+FROM (
+  SELECT CAST(f.amount AS INTEGER) AS amount,
+    row_number() OVER (ORDER BY f.amount) AS position, count(*) OVER () AS total
+  FROM revenue_facts f
+  WHERE f.fact = 'purchase' AND f.currency = ?
+) o
+GROUP BY 1, 2`,
+    [currency],
+    true,
+  );
+  return buildRevenueOrderDistribution(
+    rows.map(({ digits, step, ...row }) => ({
+      ...row,
+      fromMinor: digits === 0 ? 0 : step * 10 ** (digits - 1),
+    })),
+    currency,
   );
 }
 

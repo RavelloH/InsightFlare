@@ -24,6 +24,10 @@ import { useQuery } from "@tanstack/react-query";
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
 import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import {
+  useSiteVisitorIdentity,
+  VisitorIdentityNotice,
+} from "@/components/dashboard/common/visitor-identity-notice";
+import {
   dashboardComparisonLabel,
   useDashboardComparisonQuery,
 } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
@@ -45,7 +49,6 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
 import { buildRetentionCsv } from "./export";
-import { retentionIdentityNotice } from "./identity";
 import {
   buildRetentionComparisonViewModel,
   buildRetentionSegmentViewModel,
@@ -271,7 +274,15 @@ export function RetentionClientPage({
   ]);
   // User IDs do not rotate, so only visitor counting needs the warning.
   const identity = countBy ? undefined : currentData?.visitorIdentity;
-  const identityNotice = retentionIdentityNotice(identity, granularity, labels);
+  const loadedIdentity = useSiteVisitorIdentity(
+    siteId,
+    queryData?.current.visitorIdentity,
+  );
+  // Periods shorter than a day do not outlast a daily ID.
+  const noticeIdentity =
+    countBy || granularity === "minute" || granularity === "hour"
+      ? undefined
+      : loadedIdentity;
   const segments = currentData?.segments;
   const segmentViewModel = useMemo(() => {
     if (!breakdown || !segments) return null;
@@ -406,53 +417,62 @@ export function RetentionClientPage({
 
   return (
     <div className="space-y-6">
-      <PageHeading
-        title={messages.retention.title}
-        subtitle={messages.retention.subtitle}
-        actions={
-          <>
-            {privateView ? (
-              <RetentionBehaviorBar
-                siteId={siteId}
-                window={timeWindow}
+      {/* One block, so that no gap is left where there is no notice. */}
+      <div>
+        <PageHeading
+          title={messages.retention.title}
+          subtitle={messages.retention.subtitle}
+          actions={
+            <>
+              {privateView ? (
+                <RetentionBehaviorBar
+                  siteId={siteId}
+                  window={timeWindow}
+                  labels={labels}
+                  startEvent={startEvent}
+                  returnEvent={returnEvent}
+                  onStartEventChange={(value) => setParam("startEvent", value)}
+                  onReturnEventChange={(value) =>
+                    setParam("returnEvent", value)
+                  }
+                />
+              ) : null}
+              {privateView ? (
+                <RetentionBreakdownSelect
+                  labels={labels}
+                  value={breakdown}
+                  onChange={(value) => {
+                    setSelectedValues(null);
+                    setParam("breakdown", value);
+                  }}
+                />
+              ) : null}
+              {privateView ? (
+                <RetentionCountBySelect
+                  labels={labels}
+                  value={countBy}
+                  onChange={(value) => setParam("countBy", value)}
+                />
+              ) : null}
+              <RetentionCalculationSelect
                 labels={labels}
-                startEvent={startEvent}
-                returnEvent={returnEvent}
-                onStartEventChange={(value) => setParam("startEvent", value)}
-                onReturnEventChange={(value) => setParam("returnEvent", value)}
+                value={calculation}
+                onChange={(value) =>
+                  setParam("retentionMode", value === "exact" ? "" : value)
+                }
               />
-            ) : null}
-            {privateView ? (
-              <RetentionBreakdownSelect
-                labels={labels}
-                value={breakdown}
-                onChange={(value) => {
-                  setSelectedValues(null);
-                  setParam("breakdown", value);
-                }}
-              />
-            ) : null}
-            {privateView ? (
-              <RetentionCountBySelect
-                labels={labels}
-                value={countBy}
-                onChange={(value) => setParam("countBy", value)}
-              />
-            ) : null}
-            <RetentionCalculationSelect
-              labels={labels}
-              value={calculation}
-              onChange={(value) =>
-                setParam("retentionMode", value === "exact" ? "" : value)
-              }
-            />
-          </>
-        }
-      />
-
-      {identityNotice && !resolvedLoading ? (
-        <p className="text-sm text-muted-foreground">{identityNotice}</p>
-      ) : null}
+            </>
+          }
+        />
+        <VisitorIdentityNotice
+          identity={noticeIdentity}
+          daily={labels.identityDaily}
+          dailyEu={labels.identityDailyEu}
+          excludeLabel={messages.common.excludeEuVisitors}
+          filters={filters}
+          pathname={pathname}
+        />
+      </div>
 
       {resolvedLoading || (!error && !isEmpty) ? (
         <MetricSummaryGrid

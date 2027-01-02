@@ -11,13 +11,10 @@ import {
 import {
   createDemoSiteEventFacts,
   type DemoCustomEventFact,
+  demoEventFilterFields,
 } from "@/lib/demo/realtime/events-facts";
 import { demoEventRecordPayload } from "@/lib/demo/realtime/events-payload";
-import { filterDemoCustomEventsByPayload } from "@/lib/demo/realtime/events-payload-filter";
-import {
-  applyDemoFilters,
-  buildDemoFactDataset,
-} from "@/lib/demo/realtime/fact-builder";
+import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
 import {
   buildCanonicalDemoFacts,
   canonicalFieldValue,
@@ -71,6 +68,7 @@ import type {
 import { normalizeFilterDocument, parseFilterDsl } from "@/lib/filter-contract";
 import { evaluateFilterDocument } from "@/lib/filter-contract/filter-evaluator";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
+import { projectJsonPointerValue } from "@/lib/filter-contract/json-pointer";
 
 import { demoFactLimit } from "./explore-budget";
 import {
@@ -122,20 +120,12 @@ function project(
   }
   if (f.reduced?.path === field.path && field.valueType === "number")
     return value(f.reduced.value);
-  let v: unknown = "sequence" in e ? demoEventRecordPayload(e) : e.properties;
-  for (const segment of field.path
-    .slice(1)
-    .split("/")
-    .map((s) => s.replaceAll("~1", "/").replaceAll("~0", "~"))) {
-    if (
-      !v ||
-      typeof v !== "object" ||
-      !Object.prototype.hasOwnProperty.call(v, segment)
-    )
-      return missing;
-    if (Array.isArray(v) && !/^(0|[1-9][0-9]*)$/.test(segment)) return missing;
-    v = (v as Record<string, unknown>)[segment];
-  }
+  const projected = projectJsonPointerValue(
+    "sequence" in e ? demoEventRecordPayload(e) : e.properties,
+    field.path,
+  );
+  if (!projected.found) return missing;
+  const v = projected.value;
   if (v === null) return nil;
   if (
     typeof v !== field.valueType ||
@@ -178,28 +168,12 @@ function siteEventFacts(
     to = range.endExclusiveMs;
   if (to - from > 90 * 86400000) throw new BudgetError();
   const dataset = buildDemoFactDataset(siteId, from, to);
-  const filter = {
-    filterDocument: input.filters ?? EMPTY_FILTER_DOCUMENT,
-    scope: input.scopePreference === "auto" ? undefined : input.scopePreference,
+  const siteEvents = createDemoSiteEventFacts(
     siteId,
-    candidateRange: range,
-    reportingTimeZone,
-    capturedAtMs: input.time.capturedAtMs,
-  };
-  const filtered = applyDemoFilters(dataset, filter);
-  const events = filterDemoCustomEventsByPayload(
-    createDemoSiteEventFacts(siteId, filtered.visits, from, to),
-    filter,
-    { allVisits: dataset.visits },
-  ).filter(
-    (e) =>
-      e.occurredAt >= from &&
-      e.occurredAt < to &&
-      (!input.eventTargets ||
-        input.eventTargets.some(
-          (t) => eventTargetKey(t) === eventKey(e.eventName, !!e.system),
-        )),
-  );
+    dataset.visits,
+    from,
+    to,
+  ).filter((e) => e.occurredAt >= from && e.occurredAt < to);
   const model = [
     ...buildDemoCanvasEvents(siteId, dataset.visits, from, to),
     ...buildDemoObservationEvents(
@@ -211,8 +185,13 @@ function siteEventFacts(
     ),
   ];
   const document = input.filters ?? EMPTY_FILTER_DOCUMENT;
-  const modelFacts = (() => {
-    if (!model.length || !document.root) return model;
+  const allCandidates: readonly (DemoCustomEventFact | DemoCanvasEvent)[] = [
+    ...siteEvents,
+    ...model,
+  ];
+  const qualified = (() => {
+    if (!allCandidates.length || !document.root) return allCandidates;
+    if (allCandidates.length > demoFactLimit()) throw new BudgetError();
     const demo = buildCanonicalDemoFacts(dataset);
     const fields = (visit: DemoVisitFact | undefined) =>
       visit
@@ -232,11 +211,6 @@ function siteEventFacts(
       visitorId: visit.visitorId,
       fields: fields(visit),
     }));
-    const candidates = [
-      ...createDemoSiteEventFacts(siteId, dataset.visits, from, to),
-      ...model,
-    ];
-    if (candidates.length > demoFactLimit()) throw new BudgetError();
     const scope =
       createScopedFilterPlan(
         "explore",
@@ -247,7 +221,7 @@ function siteEventFacts(
       document,
       {
         pages,
-        events: candidates.map((event) => ({
+        events: allCandidates.map((event) => ({
           kind: "event",
           id: event.eventId,
           time: event.occurredAt,
@@ -256,16 +230,11 @@ function siteEventFacts(
           visitorId: event.visit?.visitorId,
           fields: {
             ...fields(event.visit),
-            "event.key": eventKey(
-              event.eventName,
-              "system" in event && !!event.system,
-            ),
-            "event.source":
-              event.source ??
-              ("system" in event && event.system ? "server" : "browser"),
-            ...(!("system" in event) || !event.system
-              ? { "event.name": event.eventName }
-              : {}),
+            ...demoEventFilterFields({
+              eventName: event.eventName,
+              system: "system" in event && !!event.system,
+              source: event.source,
+            }),
           },
           payload:
             "sequence" in event
@@ -281,7 +250,7 @@ function siteEventFacts(
         capturedAtMs: input.time.capturedAtMs,
       },
     ).matchingEventIds;
-    return model.filter((event) => matching.has(event.eventId));
+    return allCandidates.filter((event) => matching.has(event.eventId));
   })();
   const matchesTarget = (event: DemoCustomEventFact | DemoCanvasEvent) =>
     !input.eventTargets ||
@@ -290,10 +259,7 @@ function siteEventFacts(
         eventTargetKey(target) ===
         eventKey(event.eventName, "system" in event && !!event.system),
     );
-  const scopedEventObservations = [
-    ...events,
-    ...modelFacts.filter(matchesTarget),
-  ];
+  const scopedEventObservations = qualified.filter(matchesTarget);
   if (input.factBrush) {
     // A narrow brush does not make the full scoped observation scan cheaper.
     const beforeBrush =

@@ -51,6 +51,7 @@ import { loadNotificationChart } from "./chart-data";
 import { notificationRecipientRows } from "./database-projections";
 import { deliverNotificationMessage } from "./delivery";
 import { sendDueDeliveries } from "./delivery-sender";
+import { emailMessageFor } from "./email-channel";
 import {
   evaluateNotificationRule,
   type NotificationRuleEvaluationResult,
@@ -148,7 +149,10 @@ function collectDeliveryStats(
   if (status === "skipped") {
     const reason = String((email as Record<string, unknown>).reason ?? "");
     summary.emailSkipped += 1;
-    if (reason === "user_preference_disabled") {
+    if (
+      reason === "user_preference_disabled" ||
+      reason === "user_scope_excluded"
+    ) {
       summary.skippedByPreference += 1;
       summary.emailSkippedByPreference += 1;
       return;
@@ -534,6 +538,9 @@ async function createAndDeliverMessages(
           createdMessage = activePending.message;
         }
       }
+      const preferences = normalizeNotificationPreferences(
+        user.preferencesJson,
+      );
       if (!createdMessage || (!alreadyDelivered && evaluation.insights)) {
         const locale = resolveNotificationLocale(user.preferredLocale);
         const overview = await overviewIn(locale);
@@ -543,9 +550,6 @@ async function createAndDeliverMessages(
           locale,
           timeZone: user.timeZone,
         });
-        const preferences = normalizeNotificationPreferences(
-          user.preferencesJson,
-        );
         const requiresAttention = shouldCreateUnreadAttention({
           preferences,
           type: draft.type,
@@ -669,6 +673,17 @@ async function createAndDeliverMessages(
             logger: context.logger,
             fetchImpl: context.externalFetch,
             cache,
+            email: await emailMessageFor({
+              rule,
+              evaluation,
+              message: createdMessage,
+              user,
+              preferences,
+              draft: shared,
+              items,
+              ...course,
+              overviewFor: overviewIn,
+            }),
           },
         );
         collectDeliveryStats(summary, delivered);

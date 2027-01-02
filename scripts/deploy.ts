@@ -11,11 +11,11 @@ import { experimental_readRawConfig } from "wrangler";
 import { canonicalOrigin } from "../src/lib/instance-origin";
 import {
   assertGeneratedArtifactMatchesSourceConfig,
+  assertNoFailedBuildMarker,
   type CommonOptions,
   createRuntime,
   localCli,
   parseCommonOptions,
-  readGeneratedArtifactProvenance,
   readOption,
   resolveConfigPath,
   type ResolvedEffectiveEnv,
@@ -199,13 +199,11 @@ export async function deployWorker(
   let configPath: string;
   let resolvedEnv: ResolvedEffectiveEnv;
   if (explicitConfig === undefined) {
+    assertNoFailedBuildMarker(root);
     if (fs.existsSync(generated)) {
       configPath = generated;
       resolvedEnv = validateEffectiveWranglerEnv(configPath, options.envName);
-      if (
-        resolvedEnv.isFlattenedArtifact &&
-        readGeneratedArtifactProvenance(generated) !== null
-      ) {
+      if (resolvedEnv.isFlattenedArtifact) {
         assertGeneratedArtifactMatchesSourceConfig({
           artifactPath: generated,
           envName: options.envName,

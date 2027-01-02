@@ -98,7 +98,6 @@ describe("LogDO deterministic reducer", () => {
       exitReason: "route_change",
     });
     expect(first.effects.map((effect) => effect.kind)).toEqual([
-      "visit_finalized",
       "duration_finalized",
       "pageview",
     ]);
@@ -959,9 +958,7 @@ describe("LogDO deterministic reducer", () => {
       exitReason: "timeout",
     });
     expect(result.effects.map((effect) => effect.kind)).toEqual([
-      "visit_finalized",
       "presence_leave",
-      "session_ended",
     ]);
     expect(state.sessions.size).toBe(0);
   });

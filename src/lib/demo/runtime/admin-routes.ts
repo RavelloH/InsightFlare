@@ -143,6 +143,16 @@ export function handleDemoAdminRoutes(
     method === "PUT" ||
     method === "DELETE"
   ) {
+    // A pretended save would leave the channel nowhere to be found.
+    if (path.includes("/admin/notification-channels")) {
+      return demoBadRequest("The demo cannot save notification channels");
+    }
+    if (
+      path === "/api/private/notifications/preferences" &&
+      bodyRecord.email !== undefined
+    ) {
+      return demoBadRequest("The demo cannot save notification channels");
+    }
     if (path.includes("/admin/scheduled-tasks")) {
       if (
         bodyRecord.action !== undefined &&
@@ -699,6 +709,10 @@ export function handleDemoAdminRoutes(
   }
   if (path.includes("/admin/request-observation")) {
     return demoRequestObservationResponse(params);
+  }
+  // The demo never sends, so it has no channels to set up.
+  if (path.includes("/admin/notification-channels")) {
+    return { ok: true, data: { channels: [] } };
   }
   if (path.includes("/admin/notification-rules")) {
     return {

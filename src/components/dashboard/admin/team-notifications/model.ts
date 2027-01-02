@@ -66,7 +66,8 @@ export interface TeamNotificationsClientProps {
 }
 export type RuleFormType =
   "report" | "insight" | "milestone" | "threshold" | "change" | "health";
-type RecipientKind = "preset" | "custom";
+/** "channels" tells no member. */
+type RecipientKind = "preset" | "custom" | "channels";
 type RecipientPreset = "creator" | "team_admins" | "all_team_members";
 type ScheduleKind =
   "daily" | "weekly" | "monthly" | "quarterly" | "yearly" | "interval";
@@ -109,6 +110,8 @@ export interface RuleFormState {
   recipientKind: RecipientKind;
   recipientPreset: RecipientPreset;
   recipientUserIds: string[];
+  /** Team channels told besides the members. */
+  channelIds: string[];
   scheduleKind: ScheduleKind;
   reportType: ReportType;
   /** Whether reports start with sentences from a model. */
@@ -237,6 +240,7 @@ export const EMPTY_FORM: RuleFormState = {
   recipientKind: "preset",
   recipientPreset: "creator",
   recipientUserIds: [],
+  channelIds: [],
   scheduleKind: "daily",
   reportType: "daily",
   aiSummary: false,
@@ -614,6 +618,25 @@ export function recipientLabel(
   copy: AppMessages["teamManagement"]["notifications"],
   recipient: Record<string, unknown>,
   memberByUserId: Map<string, MemberData>,
+  channelNames: Map<string, string> = new Map(),
+): string {
+  const mode = String(recipient.mode ?? "");
+  const channels = channelIdsFromRecipient(recipient).map(
+    (id) => channelNames.get(id) ?? copy.teamChannels,
+  );
+  const members =
+    mode === "none" ? "" : memberLabel(copy, recipient, memberByUserId);
+  return [members, ...channels].filter(Boolean).join(", ");
+}
+function channelIdsFromRecipient(recipient: Record<string, unknown>): string[] {
+  return Array.isArray(recipient.channels)
+    ? recipient.channels.filter((id): id is string => typeof id === "string")
+    : [];
+}
+function memberLabel(
+  copy: AppMessages["teamManagement"]["notifications"],
+  recipient: Record<string, unknown>,
+  memberByUserId: Map<string, MemberData>,
 ): string {
   const mode = String(recipient.mode ?? "");
   if (mode === "users") {
@@ -654,14 +677,21 @@ export function recipientTextFromForm(
   copy: AppMessages["teamManagement"]["notifications"],
   form: RuleFormState,
   memberByUserId: Map<string, MemberData>,
+  channelNames: Map<string, string> = new Map(),
 ): string {
+  const channels = form.channelIds.map(
+    (id) => channelNames.get(id) ?? copy.teamChannels,
+  );
+  if (form.recipientKind === "channels") {
+    return channels.join(", ") || copy.customRecipientsEmpty;
+  }
   if (form.recipientKind === "preset") {
-    return copy.recipientModes[form.recipientPreset];
+    return [copy.recipientModes[form.recipientPreset], ...channels].join(", ");
   }
   const names = form.recipientUserIds
     .map((userId) => memberName(memberByUserId.get(userId)) || userId)
     .filter(Boolean);
-  return names.length > 0 ? names.join(", ") : copy.customRecipientsEmpty;
+  return [...names, ...channels].join(", ") || copy.customRecipientsEmpty;
 }
 /**
  * Chosen people who will not hear about the chosen site, or not about all of
@@ -821,7 +851,13 @@ export function inferFormFromRule(rule: NotificationRuleData): RuleFormState {
     type,
     siteId: rule.siteId ?? "",
     enabled: rule.enabled,
-    recipientKind: recipientMode === "users" ? "custom" : "preset",
+    recipientKind:
+      recipientMode === "users"
+        ? "custom"
+        : recipientMode === "none"
+          ? "channels"
+          : "preset",
+    channelIds: channelIdsFromRecipient(rule.recipient),
     recipientPreset:
       recipientMode === "creator" || recipientMode === "all_team_members"
         ? recipientMode
@@ -990,10 +1026,28 @@ export function buildRulePayload(
     enabled: form.enabled,
     schedule,
     condition,
-    recipient:
-      form.recipientKind === "custom"
+    recipient: recipientPayload(form),
+  };
+}
+/** Rules without channels are saved as older versions read them. */
+function recipientPayload(form: RuleFormState): {
+  mode?: string;
+  userIds?: string[];
+  version?: number;
+  members?: { mode: string; userIds?: string[] } | null;
+  channels?: { channelId: string }[];
+} {
+  const members =
+    form.recipientKind === "channels"
+      ? null
+      : form.recipientKind === "custom"
         ? { mode: "users", userIds: form.recipientUserIds }
-        : { mode: form.recipientPreset },
+        : { mode: form.recipientPreset };
+  if (members && form.channelIds.length === 0) return members;
+  return {
+    version: 2,
+    members,
+    channels: form.channelIds.map((channelId) => ({ channelId })),
   };
 }
 export function ruleSummaryLines(

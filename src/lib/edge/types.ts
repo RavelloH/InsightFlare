@@ -20,8 +20,6 @@ export interface Env {
   /** One instance per user, with their conversations. */
   AI_AGENT_DO?: DurableObjectNamespace<ConversationAgent>;
   REQUEST_ANALYTICS?: AnalyticsEngineDataset;
-  TRAFFIC_ANALYTICS?: AnalyticsEngineDataset;
-  EVENT_ANALYTICS?: AnalyticsEngineDataset;
   INVOCATION_METRICS?: AnalyticsEngineDataset;
   ARCHIVE_BUCKET?: R2Bucket;
   MAIN_SECRET?: string;
@@ -31,7 +29,6 @@ export interface Env {
   /** Application soft per-invocation subrequest guard for `site_insights` (defaults to 50; distinct from Cloudflare Workers limits: Free 50 external / 1,000 internal, Paid 10,000 default). */
   TASK_SUBREQUEST_LIMIT?: string;
   /** Set to 1 to allow saving notification channels; delivery is not built yet. */
-  INSIGHTFLARE_NOTIFICATION_CHANNELS?: string;
   DISABLE_AUTOMATIC_ISSUE_FEEDBACK?: string;
   /** Legacy environment override, retained for existing deployments. */
   DISABLE_PERFORMANCE_REPORTING?: string;

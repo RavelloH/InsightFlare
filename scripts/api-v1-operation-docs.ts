@@ -528,18 +528,19 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "settings.tracking.get": {
     summary: "Get tracking settings",
     description:
-      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, allowed domains, and excluded paths.",
+      "Returns what the tracking script records for the site: query strings, hashes, Web Vitals, outbound links, tracking strength, and normalized legacy allowedDomains and excludedPaths projections (empty when governed by versioned blocking rules, v1 or v2). For legacy allowedDomains, GET returns the normalized legacy list without adding the site's primary domain; domain restriction applies only when entries compile into executable collector allow rules, whereas an empty list or a legacy list with zero compiled rules imposes no domain allowlist restriction.",
   },
   "settings.tracking.update": {
     summary: "Update tracking settings",
     description:
-      "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load.",
+      "Updates the tracking settings. Send only the fields to change. The tracking script picks up the change on its next load. Updating `allowedDomains` or `excludedPaths` is rejected when versioned blocking rules (v1 or v2) govern that field, and `allowedDomains` is rejected with a validation error (`validation_failed`) if it contains more than 200 distinct normalized entries or if a non-empty list compiles no executable collector allow rule.",
     fields: {
       trackingStrength:
         "How visitors are identified: `strong`, `smart` (default), or `weak`. See the tracking settings guide.",
       allowedDomains:
-        "Hostnames allowed to send data. Empty allows the site's own domain.",
-      excludedPaths: "Path patterns that are never recorded.",
+        "Legacy domain allowlist (up to 200 distinct normalized hostnames). When non-empty, domain restriction applies to entries that compile into executable collector allow rules (include the site's primary domain if it should remain allowed); an empty list clears the legacy allowlist. Rejected with a validation error if versioned blocking rules (v1 or v2) govern domains, if the normalized list exceeds 200 distinct entries, or if a non-empty list compiles no executable collector allow rule.",
+      excludedPaths:
+        "Legacy path patterns that are never recorded. Rejected if versioned blocking rules (v1 or v2) govern paths.",
     },
     requestExample: {
       trackQuery: true,
@@ -890,7 +891,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueSummary": {
     summary: "Get revenue summary",
     description:
-      "Returns revenue from trusted server-side @purchase and @refund system events for each currency. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done. After a conversion, orders without an exchange rate stay in their own currency. grossMinor and refundsMinor are the purchases and refunds in the range, and netMinor is their difference (analytic net, not accounting revenue). refundRate divides refunds by purchases of the same range and can exceed 1. buyers are visitors with an order, and conversionRate divides them by `visitors`, which is null if the filter selects single events. orderLinks counts orders by their link to a visitor: a recorded visit, only another ID (direct), a visit that was never recorded (missing), or none. A filter selects orders, and refunds follow their order; diagnostics is null with a filter.",
+      "Returns revenue from trusted server-side @purchase and @refund system events for each currency. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done. After a conversion, orders without an exchange rate stay in their own currency. grossMinor and refundsMinor are the purchases and refunds in the range, and netMinor is their difference (analytic net, not accounting revenue). refundRate divides refunds by purchases of the same range and can exceed 1. buyers are visitors with an order. conversionBuyers are those with an order that is not a renewal, and conversionRate divides them by `visitors`, which is null if the filter selects single events. ordersWithoutVisitor counts the orders without a visitor ID, which no buyer count includes. orderLinks counts orders by their link to a visitor: a recorded visit, only another ID (direct), a visit that was never recorded (missing), or none. A filter selects orders, and refunds follow their order; diagnostics is null with a filter.",
     fields: {
       currency:
         "Only orders in this ISO 4217 currency. Not together with convertTo.",
@@ -913,7 +914,9 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
             averageOrderValueMinor: "8660",
             refundRate: 0.03533487297921478,
             buyers: 139,
-            conversionRate: 0.03492462311557789,
+            conversionBuyers: 131,
+            conversionRate: 0.0329145728643216,
+            ordersWithoutVisitor: 9,
             orderLinks: { visit: 141, direct: 6, missing: 1, none: 2 },
           },
         ],
@@ -935,7 +938,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueTimeseries": {
     summary: "Get revenue time series",
     description:
-      "Returns purchases, refunds and orders over time for each currency, with the totals of the range. Buckets without orders are included. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+      "Returns purchases, refunds and orders over time for each currency, with the totals of the range. Buckets without orders are included. Each point also has the buyers of the bucket, those with an order that is not a renewal (conversionBuyers) and the visitors, which is null if the filter selects single events; people are counted once per bucket, so these do not add up over buckets. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
     fields: {
       currency:
         "Only orders in this ISO 4217 currency. Not together with convertTo.",
@@ -961,6 +964,9 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
                 refundsMinor: "0",
                 netMinor: "171000",
                 orders: 20,
+                buyers: 18,
+                conversionBuyers: 17,
+                visitors: 560,
               },
               {
                 timestamp: "2026-11-16T00:00:00Z",
@@ -968,6 +974,9 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
                 refundsMinor: "12900",
                 netMinor: "181600",
                 orders: 23,
+                buyers: 22,
+                conversionBuyers: 20,
+                visitors: 610,
               },
             ],
           },
@@ -983,7 +992,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.revenueBreakdown": {
     summary: "Break down revenue by a dimension",
     description:
-      "Returns the values with the highest gross revenue for each currency. channel, referrer and campaign are those of the session that ordered, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
+      "Returns the values with the highest gross revenue for each currency. channel, referrer, campaign, utmSource, utmMedium, utmContent, utmTerm and entryPage are those of the session that ordered (entryPage is its first path), purchasePage, hostname, country and device those of its visit, and kind is the order type sent with the purchase. An empty value means that the session or order has none; `unknown` has the orders without a recorded session or visit and refunds without a purchase, and `other` adds up the values beyond `limit`. Amounts are exact decimal strings in integer minor units; `exponent` is the number of minor-unit digits of the currency. Without `convertTo`, each currency is reported on its own and never converted, whatever currency the site reports in; `meta.currencyConversion` states what was done.",
     fields: {
       limit: "Values to list for each currency, 1–200.",
       currency:
@@ -1632,7 +1641,7 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "site.analytics.goalTimeseries": {
     summary: "Get goal time series",
     description:
-      "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket. Send either goalId or expression.",
+      "Returns the conversions of a goal, or of a condition that is not saved, for each time bucket (maximum 512 buckets). Send either goalId or expression.",
     fields: goalTargetFields,
     requestExample: {
       timeRange: last7Days,

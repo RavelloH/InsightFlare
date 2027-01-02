@@ -501,6 +501,124 @@ describe("using a form", () => {
     lifecycle.route("/next");
     expect(disconnectSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("caches standalone non-form inputs and revalidates context-dependent search and private rejections", async () => {
+    const page = use(
+      [
+        '<form id="search-role" role="search"><input name="q1"></form>',
+        '<form id="search-input"><input type="search" name="q2"></form>',
+        '<form id="priv" data-insightflare-private><input name="secret"></form>',
+        '<form id="adopted"></form>',
+        '<input id="loose" name="standalone">',
+        '<div id="editable" contenteditable="true"></div>',
+      ].join(""),
+    );
+    const q1 = page.doc.querySelector('input[name="q1"]') as HTMLInputElement;
+    const q2 = page.doc.querySelector('input[name="q2"]') as HTMLInputElement;
+    const secret = page.doc.querySelector(
+      'input[name="secret"]',
+    ) as HTMLInputElement;
+    const loose = page.doc.querySelector("#loose") as HTMLInputElement;
+    const editable = page.doc.querySelector("#editable")!;
+
+    // Prime standalone negative cache entry and context-dependent rejections.
+    for (const el of [q1, q2, secret, loose]) page.fire(el, "input");
+
+    const closestSpy = vi.spyOn(page.win.Element.prototype, "closest");
+    const qsSpy = vi.spyOn(page.win.Element.prototype, "querySelector");
+    for (let i = 0; i < 20; i++) {
+      page.fire(loose, "input");
+    }
+    expect(closestSpy).not.toHaveBeenCalled();
+    expect(qsSpy).not.toHaveBeenCalled();
+
+    // Non-control elements (target.form === undefined) remain uncached.
+    page.fire(editable, "input");
+    page.fire(editable, "input");
+    expect(closestSpy).toHaveBeenCalled();
+
+    closestSpy.mockRestore();
+    qsSpy.mockRestore();
+
+    // Dynamic attribute, type, and form reassociation mutations allow tracking.
+    page.doc.querySelector("#search-role")!.removeAttribute("role");
+    page.fire(q1, "input");
+
+    q2.type = "text";
+    page.fire(q2, "input");
+
+    page.doc
+      .querySelector("#priv")!
+      .removeAttribute("data-insightflare-private");
+    page.fire(secret, "input");
+
+    page.doc.querySelector("#adopted")!.appendChild(loose);
+    page.fire(loose, "input");
+
+    expect((await page.named("#form_start", true)).map((p) => p.form)).toEqual([
+      "search-role",
+      "search-input",
+      "priv",
+      "adopted",
+    ]);
+  });
+
+  it("prunes detached modal forms and observers without breaking in-flight beginFormAttempt", async () => {
+    const page = use("");
+    const disconnectSpy = vi.spyOn(
+      page.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+
+    // 50 removed modal forms on a single SPA route must disconnect observers as they are pruned.
+    for (let i = 0; i < 50; i++) {
+      const form = page.doc.createElement("form");
+      form.id = `modal-${i}`;
+      const input = page.doc.createElement("input");
+      input.name = "company";
+      form.appendChild(input);
+      page.doc.body.appendChild(form);
+      page.fire(input, "input");
+      form.remove();
+    }
+    expect(disconnectSpy.mock.calls.length).toBeGreaterThanOrEqual(49);
+
+    // Submitted detached form pruned by a later form must not emit abandon and must keep beginFormAttempt working.
+    const asyncPage = use("");
+    const asyncForm = asyncPage.doc.createElement("form");
+    asyncForm.id = "async-modal";
+    const asyncInput = asyncPage.doc.createElement("input");
+    asyncInput.name = "company";
+    asyncForm.appendChild(asyncInput);
+    asyncPage.doc.body.appendChild(asyncForm);
+
+    asyncPage.fire(asyncInput, "input");
+    asyncPage.fire(asyncForm, "submit");
+    const finish = asyncPage.api().beginFormAttempt(asyncForm);
+    asyncForm.remove();
+
+    const nextForm = asyncPage.doc.createElement("form");
+    nextForm.id = "next-modal";
+    const nextInput = asyncPage.doc.createElement("input");
+    nextInput.name = "company";
+    nextForm.appendChild(nextInput);
+    asyncPage.doc.body.appendChild(nextForm);
+    asyncPage.fire(nextInput, "input");
+
+    expect(finish("success")).toBe(true);
+    asyncPage.pagehide();
+
+    expect(
+      (await asyncPage.named("#form_submit", true)).map((p) => [
+        p.form,
+        p.outcome,
+      ]),
+    ).toEqual([
+      ["async-modal", "attempt"],
+      ["async-modal", "success"],
+      ["next-modal", "abandon"],
+    ]);
+  });
 });
 
 describe("fields", () => {
@@ -916,6 +1034,417 @@ describe("fields", () => {
       ["/start", "abandon", "company"],
       ["/step-2", "abandon", "company"],
       ["/step-3", "abandon", "size"],
+    ]);
+  });
+
+  it("caches rejected email, tel, excluded, password, and non-form inputs and respects dynamic mutations", async () => {
+    const page = visit(
+      ["pageview", "spa", "formField"],
+      [
+        '<form id="f">',
+        '<input type="email" name="contact">',
+        '<input type="tel" name="phone">',
+        '<input name="skipped">',
+        '<input name="hidden_priv" data-insightflare-private>',
+        '<input type="password" name="pw">',
+        "</form>",
+        '<input id="loose" name="standalone">',
+      ].join(""),
+      { config: { formField: { excludeFields: ["skipped"] } } },
+    );
+    const email = page.doc.querySelector(
+      'input[name="contact"]',
+    ) as HTMLInputElement;
+    const tel = page.doc.querySelector(
+      'input[name="phone"]',
+    ) as HTMLInputElement;
+    const skipped = page.doc.querySelector(
+      'input[name="skipped"]',
+    ) as HTMLInputElement;
+    const priv = page.doc.querySelector(
+      'input[name="hidden_priv"]',
+    ) as HTMLInputElement;
+    const pw = page.doc.querySelector('input[name="pw"]') as HTMLInputElement;
+    const loose = page.doc.querySelector("#loose") as HTMLInputElement;
+
+    const cached = [email, tel, skipped, pw, loose];
+    for (const el of [...cached, priv]) page.fire(el, "input");
+
+    const closestSpy = vi.spyOn(page.win.Element.prototype, "closest");
+    const qsSpy = vi.spyOn(page.win.Element.prototype, "querySelector");
+    const qsaSpy = vi.spyOn(page.win.Element.prototype, "querySelectorAll");
+    const matchesSpy = vi.spyOn(page.win.Element.prototype, "matches");
+    for (let i = 0; i < 20; i++) {
+      for (const el of cached) page.fire(el, "input");
+    }
+    expect(closestSpy).not.toHaveBeenCalled();
+    expect(qsSpy).not.toHaveBeenCalled();
+    expect(qsaSpy).not.toHaveBeenCalled();
+    expect(matchesSpy).not.toHaveBeenCalled();
+    closestSpy.mockRestore();
+    qsSpy.mockRestore();
+    qsaSpy.mockRestore();
+    matchesSpy.mockRestore();
+
+    // Mutating email -> text and removing data-insightflare-private invalidates cache and tracks.
+    email.type = "text";
+    page.fire(email, "input");
+    priv.removeAttribute("data-insightflare-private");
+    page.fire(priv, "input");
+
+    // Mutating password -> text invalidates cache key but remains blocked by passwords WeakSet.
+    pw.type = "text";
+    page.fire(pw, "input");
+
+    page.fire("form", "submit");
+    expect((await page.named("#form_field")).map((p) => p.field)).toEqual([
+      "contact",
+      "hidden_priv",
+    ]);
+  });
+
+  it("revalidates mutable sensitive descriptions (placeholder, aria-label, autocomplete, external label) in both directions", async () => {
+    // Direction 1: initially sensitive -> rejected on first input -> mutated to safe -> resumes tracking.
+    const toSafe = visit(
+      ["pageview", "spa", "formField"],
+      [
+        '<label id="ext-safe-lbl" for="ext-safe-in">Credit card number</label>',
+        '<form id="to-safe">',
+        '<input name="by_placeholder" placeholder="Credit card number">',
+        '<input name="by_aria" aria-label="Credit card number">',
+        '<input name="by_auto" autocomplete="cc-number">',
+        '<input id="ext-safe-in" name="by_label">',
+        '<input name="by_refocus" placeholder="Credit card number">',
+        "</form>",
+      ].join(""),
+    );
+    const sPlaceholder = toSafe.doc.querySelector(
+      'input[name="by_placeholder"]',
+    ) as HTMLInputElement;
+    const sAria = toSafe.doc.querySelector(
+      'input[name="by_aria"]',
+    ) as HTMLInputElement;
+    const sAuto = toSafe.doc.querySelector(
+      'input[name="by_auto"]',
+    ) as HTMLInputElement;
+    const sLabel = toSafe.doc.querySelector("#ext-safe-in") as HTMLInputElement;
+    const sRefocus = toSafe.doc.querySelector(
+      'input[name="by_refocus"]',
+    ) as HTMLInputElement;
+
+    // Initial input is rejected for all five sensitive fields.
+    for (const el of [sPlaceholder, sAria, sAuto, sLabel, sRefocus]) {
+      toSafe.fire(el, "input");
+    }
+
+    // Mutate only the description attribute or external label text to a safe description.
+    sPlaceholder.placeholder = "Project name";
+    toSafe.fire(sPlaceholder, "input");
+
+    sAria.setAttribute("aria-label", "Project name");
+    toSafe.fire(sAria, "input");
+
+    sAuto.setAttribute("autocomplete", "organization");
+    toSafe.fire(sAuto, "input");
+
+    toSafe.doc.querySelector("#ext-safe-lbl")!.textContent = "Project name";
+    toSafe.fire(sLabel, "input");
+
+    // Also verify refocusing after becoming safe records changed: true and hesitationMs.
+    sRefocus.placeholder = "Project name";
+    toSafe.fire(sRefocus, "focusin");
+    toSafe.wait(40);
+    toSafe.fire(sRefocus, "input");
+
+    toSafe.fire("#to-safe", "submit");
+    const safeRecords = await toSafe.named("#form_field", true);
+    expect(safeRecords.map((p) => [p.field, p.changed])).toEqual([
+      ["by_placeholder", true],
+      ["by_aria", true],
+      ["by_auto", true],
+      ["ext-safe-in", true],
+      ["by_refocus", true],
+    ]);
+    expect(safeRecords[4].hesitationMs).toBe(40);
+
+    // Direction 2: initially safe -> mutated to sensitive before first input -> blocked.
+    const toSensitive = visit(
+      ["pageview", "spa", "formField"],
+      [
+        '<label id="ext-sens-lbl" for="ext-sens-in">Project name</label>',
+        '<form id="to-sensitive">',
+        '<input name="by_placeholder" placeholder="Project name">',
+        '<input name="by_aria" aria-label="Project name">',
+        '<input name="by_auto" autocomplete="organization">',
+        '<input id="ext-sens-in" name="by_label">',
+        '<input name="focused_then_sensitive" placeholder="Project name">',
+        "</form>",
+      ].join(""),
+    );
+    const pPlaceholder = toSensitive.doc.querySelector(
+      'input[name="by_placeholder"]',
+    ) as HTMLInputElement;
+    const pAria = toSensitive.doc.querySelector(
+      'input[name="by_aria"]',
+    ) as HTMLInputElement;
+    const pAuto = toSensitive.doc.querySelector(
+      'input[name="by_auto"]',
+    ) as HTMLInputElement;
+    const pLabel = toSensitive.doc.querySelector(
+      "#ext-sens-in",
+    ) as HTMLInputElement;
+    const pFocused = toSensitive.doc.querySelector(
+      'input[name="focused_then_sensitive"]',
+    ) as HTMLInputElement;
+
+    // Focus one field while safe, then mutate all descriptions to sensitive before first input.
+    toSensitive.fire(pFocused, "focusin");
+
+    pPlaceholder.placeholder = "Credit card number";
+    pAria.setAttribute("aria-label", "Credit card number");
+    pAuto.setAttribute("autocomplete", "cc-number");
+    toSensitive.doc.querySelector("#ext-sens-lbl")!.textContent =
+      "Credit card number";
+    pFocused.placeholder = "Credit card number";
+
+    for (const el of [pPlaceholder, pAria, pAuto, pLabel, pFocused]) {
+      toSensitive.fire(el, "input");
+    }
+
+    toSensitive.fire("#to-sensitive", "submit");
+    expect(
+      (await toSensitive.named("#form_field", true)).map((p) => [
+        p.field,
+        p.changed,
+      ]),
+    ).toEqual([["focused_then_sensitive", false]]);
+  });
+
+  it("revalidates ancestor privacy, ancestor search, and sibling search changes during the same visit while preserving privacy when exclusions are added", async () => {
+    const page = visit(
+      ["pageview", "spa", "formInteraction", "formField"],
+      [
+        '<div id="priv-wrap" data-insightflare-private><form id="priv-form"><input name="company"><input name="extra"></form></div>',
+        '<div id="search-wrap" role="search"><form id="search-form"><input name="company"><input name="extra"></form></div>',
+        '<form id="sibling-form"><input id="sib" type="search" name="q"><input name="company"><input name="extra"></form>',
+        '<div id="add-priv-wrap"><form id="add-priv-form"><input type="email" name="mail"></form></div>',
+      ].join(""),
+    );
+
+    const privField = page.doc.querySelector(
+      '#priv-form input[name="company"]',
+    ) as HTMLInputElement;
+    const privExtra = page.doc.querySelector(
+      '#priv-form input[name="extra"]',
+    ) as HTMLInputElement;
+    const searchField = page.doc.querySelector(
+      '#search-form input[name="company"]',
+    ) as HTMLInputElement;
+    const searchExtra = page.doc.querySelector(
+      '#search-form input[name="extra"]',
+    ) as HTMLInputElement;
+    const sibField = page.doc.querySelector(
+      '#sibling-form input[name="company"]',
+    ) as HTMLInputElement;
+    const sibExtra = page.doc.querySelector(
+      '#sibling-form input[name="extra"]',
+    ) as HTMLInputElement;
+    const sibSearch = page.doc.querySelector("#sib") as HTMLInputElement;
+    const addPrivMail = page.doc.querySelector(
+      '#add-priv-form input[name="mail"]',
+    ) as HTMLInputElement;
+
+    // Initially rejected by ancestor privacy, ancestor role=search, and sibling type=search.
+    page.fire(privField, "input");
+    page.fire(searchField, "input");
+    page.fire(sibField, "input");
+    expect(await page.named("#form_start", true)).toEqual([]);
+
+    // Remove each DOM condition during the same visit and retype the exact same field.
+    page.doc
+      .querySelector("#priv-wrap")!
+      .removeAttribute("data-insightflare-private");
+    page.fire(privField, "input");
+
+    page.doc.querySelector("#search-wrap")!.removeAttribute("role");
+    page.fire(searchField, "input");
+
+    sibSearch.type = "text";
+    page.fire(sibField, "input");
+
+    // Re-add exclusions and verify privacy is preserved on subsequent fields and mutated cached inputs.
+    page.doc
+      .querySelector("#priv-wrap")!
+      .setAttribute("data-insightflare-private", "");
+    page.fire(privExtra, "input");
+
+    page.doc.querySelector("#search-wrap")!.setAttribute("role", "search");
+    page.fire(searchExtra, "input");
+
+    sibSearch.type = "search";
+    page.fire(sibExtra, "input");
+
+    // Cached email rejection must still honor newly added ancestor privacy after type -> text.
+    page.fire(addPrivMail, "input");
+    page.doc
+      .querySelector("#add-priv-wrap")!
+      .setAttribute("data-insightflare-private", "");
+    addPrivMail.type = "text";
+    page.fire(addPrivMail, "input");
+
+    page.pagehide();
+
+    expect((await page.named("#form_start", true)).map((p) => p.form)).toEqual([
+      "priv-form",
+      "search-form",
+      "sibling-form",
+      "add-priv-form",
+    ]);
+    expect(
+      (await page.named("#form_submit", true))
+        .filter((p) => p.form !== "add-priv-form")
+        .map((p) => [p.form, p.lastField]),
+    ).toEqual([
+      ["priv-form", "company"],
+      ["search-form", "company"],
+      ["sibling-form", "company"],
+    ]);
+    expect(
+      (await page.named("#form_field", true)).map((p) => [
+        p.form,
+        p.field,
+        p.changed,
+      ]),
+    ).toEqual([
+      ["priv-form", "company", true],
+      ["search-form", "company", true],
+      ["sibling-form", "company", true],
+    ]);
+  });
+
+  it("invalidates input caches when pruning a detached form so reattaching and retyping records a new start and changed field", async () => {
+    const page = visit(
+      ["pageview", "spa", "formInteraction", "formField"],
+      [
+        '<form id="form-a"><input name="company"></form>',
+        '<form id="form-b"><input name="other"></form>',
+        '<form id="form-c"><input name="keep"></form>',
+      ].join(""),
+    );
+    const formA = page.doc.querySelector("#form-a") as HTMLFormElement;
+    const inputA = formA.querySelector("input") as HTMLInputElement;
+    const inputB = page.doc.querySelector(
+      '#form-b input[name="other"]',
+    ) as HTMLInputElement;
+    const inputC = page.doc.querySelector(
+      '#form-c input[name="keep"]',
+    ) as HTMLInputElement;
+
+    // Start connected form C so we verify pruning A does not corrupt unrelated forms.
+    page.fire(inputC, "focusin");
+    page.fire(inputC, "input");
+
+    // Type in form A, detach A, then focus form B (pruning A with empty takeRecords).
+    page.fire(inputA, "focusin");
+    page.fire(inputA, "input");
+    formA.remove();
+    page.fire(inputB, "focusin");
+
+    // Reattach original form A and type the exact same field directly (without refocusing).
+    page.doc.body.appendChild(formA);
+    page.fire(inputA, "input");
+    page.fire(formA, "submit");
+
+    // Repeat with refocus before typing to verify hesitationMs is also recorded on reattached form.
+    formA.remove();
+    page.fire(inputB, "focusin");
+    page.doc.body.appendChild(formA);
+    page.fire(inputA, "focusin");
+    page.wait(50);
+    page.fire(inputA, "input");
+    page.fire(formA, "submit");
+
+    // Connected form C should still flush cleanly once on submit.
+    page.fire("#form-c", "submit");
+
+    const startsA = (await page.named("#form_start", true)).filter(
+      (p) => p.form === "form-a",
+    );
+    expect(startsA).toHaveLength(3);
+
+    const fieldsA = (await page.named("#form_field", true)).filter(
+      (p) => p.form === "form-a",
+    );
+    expect(fieldsA.map((p) => [p.field, p.changed])).toEqual([
+      ["company", true],
+      ["company", true],
+      ["company", true],
+    ]);
+    expect(fieldsA[2].hesitationMs).toBe(50);
+
+    const startsC = (await page.named("#form_start", true)).filter(
+      (p) => p.form === "form-c",
+    );
+    expect(startsC).toHaveLength(1);
+    const fieldsC = (await page.named("#form_field", true)).filter(
+      (p) => p.form === "form-c",
+    );
+    expect(fieldsC.map((p) => [p.field, p.changed])).toEqual([["keep", true]]);
+  });
+
+  it("prunes detached modal forms and excluded-only observers without disturbing an active connected form", async () => {
+    const page = visit(
+      ["pageview", "spa", "formField"],
+      '<form id="main"><input name="company"></form>',
+    );
+    const mainInput = page.doc.querySelector(
+      '#main input[name="company"]',
+    ) as HTMLInputElement;
+    page.fire(mainInput, "focusin");
+    page.wait(100);
+
+    const disconnectSpy = vi.spyOn(
+      page.doc.defaultView!.MutationObserver.prototype,
+      "disconnect",
+    );
+
+    // Mount and remove 50 modal forms (mixing tracked and password-only forms).
+    for (let i = 0; i < 50; i++) {
+      const form = page.doc.createElement("form");
+      form.id = `modal-${i}`;
+      const input = page.doc.createElement("input");
+      if (i % 2 === 0) {
+        input.name = "modal_field";
+        form.appendChild(input);
+        page.doc.body.appendChild(form);
+        page.fire(input, "input");
+      } else {
+        input.type = "password";
+        input.name = "secret";
+        form.appendChild(input);
+        page.doc.body.appendChild(form);
+        page.fire(input, "focusin");
+      }
+      form.remove();
+    }
+    expect(disconnectSpy.mock.calls.length).toBeGreaterThanOrEqual(49);
+
+    // Connected form remains intact and flushes cleanly on submit.
+    page.fire(mainInput, "focusin");
+    page.wait(200);
+    page.fire("#main", "submit");
+    const mainRecords = (await page.named("#form_field", true)).filter(
+      (p) => p.form === "main",
+    );
+    expect(mainRecords).toEqual([
+      {
+        form: "main",
+        field: "company",
+        type: "text",
+        changed: false,
+        focusMs: 300,
+        refocusCount: 1,
+      },
     ]);
   });
 });

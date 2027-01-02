@@ -63,6 +63,11 @@ vi.mock("@/lib/notifications/edge/message-store", () => ({
   markAllNotificationMessagesRead,
   markNotificationMessageRead,
 }));
+const scopeForWrite = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/notifications/edge/channel-store", () => ({ scopeForWrite }));
+vi.mock("@/lib/notifications/edge/email-channel", () => ({
+  readLastEmailDelivery: vi.fn(async () => null),
+}));
 vi.mock("@/lib/notifications/edge/preferences", () => ({
   getUserNotificationPreferences,
   updateUserNotificationPreferences,
@@ -744,6 +749,35 @@ describe("admin notification handlers", () => {
         limit: 5,
       }),
     );
+  });
+
+  it("saves an email range only after it was checked", async () => {
+    const save = () =>
+      handleNotificationPreferences(
+        methodRequest("PATCH", "/api/private/notification-preferences", {
+          emailScope: { teamIds: ["team-1"] },
+        }),
+        {} as never,
+      );
+    scopeForWrite.mockResolvedValueOnce({
+      teamIds: ["team-1"],
+      siteIds: null,
+    });
+    expect((await save()).status).toBe(200);
+    expect(updateUserNotificationPreferences).toHaveBeenLastCalledWith(
+      expect.anything(),
+      {
+        userId: "user-1",
+        preferences: {
+          emailScope: { teamIds: ["team-1"], siteIds: null },
+        },
+      },
+    );
+
+    updateUserNotificationPreferences.mockClear();
+    scopeForWrite.mockRejectedValueOnce(new Error("Forbidden"));
+    expect((await save()).status).toBe(403);
+    expect(updateUserNotificationPreferences).not.toHaveBeenCalled();
   });
 
   it("handles notification preferences and read actions", async () => {

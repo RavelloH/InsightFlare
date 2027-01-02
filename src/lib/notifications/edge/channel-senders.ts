@@ -16,11 +16,21 @@ import {
   SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
 } from "@/lib/notifications/email-config";
 import { safeParseRecord } from "@/lib/notifications/json";
+import { escapeMarkdown as discordText } from "@/lib/notifications/markdown";
 import type {
   NotificationRuleType,
   NotificationSeverity,
 } from "@/lib/notifications/message-types";
 
+import {
+  sendApprise,
+  sendBark,
+  sendFeishu,
+  sendGotify,
+  sendServerChan,
+  sendTeams,
+  sendWecom,
+} from "./push-senders";
 import { buildResendFromAddress } from "./resend-client";
 
 const RESEND_URL = "https://api.resend.com/emails";
@@ -115,10 +125,6 @@ async function sendTelegram(
   }
   return result;
 }
-
-// Also takes the meaning from mentions and from links that hide their address.
-const discordText = (value: string) =>
-  value.replace(/[\\`*_~|<>[\]#]/g, "\\$&");
 
 async function sendDiscord(
   settings: { url: string },
@@ -279,5 +285,20 @@ export async function sendToNotificationChannel(
       return sendSlack(config.settings, message);
     case "ntfy":
       return sendNtfy(config.settings, message);
+    case "bark":
+      return sendBark(config.settings, message);
+    case "serverchan":
+      return sendServerChan(config.settings, message);
+    case "feishu":
+    case "lark":
+      return sendFeishu(config.provider, config.settings, message);
+    case "wecom":
+      return sendWecom(config.settings, message);
+    case "teams":
+      return sendTeams(config.settings, message);
+    case "gotify":
+      return sendGotify(config.settings, message);
+    case "apprise":
+      return sendApprise(config.settings, message);
   }
 }

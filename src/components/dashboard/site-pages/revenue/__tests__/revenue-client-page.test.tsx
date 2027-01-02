@@ -15,15 +15,19 @@ import { RevenueClientPage } from "@/components/dashboard/site-pages/revenue/rev
 import { createRevenueMetricItems } from "@/components/dashboard/site-pages/revenue/revenue-metrics";
 import {
   COMPOSITION_SERIES,
+  createMetricTrend,
   createOrderTrend,
   createRevenueComposition,
   createRevenueTrend,
+  parseRevenueTrend,
+  type TrendMetric,
 } from "@/components/dashboard/site-pages/revenue/revenue-trend";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
 import { fetchEventRecordDetail } from "@/lib/dashboard/client/data/index";
 import {
   fetchRevenueBreakdown,
   fetchRevenueBreakdownTrend,
+  fetchRevenueDistribution,
   fetchRevenueOrders,
   fetchRevenueReport,
 } from "@/lib/dashboard/client/data/revenue";
@@ -38,6 +42,7 @@ vi.mock("@/lib/dashboard/client/data/revenue", () => ({
   fetchRevenueReport: vi.fn(),
   fetchRevenueBreakdown: vi.fn(),
   fetchRevenueBreakdownTrend: vi.fn(),
+  fetchRevenueDistribution: vi.fn(),
   fetchRevenueOrders: vi.fn(),
 }));
 vi.mock("@/lib/dashboard/client/data/index", async (original) => ({
@@ -77,11 +82,27 @@ const usd: RevenueCurrencyReport = {
   orders: 4,
   refunds: 1,
   averageOrderValueMinor: "2251799813685248",
-  buyers: 2,
+  buyers: 3,
+  conversionBuyers: 2,
+  ordersWithoutVisitor: 0,
   identity: { visit: 1, direct: 1, missing: 1, none: 1 },
   points: [
-    { bucket: 1, grossMinor: "300", refundsMinor: "250", orders: 1 },
-    { bucket: 2, grossMinor: "0", refundsMinor: "50", orders: 0 },
+    {
+      bucket: 1,
+      grossMinor: "300",
+      refundsMinor: "250",
+      orders: 1,
+      buyers: 1,
+      conversionBuyers: 1,
+    },
+    {
+      bucket: 2,
+      grossMinor: "0",
+      refundsMinor: "50",
+      orders: 0,
+      buyers: 0,
+      conversionBuyers: 0,
+    },
   ],
 };
 const jpy: RevenueCurrencyReport = {
@@ -108,6 +129,7 @@ const report = (
   },
   timestamps: [0, 86_400_000, 172_800_000],
   visitors: 80,
+  bucketVisitors: [0, 20, 60],
   currencies,
   diagnostics: {
     unmatchedRefunds,
@@ -196,10 +218,21 @@ describe("revenue numbers", () => {
     const alone = items(80, null);
     expect(alone.conversionRate).toMatchObject({
       value: "2.5%",
-      detail: "2 buyers of 80 visitors",
+      detail: "2 of 80 visitors bought, renewals aside",
     });
+    const [, , , , , rate] = createRevenueMetricItems({
+      locale: "en",
+      labels,
+      report: { ...usd, ordersWithoutVisitor: 3 },
+      previous: null,
+      visitors: 80,
+      previousVisitors: null,
+      exponent: 2,
+      comparisonLabel: "Before",
+    });
+    expect(rate!.detail).toContain("3 orders without a visitor ID");
     expect(alone.revenuePerVisitor!.value).toBe("0.125");
-    const compared = items(80, { ...usd, grossMinor: "1000", buyers: 2 });
+    const compared = items(80, { ...usd, grossMinor: "1000" });
     expect(compared.conversionRate).toMatchObject({
       detail: "Before: 5%",
       change: expect.objectContaining({ value: "-50.0%" }),
@@ -211,6 +244,54 @@ describe("revenue numbers", () => {
       detail: labels.visitorsUnavailable,
     });
     expect(unknown.revenuePerVisitor!.value).toBe("—");
+  });
+
+  it("divides each bucket only where there is something to divide by", () => {
+    const values = (metric: TrendMetric, visitors = [0, 20, 60]) =>
+      createMetricTrend(metric, [0, 1, 2], usd, visitors).map(
+        (point) => point.value,
+      );
+    expect(values("aov")).toEqual([null, 300, null]);
+    expect(values("buyers")).toEqual([0, 1, 0]);
+    expect(values("conversion")).toEqual([null, 0.05, 0]);
+    expect(values("rpv")).toEqual([null, 15, 0]);
+    expect(values("netRpv")).toEqual([null, 2.5, -50 / 60]);
+    expect(values("refundRate")).toEqual([null, 250 / 300, null]);
+    expect(
+      createMetricTrend("conversion", [0], usd, null)[0]!.value,
+    ).toBeNull();
+    expect(parseRevenueTrend("netRpv")).toBe("netRpv");
+    expect(parseRevenueTrend("nonsense")).toBe("revenue");
+  });
+
+  it("keeps refunds below zero in the net composition", () => {
+    const item = (value: string, gross: string, refunds: string) => ({
+      value,
+      grossMinor: gross,
+      refundsMinor: refunds,
+      netMinor: String(Number(gross) - Number(refunds)),
+      orders: 1,
+      visitors: null,
+      points: [
+        { bucket: 0, grossMinor: gross, refundsMinor: refunds, orders: 1 },
+      ],
+    });
+    const trend = {
+      timestamps: [0],
+      items: [item("sold", "500", "100"), item("returned", "0", "300")],
+      other: null,
+    } as unknown as Parameters<typeof createRevenueComposition>[0];
+    const names = { value: String, other: "Other" };
+    const net = createRevenueComposition(trend, undefined, names, "net");
+    expect(net.data[0]).toMatchObject({
+      value0: 400,
+      value1: -300,
+      totalEvents: 100,
+    });
+    // Refunds alone are no part of the gross amount.
+    expect(
+      createRevenueComposition(trend, undefined, names).series,
+    ).toHaveLength(1);
   });
 
   it("fills buckets without orders", () => {
@@ -235,8 +316,8 @@ describe("revenue composition", () => {
       netMinor: String(first + second),
       orders: 1,
       points: [
-        { bucket: 0, grossMinor: String(first) },
-        { bucket: 1, grossMinor: String(second) },
+        { bucket: 0, grossMinor: String(first), refundsMinor: "0" },
+        { bucket: 1, grossMinor: String(second), refundsMinor: "0" },
       ],
     })),
     other: null,
@@ -548,7 +629,7 @@ describe("RevenueClientPage", () => {
           refundsMinor: "0",
           netMinor: "300",
           orders: 1,
-          points: [{ bucket: 1, grossMinor: "300" }],
+          points: [{ bucket: 1, grossMinor: "300", refundsMinor: "0" }],
         },
       ],
       other: null,
@@ -572,6 +653,37 @@ describe("RevenueClientPage", () => {
       expect.objectContaining({ currency: "USD", dimension: "channel" }),
     );
     await shows("3.00");
+  });
+
+  it("reads the order amounts only once they are opened", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd]));
+    vi.mocked(fetchRevenueDistribution).mockResolvedValue({
+      currency: "USD",
+      orders: 4,
+      p50Minor: 300,
+      p90Minor: 1200,
+      minimumMinor: 100,
+      maximumMinor: 1200,
+      bands: [
+        { fromMinor: 100, toMinor: 200, orders: 3 },
+        { fromMinor: 1000, toMinor: 2000, orders: 1 },
+      ],
+    });
+    await render();
+    expect(fetchRevenueDistribution).not.toHaveBeenCalled();
+    const toggle = Array.from(
+      container.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((item) => item.textContent === labels.distribution)!;
+    await act(async () => toggle.click());
+    await shows("12.00");
+    expect(container.textContent).toContain("1.00 – <2.00");
+    expect(container.textContent).toContain("75%");
+    expect(fetchRevenueDistribution).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", converted: false }),
+    );
   });
 
   it("reads the currency from the address", async () => {

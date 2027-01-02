@@ -26,6 +26,10 @@ function database(env: Pick<Env, "DB">) {
 export interface NotificationPreferences {
   inApp: boolean;
   email: boolean;
+  /** What is mailed; the inbox keeps everything. */
+  emailScope: { teamIds: string[] | null; siteIds: string[] | null };
+  /** Empty for the language of the account. */
+  emailLocale: string;
   webPush: boolean;
   attention: {
     reportsCreateUnread: boolean;
@@ -37,6 +41,8 @@ export interface NotificationPreferences {
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   inApp: true,
   email: true,
+  emailScope: { teamIds: null, siteIds: null },
+  emailLocale: "",
   webPush: false,
   attention: {
     reportsCreateUnread: false,
@@ -62,6 +68,25 @@ function booleanOr(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
+/** Anything unreadable is nothing, never everything. */
+function idsOrAll(value: unknown): string[] | null {
+  if (value === undefined || value === null) return null;
+  return Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === "string")
+    : [];
+}
+
+function emailScopeOf(value: unknown): NotificationPreferences["emailScope"] {
+  if (value === undefined || value === null) {
+    return { teamIds: null, siteIds: null };
+  }
+  if (!isRecord(value) || Array.isArray(value)) {
+    return { teamIds: [], siteIds: [] };
+  }
+  const raw = value;
+  return { teamIds: idsOrAll(raw.teamIds), siteIds: idsOrAll(raw.siteIds) };
+}
+
 export function normalizeNotificationPreferences(
   input: unknown,
 ): NotificationPreferences {
@@ -73,6 +98,8 @@ export function normalizeNotificationPreferences(
   return {
     inApp: true,
     email: booleanOr(raw.email, defaults.email),
+    emailScope: emailScopeOf(raw.emailScope),
+    emailLocale: typeof raw.emailLocale === "string" ? raw.emailLocale : "",
     webPush: booleanOr(raw.webPush, defaults.webPush),
     attention: {
       reportsCreateUnread: booleanOr(
@@ -103,6 +130,14 @@ export function mergeNotificationPreferencesUpdate(
   return {
     inApp: true,
     email: booleanOr(updateInput.email, current.email),
+    emailScope:
+      updateInput.emailScope === undefined
+        ? current.emailScope
+        : emailScopeOf(updateInput.emailScope),
+    emailLocale:
+      typeof updateInput.emailLocale === "string"
+        ? updateInput.emailLocale.trim().slice(0, 64)
+        : current.emailLocale,
     webPush: current.webPush,
     attention: {
       reportsCreateUnread: booleanOr(

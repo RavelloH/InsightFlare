@@ -321,4 +321,30 @@ describe("planned team timeseries HTTP adapter", () => {
       expect(response.status).toBe(200);
     }
   });
+
+  it("returns HTTP 422 too_many_buckets when buckets exceed 2000", async () => {
+    const provider = reader();
+    const response = await handlePlannedTeamTimeseries(
+      request(
+        JSON.stringify({
+          timeRange: {
+            kind: "absolute",
+            from: "2026-08-01T00:00:00.000Z",
+            to: "2026-08-03T00:00:00.000Z",
+            timeZone: "UTC",
+          },
+          interval: "minute",
+        }),
+      ),
+      principal,
+      createTestProviderRegistry(provider),
+    );
+    expect(response.status).toBe(422);
+    const body = await response.json();
+    expect(ApiV1ErrorEnvelopeSchema.safeParse(body).success).toBe(true);
+    expect(body).toMatchObject({
+      error: { code: "too_many_buckets", retryable: false },
+    });
+    expect(provider).not.toHaveBeenCalled();
+  });
 });

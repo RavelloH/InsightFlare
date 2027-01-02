@@ -53,7 +53,8 @@ export interface LegacyEventRecord {
 export interface EventRecordV4 {
   v: 4;
   traceId?: string;
-  /** This new standalone fact has not emitted Analytics Engine at append. */
+  /** Only in WAL written up to v0.8, which copied events to Analytics Engine.
+   * Never written or read any more. */
   deferStandaloneAnalytics?: true;
   siteId: string;
   eventId: string;

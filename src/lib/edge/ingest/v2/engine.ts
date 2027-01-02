@@ -3,10 +3,7 @@ import {
   isEventEnvelopeV1,
   SERVER_EVENT_LIMITS,
 } from "@insightflare/sdk-core/protocol";
-import {
-  businessFingerprint,
-  resolveEventName,
-} from "@insightflare/sdk-core/registry";
+import { resolveEventName } from "@insightflare/sdk-core/registry";
 
 import type { DatabaseRuntime } from "@/lib/db";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
@@ -28,17 +25,23 @@ import {
 } from "@/lib/edge/utils";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
+import { dependencyKey } from "./deps";
 import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
 import { LogDoEffects } from "./effects";
 import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
+import { isEventRecordV4 } from "./lines";
 import { LogDoMaintenance } from "./maintenance";
 import { canApplyVisibility, canBufferSubmitLifecycle } from "./reducer";
 import {
+  classifyRevenueReplay,
+  type HotRevenueReplayCandidate,
   noteRevenueConflicts,
-  type RejectedRevenueReport,
+  parseRevenueBusiness,
+  type PendingWalRevenueFact,
+  resolveHotRevenueConflicts,
 } from "./revenue-conflicts";
 import type { AlarmStorage } from "./scheduler";
-import { peekLiveWalMeta, type WalStorage } from "./wal";
+import { peekLiveWalMeta, WalPlanReader, type WalStorage } from "./wal";
 
 export interface LogDoHost {
   siteId: string;
@@ -135,12 +138,8 @@ export class LogDoEngine {
   constructor(private readonly host: LogDoHost) {
     this.storageEngine = new LogDoStorageEngine(host.storage, host.abort);
     const effects = new LogDoEffects(this.storageEngine.realtime, {
-      env: host.env,
       sockets: host.sockets,
       report: (error) => host.report("effect", error),
-      get logger() {
-        return currentInvocationLogger();
-      },
     });
     this.maintenance = new LogDoMaintenance({
       storage: host.storage,
@@ -156,8 +155,6 @@ export class LogDoEngine {
       prepareEffects: (line, descriptions) =>
         effects.prepare(line, descriptions),
       prepareDependencyEffects: (events) => effects.prepareDependencies(events),
-      committedStandaloneAnalytics: (events) =>
-        effects.prepareCommittedStandalone(events)(),
       report: (kind, error) => {
         host.report(kind, error);
         if (kind === "fatal") host.abort(error);
@@ -218,29 +215,40 @@ export class LogDoEngine {
       const engine = this.storageEngine;
       const completions: Promise<unknown>[] = [];
       let duplicate = false;
-      const changed: RejectedRevenueReport[] = [];
+      const changed: HotRevenueReplayCandidate[] = [];
       const results = envelopes.flatMap((envelope) => {
         const known = engine.state.events.get(envelope.eventId);
         if (known) {
           duplicate = true;
-          // It never reaches the D1 check, so a changed amount is noted here.
-          if (
-            known.business !== undefined &&
-            envelope.systemId !== null &&
-            known.business !==
-              businessFingerprint(
-                envelope.systemId,
-                JSON.parse(envelope.properties),
-              )
-          )
+          // It never reaches the D1 check, so a revenue collision is noted here.
+          const replay = classifyRevenueReplay({
+            eventId: envelope.eventId,
+            existingBusiness: known.business,
+            incomingSystemId: envelope.systemId,
+            incomingPropertiesJson: envelope.properties,
+          });
+          if (replay.kind === "conflict") {
+            const localStatus = engine.state.quarantined.has(known.seq)
+              ? "quarantined"
+              : (known.importedClean === true ||
+                    known.seq <= engine.state.cursor) &&
+                  !known.waitingForVisit &&
+                  !engine.state.dependencies.has(
+                    dependencyKey("event", known.eventId),
+                  )
+                ? "flushed"
+                : "provisional";
             changed.push({
+              eventId: envelope.eventId,
               record: {
                 systemId: envelope.systemId,
                 eventDataJson: envelope.properties,
                 occurredAt: envelope.occurredAt,
               },
-              recordedEventId: envelope.eventId,
+              provisionalRecordedEventId: replay.recordedEventId,
+              localStatus,
             });
+          }
           return [{ eventId: envelope.eventId, durable: "wal" as const }];
         }
         // The synchronous prefix of maintenance.ingest appends before yielding.
@@ -251,13 +259,6 @@ export class LogDoEngine {
             r: {
               v: 4,
               ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
-              // Only /submit sends ordinary browser Standalone envelopes here.
-              // Optional approved identities do not make a Visit or prove a new insert.
-              ...(envelope.source === "browser" &&
-              envelope.systemId === null &&
-              envelope.visitId === null
-                ? { deferStandaloneAnalytics: true as const }
-                : {}),
               siteId: this.host.siteId,
               eventId: envelope.eventId,
               eventName: envelope.name,
@@ -293,13 +294,125 @@ export class LogDoEngine {
     return jsonResponse({ ok: true, results }, 202);
   }
 
+  /**
+   * Collects pending (unflushed, non-quarantined) WAL revenue facts whose
+   * business key overlaps any hot conflict candidate. Runs only on the
+   * conflict slow path (never on normal writes or identical hot replays).
+   */
+  private collectPendingWalRevenueFacts(
+    candidates: readonly HotRevenueReplayCandidate[],
+  ): {
+    candidates: HotRevenueReplayCandidate[];
+    pendingWalFacts: PendingWalRevenueFact[];
+  } {
+    const engine = this.storageEngine;
+    const state = engine.state;
+    const reader = new WalPlanReader(engine.walStorage);
+    const neededKeys = new Set<string>();
+    const isPendingEvent = (ev: {
+      eventId: string;
+      seq: number;
+      importedClean?: true;
+      waitingForVisit: boolean;
+    }) =>
+      !ev.importedClean &&
+      ev.seq > state.cursor &&
+      !state.quarantined.has(ev.seq) &&
+      !ev.waitingForVisit &&
+      !state.dependencies.has(dependencyKey("event", ev.eventId));
+
+    const enrichedCandidates = candidates.map((candidate) => {
+      const incoming = parseRevenueBusiness(
+        candidate.record.systemId,
+        candidate.record.eventDataJson,
+      );
+      if (incoming) neededKeys.add(incoming.key);
+
+      if (
+        candidate.localStatus !== "provisional" ||
+        candidate.provisionalRecordedEventId === null
+      )
+        return candidate;
+
+      const known = state.events.get(candidate.eventId);
+      if (!known || !isPendingEvent(known)) return candidate;
+      const line = reader.read(known.seq);
+      if (
+        line.k !== "ev" ||
+        !isEventRecordV4(line.r) ||
+        line.r.systemId === null
+      )
+        return candidate;
+      const knownBusiness = parseRevenueBusiness(
+        line.r.systemId,
+        line.r.eventDataJson,
+      );
+      if (!knownBusiness) return candidate;
+      neededKeys.add(knownBusiness.key);
+      return {
+        ...candidate,
+        provisionalBusiness: {
+          systemId: line.r.systemId,
+          key: knownBusiness.key,
+        },
+      };
+    });
+
+    if (neededKeys.size === 0) {
+      return { candidates: enrichedCandidates, pendingWalFacts: [] };
+    }
+
+    const pendingWalFacts: PendingWalRevenueFact[] = [];
+    for (const ev of state.events.values()) {
+      if (ev.business === undefined || !isPendingEvent(ev)) continue;
+      // Fast pre-filter: all revenue business fingerprints put the business key
+      // at index 0. Fall through to reading the WAL line if the shape differs.
+      const parsedFingerprint = JSON.parse(ev.business) as unknown;
+      if (
+        Array.isArray(parsedFingerprint) &&
+        typeof parsedFingerprint[0] === "string" &&
+        !neededKeys.has(parsedFingerprint[0])
+      )
+        continue;
+      const line = reader.read(ev.seq);
+      if (
+        line.k !== "ev" ||
+        !isEventRecordV4(line.r) ||
+        line.r.systemId === null
+      )
+        continue;
+      const parsed = parseRevenueBusiness(
+        line.r.systemId,
+        line.r.eventDataJson,
+      );
+      if (!parsed || !neededKeys.has(parsed.key)) continue;
+      pendingWalFacts.push({
+        seq: ev.seq,
+        eventId: ev.eventId,
+        systemId: line.r.systemId,
+        businessKey: parsed.key,
+        fingerprint: parsed.fingerprint,
+      });
+    }
+    pendingWalFacts.sort((a, b) => a.seq - b.seq);
+    return { candidates: enrichedCandidates, pendingWalFacts };
+  }
+
   /** Best effort, like the note itself: the events are already accepted. */
   private async noteChangedReplays(
-    changed: readonly RejectedRevenueReport[],
+    changed: readonly HotRevenueReplayCandidate[],
   ): Promise<void> {
     try {
+      const { candidates, pendingWalFacts } =
+        this.collectPendingWalRevenueFacts(changed);
       const { db, sitePk } = await this.host.resolveDatabase();
-      await noteRevenueConflicts(db, sitePk, changed);
+      const confirmed = await resolveHotRevenueConflicts(
+        db,
+        sitePk,
+        candidates,
+        pendingWalFacts,
+      );
+      await noteRevenueConflicts(db, sitePk, confirmed);
     } catch {
       currentInvocationLogger()?.warn("do.logdo.revenue_conflict_not_noted", {
         conflicts: changed.length,
@@ -455,7 +568,7 @@ export class LogDoEngine {
         return { completion: this.reconcile().then(response) };
       }
       // No-op lifecycle reports have neither a durable business change nor
-      // an AE/WS effect. Keep cold active records on the normal path: the
+      // a WS effect. Keep cold active records on the normal path: the
       // compact directory cannot prove their visibility timestamps.
       if (input.k === "vis" || (input.k === "leave" && !input.r.performance)) {
         const visit = engine.state.visits.get(input.r.visitId);

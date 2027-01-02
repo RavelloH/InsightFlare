@@ -6,6 +6,7 @@ import {
   executeApiV1Query,
 } from "@/lib/api-v1/analytics/query-application";
 import type { AnalyticsFilterValuesData } from "@/lib/api-v1/contract/wire";
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import type { ApiV1CanonicalResult } from "@/lib/edge/analytics/application/query-operation-map";
 import { canonicalQueryOperationFor } from "@/lib/edge/analytics/application/query-operation-map";
@@ -15,6 +16,7 @@ import {
   EMPTY_FILTER_DOCUMENT,
   type QueryOperation,
   siteQueryContext,
+  teamQueryContext,
 } from "@/lib/edge/analytics/contract";
 import { InvalidCursorError } from "@/lib/pagination";
 
@@ -547,5 +549,163 @@ describe("API v1 query application adapter", () => {
       );
       expect(result).toMatchObject({ ok: true, value: entry.expected });
     }
+  });
+
+  it("preserves too-many-buckets domain errors only for the five intended non-comparison time-series operations", async () => {
+    const wideTime = createQueryTime(
+      Date.parse("2026-08-01T00:00:00.000Z"),
+      Date.parse("2026-08-03T00:00:00.000Z"),
+      "UTC",
+      Date.parse("2026-08-03T00:00:00.000Z"),
+    );
+    const teamContext = teamQueryContext("team-1", "api-v1", ["site-1"]);
+    const intendedOperations = [
+      {
+        operation: "site.analytics.timeseries" as const,
+        queryContext: context,
+        query: {
+          context,
+          time: wideTime,
+          filters: EMPTY_FILTER_DOCUMENT,
+          interval: "minute",
+        },
+      },
+      {
+        operation: "team.analytics.timeseries" as const,
+        queryContext: teamContext,
+        query: {
+          context: teamContext,
+          time: wideTime,
+          filters: EMPTY_FILTER_DOCUMENT,
+          interval: "minute",
+        },
+      },
+      {
+        operation: "site.analytics.goalTimeseries" as const,
+        queryContext: context,
+        query: {
+          context,
+          time: wideTime,
+          filters: EMPTY_FILTER_DOCUMENT,
+          goalId: "goal-1",
+          interval: "minute",
+        },
+      },
+      {
+        operation: "site.analytics.performanceTimeseries" as const,
+        queryContext: context,
+        query: {
+          context,
+          time: wideTime,
+          filters: EMPTY_FILTER_DOCUMENT,
+          interval: "minute",
+        },
+      },
+      {
+        operation: "site.analytics.eventsTimeseries" as const,
+        queryContext: context,
+        query: {
+          context,
+          time: wideTime,
+          filters: EMPTY_FILTER_DOCUMENT,
+          interval: "minute",
+        },
+      },
+    ];
+
+    for (const entry of intendedOperations) {
+      const registry = new AnalyticsProviderRegistry().register(
+        canonicalQueryOperationFor(entry.operation),
+        {
+          execute: async () => ({ value: {} }),
+        } as never,
+      );
+      const result = await executeApiV1Query(
+        undefined,
+        {
+          operation: entry.operation,
+          context: entry.queryContext,
+          query: entry.query as never,
+          executor: createAnalyticsQueryRuntime(registry),
+        },
+        {},
+      );
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          kind: "domain-error",
+          error: { kind: "range-not-supported", reason: "too-many-buckets" },
+        },
+      });
+    }
+
+    const detailRegistry = new AnalyticsProviderRegistry().register(
+      canonicalQueryOperationFor("site.analytics.eventTypeDetail"),
+      {
+        execute: async () => ({ value: {} }),
+      } as never,
+    );
+    const detailResult = await executeApiV1Query(
+      undefined,
+      {
+        operation: "site.analytics.eventTypeDetail",
+        context,
+        query: {
+          context,
+          time: wideTime,
+          filters: EMPTY_FILTER_DOCUMENT,
+          eventName: "signup",
+          interval: "minute",
+        } as never,
+        executor: createAnalyticsQueryRuntime(detailRegistry),
+      },
+      {},
+    );
+    expect(detailResult).toEqual({
+      ok: false,
+      error: {
+        kind: "operation-not-allowed",
+        operation: "site.analytics.eventTypeDetail",
+      },
+    });
+
+    const tooWideRegistry = new AnalyticsProviderRegistry().register(
+      canonicalQueryOperationFor("site.analytics.timeseries"),
+      {
+        execute: async () => {
+          throw new AnalyticsProviderDomainError({
+            kind: "range-not-supported",
+            reason: "too-wide",
+          });
+        },
+      } as never,
+    );
+    const tooWideResult = await executeApiV1Query(
+      undefined,
+      {
+        operation: "site.analytics.timeseries",
+        context,
+        query: {
+          context,
+          time: createQueryTime(
+            Date.parse("2026-08-01T00:00:00.000Z"),
+            Date.parse("2026-08-02T00:00:00.000Z"),
+            "UTC",
+            Date.parse("2026-08-02T00:00:00.000Z"),
+          ),
+          filters: EMPTY_FILTER_DOCUMENT,
+          interval: "hour",
+        },
+        executor: createAnalyticsQueryRuntime(tooWideRegistry),
+      },
+      {},
+    );
+    expect(tooWideResult).toEqual({
+      ok: false,
+      error: {
+        kind: "operation-not-allowed",
+        operation: "site.analytics.timeseries",
+      },
+    });
   });
 });

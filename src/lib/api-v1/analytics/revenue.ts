@@ -80,7 +80,12 @@ export function handlePlannedSiteRevenueTimeseries(
     {},
     {},
     {
-      query: reportQuery,
+      query: (input) => ({
+        ...reportQuery(input),
+        // The points need the visitors of each bucket and nothing else.
+        bucketVisitors: true,
+        amountsOnly: true,
+      }),
       result: (value, { interval }) =>
         response(projectRevenueTimeseries(value as RevenueReport, interval)),
     },

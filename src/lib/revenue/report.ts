@@ -1,5 +1,6 @@
 import { currencyExponent } from "@insightflare/sdk-core/currencies";
 
+import type { VisitorIdentity } from "@/lib/dashboard/visitor-identity";
 import type { PaginationMeta } from "@/lib/pagination";
 
 /**
@@ -13,6 +14,13 @@ export const REVENUE_DIMENSIONS = [
   "channel",
   "referrer",
   "campaign",
+  "utmSource",
+  "utmMedium",
+  "utmContent",
+  "utmTerm",
+  "entryPage",
+  "purchasePage",
+  "hostname",
   "country",
   "device",
   "kind",
@@ -75,6 +83,10 @@ export interface RevenuePoint {
   readonly grossMinor: string;
   readonly refundsMinor: string;
   readonly orders: number;
+  /** Distinct visitors with an order in this bucket. */
+  readonly buyers: number;
+  /** Those with an order that is not a renewal. */
+  readonly conversionBuyers: number;
 }
 
 export interface RevenueCurrencyReport {
@@ -88,6 +100,10 @@ export interface RevenueCurrencyReport {
   readonly averageOrderValueMinor: string | null;
   /** Distinct visitors with an order in this currency. */
   readonly buyers: number;
+  /** Those with an order that is not a renewal, as the conversion rate counts. */
+  readonly conversionBuyers: number;
+  /** Orders without a visitor ID, which no buyer count includes. */
+  readonly ordersWithoutVisitor: number;
   /** Orders by how they are connected to a visitor. */
   readonly identity: Readonly<Record<RevenueIdentity, number>>;
   /** Buckets with a purchase or refund, in order. */
@@ -122,6 +138,8 @@ export interface RevenueReporting {
 }
 
 export interface RevenueReport {
+  /** Added by the dashboard. */
+  readonly visitorIdentity?: VisitorIdentity;
   readonly reporting: RevenueReporting;
   /**
    * Start of each trend bucket; `points` refer to them by index. Without an
@@ -133,6 +151,8 @@ export interface RevenueReport {
    * events, because then only visitors with such an event are left.
    */
   readonly visitors: number | null;
+  /** Visitors of each trend bucket, comparable like `visitors`. */
+  readonly bucketVisitors: readonly number[] | null;
   /**
    * Most orders first. After a conversion, any other currency holds the orders
    * without a rate, in their own currency.
@@ -215,10 +235,11 @@ export interface RevenueOrdersPage {
   readonly pagination: PaginationMeta;
 }
 
-/** Gross of one value; buckets without a purchase are left out. */
+/** Amounts of one value; buckets without a purchase or refund are left out. */
 export interface RevenueValuePoint {
   readonly bucket: number;
   readonly grossMinor: string;
+  readonly refundsMinor: string;
 }
 type WithPoints<T> = T & { readonly points: readonly RevenueValuePoint[] };
 
@@ -291,10 +312,16 @@ export function buildRevenueReport(
       readonly identity: RevenueIdentity | null;
       /** Visitors whose first order in the currency is in this group. */
       readonly buyers: number;
+      readonly conversionBuyers: number;
+      readonly ordersWithoutVisitor: number;
+      /** As the two above, counted once in each bucket. */
+      readonly bucketBuyers: number;
+      readonly bucketConversionBuyers: number;
     }
   >,
   timestamps: readonly number[],
   visitors: number | null,
+  bucketVisitors: readonly number[] | null,
   diagnostics: RevenueDiagnosticCounts | null,
   reporting: RevenueReporting,
 ): RevenueReport {
@@ -303,8 +330,11 @@ export function buildRevenueReport(
     {
       total: Totals;
       buckets: Map<number, Totals>;
+      bucketBuyers: Map<number, { buyers: number; conversionBuyers: number }>;
       identity: Record<RevenueIdentity, number>;
       buyers: number;
+      conversionBuyers: number;
+      ordersWithoutVisitor: number;
     }
   >();
   for (const group of groups) {
@@ -313,14 +343,25 @@ export function buildRevenueReport(
       entry = {
         total: new Totals(),
         buckets: new Map(),
+        bucketBuyers: new Map(),
         identity: { visit: 0, direct: 0, missing: 0, none: 0 },
         buyers: 0,
+        conversionBuyers: 0,
+        ordersWithoutVisitor: 0,
       };
       currencies.set(group.currency, entry);
     }
     entry.total.add(group);
     entry.buyers += group.buyers;
+    entry.conversionBuyers += group.conversionBuyers;
+    entry.ordersWithoutVisitor += group.ordersWithoutVisitor;
     totalsFor(entry.buckets, group.bucket).add(group);
+    const people = entry.bucketBuyers.get(group.bucket);
+    entry.bucketBuyers.set(group.bucket, {
+      buyers: (people?.buyers ?? 0) + group.bucketBuyers,
+      conversionBuyers:
+        (people?.conversionBuyers ?? 0) + group.bucketConversionBuyers,
+    });
     if (group.fact === "purchase" && group.identity)
       entry.identity[group.identity] += group.facts;
   }
@@ -328,30 +369,35 @@ export function buildRevenueReport(
     reporting,
     timestamps,
     visitors,
+    bucketVisitors,
     currencies: [...currencies]
       .sort(
         ([a, left], [b, right]) =>
           right.total.orders - left.total.orders || byText(a, b),
       )
-      .map(([currency, { total, buckets, identity, buyers }]) => ({
-        currency,
-        exponent: currencyExponent(currency),
-        ...total.row(),
-        refunds: total.refunds,
-        averageOrderValueMinor: total.orders
-          ? divideHalfUp(total.gross, BigInt(total.orders))
-          : null,
-        buyers,
-        identity,
-        points: [...buckets]
-          .sort(([a], [b]) => a - b)
-          .map(([bucket, totals]) => ({
-            bucket,
-            grossMinor: totals.gross.toString(),
-            refundsMinor: totals.refunded.toString(),
-            orders: totals.orders,
-          })),
-      })),
+      .map(([currency, entry]) => {
+        const { total, buckets, bucketBuyers, identity, ...people } = entry;
+        return {
+          currency,
+          exponent: currencyExponent(currency),
+          ...total.row(),
+          refunds: total.refunds,
+          averageOrderValueMinor: total.orders
+            ? divideHalfUp(total.gross, BigInt(total.orders))
+            : null,
+          ...people,
+          identity,
+          points: [...buckets]
+            .sort(([a], [b]) => a - b)
+            .map(([bucket, totals]) => ({
+              bucket,
+              grossMinor: totals.gross.toString(),
+              refundsMinor: totals.refunded.toString(),
+              orders: totals.orders,
+              ...bucketBuyers.get(bucket)!,
+            })),
+        };
+      }),
     diagnostics,
   };
 }
@@ -445,15 +491,21 @@ export function buildRevenueBreakdownTrend(
     row: Row;
     groups: readonly (RevenueFactGroup & { readonly bucket: number })[];
   }) => {
-    const buckets = new Map<number, bigint>();
-    for (const { fact, bucket, amount } of members)
-      if (fact === "purchase")
-        buckets.set(bucket, (buckets.get(bucket) ?? 0n) + amount);
+    const buckets = new Map<number, Record<"purchase" | "refund", bigint>>();
+    for (const { fact, bucket, amount } of members) {
+      const sums = buckets.get(bucket) ?? { purchase: 0n, refund: 0n };
+      sums[fact] += amount;
+      buckets.set(bucket, sums);
+    }
     return {
       ...row,
       points: [...buckets]
         .sort(([a], [b]) => a - b)
-        .map(([bucket, gross]) => ({ bucket, grossMinor: gross.toString() })),
+        .map(([bucket, { purchase, refund }]) => ({
+          bucket,
+          grossMinor: purchase.toString(),
+          refundsMinor: refund.toString(),
+        })),
     };
   };
   return {

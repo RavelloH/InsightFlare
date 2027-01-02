@@ -67,7 +67,9 @@ export function projectRevenueSummary(report: RevenueReport) {
             ? null
             : Number(entry.refundsMinor) / Number(entry.grossMinor),
         buyers: entry.buyers,
-        conversionRate: visitors ? entry.buyers / visitors : null,
+        conversionBuyers: entry.conversionBuyers,
+        conversionRate: visitors ? entry.conversionBuyers / visitors : null,
+        ordersWithoutVisitor: entry.ordersWithoutVisitor,
         orderLinks: entry.identity,
       })),
       diagnostics: diagnostics && {
@@ -105,6 +107,8 @@ export function projectRevenueTimeseries<Interval extends string>(
               grossMinor = "0",
               refundsMinor = "0",
               orders = 0,
+              buyers = 0,
+              conversionBuyers = 0,
             } = points.get(bucket) ?? {};
             return {
               timestamp: iso(timestamp),
@@ -112,6 +116,9 @@ export function projectRevenueTimeseries<Interval extends string>(
               refundsMinor,
               netMinor: String(BigInt(grossMinor) - BigInt(refundsMinor)),
               orders,
+              buyers,
+              conversionBuyers,
+              visitors: report.bucketVisitors?.[bucket] ?? null,
             };
           }),
         };

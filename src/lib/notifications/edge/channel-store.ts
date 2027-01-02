@@ -60,6 +60,12 @@ export interface NotificationChannelScope {
 
 export type NotificationChannelDisclosure = "alert" | "summary" | "full";
 
+export interface NotificationLastDelivery {
+  status: "accepted" | "failed" | "unknown";
+  /** When it was tried, in seconds. */
+  at: number;
+}
+
 export interface NotificationChannel {
   id: string;
   owner: NotificationChannelOwner;
@@ -76,6 +82,8 @@ export interface NotificationChannel {
   rules: Array<{ id: string; name: string }>;
   createdAt: number;
   updatedAt: number;
+  /** Only given when channels are listed. */
+  lastDelivery?: NotificationLastDelivery | null;
 }
 
 export interface NotificationChannelInput {
@@ -86,16 +94,6 @@ export interface NotificationChannelInput {
   locale?: unknown;
   timeZone?: unknown;
   disclosure?: unknown;
-}
-
-export function notificationChannelsEnabled(env: Env): boolean {
-  return env.INSIGHTFLARE_NOTIFICATION_CHANNELS === "1";
-}
-
-export function requireNotificationChannelsEnabled(env: Env): void {
-  if (!notificationChannelsEnabled(env)) {
-    throw new Error("Notification channels are not enabled");
-  }
 }
 
 function database(env: Env) {
@@ -252,7 +250,7 @@ function selection(value: unknown, field: string): string[] | null {
   return [...new Set(value as string[])];
 }
 
-async function scopeForWrite(
+export async function scopeForWrite(
   env: Env,
   actor: Actor,
   owner: NotificationChannelOwner,
@@ -350,13 +348,13 @@ export async function createNotificationChannel(
   owner: NotificationChannelOwner,
   input: NotificationChannelInput & { provider?: unknown },
 ): Promise<NotificationChannel> {
-  requireNotificationChannelsEnabled(env);
   if (!(await canManage(env, actor, owner))) throw new Error("Forbidden");
   if (!isNotificationChannelProvider(input.provider)) {
     throw new Error("Invalid notification channel provider");
   }
   // People already get emails at their own address; this one is not verified.
-  if (input.provider === "email" && !("teamId" in owner)) {
+  // Email belongs to teams only, and Bark to a person's own device.
+  if (input.provider === ("teamId" in owner ? "bark" : "email")) {
     throw new Error("Invalid notification channel provider");
   }
   const existing = await listNotificationChannels(env, actor, owner);
@@ -423,6 +421,8 @@ export async function readChannelForSending(env: Env, channelId: string) {
     row && {
       teamId: row.teamId,
       userId: row.userId,
+      name: row.name,
+      provider: row.provider,
       enabled: row.enabled === 1,
       targetVersion: row.targetVersion,
       ...readScope(row.scopeJson),
@@ -455,8 +455,6 @@ export async function updateNotificationChannel(
 
   let configValues = {};
   if (input.config !== undefined) {
-    // Turning channels off must still allow disabling and renaming them.
-    requireNotificationChannelsEnabled(env);
     if (!isNotificationChannelProvider(row.provider)) {
       throw new Error("Invalid notification channel provider");
     }
@@ -546,7 +544,6 @@ export async function testNotificationChannel(
   actor: Actor,
   channelId: string,
 ): Promise<NotificationSendResult> {
-  requireNotificationChannelsEnabled(env);
   const row = await requireManageable(env, actor, channelId);
   const config = await savedConfig(env, row);
   if (!config) {
@@ -618,7 +615,7 @@ export async function listSendingChannels(
   teamId: string,
   channelIds: readonly string[],
 ): Promise<SendingChannel[]> {
-  if (!notificationChannelsEnabled(env) || channelIds.length === 0) return [];
+  if (channelIds.length === 0) return [];
   const rows = channelRows();
   const matching = filter(
     rows,
@@ -651,7 +648,6 @@ export async function listPersonalSendingChannels(
   userIds: readonly string[],
 ): Promise<Map<string, SendingChannel[]>> {
   const found = new Map<string, SendingChannel[]>();
-  if (!notificationChannelsEnabled(env)) return found;
   for (let offset = 0; offset < userIds.length; offset += 90) {
     const rows = channelRows();
     const matching = filter(

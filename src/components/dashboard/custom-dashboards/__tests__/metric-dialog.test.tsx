@@ -349,7 +349,7 @@ describe("writing out a figure", () => {
     await choose(copy.condition, "lte");
     await type(copy.value, "3200");
     expect(said().textContent).toBe(
-      "Different account_id, only Latest remaining ≤ 3200",
+      "Unique account_id, only Latest remaining ≤ 3200",
     );
     // What was compared is what is added up next, and the other way round.
     await choose(copy.keep, "count");
@@ -395,11 +395,11 @@ describe("writing out a figure", () => {
     ).toEqual(expect.not.arrayContaining(["gt"]));
     expect(metric().each!.reach!.operator).toBe("is");
     await choose(copy.value, "paid");
-    expect(said().textContent).toBe("Different orderId, only Latest to = paid");
+    expect(said().textContent).toBe("Unique orderId, only Latest to = paid");
     await choose(copy.condition, "present");
     expect(all(`[aria-label="${copy.value}"]`)).toHaveLength(0);
     await choose(copy.groupBy, "/to");
-    expect(said().textContent).toBe("Different orderId by Latest to");
+    expect(said().textContent).toBe("Unique orderId by Latest to");
     // The highest of texts is nothing to choose.
     await choose(copy.keep, "max");
     expect(metric().each!.reach!.operator).toBe("is");

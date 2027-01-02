@@ -10,6 +10,11 @@ import {
   extractApiKeyToken,
 } from "@/lib/edge/auth/api-key-auth";
 import { parseApiKey } from "@/lib/edge/auth/api-key-store";
+import {
+  type InvocationLogData,
+  type InvocationLogger,
+  safeErrorLogData,
+} from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import { parseProtocolJson } from "@/lib/oauth/json";
@@ -27,7 +32,14 @@ import {
 } from "./analytics";
 import { boundedMcpCanvasCardReceipt } from "./canvas-card-wire";
 import { argumentSchema } from "./contract";
-import { describeMcpError } from "./errors";
+import {
+  classifyMcpFailure,
+  describeMcpError,
+  isMcpServerErrorCode,
+  type McpFailureEvent,
+  type McpFailureReporter,
+  type McpFailureStage,
+} from "./errors";
 import {
   discoveryScopes,
   type Extra,
@@ -37,6 +49,43 @@ import {
 } from "./operations";
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
+
+export {
+  classifyMcpFailure,
+  isMcpServerErrorCode,
+  type McpFailureEvent,
+  type McpFailureReporter,
+  type McpFailureStage,
+};
+
+const KNOWN_MCP_TOOLS: ReadonlySet<string> = new Set(Object.keys(schemas));
+
+function normalizeLoggedMcpTool(tool: string | undefined): string | undefined {
+  if (tool === undefined) return undefined;
+  return KNOWN_MCP_TOOLS.has(tool) ? tool : "unknown";
+}
+
+export function createMcpFailureLogger(
+  logger: InvocationLogger | undefined,
+): McpFailureReporter {
+  return (event) => {
+    if (!logger) return;
+    const tool = normalizeLoggedMcpTool(event.tool);
+    const fields: InvocationLogData = {
+      ...(tool !== undefined ? { tool } : {}),
+      errorCode: event.errorCode,
+      stage: event.stage,
+    };
+    if (event.severity === "error") {
+      logger.error("mcp.tool.failed", {
+        ...(event.error !== undefined ? safeErrorLogData(event.error) : {}),
+        ...fields,
+      });
+    } else {
+      logger.warn("mcp.client_rejected", fields);
+    }
+  };
+}
 
 function isDashboardResourceCall(tool: unknown, args: unknown) {
   if (!args || typeof args !== "object") return false;
@@ -53,8 +102,22 @@ export async function mcp(
   env: Env,
   store: UserOAuthStore,
   issuer: string,
-  failed: () => void,
+  failed: McpFailureReporter,
 ) {
+  let reportedFailure = false;
+  const reportFailure = (
+    event: Omit<McpFailureEvent, "severity"> & {
+      readonly severity?: "error" | "warn";
+    },
+  ) => {
+    reportedFailure = true;
+    failed({
+      ...event,
+      severity:
+        event.severity ??
+        (isMcpServerErrorCode(event.errorCode) ? "error" : "warn"),
+    });
+  };
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const token = extractApiKeyToken(request);
@@ -163,11 +226,15 @@ export async function mcp(
       ...needed.flatMap(requiredScopes),
     ]);
     if (combined.size > new Set(principal.scopes).size) {
-      failed();
-      if (
+      const dynamicDenied =
         principal.kind === "oauth-user" &&
-        principal.authorizationModel === "dynamic"
-      )
+        principal.authorizationModel === "dynamic";
+      reportFailure({
+        tool,
+        errorCode: dynamicDenied ? "permission_denied" : "insufficient_scope",
+        stage: "authorization",
+      });
+      if (dynamicDenied)
         return Response.json(
           {
             error: "permission_denied",
@@ -201,8 +268,16 @@ export async function mcp(
           new GrantAccessResolver(store.db, principal),
           request.signal,
           issuer,
+          reportFailure,
         )
-      : toolsFor(env, principal, request.signal);
+      : toolsFor(
+          env,
+          principal,
+          request.signal,
+          undefined,
+          undefined,
+          reportFailure,
+        );
   let reachedTool = false;
   const handler = createMcpHandler(
     () => {
@@ -284,6 +359,14 @@ export async function mcp(
                 args,
                 argumentSchema,
               );
+              const classification = classifyMcpFailure(error, diagnostic.code);
+              reportFailure({
+                tool: name,
+                errorCode: classification.errorCode,
+                stage: classification.stage,
+                severity: classification.severity,
+                error,
+              });
               if (
                 isDashboardResourceCall(name, args) &&
                 diagnostic.code !== "conflict" &&
@@ -338,7 +421,11 @@ export async function mcp(
         status: response.status,
         headers: response.headers,
       });
-    failed();
+    reportFailure({
+      tool: typeof tool === "string" ? tool : undefined,
+      errorCode: "response_too_large",
+      stage: "response_body",
+    });
     return Response.json(
       {
         jsonrpc: "2.0",
@@ -398,7 +485,12 @@ export async function mcp(
         });
         const headers = new Headers(response.headers);
         headers.delete("content-length");
-        failed();
+        reportFailure({
+          tool,
+          errorCode: diagnostic.code,
+          stage: "input_validation",
+          error: validation.error,
+        });
         return new Response(
           event
             ? body.slice(0, event.index) +
@@ -411,13 +503,28 @@ export async function mcp(
       }
     }
     if (
-      response.status >= 400 ||
-      envelope?.error ||
-      envelope?.result?.isError === true
+      !reportedFailure &&
+      (response.status >= 400 ||
+        envelope?.error ||
+        envelope?.result?.isError === true)
     )
-      failed();
+      reportFailure({
+        tool: typeof tool === "string" ? tool : undefined,
+        errorCode:
+          response.status >= 500
+            ? "unavailable"
+            : envelope?.result?.isError === true
+              ? "invalid_params"
+              : "protocol_error",
+        stage: "protocol",
+      });
   } catch {
-    if (response.status >= 400) failed();
+    if (!reportedFailure && response.status >= 400)
+      reportFailure({
+        tool: typeof tool === "string" ? tool : undefined,
+        errorCode: response.status >= 500 ? "unavailable" : "protocol_error",
+        stage: "protocol",
+      });
   }
   return new Response(bytes, {
     status: response.status,

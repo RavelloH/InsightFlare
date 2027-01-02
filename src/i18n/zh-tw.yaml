@@ -172,6 +172,8 @@ common:
   sitesFiltered: "已篩選 {active} / {total} 個網站"
   cumulativeTraffic: 全部週期累計流量
   cumulativeEvents: 全部週期累計事件
+  excludeEuVisitors: '排除'
+
 ranges:
   last30m: 30分鐘
   last1h: 1小時
@@ -1714,6 +1716,9 @@ attribution:
     baidu: "百度推廣"
     yandex: "Yandex Direct"
     none: "非廣告點擊"
+  identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），轉換只能歸因到當天的造訪。'
+  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的轉換只能歸因到當天的造訪。'
+
 sessionPaths:
   title: "路徑"
   subtitle: "查看訪客在一次工作階段中先後造訪的頁面和觸發的事件。"
@@ -2108,12 +2113,30 @@ revenue:
   cumulative: "累計收入"
   viewRevenue: "收入"
   viewComposition: "構成"
+  compositionMeasure: '組成金額'
+  cumulativeNet: '累計淨收入'
+  distribution: "訂單金額分布"
+  distributionP50: "P50：一半訂單不超過"
+  distributionP90: "P90：90% 訂單不超過"
+  distributionNote: "按每筆訂單的實付金額（{currency}，未扣退款）統計。分位數取範圍內全部訂單的最近秩。"
+  utmSource: "UTM 來源"
+  utmMedium: "UTM 媒介"
+  utmContent: "UTM 內容"
+  utmTerm: "UTM 關鍵字"
+  entryPage: "入口頁"
+  purchasePage: "購買頁"
+  hostname: "網域"
   compositionBy: "構成維度"
   otherSeries: "其他"
   cumulativeGross: "累計購買總額"
   cumulativeOrders: "累計訂單數"
   conversionRate: "轉換率"
-  conversionDetail: "{visitors} 位訪客中有 {buyers} 位下單"
+  viewMetrics: '指標'
+  buyers: '買家數'
+  netRevenuePerVisitor: '訪客均淨收入'
+  refundRate: '退款金額比例'
+  conversionDetail: '{visitors} 位訪客中有 {buyers} 位下單（不含續訂）'
+  ordersWithoutVisitor: '{count} 筆訂單沒有訪客識別碼'
   revenuePerVisitor: "每訪客收入"
   revenuePerVisitorShort: "每訪客"
   revenuePerVisitorDetail: "購買總額除以全部訪客數"
@@ -2149,6 +2172,9 @@ revenue:
       title: "回報退款"
       description: "退款完成後傳送 @refund，支援部分退款。"
       usage: "orderId 和幣別需與原購買一致，每筆退款使用不同的 refundId。無需提供造訪 ID，來源取自原購買。"
+  identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），隔天再來會算作新訪客，買家數、轉換率和訪客均收入會有偏差。'
+  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們隔天再來會算作新訪客，買家數、轉換率和訪客均收入會有偏差。'
+
 goals:
   title: 目標分析
   subtitle: 使用一個可重複使用的事件或頁面條件衡量轉換。
@@ -2393,7 +2419,7 @@ retention:
   countByUser: '依登入使用者'
   emptyUserHint: '僅統計帶有 user ID 的記錄，可透過 identify() 回報。'
   identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），無法辨識跨天回訪。依登入使用者統計不受影響。'
-  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的跨天回訪無法辨識，會拉低留存率。可篩選 geo.isEU 為 false 排除。'
+  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的跨天回訪無法辨識，會拉低留存率。'
   dailyIdMark: '（按天識別）'
 geo:
   title: 位置分析
@@ -3484,10 +3510,8 @@ notificationCenter:
   severityFilterLabel: 嚴重程度
   allTypes: 全部型別
   allSeverities: 全部嚴重程度
-  preferencesTitle: 通知偏好
-  preferencesDescription: 這些設定控制郵件投遞，以及哪些訊息會保持未讀以提醒關注。
-  emailNotificationsLabel: 郵件通知
-  emailNotificationsDescription: 規則觸發時傳送郵件。
+  preferencesTitle: "未讀設定"
+  preferencesDescription: "選擇哪些站內訊息保持未讀。"
   reportsUnreadLabel: 報告保持未讀
   reportsUnreadDescription: 報告建立後保持未讀狀態。
   milestonesUnreadLabel: 里程碑保持未讀
@@ -4008,7 +4032,12 @@ teamManagement:
     recipientPresetLabel: 預設
     customRecipientsEmpty: 未選擇接收人
     noTeamMembers: 目前沒有可選團隊成員。
+    teamChannels: "團隊管道"
+    teamChannelsHint: "同時傳送到這些管道。"
+    channelWithoutSite: "此管道的範圍不包含所選網站"
+    newChannel: "建立管道"
     recipientKinds:
+      channels: "僅管道"
       preset: 預設
       custom: 自訂
     scheduleKinds:
@@ -5059,7 +5088,7 @@ systemSettings:
   subtitle: 管理目前 InsightFlare 例項的全站設定。
   guide: 教程
   analyticsEngineTitle: 分析引擎
-  analyticsEngineDescription: 設定用於讀取請求觀測、系統效能以及未來流量與事件分析資料的 Cloudflare 憑證。
+  analyticsEngineDescription: 設定用於讀取請求觀測和系統效能資料的 Cloudflare 憑證。
   analyticsEngineAccountIdLabel: Cloudflare Account ID
   analyticsEngineApiTokenLabel: Cloudflare API Token
   analyticsEngineApiTokenPlaceholder: 檢視教程以取得 Cloudflare API Token
@@ -5081,7 +5110,7 @@ systemSettings:
   analyticsEngineGuideDescription: 分析引擎需要 Cloudflare 帳號資訊和一個可讀取 Analytics Engine 的 API Token。
   analyticsEngineGuideSteps:
     - 開啟 Cloudflare Dashboard，進入目標帳號並複製 Account ID。
-    - 在 Workers & Pages 中啟用 Analytics Engine；請求、流量、事件與呼叫指標（Invocation Metrics）四個資料集會隨部署自動建立並繫結。
+    - 在 Workers & Pages 中啟用 Analytics Engine；請求與呼叫指標（Invocation Metrics）兩個資料集會隨部署自動建立並繫結。
     - 前往 My Profile → API Tokens，建立 Custom token。
     - 為 Token 新增 Account Analytics 讀取權限，並限制到目前帳號。
     - 儲存後複製 Token，回到這裡填寫 Account ID 和 API Token。
@@ -7887,3 +7916,114 @@ customAnalyses:
     feature: "功能鍵"
     content: "內容鍵"
     resultCount: "結果數"
+
+notificationChannels:
+  emailChannel:
+    defaultTag: "預設"
+    editTitle: "編輯郵件管道"
+    dialogDescription: "郵件寄到你的帳戶信箱。"
+    accountLanguage: "跟隨帳戶語言"
+    notConfigured: "系統郵件尚未設定"
+    testSent: "測試郵件已交給郵件服務"
+  title: "通知管道"
+  subtitle: "將規則發現的內容傳送到聊天工具、Webhook 等位置。"
+  add: "新增管道"
+  empty: "還沒有管道。"
+  loadFailed: "通知管道載入失敗"
+  createTitle: "新增通知管道"
+  editTitle: "編輯通知管道"
+  dialogDescription: "儲存的位址和金鑰會加密，之後不再顯示。"
+  nameLabel: "名稱"
+  nameRequired: "請輸入名稱"
+  platformLabel: "平台"
+  optional: "選填"
+  keepHint: "欄位留空表示保留已儲存的值。"
+  clearSaved: "移除已儲存的值"
+  scopeLabel: "網站"
+  scopeDescription: "此管道只接收這些網站的內容。"
+  allSites: "全部網站"
+  siteCount: "{count} 個網站"
+  personalSubtitle: "將規則通知你的內容傳送到自己的聊天工具和 Webhook。"
+  teamsLabel: "團隊"
+  teamsDescription: "此管道只接收這些團隊的內容。"
+  allTeams: "全部團隊（含之後加入的）"
+  teamCount: "{count} 個團隊"
+  unavailableSite: "無法使用的網站"
+  teamsRequired: "請至少選擇一個團隊"
+  languageLabel: "訊息語言"
+  disclosureLabel: "訊息詳細程度"
+  enabledLabel: "啟用"
+  create: "新增"
+  save: "儲存"
+  confirm: "確認並儲存"
+  confirmTarget: "這會改變 {count} 條規則的傳送目標。再次儲存以確認。"
+  saved: "管道已儲存"
+  saveFailed: "管道儲存失敗"
+  changedElsewhere: "管道已在別處修改，請重新開啟後再試。"
+  tooMany: "無法新增更多管道"
+  invalidField: "請檢查欄位：{field}"
+  edit: "編輯"
+  delete: "刪除"
+  deleteConfirm: "刪除管道 {name}？"
+  deleted: "管道已刪除"
+  deleteFailed: "管道刪除失敗"
+  inUse: "仍有規則使用此管道"
+  test: "傳送測試"
+  testSent: "接收端已接受測試訊息"
+  testUnknown: "接收端沒有回應，訊息可能已送達，也可能沒有"
+  testFailed: "測試失敗（狀態 {status}）"
+  testWait: "請等一分鐘後再測試此管道"
+  enabled: "已啟用"
+  disabled: "已停用"
+  lastDelivery:
+    none: "近期無紀錄"
+    statuses:
+      accepted: "已接受"
+      failed: "失敗"
+      unknown: "結果未知"
+  columns:
+    name: "名稱"
+    platform: "平台"
+    scope: "網站"
+    range: "範圍"
+    rules: "規則"
+    lastDelivery: "最近投遞"
+    status: "狀態"
+    action: "操作"
+  providers:
+    webhook: "Webhook"
+    telegram: "Telegram"
+    email: "電子郵件"
+    discord: "Discord"
+    slack: "Slack"
+    ntfy: "ntfy"
+    bark: "Bark"
+    serverchan: "Server醬"
+    feishu: "飛書"
+    lark: "Lark"
+    wecom: "企業微信"
+    teams: "Microsoft Teams"
+    gotify: "Gotify"
+    apprise: "Apprise"
+  fields:
+    url: "Webhook URL"
+    signingSecret: "簽章金鑰"
+    botToken: "Bot Token"
+    chatId: "Chat ID"
+    topicId: "Topic ID"
+    to: "電子郵件地址"
+    server: "伺服器"
+    topic: "Topic"
+    token: "存取權杖"
+    deviceKey: "裝置 Key"
+    sendKey: "SendKey"
+    key: "設定 Key"
+    tag: "標籤"
+  disclosures:
+    alert: "僅提醒"
+    summary: "摘要"
+    full: "完整"
+  disclosureHints:
+    alert: "只說明有情況發生，不含網站和數值。"
+    summary: "附帶主要數值。"
+    full: "傳送該平台允許的全部詳情。"

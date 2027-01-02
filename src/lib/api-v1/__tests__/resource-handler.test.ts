@@ -141,8 +141,15 @@ describe("typed API v1 resource boundary", () => {
     resourceDependencies.readSiteTrackingConfig.mockResolvedValue(
       scriptSettings,
     );
-    resourceDependencies.upsertSiteTrackingConfig.mockResolvedValue(
-      scriptSettings,
+    resourceDependencies.upsertSiteTrackingConfig.mockImplementation(
+      async (
+        _env: unknown,
+        _siteId: string,
+        input?: { resolveSettings?: (existing: unknown) => unknown },
+      ) => {
+        input?.resolveSettings?.(scriptSettings);
+        return scriptSettings;
+      },
     );
     resourceDependencies.upsertSiteScriptSettings.mockResolvedValue(
       scriptSettings,
@@ -411,17 +418,21 @@ describe("typed API v1 resource boundary", () => {
     );
     expect(tracking).toMatchObject({
       ok: true,
-      value: { trackQuery: true, allowedDomains: ["example.test"] },
+      value: { trackQuery: true, allowedDomains: [] },
     });
-    expect(resourceDependencies.upsertSiteTrackingConfig).toHaveBeenCalledWith(
-      db.env,
-      "site-1",
+    const trackingCall =
+      resourceDependencies.upsertSiteTrackingConfig.mock.calls.at(-1) as [
+        unknown,
+        string,
+        { resolveSettings?: (existing: unknown) => unknown },
+      ];
+    expect(trackingCall[0]).toBe(db.env);
+    expect(trackingCall[1]).toBe("site-1");
+    expect(trackingCall[2].resolveSettings?.(scriptSettings)).toEqual(
       expect.objectContaining({
-        settings: expect.objectContaining({
-          trackQueryParams: false,
-          domainWhitelist: ["www.example.test"],
-          pathBlacklist: ["/admin"],
-        }),
+        trackQueryParams: false,
+        domainWhitelist: ["example.test", "www.example.test"],
+        pathBlacklist: ["/admin"],
       }),
     );
 
@@ -452,6 +463,176 @@ describe("typed API v1 resource boundary", () => {
         {},
       ),
     ).resolves.toEqual({ ok: false, error: { code: "conflict" } });
+  });
+
+  it("forwards allowedDomains directly to domainWhitelist on tracking PATCH via resolveSettings", async () => {
+    const db = resourceEnv();
+    const service = createResourceApplicationService(db.env);
+    const context = { teamId: "team-1", siteIds: [] };
+    const lastResolvedSettings = (existing: unknown = scriptSettings) => {
+      const call = resourceDependencies.upsertSiteTrackingConfig.mock.calls.at(
+        -1,
+      ) as [unknown, string, { resolveSettings?: (cur: unknown) => unknown }];
+      expect(call[0]).toBe(db.env);
+      expect(call[1]).toBe("site-1");
+      expect(typeof call[2].resolveSettings).toBe("function");
+      return call[2].resolveSettings!(existing);
+    };
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        allowedDomains: ["docs.example.test"],
+      },
+      {},
+    );
+    expect(lastResolvedSettings()).toEqual(
+      expect.objectContaining({
+        domainWhitelist: ["docs.example.test"],
+      }),
+    );
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        allowedDomains: [
+          "docs.example.test",
+          "EXAMPLE.TEST",
+          "https://Example.Test/",
+          "blog.example.test",
+        ],
+      },
+      {},
+    );
+    expect(lastResolvedSettings()).toEqual(
+      expect.objectContaining({
+        domainWhitelist: [
+          "docs.example.test",
+          "EXAMPLE.TEST",
+          "https://Example.Test/",
+          "blog.example.test",
+        ],
+      }),
+    );
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        allowedDomains: [],
+      },
+      {},
+    );
+    expect(lastResolvedSettings()).toEqual(
+      expect.objectContaining({
+        domainWhitelist: [],
+      }),
+    );
+
+    await service.execute(
+      context,
+      "settings.tracking.update",
+      {
+        siteId: "site-1",
+        trackQuery: true,
+      },
+      {},
+    );
+    expect(lastResolvedSettings()).toEqual(
+      expect.objectContaining({
+        domainWhitelist: undefined,
+      }),
+    );
+  });
+
+  it("rejects legacy allowedDomains/excludedPaths PATCH when versioned v1/v2 blocking rules govern the field and rejects non-compiling allowedDomains", async () => {
+    const db = resourceEnv();
+    const service = createResourceApplicationService(db.env);
+    const context = { teamId: "team-1", siteIds: [] };
+
+    for (const versionedDomains of [
+      [{ version: 2, data: { domains: ["*", "-old.example.test"] } }],
+      [{ version: 1, data: { domainWhitelist: ["old.example.test"] } }],
+    ]) {
+      resourceDependencies.upsertSiteTrackingConfig.mockImplementationOnce(
+        async (
+          _env: unknown,
+          _siteId: string,
+          input?: { resolveSettings?: (existing: unknown) => unknown },
+        ) => {
+          input?.resolveSettings?.({
+            ...scriptSettings,
+            blockingRules: versionedDomains,
+          });
+          return scriptSettings;
+        },
+      );
+      await expect(
+        service.execute(
+          context,
+          "settings.tracking.update",
+          { siteId: "site-1", allowedDomains: ["new.example.test"] },
+          {},
+        ),
+      ).resolves.toEqual({ ok: false, error: { code: "invalid_input" } });
+    }
+
+    for (const versionedPaths of [
+      [{ version: 2, data: { paths: ["/secret/*"] } }],
+      [{ version: 1, data: { pathBlacklist: ["/secret/*"] } }],
+    ]) {
+      resourceDependencies.upsertSiteTrackingConfig.mockImplementationOnce(
+        async (
+          _env: unknown,
+          _siteId: string,
+          input?: { resolveSettings?: (existing: unknown) => unknown },
+        ) => {
+          input?.resolveSettings?.({
+            ...scriptSettings,
+            blockingRules: versionedPaths,
+          });
+          return scriptSettings;
+        },
+      );
+      await expect(
+        service.execute(
+          context,
+          "settings.tracking.update",
+          { siteId: "site-1", excludedPaths: ["/admin"] },
+          {},
+        ),
+      ).resolves.toEqual({ ok: false, error: { code: "invalid_input" } });
+    }
+
+    resourceDependencies.upsertSiteTrackingConfig.mockClear();
+    for (const invalidOnly of [
+      [""],
+      ["   "],
+      ["*.example.test"],
+      ["not a domain!"],
+      ["-bad.test"],
+      ["bad-.test"],
+      ["a..b.test"],
+      ["singlelabel"],
+      [`${"a".repeat(64)}.test`],
+    ]) {
+      await expect(
+        service.execute(
+          context,
+          "settings.tracking.update",
+          { siteId: "site-1", allowedDomains: invalidOnly },
+          {},
+        ),
+      ).resolves.toEqual({ ok: false, error: { code: "invalid_input" } });
+    }
+    expect(
+      resourceDependencies.upsertSiteTrackingConfig,
+    ).not.toHaveBeenCalled();
   });
 
   it("executes site and funnel mutations through the resource service without HTTP state", async () => {
@@ -548,7 +729,7 @@ describe("typed API v1 resource boundary", () => {
       ),
     ).resolves.toMatchObject({
       ok: true,
-      value: { trackPageviews: true, allowedDomains: ["example.test"] },
+      value: { trackPageviews: true, allowedDomains: [] },
     });
     await expect(
       service.execute(

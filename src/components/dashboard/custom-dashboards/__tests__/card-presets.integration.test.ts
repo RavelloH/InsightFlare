@@ -1,7 +1,7 @@
 // @vitest-environment node
 import type { DatabaseSync } from "node:sqlite";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { canvasDistributionScene } from "@/components/dashboard/custom-dashboards/canvas-plot-distribution";
 import { canvasReadyStatus } from "@/components/dashboard/custom-dashboards/canvas-render";
@@ -30,6 +30,16 @@ import type { CardPresetValues } from "@/lib/custom-dashboards/presets/types";
 import { buildCanvasViewModel } from "@/lib/custom-dashboards/query/canvas-view-model";
 import type { Env } from "@/lib/edge/types";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
+
+// A card converts into every currency it offers; none of that may wait for
+// the rates service.
+vi.mock("@/lib/edge/events/exchange-rates", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  readRateHistories: async (_env: unknown, currencies: readonly string[]) => {
+    const everyDay = new Proxy<Record<string, number>>({}, { get: () => 1 });
+    return new Map(currencies.map((currency) => [currency, everyDay]));
+  },
+}));
 
 let db: DatabaseSync;
 let env: Env;
