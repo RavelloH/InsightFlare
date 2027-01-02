@@ -33,7 +33,7 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
     page,
   }) => {
     test.skip(!selfHosted, "Cloudflare has Analytics Engine for this.");
-    test.setTimeout(90_000);
+    test.setTimeout(180_000);
     await signIn(page, "admin", context.adminPassword);
     const range = () =>
       `from=${Date.now() - 3_600_000}&to=${Date.now()}&interval=hour&timeZone=Asia%2FShanghai`;
@@ -68,12 +68,38 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
         expect.objectContaining({ disposition: "included" }),
       ]),
     });
-    const runtime = await apiRequest<unknown>(
+    const dimension = await apiRequest<unknown>(
       page,
       "GET",
-      `/api/private/admin/system-performance?view=runtime&from=${Date.now() - 3_600_000}&to=${Date.now()}`,
+      `/api/private/admin/request-observation?${range()}&dimensionGroup=target&dimensionTab=hostname&dimensionSource=included`,
     );
-    expect(runtime.payload.data).toMatchObject({
+    expect(dimension.payload).toMatchObject({
+      dimension: {
+        rows: expect.arrayContaining([
+          expect.objectContaining({ count: expect.any(Number) }),
+        ]),
+      },
+    });
+    const runtime = async () =>
+      (
+        await apiRequest<{
+          available: boolean;
+          status: unknown;
+          series: { processesMemoryBytes: number | null }[];
+        }>(
+          page,
+          "GET",
+          `/api/private/admin/system-performance?view=runtime&from=${Date.now() - 3_600_000}&to=${Date.now()}`,
+        )
+      ).payload.data;
+    // The server measures itself once a minute, for the first time after one.
+    await expect
+      .poll(
+        async () => (await runtime())?.series.at(-1)?.processesMemoryBytes ?? 0,
+        { timeout: 75_000, intervals: [1_000, 5_000] },
+      )
+      .toBeGreaterThan(0);
+    expect(await runtime()).toMatchObject({
       available: true,
       status: { paused: null, damaged: [] },
     });

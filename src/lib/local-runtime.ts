@@ -23,6 +23,10 @@ export type LocalRuntimePoint = { at: number } & Numbers<
   | "databaseCpuMs"
   | "observabilityCpuMs"
   | "processors"
+  /** Of the busiest minute, as a share of all processors. */
+  | "cpuShareMax"
+  /** Of the three processes together. */
+  | "processesMemoryBytes"
   | "memoryBytes"
   | "memoryLimitBytes"
   | "workerdMemoryBytes"

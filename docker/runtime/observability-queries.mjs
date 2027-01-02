@@ -179,7 +179,8 @@ const REQUEST_ROW = [
   ].map((name) => [name, `coalesce(${quoted(name)}, 0)`]),
   ["schemaVersion", "2"],
 ];
-const NEWEST_FIRST = `at / 1000 DESC, "receivedAt" DESC, ${t("traceId")} DESC, ${t("rayId")} DESC`;
+// All descending, as the cursor of a page compares them.
+const NEWEST_FIRST = ["at / 1000", `"receivedAt"`, t("traceId"), t("rayId")];
 
 const REQUESTS = {
   countByBucket: (input) => ({
@@ -455,12 +456,12 @@ const routes = (order) => (input) =>
     order: [order],
     limit: count(input.limit),
   });
-const samples = (input, more, sort, by) => ({
+const samples = (input, more, sort, everyDay) => ({
   dataset: "invocations",
   ...invocations(input.query, more),
   rows: SAMPLE_ROW,
   sort,
-  by,
+  everyDay,
   limit: count(input.limit),
 });
 const hotspot = (kind) => (input) => {
@@ -519,7 +520,7 @@ const INVOCATIONS = {
     }
     if (sampleErrorCode)
       more.push([`"primaryErrorCode" = ?`, string(sampleErrorCode)]);
-    return samples(input, more, "at DESC");
+    return samples(input, more, ["at"]);
   },
   "api-hot": hotspot("api-hot"),
   "sql-engine-fallback": hotspot("sql-engine-fallback"),
@@ -533,9 +534,8 @@ const INVOCATIONS = {
     }),
   resourceRoutes: routes("d1RowsReadObserved"),
   failureRoutes: routes("failureWeight"),
-  errorSamples: (input) => samples(input, [[FAILED]], "at DESC"),
-  slowSamples: (input) =>
-    samples(input, [], `"invocationWallMs" DESC`, "invocationWallMs"),
+  errorSamples: (input) => samples(input, [[FAILED]], ["at"]),
+  slowSamples: (input) => samples(input, [], [`"invocationWallMs"`], true),
 };
 
 // ------------------------------------------------------------------- runtime
@@ -552,6 +552,13 @@ const RUNTIME = {
     const columns = (names, f) =>
       names.map((name) => [name, `${f}(${quoted(name)})`]);
     const pools = ["write", "short", "report"];
+    const processes = ["workerd", "database", "observability"];
+    const has = (names) =>
+      `coalesce(${names.map(quoted).join(", ")}) IS NOT NULL`;
+    const sum = (names) =>
+      names.map((name) => `coalesce(${quoted(name)}, 0)`).join(" + ");
+    const cpu = processes.map((name) => `${name}CpuMs`);
+    const memory = processes.map((name) => `${name}MemoryBytes`);
     return {
       dataset: "runtime",
       from: input.from,
@@ -577,30 +584,42 @@ const RUNTIME = {
         ],
         "sum",
       ),
-      maxima: columns(
+      maxima: [
+        // Of one minute each: the worst of every process may be of different
+        // minutes, and a longer step would hide a short peak.
         [
-          "memoryBytes",
-          "memoryLimitBytes",
-          "processors",
-          "workerdMemoryBytes",
-          "databaseMemoryBytes",
-          "observabilityMemoryBytes",
-          "databaseLoopDelayP99Ms",
-          "databaseLoopDelayMaxMs",
-          "mainDatabaseBytes",
-          "mainWalBytes",
-          "queuedRows",
-          "oldestQueuedMs",
-          "commitMaxMs",
-          "storeBytes",
-          ...pools.flatMap((pool) => [
-            `${pool}QueuedMax`,
-            `${pool}WaitMaxMs`,
-            `${pool}RunMaxMs`,
-          ]),
+          "cpuShareMax",
+          `max(CASE WHEN ${has(cpu)} AND "intervalMs" > 0 THEN (${sum(cpu)}) * 1.0 / "intervalMs" / max(coalesce("processors", 1), 1) END)`,
         ],
-        "max",
-      ),
+        [
+          "processesMemoryBytes",
+          `max(CASE WHEN ${has(memory)} THEN ${sum(memory)} END)`,
+        ],
+        ...columns(
+          [
+            "memoryBytes",
+            "memoryLimitBytes",
+            "processors",
+            "workerdMemoryBytes",
+            "databaseMemoryBytes",
+            "observabilityMemoryBytes",
+            "databaseLoopDelayP99Ms",
+            "databaseLoopDelayMaxMs",
+            "mainDatabaseBytes",
+            "mainWalBytes",
+            "queuedRows",
+            "oldestQueuedMs",
+            "commitMaxMs",
+            "storeBytes",
+            ...pools.flatMap((pool) => [
+              `${pool}QueuedMax`,
+              `${pool}WaitMaxMs`,
+              `${pool}RunMaxMs`,
+            ]),
+          ],
+          "max",
+        ),
+      ],
       minima: columns(["volumeFreeBytes"], "min"),
       order: ["at"],
       limit: 1_000,
@@ -722,12 +741,12 @@ export function answer(plan, files, damaged) {
 }
 
 function read(files, damaged, visit) {
-  for (const { file } of files) {
+  for (const { file, day } of files) {
     let db;
     try {
       db = new DatabaseSync(file, { readOnly: true, timeout: 2_000 });
       db.exec("PRAGMA cache_size = -16384; PRAGMA mmap_size = 0");
-      if (visit(db) === false) return;
+      if (visit(db, day) === false) return;
     } catch (error) {
       // Deleted since the list was made, or without a table yet.
       if (/unable to open|no such table/i.test(error.message)) continue;
@@ -745,15 +764,31 @@ const select = (columns) =>
 
 function rowsOf(plan, files, where, values, damaged) {
   const rows = [];
-  const sql = `SELECT ${select(plan.rows)} FROM ${plan.dataset} WHERE ${where} ORDER BY ${plan.sort} LIMIT ${plan.limit}`;
-  read([...files].reverse(), damaged, (db) => {
+  const keys = plan.sort.map((_, index) => `sort ${index}`);
+  const sql = `SELECT ${select([
+    ...plan.rows,
+    ...plan.sort.map((value, index) => [keys[index], value]),
+  ])} FROM ${plan.dataset} WHERE ${where} ORDER BY ${plan.sort.map((value) => `${value} DESC`).join(", ")} LIMIT ${plan.limit}`;
+  let enough = null;
+  read([...files].reverse(), damaged, (db, day) => {
+    // By time, a day before cannot have any that belong in front. Another part
+    // of the same day can.
+    if (enough && day !== enough) return false;
     db.function("unpack", { deterministic: true }, unpack);
     rows.push(...db.prepare(sql).all(...values));
-    // By time, a day before cannot have any that belong in front.
-    return plan.by || rows.length < plan.limit;
+    if (!plan.everyDay && rows.length >= plan.limit) enough = day;
   });
-  if (plan.by) rows.sort((a, b) => b[plan.by] - a[plan.by]);
-  return rows.slice(0, plan.limit);
+  rows.sort((a, b) => {
+    const key = keys.find((name) => a[name] !== b[name]);
+    return key ? (a[key] < b[key] ? 1 : -1) : 0;
+  });
+  return rows
+    .slice(0, plan.limit)
+    .map((row) =>
+      Object.fromEntries(
+        Object.entries(row).filter(([name]) => !keys.includes(name)),
+      ),
+    );
 }
 
 function groupsOf(plan, files, where, values, damaged) {

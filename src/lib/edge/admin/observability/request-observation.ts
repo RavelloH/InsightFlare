@@ -338,7 +338,7 @@ export async function handleRequestObservationAdmin(
     }
     let sql: string;
     try {
-      sql = buildDimensionSql({
+      sql = statement("dimension", {
         from,
         to,
         source: dimensionSource,

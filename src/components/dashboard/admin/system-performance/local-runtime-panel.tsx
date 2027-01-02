@@ -46,7 +46,7 @@ export function LocalRuntimePanel({
   to: number;
 }) {
   const copy = messages.server;
-  const { data, isPending } = useQuery({
+  const { data, isError, isPending } = useQuery({
     queryKey: [...PERFORMANCE_QUERY_ROOT, "runtime", from, to],
     queryFn: ({ signal }) =>
       requestAdminService<LocalRuntimeResponse>("system-performance", {
@@ -59,17 +59,14 @@ export function LocalRuntimePanel({
 
   const series = data?.series ?? [];
   const status = data?.status ?? null;
-  const show = (
-    values: number[],
-    format: (value: number) => string,
-    detail: string = copy.highest,
-  ) => ({
-    value: values.length > 0 ? format(values.at(-1)!) : messages.emptyValue,
-    note:
-      values.length > 0
-        ? template(detail, { value: format(Math.max(...values)) })
-        : undefined,
-  });
+  const last = (values: number[], format: (value: number) => string) =>
+    values.length > 0 ? format(values.at(-1)!) : messages.emptyValue;
+  const highest = (values: number[], format: (value: number) => string) =>
+    values.length > 0 ? format(Math.max(...values)) : undefined;
+  const highestNote = (...of: Parameters<typeof highest>) => {
+    const value = highest(...of);
+    return value && template(copy.highest, { value });
+  };
   const bytes = (value: number) => {
     const large = value >= 2 ** 30;
     return new Intl.NumberFormat(locale, {
@@ -83,6 +80,7 @@ export function LocalRuntimePanel({
       style: "percent",
       maximumFractionDigits: 0,
     }).format(value);
+  const milliseconds = (value: number) => formatMs(locale, value);
 
   const cpu = numbers(series, (point) => {
     const used = total(
@@ -94,13 +92,8 @@ export function LocalRuntimePanel({
       ? null
       : used / point.intervalMs / (point.processors || 1);
   });
-  const memory = numbers(series, (point) =>
-    total(
-      point.workerdMemoryBytes,
-      point.databaseMemoryBytes,
-      point.observabilityMemoryBytes,
-    ),
-  );
+  const busiest = numbers(series, (point) => point.cpuShareMax);
+  const memory = numbers(series, (point) => point.processesMemoryBytes);
   const database = numbers(series, (point) => point.mainDatabaseBytes);
   const free = numbers(series, (point) => point.volumeFreeBytes);
   const writes = numbers(series, (point) => point.writeWaitMaxMs);
@@ -118,7 +111,7 @@ export function LocalRuntimePanel({
   );
 
   const notes: string[] = [];
-  if (data && !status) notes.push(copy.unavailable);
+  if (isError || (data && !status)) notes.push(copy.unavailable);
   if (status?.paused) notes.push(copy.paused);
   const dropped = status ? status.dropped.ordinary + status.dropped.errors : 0;
   if (dropped > 0)
@@ -140,12 +133,22 @@ export function LocalRuntimePanel({
       <CardContent className="space-y-3" aria-busy={isPending}>
         <StatGrid
           items={[
-            { id: "cpu", label: copy.cpu, ...show(cpu, percent) },
-            { id: "memory", label: copy.memory, ...show(memory, bytes) },
+            {
+              id: "cpu",
+              label: copy.cpu,
+              value: last(cpu, percent),
+              note: highestNote(busiest, percent),
+            },
+            {
+              id: "memory",
+              label: copy.memory,
+              value: last(memory, bytes),
+              note: highestNote(memory, bytes),
+            },
             {
               id: "database",
               label: copy.database,
-              value: show(database, bytes).value,
+              value: last(database, bytes),
               note:
                 free.length > 0
                   ? template(copy.free, { value: bytes(free.at(-1)!) })
@@ -154,13 +157,15 @@ export function LocalRuntimePanel({
             {
               id: "write-wait",
               label: copy.writeWait,
-              ...show(writes, (value) => formatMs(locale, value)),
+              value: highest(writes, milliseconds) ?? messages.emptyValue,
             },
             {
               id: "report-wait",
               label: copy.reportWait,
-              value: show(reports, (value) => formatMs(locale, value)).value,
-              note: template(copy.ended, { count: formatCount(locale, ended) }),
+              value: highest(reports, milliseconds) ?? messages.emptyValue,
+              note: isError
+                ? undefined
+                : template(copy.ended, { count: formatCount(locale, ended) }),
             },
             {
               id: "store",

@@ -340,6 +340,8 @@ export function takeLines(store, body, now = Date.now()) {
 function openReader(store, directory) {
   const waiting = [];
   let child = null;
+  // A child is connected before it listens.
+  let ready = false;
   let job = null;
   let idle = null;
 
@@ -357,8 +359,11 @@ function openReader(store, directory) {
       { execArgv: ["--max-old-space-size=192"] },
     );
     const mine = child;
+    ready = false;
     mine.on("message", (message) => {
-      if (message !== "ready") {
+      if (message === "ready") {
+        if (child === mine) ready = true;
+      } else {
         for (const name of message.damaged) store.setAside(name);
         finish(
           message.error
@@ -417,7 +422,7 @@ function openReader(store, directory) {
           }
         });
         if (!child) start();
-        else if (!job && child.connected) next();
+        else if (!job && ready && child.connected) next();
       });
     },
     end: () => child?.kill("SIGKILL"),

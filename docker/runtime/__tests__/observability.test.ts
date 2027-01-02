@@ -1,15 +1,25 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { startOfZonedInterval } from "@/lib/analytics/time-zone";
 import { normalizeInvocationView } from "@/lib/edge/admin/observability/invocation-metrics-model";
 import { buildInvocationStatements } from "@/lib/edge/admin/observability/invocation-metrics-sql";
+import { handleRequestObservationAdmin } from "@/lib/edge/admin/observability/request-observation";
+import { dimensionTabsFor } from "@/lib/edge/admin/observability/request-observation-model";
 import {
   INVOCATION_V2_BLOBS,
   INVOCATION_V2_DOUBLES,
@@ -33,6 +43,10 @@ import {
   temporaryDirectory,
   until as untilOr,
 } from "./support";
+
+vi.mock("@/lib/edge/admin/auth", () => ({
+  requireActor: async () => ({ user: { id: "admin" }, isAdmin: true }),
+}));
 
 const MB = 2 ** 20;
 const [QUERY_ID = ""] = QUERY_REGISTRY.keys();
@@ -501,6 +515,179 @@ describe.runIf(canRun)("answers", () => {
     });
   });
 
+  it("put the parts of one day together before they end a page", async () => {
+    const { add, ask, store } = await open({
+      level: { ...LEVEL, bytes: MB / 2 },
+    });
+    // Random and long, so that each round fills a part. All in two seconds.
+    const all: string[] = [];
+    for (let round = 0; round < 3; round += 1) {
+      for (let i = 0; i < 60; i += 1) {
+        const traceId = randomBytes(8).toString("hex");
+        all.push(traceId);
+        add(
+          "requests",
+          NOW - (i % 2) * 1_000,
+          request({ traceId, userAgent: randomBytes(250).toString("hex") }),
+        );
+      }
+      commitAll(store);
+    }
+    expect(store.files().length).toBeGreaterThan(1);
+    const seen: string[] = [];
+    let cursor: unknown = null;
+    for (;;) {
+      const { rows } = await ask("requests", "list", {
+        from: NOW - DAY,
+        to: NOW + 1_000,
+        source: "included",
+        limit: 25,
+        cursor,
+      });
+      if (rows.length === 0) break;
+      expect(Object.keys(rows[0]!).filter((n) => n.startsWith("sort"))).toEqual(
+        [],
+      );
+      seen.push(...rows.map(({ traceId }) => traceId));
+      cursor = rows.at(-1);
+    }
+    expect([...seen].sort()).toEqual([...all].sort());
+  });
+
+  it("give the worst minute of the server, also in longer steps", async () => {
+    const { ask, store } = await open();
+    const { RUNTIME_COLUMNS } = await schema();
+    const minute = (at: number, values: Row) =>
+      store.push(
+        "runtime",
+        at,
+        Object.keys(RUNTIME_COLUMNS).map((name) => values[name] ?? null),
+        "ordinary",
+        100,
+      );
+    minute(NOW - 180_000, {
+      intervalMs: 60_000,
+      processors: 2,
+      workerdCpuMs: 90_000,
+      databaseCpuMs: 30_000,
+      workerdMemoryBytes: 900,
+      databaseMemoryBytes: 100,
+    });
+    minute(NOW - 120_000, {
+      intervalMs: 60_000,
+      processors: 2,
+      workerdCpuMs: 0,
+      workerdMemoryBytes: 100,
+      databaseMemoryBytes: 900,
+    });
+    minute(NOW - 60_000, { intervalMs: 60_000 });
+    commitAll(store);
+    const series = async (limit: number) =>
+      (
+        await ask("runtime", "series", {
+          from: NOW - 3_600_000,
+          to: NOW,
+          limit,
+        })
+      ).rows.map((row) => [row.cpuShareMax, row.processesMemoryBytes]);
+    expect(await series(1)).toEqual([[1, 1_000]]);
+    expect(await series(60)).toEqual([
+      [1, 1_000],
+      [0, 1_000],
+      [null, null],
+    ]);
+  });
+
+  it("answer everything that the request page asks for", async () => {
+    vi.stubEnv("VITE_LOCAL_OBSERVABILITY", "1");
+    vi.useFakeTimers({ now: NOW + 1_000, toFake: ["Date"] });
+    try {
+      const { add, ask, store } = await open();
+      for (let i = 0; i < 30; i += 1)
+        add(
+          "requests",
+          NOW - 1_000 * i,
+          request({
+            siteId: "site-1",
+            traceId: `trace-${String(i).padStart(3, "0")}`,
+            hostname: "example.test",
+            country: "SG",
+            flags: i % 3 ? 0 : REQUEST_ANALYTICS_FLAGS.dispositionBlocked,
+          }),
+        );
+      commitAll(store);
+      const failures: string[] = [];
+      const statement = {
+        bind: () => statement,
+        first: async () => null,
+        all: async () => ({ results: [] }),
+      };
+      const env = {
+        MAIN_SECRET: "secret",
+        DB: { prepare: () => statement },
+        INVOCATION_METRICS: {
+          async readLocalStore(_path: string, init: RequestInit) {
+            try {
+              const { dataset, name, input } = JSON.parse(String(init.body));
+              const { rows } = await ask(dataset, name, input);
+              return new Response(
+                rows.map((row) => JSON.stringify(row)).join("\n"),
+              );
+            } catch (error) {
+              failures.push(String(error));
+              return new Response(String(error), { status: 400 });
+            }
+          },
+        },
+      };
+      const get = async (search: Record<string, string>) => {
+        const url = new URL("https://app.test/request-observation");
+        url.search = String(
+          new URLSearchParams({
+            from: String(NOW - DAY),
+            to: String(NOW + 1_000),
+            ...search,
+          }),
+        );
+        const response = await handleRequestObservationAdmin(
+          new Request(url),
+          env as never,
+          url,
+        );
+        expect([search, response.status]).toEqual([search, 200]);
+        return (await response.json()) as Row;
+      };
+      const page = await get({});
+      expect(page.overview).toMatchObject({
+        includedRequests: 20,
+        blockedRequests: 10,
+      });
+      for (const source of ["included", "blocked"] as const)
+        for (const group of [
+          "detection",
+          "target",
+          "network",
+          "client",
+        ] as const)
+          for (const tab of dimensionTabsFor(source, group)) {
+            const { dimension } = await get({
+              dimensionGroup: group,
+              dimensionTab: tab,
+              dimensionSource: source,
+            });
+            expect(dimension.tab).toBe(tab);
+            if (tab === "site")
+              expect(dimension.rows[0].count).toBe(
+                source === "included" ? 20 : 10,
+              );
+          }
+      expect(failures).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  });
+
   it("refuse what they do not know", async () => {
     const { ask } = await open();
     const range = { from: 0, to: NOW, source: "included" };
@@ -627,6 +814,71 @@ describe.runIf(canRun)("files", () => {
   });
 });
 
+describe.runIf(canRun)("the binding", () => {
+  async function bind(answers: () => Promise<Response>) {
+    // workerd has these two; the rest is the file as it is.
+    const waited: Promise<unknown>[] = [];
+    vi.stubGlobal("workersForTest", {
+      waitUntil: (promise: Promise<unknown>) => void waited.push(promise),
+    });
+    vi.stubGlobal("scheduler", { wait: (ms: number) => sleep(ms) });
+    const file = path.join(temporaryDirectory(), "binding.mjs");
+    writeFileSync(
+      file,
+      readFileSync(runtimeFile("observability-binding.mjs"), "utf8").replace(
+        /^import workers .*$/m,
+        "const workers = globalThis.workersForTest;",
+      ),
+    );
+    const sent: string[][] = [];
+    const { default: makeBinding } = await import(
+      /* @vite-ignore */ pathToFileURL(file).href
+    );
+    const binding = makeBinding({
+      dataset: "requests",
+      service: {
+        fetch: (_url: string, init: RequestInit) => {
+          sent.push(
+            String(init.body)
+              .split("\n")
+              .map((line) => JSON.parse(line)[2].blobs[0]),
+          );
+          return answers();
+        },
+      },
+    });
+    const write = (name: string) =>
+      binding.writeDataPoint({ blobs: [name], doubles: [] });
+    return { sent, waited, write };
+  }
+
+  it("also sends what comes while it is sending, one request at a time", async () => {
+    let running = 0;
+    let most = 0;
+    const { sent, waited, write } = await bind(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await sleep(600);
+      running -= 1;
+      return new Response("");
+    });
+    write("a");
+    write("b");
+    expect(waited).toHaveLength(1);
+    await until(() => sent.length === 1);
+    write("c");
+    write("d");
+    expect(waited).toHaveLength(2);
+    await Promise.all(waited);
+    expect(sent).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
+    expect(most).toBe(1);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe.runIf(canRun)("the service", () => {
   const children: ChildProcess[] = [];
   afterAll(() => children.forEach((child) => child.kill("SIGKILL")));
@@ -690,6 +942,29 @@ describe.runIf(canRun)("the service", () => {
     expect(status).toBe(200);
     return text ? JSON.parse(text).retainedSamples : 0;
   };
+
+  it("gives each of several questions at once its own answer", async () => {
+    const { socket } = run(temporaryDirectory());
+    await until(() => existsSync(socket));
+    await send(socket, "/points", lines(30));
+    // The process that reads starts with the first of them.
+    const legacy = JSON.stringify({
+      dataset: "invocations",
+      name: "legacy",
+      input: {},
+    });
+    const answers = await Promise.all([
+      send(socket, "/questions", legacy),
+      send(socket, "/questions", "{}"),
+      send(socket, "/questions", legacy),
+      send(socket, "/questions", "{}"),
+      send(socket, "/questions", legacy),
+    ]);
+    expect(answers.map(({ status }) => status)).toEqual([
+      200, 400, 200, 400, 200,
+    ]);
+    await until(async () => (await total(socket)) === 30);
+  }, 20_000);
 
   it("keeps what is stored when it is killed, and the rest when it is stopped", async () => {
     const data = temporaryDirectory();

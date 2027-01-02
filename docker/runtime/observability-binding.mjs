@@ -19,10 +19,17 @@ const ROOM = { ordinary: 4_000_000, errors: 1_000_000 };
 let lines = [];
 const used = { ordinary: 0, errors: 0 };
 const dropped = { ordinary: 0, errors: 0 };
+// Both with a time limit, for a request that ended before it was done.
+let collectingUntil = 0;
 let sendingUntil = 0;
 
 async function send(service) {
   await scheduler.wait(WAIT_MS);
+  // One at a time: what waits for a slow service counts for the limits above.
+  while (Date.now() < sendingUntil) await scheduler.wait(WAIT_MS / 5);
+  collectingUntil = 0;
+  if (lines.length === 0) return;
+  sendingUntil = Date.now() + TIMEOUT_MS + 1_000;
   const batch = lines;
   const lost = { ...dropped };
   lines = [];
@@ -61,10 +68,10 @@ export default function makeBinding({ dataset, service }) {
           used[kind] += line.length;
           lines.push({ kind, line });
         }
-        // The time limit is for a request that ended before it could send.
-        if (Date.now() < sendingUntil) return;
+        // Somebody is about to take it along.
+        if (Date.now() < collectingUntil) return;
         workers.waitUntil(send(service));
-        sendingUntil = Date.now() + WAIT_MS + TIMEOUT_MS + 1_000;
+        collectingUntil = Date.now() + WAIT_MS + TIMEOUT_MS + 2_000;
       } catch {
         // Nobody to wait for it here: the next data point takes this one along.
       }
