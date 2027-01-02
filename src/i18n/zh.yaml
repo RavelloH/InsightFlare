@@ -7957,7 +7957,7 @@ notificationChannels:
   enabled: "已启用"
   disabled: "已停用"
   lastDelivery:
-    none: "暂无"
+    none: "近期无记录"
     statuses:
       accepted: "已接受"
       failed: "失败"

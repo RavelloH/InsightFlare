@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { useQueries } from "@tanstack/react-query";
@@ -36,6 +37,13 @@ export function PersonalChannelsCard({
     })),
   });
   const sites = siteQueries.flatMap((query) => query.data ?? []);
+
+  // Left out until there is something, so the page has no empty slot; kept
+  // afterwards, so that it does not vanish at once.
+  const [appeared, setAppeared] = useState(false);
+  const present = channels.failed || shown;
+  if (present && !appeared) setAppeared(true);
+  if (!present && !appeared) return null;
 
   return (
     <AutoResizer initial duration={0.2} className={className}>

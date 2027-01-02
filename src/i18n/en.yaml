@@ -8079,7 +8079,7 @@ notificationChannels:
   enabled: "Enabled"
   disabled: "Disabled"
   lastDelivery:
-    none: "None yet"
+    none: "Nothing recent"
     statuses:
       accepted: "Accepted"
       failed: "Failed"

@@ -24,6 +24,7 @@ import type {
 
 /** How far back the latest delivery of each channel is looked for. */
 const WINDOW = 500;
+const TRIED = new Set(["accepted", "failed", "unknown"]);
 
 /**
  * Adds when and how each channel was last sent to; never what was said. The
@@ -55,7 +56,6 @@ export async function withLastDeliveries(
       joined,
       and(
         inList(joined.columns.left_team_id, teamIds.slice(offset, offset + 90)),
-        inList(joined.columns.left_status, ["accepted", "failed", "unknown"]),
         "teamId" in owner
           ? eq(joined.columns.right_team_id, param(owner.teamId))
           : eq(joined.columns.right_user_id, param(owner.userId)),
@@ -77,7 +77,10 @@ export async function withLastDeliveries(
         { tag: "notifications.deliveries.latest" },
       ),
     );
+    // Filtered here: asked of the database, the status would pick an index
+    // that walks the deliveries of every team.
     for (const row of results) {
+      if (!TRIED.has(String(row.status))) continue;
       const channelId = String(row.channelId);
       const at = Number(row.updatedAt);
       if (at <= (latest.get(channelId)?.at ?? -1)) continue;

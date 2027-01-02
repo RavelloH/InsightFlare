@@ -7974,7 +7974,7 @@ notificationChannels:
   enabled: "有効"
   disabled: "無効"
   lastDelivery:
-    none: "まだありません"
+    none: "最近の記録はありません"
     statuses:
       accepted: "受理済み"
       failed: "失敗"

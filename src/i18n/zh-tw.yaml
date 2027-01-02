@@ -7960,7 +7960,7 @@ notificationChannels:
   enabled: "已啟用"
   disabled: "已停用"
   lastDelivery:
-    none: "尚無"
+    none: "近期無紀錄"
     statuses:
       accepted: "已接受"
       failed: "失敗"

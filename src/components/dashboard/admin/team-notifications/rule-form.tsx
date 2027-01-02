@@ -859,9 +859,10 @@ export function RuleFormFields({
                 </p>
               ) : null}
 
-              <AutoResizer duration={0.2}>
-                {channels.length > 0 || onCreateChannel ? (
-                  <Field>
+              {channels.length > 0 || onCreateChannel ? (
+                // Room for focus rings, which the resizer would cut off.
+                <AutoResizer duration={0.2} className="-mx-1">
+                  <Field className="px-1 py-0.5">
                     <FieldLabel>{copy.teamChannels}</FieldLabel>
                     <FieldDescription>{copy.teamChannelsHint}</FieldDescription>
                     {channels.length > 0 ? (
@@ -930,8 +931,8 @@ export function RuleFormFields({
                       </Button>
                     ) : null}
                   </Field>
-                ) : null}
-              </AutoResizer>
+                </AutoResizer>
+              ) : null}
             </div>
 
             {metricRule ? (
