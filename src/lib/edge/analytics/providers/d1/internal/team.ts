@@ -82,7 +82,7 @@ import {
   timeBucketTimestamp,
   visitSourceBindingsForSites,
 } from "./core";
-import { EVENT_VISITOR_ID_SQL } from "./core-sources";
+import { EVENT_SESSION_ID_SQL, EVENT_VISITOR_ID_SQL } from "./core-sources";
 import {
   type AnalyticsDataSource,
   createD1ReadDiagnostics,
@@ -273,16 +273,32 @@ GROUP BY site_id
 }
 function buildTeamOverviewSourceCte(siteCount: number): string {
   return `
+selected_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(siteCount)},
 visit_source AS MATERIALIZED (
-  SELECT site_id, visitor_id, session_id, duration_ms
+  SELECT site_id, visitor_id, session_id, duration_ms, 1 AS is_visit
   FROM visits
-  WHERE site_pk IN ${sitePksFromSiteIdsSql(siteCount)}
+  WHERE site_pk IN (SELECT site_pk FROM selected_sites)
     AND started_at >= ? AND started_at < ?
+  UNION ALL
+  SELECT DISTINCT
+    ce_site.site_id,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    ${EVENT_SESSION_ID_SQL} AS session_id,
+    NULL AS duration_ms,
+    0 AS is_visit
+  FROM events ce
+  INNER JOIN site_identities ce_site
+    ON ce_site.site_pk = ce.site_pk
+  LEFT JOIN visits v
+    ON v.site_pk = ce.site_pk
+   AND v.visit_id = ce.visit_id
+  WHERE ce.site_pk IN (SELECT site_pk FROM selected_sites)
+    AND ce.occurred_at >= ? AND ce.occurred_at < ?
 )`;
 }
 function guardedTeamOverviewRawSourceCte(siteCount: number): string {
   // One authorized set of keys is shared by admission and the indexed fact
-  // read. CROSS JOIN puts the one-row admission check before the Visit seek.
+  // reads. CROSS JOIN puts the one-row admission check before each fact seek.
   return `
 selected_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(siteCount)},
 overview_raw_admission AS MATERIALIZED (
@@ -293,11 +309,28 @@ overview_raw_admission AS MATERIALIZED (
   ) AS allowed
 ),
 visit_source AS MATERIALIZED (
-  SELECT v.site_id, v.visitor_id, v.session_id, v.duration_ms
+  SELECT v.site_id, v.visitor_id, v.session_id, v.duration_ms, 1 AS is_visit
   FROM overview_raw_admission admission CROSS JOIN visits v
   WHERE admission.allowed
     AND v.site_pk IN (SELECT site_pk FROM selected_sites)
     AND v.started_at >= ? AND v.started_at < ?
+  UNION ALL
+  SELECT DISTINCT
+    ce_site.site_id,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    ${EVENT_SESSION_ID_SQL} AS session_id,
+    NULL AS duration_ms,
+    0 AS is_visit
+  FROM overview_raw_admission admission
+  CROSS JOIN events ce
+  INNER JOIN site_identities ce_site
+    ON ce_site.site_pk = ce.site_pk
+  LEFT JOIN visits v
+    ON v.site_pk = ce.site_pk
+   AND v.visit_id = ce.visit_id
+  WHERE admission.allowed
+    AND ce.site_pk IN (SELECT site_pk FROM selected_sites)
+    AND ce.occurred_at >= ? AND ce.occurred_at < ?
 )`;
 }
 function teamOverviewCtes(metricSource: string, verifyBounce = false): string {
@@ -309,20 +342,24 @@ function teamOverviewCtes(metricSource: string, verifyBounce = false): string {
       )
     : "visit_count = 1";
   return `session_rollup AS (
-  SELECT site_id AS siteId, session_id, count(*) AS visit_count
+  SELECT
+    site_id AS siteId,
+    trim(session_id) AS trimmed_session_id,
+    min(session_id) AS session_id,
+    count(*) AS visit_count
   FROM ${metricSource}
-  WHERE trim(coalesce(session_id, '')) != ''
-  GROUP BY siteId, session_id
+  WHERE is_visit = 1 AND trim(coalesce(session_id, '')) != ''
+  GROUP BY siteId, trimmed_session_id
 ),
 combined AS (
   SELECT
     site_id AS siteId,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN trim(coalesce(session_id, '')) != '' THEN session_id END) AS sessions,
-    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors,
+    count(CASE WHEN is_visit = 1 THEN 1 END) AS views,
+    count(DISTINCT CASE WHEN trim(coalesce(session_id, '')) != '' THEN trim(session_id) END) AS sessions,
+    count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN trim(visitor_id) END) AS visitors,
     0 AS bounces,
-    COALESCE(sum(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
-    COALESCE(sum(CASE WHEN duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationViews
+    COALESCE(sum(CASE WHEN is_visit = 1 AND duration_ms IS NOT NULL AND duration_ms >= 0 THEN duration_ms ELSE 0 END), 0) AS totalDuration,
+    COALESCE(sum(CASE WHEN is_visit = 1 AND duration_ms IS NOT NULL AND duration_ms >= 0 THEN 1 ELSE 0 END), 0) AS durationViews
   FROM ${metricSource}
   GROUP BY siteId
   UNION ALL
@@ -360,7 +397,7 @@ export async function queryTeamOverviewFromD1(
   if (
     options?.requireUncovered &&
     (hasEffectiveFilter(filters) ||
-      siteIds.length > MAX_SITE_IDS_PER_D1_QUERY - 1)
+      siteIds.length > MAX_SITE_IDS_PER_D1_QUERY - 3)
   )
     throw new AnalyticsProviderDomainError({
       kind: "invalid-input",
@@ -372,17 +409,26 @@ export async function queryTeamOverviewFromD1(
   const result = new Map<string, OverviewAggregateRow>();
   const datasets = hasEffectiveFilter(filters)
     ? scopedDatasetsForSites(siteIds, window, filters, 2)
-    : siteIdChunks(siteIds).map((chunk) => ({
+    : siteIdChunks(siteIds, rawAdmission ? 3 : 2).map((chunk) => ({
         siteIds: chunk,
         dataset: null,
       }));
   for (const { siteIds: chunk, dataset } of datasets) {
     const sourceCte = dataset
-      ? `${dataset.ctes},`
+      ? `${dataset.ctes},
+team_overview_observations AS MATERIALIZED (
+  SELECT site_id, visitor_id, session_id, duration_ms, 1 AS is_visit
+  FROM ${dataset.visitRelation}
+  UNION ALL
+  SELECT DISTINCT site_id, visitor_id, session_id, NULL AS duration_ms, 0 AS is_visit
+  FROM ${dataset.eventRelation}
+),`
       : rawAdmission
         ? `${guardedTeamOverviewRawSourceCte(chunk.length)},`
         : `${buildTeamOverviewSourceCte(chunk.length)},`;
-    const metricSource = dataset?.visitRelation ?? "visit_source";
+    const metricSource = dataset
+      ? "team_overview_observations"
+      : "visit_source";
     const sql = `
 WITH
 ${sourceCte}
@@ -409,8 +455,14 @@ ${
               rawAdmission.firstFullHour,
               window.startMs,
               window.endExclusiveMs,
+              window.startMs,
+              window.endExclusiveMs,
             ]
-          : visitSourceBindingsForSites(chunk, window),
+          : [
+              ...visitSourceBindingsForSites(chunk, window),
+              window.startMs,
+              window.endExclusiveMs,
+            ],
       diagnostics,
     );
     for (const row of rows) {
@@ -483,6 +535,30 @@ export interface TeamTrendRow {
   views: number;
   visitors: number;
 }
+function buildTeamTrendSourceCte(siteCount: number): string {
+  return `
+selected_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(siteCount)},
+team_trend_observations AS (
+  SELECT site_id, visitor_id, started_at AS observed_at, 1 AS is_visit
+  FROM visits
+  WHERE site_pk IN (SELECT site_pk FROM selected_sites)
+    AND started_at >= ? AND started_at < ?
+  UNION ALL
+  SELECT
+    ce_site.site_id,
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id,
+    ce.occurred_at AS observed_at,
+    0 AS is_visit
+  FROM events ce
+  INNER JOIN site_identities ce_site
+    ON ce_site.site_pk = ce.site_pk
+  LEFT JOIN visits v
+    ON v.site_pk = ce.site_pk
+   AND v.visit_id = ce.visit_id
+  WHERE ce.site_pk IN (SELECT site_pk FROM selected_sites)
+    AND ce.occurred_at >= ? AND ce.occurred_at < ?
+)`;
+}
 export async function queryTeamTrendFromD1(
   env: Env,
   siteIds: string[],
@@ -493,30 +569,36 @@ export async function queryTeamTrendFromD1(
 ): Promise<TeamTrendRow[]> {
   if (siteIds.length === 0) return [];
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at", {
+  const bucket = timeBucketCase(buckets, "observed_at", {
     compactUniform: true,
   });
   const result: TeamTrendRow[] = [];
   const datasets = hasEffectiveFilter(filters)
-    ? scopedDatasetsForSites(siteIds, window, filters)
-    : siteIdChunks(siteIds).map((chunk) => ({
+    ? scopedDatasetsForSites(siteIds, window, filters, bucket.bindings.length)
+    : siteIdChunks(siteIds, 2 + bucket.bindings.length).map((chunk) => ({
         siteIds: chunk,
         dataset: null,
       }));
   for (const { siteIds: chunk, dataset } of datasets) {
     const sourceCte = dataset
-      ? dataset.ctes
-      : buildVisitSourceCteForSites(chunk.length);
-    const metricSource = dataset?.visitRelation ?? "visit_source";
+      ? `${dataset.ctes},
+team_trend_observations AS (
+  SELECT site_id, visitor_id, started_at AS observed_at, 1 AS is_visit
+  FROM ${dataset.visitRelation}
+  UNION ALL
+  SELECT site_id, visitor_id, occurred_at AS observed_at, 0 AS is_visit
+  FROM ${dataset.eventRelation}
+)`
+      : buildTeamTrendSourceCte(chunk.length);
     const sql = `
 WITH
 ${sourceCte}
 SELECT
   site_id AS siteId,
   ${bucket.sql} AS bucket,
-  count(*) AS views,
-  count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
-FROM ${metricSource}
+  count(CASE WHEN is_visit = 1 THEN 1 END) AS views,
+  count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN trim(visitor_id) END) AS visitors
+FROM team_trend_observations
 GROUP BY siteId, bucket
 ORDER BY bucket ASC, siteId ASC
 `;
@@ -526,7 +608,11 @@ ORDER BY bucket ASC, siteId ASC
       [
         ...(dataset
           ? dataset.bindings.map((binding) => binding.value)
-          : visitSourceBindingsForSites(chunk, window)),
+          : [
+              ...visitSourceBindingsForSites(chunk, window),
+              window.startMs,
+              window.endExclusiveMs,
+            ]),
         ...bucket.bindings,
       ],
       diagnostics,
@@ -563,7 +649,7 @@ export async function queryTeamScopedCurrentFromD1(
   const overview = new Map<string, OverviewAggregateRow>();
   const trend: TeamTrendRow[] = [];
   const buckets = buildTimeBuckets(window, interval);
-  const bucket = timeBucketCase(buckets, "started_at", {
+  const bucket = timeBucketCase(buckets, "observed_at", {
     compactUniform: true,
   });
   for (const { siteIds: chunk, dataset } of scopedDatasetsForSites(
@@ -575,18 +661,21 @@ export async function queryTeamScopedCurrentFromD1(
     const sql = `
 WITH
 ${dataset.ctes},
-shared_team_visits AS MATERIALIZED (
-  SELECT site_id, visitor_id, session_id, started_at, duration_ms
+shared_team_observations AS MATERIALIZED (
+  SELECT site_id, visitor_id, session_id, started_at AS observed_at, duration_ms, 1 AS is_visit
   FROM ${dataset.visitRelation}
+  UNION ALL
+  SELECT site_id, visitor_id, session_id, occurred_at AS observed_at, NULL AS duration_ms, 0 AS is_visit
+  FROM ${dataset.eventRelation}
 ),
-${teamOverviewCtes("shared_team_visits", true)},
+${teamOverviewCtes("shared_team_observations", true)},
 team_overview AS (${TEAM_OVERVIEW_SELECT}),
 team_trend AS (
   SELECT site_id AS siteId,
     ${bucket.sql} AS bucket,
-    count(*) AS views,
-    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id ELSE NULL END) AS visitors
-  FROM shared_team_visits
+    count(CASE WHEN is_visit = 1 THEN 1 END) AS views,
+    count(DISTINCT CASE WHEN trim(coalesce(visitor_id, '')) != '' THEN trim(visitor_id) END) AS visitors
+  FROM shared_team_observations
   GROUP BY siteId, bucket
 )
 SELECT 'overview' AS rowType, siteId, NULL AS bucket,
@@ -622,7 +711,7 @@ ORDER BY rowType, bucket, siteId
       ]);
       for (const [siteId, value] of separateOverview)
         overview.set(siteId, value);
-      trend.push(...separateTrend);
+      for (const row of separateTrend) trend.push(row);
       continue;
     }
     const rows = await queryD1All<Record<string, unknown>>(

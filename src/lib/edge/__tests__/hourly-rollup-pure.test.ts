@@ -10,7 +10,9 @@ import {
   hasFilterDocument,
   queryOverviewAndTrendForSitesFromHourlyRollupsPartial,
   queryOverviewForSitesFromHourlyRollups,
+  queryOverviewForSitesFromHourlyRollupsPartial,
   queryTrendForSitesFromHourlyRollups,
+  queryTrendForSitesFromHourlyRollupsPartial,
 } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
 import type { Env } from "@/lib/edge/types";
 import {
@@ -863,14 +865,14 @@ describe("queryOverviewAndTrendForSitesFromHourlyRollupsPartial", () => {
       "CASE WHEN started_at >= ? THEN visit_id ELSE NULL END AS visitId",
     );
     expect(candidate.bind.mock.calls[2]).toEqual([
+      "site-1",
+      2 * baselineHour,
+      3 * baselineHour,
       baselineTail,
       Math.max(0, baselineTail - 30 * 60_000),
       baselineHour,
       baselineHour,
       baselineTail,
-      "site-1",
-      2 * baselineHour,
-      3 * baselineHour,
     ]);
   });
 
@@ -1449,5 +1451,569 @@ describe("queryOverviewForSitesFromHourlyRollups edge cases", () => {
       { startMs: 1000, endExclusiveMs: 2000, nowMs: 3000, timeZone: "UTC" },
     );
     expect(result).toBeNull();
+  });
+
+  it("handles clean single-hour v3 overflow and omits stale, multi-hour, event_hour_overflow, and detail-overflow sites in overview partial queries", async () => {
+    const hourMs = 60 * 60 * 1000;
+    const baseHour = 500_000;
+
+    // 1) Clean single-hour v3 overflow serves scalars directly while event_hour_overflow & stale -3 & v3+event_hour are omitted
+    const dbSingle = makeDbMock();
+    dbSingle.all
+      .mockResolvedValueOnce({
+        results: [
+          { siteId: "site-clean-v3", aggregatedUntilHour: baseHour },
+          { siteId: "site-stale-v3", aggregatedUntilHour: baseHour },
+          { siteId: "site-evt-overflow", aggregatedUntilHour: baseHour },
+          { siteId: "site-v3-plus-evt", aggregatedUntilHour: baseHour },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-clean-v3",
+            hourBucket: baseHour,
+            views: 10,
+            durationMsSum: 2500,
+            durationMsCount: 5,
+            overflowSessions: 12,
+            overflowVisitors: 11,
+            overflowBounces: 4,
+            schemaVersion: 3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-stale-v3",
+            hourBucket: baseHour,
+            views: 10,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            overflowSessions: 12,
+            overflowVisitors: 11,
+            overflowBounces: 4,
+            schemaVersion: -3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-evt-overflow",
+            hourBucket: baseHour,
+            views: 0,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            schemaVersion: 2,
+            rowKind: "event_hour_overflow",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-v3-plus-evt",
+            hourBucket: baseHour,
+            views: 1,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            overflowSessions: 5,
+            overflowVisitors: 5,
+            overflowBounces: 1,
+            schemaVersion: 3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-v3-plus-evt",
+            hourBucket: baseHour,
+            views: 0,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            schemaVersion: 2,
+            rowKind: "event_hour",
+            visitorSetJson: '["v-extra"]',
+            sessionCountsJson: '["s-extra"]',
+          },
+        ],
+      });
+
+    const singleResult = await queryOverviewForSitesFromHourlyRollupsPartial(
+      { DB: dbSingle } as unknown as Env,
+      [
+        "site-clean-v3",
+        "site-stale-v3",
+        "site-evt-overflow",
+        "site-v3-plus-evt",
+      ],
+      {
+        startMs: baseHour * hourMs,
+        endExclusiveMs: (baseHour + 1) * hourMs,
+        nowMs: (baseHour + 2) * hourMs,
+        timeZone: "UTC",
+      },
+    );
+    expect(singleResult.get("site-clean-v3")).toEqual({
+      views: 10,
+      sessions: 12,
+      visitors: 11,
+      bounces: 4,
+      totalDuration: 2500,
+      durationViews: 5,
+    });
+    expect(singleResult.has("site-stale-v3")).toBe(false);
+    expect(singleResult.has("site-evt-overflow")).toBe(false);
+    expect(singleResult.has("site-v3-plus-evt")).toBe(false);
+
+    // 2) Detail edge isVisit = 3 overflow marker omits overflowing site
+    const dbEdge = makeDbMock();
+    dbEdge.all
+      .mockResolvedValueOnce({
+        results: [
+          { siteId: "site-edge-overflow", aggregatedUntilHour: baseHour },
+        ],
+      })
+      .mockResolvedValueOnce({ results: [] })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-edge-overflow",
+            visitorId: "[]",
+            sessionId: "[]",
+            durationMs: null,
+            isVisit: 3,
+          },
+        ],
+      });
+    const edgeResult = await queryOverviewForSitesFromHourlyRollupsPartial(
+      { DB: dbEdge } as unknown as Env,
+      ["site-edge-overflow"],
+      {
+        startMs: baseHour * hourMs,
+        endExclusiveMs: (baseHour + 1) * hourMs + 30_000,
+        nowMs: (baseHour + 2) * hourMs,
+        timeZone: "UTC",
+      },
+    );
+    expect(edgeResult.has("site-edge-overflow")).toBe(false);
+  });
+
+  it("handles v3 overflow, stale -3, event_hour_overflow, and detail isVisit=3 in trend partial queries", async () => {
+    const hourMs = 60 * 60 * 1000;
+    const baseHour = 500_000;
+
+    // 1) Clean hourly v3 overflow serves trend buckets; stale -3, event_hour_overflow, and v3+event_hour omit site
+    const dbTrend = makeDbMock();
+    dbTrend.all
+      .mockResolvedValueOnce({
+        results: [
+          { siteId: "site-clean-v3", aggregatedUntilHour: baseHour + 1 },
+          { siteId: "site-stale-v3", aggregatedUntilHour: baseHour + 1 },
+          { siteId: "site-evt-overflow", aggregatedUntilHour: baseHour + 1 },
+          { siteId: "site-v3-plus-evt", aggregatedUntilHour: baseHour + 1 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-clean-v3",
+            hourBucket: baseHour,
+            views: 3,
+            durationMsSum: 900,
+            durationMsCount: 3,
+            overflowSessions: 4,
+            overflowVisitors: 4,
+            overflowBounces: 1,
+            schemaVersion: 3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-clean-v3",
+            hourBucket: baseHour + 1,
+            views: 1,
+            durationMsSum: 100,
+            durationMsCount: 1,
+            schemaVersion: 2,
+            rowKind: "rollup",
+            visitorSetJson: '["v-1"]',
+            sessionCountsJson: '[["s-1",1]]',
+          },
+          {
+            siteId: "site-stale-v3",
+            hourBucket: baseHour,
+            views: 3,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            overflowSessions: 4,
+            overflowVisitors: 4,
+            overflowBounces: 1,
+            schemaVersion: -3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-evt-overflow",
+            hourBucket: baseHour,
+            views: 0,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            schemaVersion: 2,
+            rowKind: "event_hour_overflow",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-v3-plus-evt",
+            hourBucket: baseHour,
+            views: 2,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            overflowSessions: 2,
+            overflowVisitors: 2,
+            overflowBounces: 0,
+            schemaVersion: 3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-v3-plus-evt",
+            hourBucket: baseHour,
+            views: 0,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            schemaVersion: 2,
+            rowKind: "event_hour",
+            visitorSetJson: '["v-e"]',
+            sessionCountsJson: '["s-e"]',
+          },
+        ],
+      });
+
+    const trendResult = await queryTrendForSitesFromHourlyRollupsPartial(
+      { DB: dbTrend } as unknown as Env,
+      [
+        "site-clean-v3",
+        "site-stale-v3",
+        "site-evt-overflow",
+        "site-v3-plus-evt",
+      ],
+      {
+        startMs: baseHour * hourMs,
+        endExclusiveMs: (baseHour + 2) * hourMs,
+        nowMs: (baseHour + 3) * hourMs,
+        timeZone: "UTC",
+      },
+      "hour",
+    );
+    expect(trendResult?.get("site-clean-v3")).toEqual([
+      {
+        siteId: "site-clean-v3",
+        bucket: 0,
+        timestampMs: baseHour * hourMs,
+        views: 3,
+        visitors: 4,
+        sessions: 4,
+        bounces: 1,
+        totalDuration: 900,
+        durationViews: 3,
+      },
+      {
+        siteId: "site-clean-v3",
+        bucket: 1,
+        timestampMs: (baseHour + 1) * hourMs,
+        views: 1,
+        visitors: 1,
+        sessions: 1,
+        bounces: 1,
+        totalDuration: 100,
+        durationViews: 1,
+      },
+    ]);
+    expect(trendResult?.has("site-stale-v3")).toBe(false);
+    expect(trendResult?.has("site-evt-overflow")).toBe(false);
+    expect(trendResult?.has("site-v3-plus-evt")).toBe(false);
+
+    // 2) Detail edge isVisit = 3 in trend partial query omits overflowing site
+    const dbEdgeTrend = makeDbMock();
+    dbEdgeTrend.all
+      .mockResolvedValueOnce({
+        results: [
+          { siteId: "site-edge-overflow", aggregatedUntilHour: baseHour },
+        ],
+      })
+      .mockResolvedValueOnce({ results: [] })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-edge-overflow",
+            visitorId: "[]",
+            sessionId: "[]",
+            durationMs: null,
+            startedAt: (baseHour + 1) * hourMs + 10_000,
+            isVisit: 3,
+          },
+        ],
+      });
+    const edgeTrend = await queryTrendForSitesFromHourlyRollupsPartial(
+      { DB: dbEdgeTrend } as unknown as Env,
+      ["site-edge-overflow"],
+      {
+        startMs: baseHour * hourMs,
+        endExclusiveMs: (baseHour + 1) * hourMs + 30_000,
+        nowMs: (baseHour + 2) * hourMs,
+        timeZone: "UTC",
+      },
+      "hour",
+    );
+    expect(edgeTrend?.has("site-edge-overflow")).toBe(false);
+  });
+
+  it("handles multi-hour v3 overflow, non-hourly v3 overflow, detail isVisit=3, and recent-tracked event edges in combined overview+trend queries", async () => {
+    const hourMs = 60 * 60 * 1000;
+    const baseHour = 500_000;
+
+    // 1) Multi-hour hourly v3 overflow: overview omitted, hourly trend served directly; v3+event_hour omitted from both
+    const dbMulti = makeDbMock();
+    dbMulti.all
+      .mockResolvedValueOnce({
+        results: [
+          { siteId: "site-multi-v3", aggregatedUntilHour: baseHour + 1 },
+          { siteId: "site-v3-plus-evt", aggregatedUntilHour: baseHour + 1 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-multi-v3",
+            hourBucket: baseHour,
+            views: 4,
+            durationMsSum: 400,
+            durationMsCount: 2,
+            overflowSessions: 5,
+            overflowVisitors: 5,
+            overflowBounces: 1,
+            schemaVersion: 3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-multi-v3",
+            hourBucket: baseHour + 1,
+            views: 2,
+            durationMsSum: 200,
+            durationMsCount: 1,
+            schemaVersion: 2,
+            rowKind: "rollup",
+            visitorSetJson: '["v-1"]',
+            sessionCountsJson: '[["s-1",2]]',
+          },
+          {
+            siteId: "site-v3-plus-evt",
+            hourBucket: baseHour,
+            views: 1,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            overflowSessions: 2,
+            overflowVisitors: 2,
+            overflowBounces: 0,
+            schemaVersion: 3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+          {
+            siteId: "site-v3-plus-evt",
+            hourBucket: baseHour,
+            views: 0,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            schemaVersion: 2,
+            rowKind: "event_hour",
+            visitorSetJson: '["v-e"]',
+            sessionCountsJson: '["s-e"]',
+          },
+        ],
+      });
+
+    const multiResult =
+      await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+        { DB: dbMulti } as unknown as Env,
+        ["site-multi-v3", "site-v3-plus-evt"],
+        {
+          startMs: baseHour * hourMs,
+          endExclusiveMs: (baseHour + 2) * hourMs,
+          nowMs: (baseHour + 3) * hourMs,
+          timeZone: "UTC",
+        },
+        "hour",
+      );
+    expect(multiResult.overview.has("site-multi-v3")).toBe(false);
+    expect(multiResult.trend?.get("site-multi-v3")).toEqual([
+      {
+        siteId: "site-multi-v3",
+        bucket: 0,
+        timestampMs: baseHour * hourMs,
+        views: 4,
+        visitors: 5,
+        sessions: 5,
+        bounces: 1,
+        totalDuration: 400,
+        durationViews: 2,
+      },
+      {
+        siteId: "site-multi-v3",
+        bucket: 1,
+        timestampMs: (baseHour + 1) * hourMs,
+        views: 2,
+        visitors: 1,
+        sessions: 1,
+        bounces: 0,
+        totalDuration: 200,
+        durationViews: 1,
+      },
+    ]);
+    expect(multiResult.overview.has("site-v3-plus-evt")).toBe(false);
+    expect(multiResult.trend?.has("site-v3-plus-evt")).toBe(false);
+
+    // 2) Non-hourly ("day") v3 overflow omits trend
+    const dbDay = makeDbMock();
+    dbDay.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-day-v3", aggregatedUntilHour: baseHour }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-day-v3",
+            hourBucket: baseHour,
+            views: 3,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            overflowSessions: 4,
+            overflowVisitors: 4,
+            overflowBounces: 1,
+            schemaVersion: 3,
+            rowKind: "rollup",
+            visitorSetJson: "[]",
+            sessionCountsJson: "[]",
+          },
+        ],
+      });
+    const dayResult =
+      await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+        { DB: dbDay } as unknown as Env,
+        ["site-day-v3"],
+        {
+          startMs: baseHour * hourMs,
+          endExclusiveMs: (baseHour + 1) * hourMs,
+          nowMs: (baseHour + 2) * hourMs,
+          timeZone: "UTC",
+        },
+        "day",
+      );
+    expect(dayResult.overview.get("site-day-v3")).toMatchObject({
+      views: 3,
+      sessions: 4,
+      visitors: 4,
+      bounces: 1,
+    });
+    expect(dayResult.trend?.has("site-day-v3")).toBe(false);
+
+    // 3) Single-site mixed window with event_hour + detail isVisit=2 exercises realtimeBaseline recent tracking
+    const dbRealtime = makeDbMock();
+    dbRealtime.all
+      .mockResolvedValueOnce({
+        results: [{ siteId: "site-rt-events", aggregatedUntilHour: baseHour }],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-rt-events",
+            hourBucket: baseHour,
+            views: 0,
+            durationMsSum: 0,
+            durationMsCount: 0,
+            schemaVersion: 2,
+            rowKind: "event_hour",
+            visitorSetJson: '["v-hist"]',
+            sessionCountsJson: '["s-hist"]',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-rt-events",
+            visitorId: '["v-edge"]',
+            sessionId: '["s-edge"]',
+            durationMs: null,
+            startedAt: (baseHour + 1) * hourMs + 5_000,
+            lastActivityAt: (baseHour + 1) * hourMs + 10_000,
+            isVisit: 2,
+          },
+        ],
+      });
+    const rtResult =
+      await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+        { DB: dbRealtime } as unknown as Env,
+        ["site-rt-events"],
+        {
+          startMs: baseHour * hourMs,
+          endExclusiveMs: (baseHour + 1) * hourMs + 30_000,
+          nowMs: (baseHour + 1) * hourMs + 30_000,
+          timeZone: "UTC",
+        },
+        "hour",
+        undefined,
+        {
+          viewsBaselineTailFromMs: (baseHour + 1) * hourMs,
+        },
+      );
+    expect(rtResult.overview.get("site-rt-events")).toMatchObject({
+      views: 0,
+      sessions: 2,
+      visitors: 2,
+      bounces: 0,
+    });
+
+    // 4) Detail isVisit = 3 overflow marker omits site from both overview and trend
+    const dbRealtimeOverflow = makeDbMock();
+    dbRealtimeOverflow.all
+      .mockResolvedValueOnce({
+        results: [
+          { siteId: "site-rt-overflow", aggregatedUntilHour: baseHour },
+        ],
+      })
+      .mockResolvedValueOnce({ results: [] })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            siteId: "site-rt-overflow",
+            visitorId: "[]",
+            sessionId: "[]",
+            durationMs: null,
+            startedAt: (baseHour + 1) * hourMs + 5_000,
+            isVisit: 3,
+          },
+        ],
+      });
+    const rtOverflowResult =
+      await queryOverviewAndTrendForSitesFromHourlyRollupsPartial(
+        { DB: dbRealtimeOverflow } as unknown as Env,
+        ["site-rt-overflow"],
+        {
+          startMs: baseHour * hourMs,
+          endExclusiveMs: (baseHour + 1) * hourMs + 30_000,
+          nowMs: (baseHour + 1) * hourMs + 30_000,
+          timeZone: "UTC",
+        },
+        "hour",
+      );
+    expect(rtOverflowResult.overview.has("site-rt-overflow")).toBe(false);
+    expect(rtOverflowResult.trend?.has("site-rt-overflow")).toBe(false);
   });
 });

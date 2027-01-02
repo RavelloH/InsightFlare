@@ -283,7 +283,7 @@ describe("edge team query low branch coverage", () => {
     });
     expect(calls).toHaveLength(7);
     expect(calls[6].sql).toContain(
-      `started_at >= ${FROM} AND started_at < ${FROM + 24 * 60 * 60 * 1000}`,
+      `observed_at >= ${FROM} AND observed_at < ${FROM + 24 * 60 * 60 * 1000}`,
     );
   });
 });

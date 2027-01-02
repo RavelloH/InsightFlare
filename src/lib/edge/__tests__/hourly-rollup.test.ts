@@ -130,6 +130,30 @@ function createEnv() {
       last_error TEXT
     );
 
+    CREATE TABLE events (
+      event_pk INTEGER PRIMARY KEY,
+      site_pk INTEGER NOT NULL,
+      occurred_at INTEGER NOT NULL,
+      visit_id TEXT,
+      session_id TEXT,
+      visitor_id TEXT
+    );
+
+    CREATE TABLE event_hourly_aggregation_state (
+      site_pk INTEGER PRIMARY KEY NOT NULL,
+      aggregated_until_hour INTEGER NOT NULL DEFAULT 0,
+      last_run_at INTEGER,
+      last_success_at INTEGER,
+      last_error TEXT
+    );
+
+    CREATE TABLE event_dirty_hours (
+      site_pk INTEGER NOT NULL,
+      hour_bucket INTEGER NOT NULL,
+      dirty_since INTEGER NOT NULL DEFAULT (unixepoch()),
+      PRIMARY KEY (site_pk, hour_bucket)
+    );
+
     CREATE INDEX idx_visits_site_pk_started_at
       ON visits(site_pk, started_at);
     CREATE INDEX idx_visits_open_last_activity
@@ -148,6 +172,8 @@ function createEnv() {
       ON visit_hourly_rollups(site_pk, hour_bucket);
     CREATE INDEX idx_visit_hourly_aggregation_state_site_pk
       ON visit_hourly_aggregation_state(site_pk);
+    CREATE INDEX idx_events_site_time
+      ON events(site_pk, occurred_at);
 
     INSERT INTO site_identities (site_pk, site_id) VALUES (1, 'site-1');
     INSERT INTO sites (id) VALUES ('site-1');
@@ -1323,6 +1349,319 @@ describe("hourly visit rollups", () => {
       [0, 2, 2],
       [1, 1, 1],
     ]);
+    d1.close();
+  });
+
+  it("aggregates standalone and visit-linked events into v2 hourly rollups including event-only sites", async () => {
+    const { d1, env } = createEnv();
+    d1.db.exec(`
+      INSERT INTO site_identities (site_pk, site_id) VALUES (2, 'site-event-only');
+      INSERT INTO sites (id) VALUES ('site-event-only');
+    `);
+    const baseHour = 500_000;
+    const hourMs = 3_600_000;
+    const scheduledTime = (baseHour + 1 + 12) * hourMs;
+
+    // Site 1: 1 visit + 1 standalone server event in baseHour
+    insertVisit(d1, {
+      visitId: "v-1",
+      siteId: "site-1",
+      visitorId: "vis-visit",
+      sessionId: "sess-visit",
+      status: "complete",
+      startedAt: baseHour * hourMs + 60_000,
+      durationMs: 1500,
+    });
+    d1.db
+      .prepare(
+        `INSERT INTO events (site_pk, occurred_at, visit_id, session_id, visitor_id)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(1, baseHour * hourMs + 120_000, null, " sess-srv-1 ", " vis-srv-1 ");
+
+    // Site 2: event-only standalone server identity (0 visits)
+    d1.db
+      .prepare(
+        `INSERT INTO events (site_pk, occurred_at, visit_id, session_id, visitor_id)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(2, baseHour * hourMs + 180_000, null, "sess-only", "vis-only");
+
+    const outcome = await runHourlyAggregation(env, scheduledTime);
+    expect(outcome.status).toBe("success");
+    expect(outcome.summary).toMatchObject({
+      sitesProcessed: 2,
+      rollupRowsWritten: 2,
+    });
+
+    const site1Row = d1.db
+      .prepare(
+        "SELECT * FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+      )
+      .get(baseHour) as Row;
+    expect(site1Row).toMatchObject({
+      site_id: "site-1",
+      views: 1,
+      sessions: 2,
+      visitors: 2,
+      bounces: 1,
+      schema_version: 2,
+    });
+    expect(JSON.parse(String(site1Row.visitor_set_json)).sort()).toEqual([
+      "vis-srv-1",
+      "vis-visit",
+    ]);
+    expect(
+      (
+        JSON.parse(String(site1Row.session_counts_json)) as Array<
+          [string, number]
+        >
+      ).sort((a, b) => a[0].localeCompare(b[0])),
+    ).toEqual([
+      ["sess-srv-1", 0],
+      ["sess-visit", 1],
+    ]);
+
+    const site2Row = d1.db
+      .prepare(
+        "SELECT * FROM visit_hourly_rollups WHERE site_pk = 2 AND hour_bucket = ?",
+      )
+      .get(baseHour) as Row;
+    expect(site2Row).toMatchObject({
+      site_id: "site-event-only",
+      views: 0,
+      sessions: 1,
+      visitors: 1,
+      bounces: 0,
+      schema_version: 2,
+    });
+    expect(JSON.parse(String(site2Row.visitor_set_json))).toEqual(["vis-only"]);
+    expect(JSON.parse(String(site2Row.session_counts_json))).toEqual([
+      ["sess-only", 0],
+    ]);
+
+    d1.close();
+  });
+
+  it("recomputes only dirty event hours without touching unaffected hours or deleting event_dirty_hours", async () => {
+    const { d1, env } = createEnv();
+    const hourMs = 60 * 60 * 1000;
+    const hourA = 500_000;
+    const hourB = hourA + 1;
+    const scheduledTime = (hourB + 15) * hourMs;
+
+    d1.db
+      .prepare("INSERT INTO site_identities (site_pk, site_id) VALUES (?, ?)")
+      .run(2, "site-dirty");
+    d1.db.prepare("INSERT INTO sites (id) VALUES (?)").run("site-dirty");
+
+    insertVisit(d1, {
+      visitId: "v-a",
+      siteId: "site-dirty",
+      sitePk: 2,
+      visitorId: "vis-a",
+      sessionId: "sess-a",
+      status: "complete",
+      startedAt: hourA * hourMs + 60_000,
+      durationMs: 1000,
+    });
+    insertVisit(d1, {
+      visitId: "v-b",
+      siteId: "site-dirty",
+      sitePk: 2,
+      visitorId: "vis-b",
+      sessionId: "sess-b",
+      status: "complete",
+      startedAt: hourB * hourMs + 60_000,
+      durationMs: 1000,
+    });
+
+    const firstRun = await runHourlyAggregation(env, scheduledTime);
+    expect(firstRun.status).toBe("success");
+    expect(firstRun.summary?.rollupRowsWritten).toBe(2);
+
+    // Stamp an earlier aggregated_at on hourA so we can prove hourA is untouched.
+    d1.db
+      .prepare(
+        "UPDATE visit_hourly_rollups SET aggregated_at = 12345 WHERE site_pk = 2 AND hour_bucket = ?",
+      )
+      .run(hourA);
+
+    // Insert a late standalone event into hourB and mark hourB dirty.
+    d1.db
+      .prepare(
+        `INSERT INTO events (site_pk, occurred_at, visit_id, session_id, visitor_id)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(2, hourB * hourMs + 120_000, null, "sess-late", "vis-late");
+    d1.db
+      .prepare(
+        `INSERT INTO event_dirty_hours (site_pk, hour_bucket, dirty_since)
+         VALUES (?, ?, ?)`,
+      )
+      .run(2, hourB, Math.floor(scheduledTime / 1000));
+
+    // Re-running at the same scheduledTime sees the site is already current on
+    // visit_hourly_aggregation_state, yet recomputes the dirty hour only.
+    const secondRun = await runHourlyAggregation(env, scheduledTime);
+    expect(secondRun.status).toBe("success");
+    expect(secondRun.summary).toMatchObject({
+      sitesProcessed: 1,
+      rollupRowsWritten: 1,
+    });
+
+    const hourARow = d1.db
+      .prepare(
+        "SELECT aggregated_at, visitors, sessions FROM visit_hourly_rollups WHERE site_pk = 2 AND hour_bucket = ?",
+      )
+      .get(hourA) as Row;
+    expect(hourARow).toEqual({
+      aggregated_at: 12345,
+      visitors: 1,
+      sessions: 1,
+    });
+
+    const hourBRow = d1.db
+      .prepare(
+        "SELECT visitors, sessions, views, bounces, schema_version FROM visit_hourly_rollups WHERE site_pk = 2 AND hour_bucket = ?",
+      )
+      .get(hourB) as Row;
+    expect(hourBRow).toEqual({
+      visitors: 2,
+      sessions: 2,
+      views: 1,
+      bounces: 1,
+      schema_version: 2,
+    });
+
+    // event_dirty_hours remains owned by event_hourly_rollup.
+    const remainingDirty = d1.db
+      .prepare("SELECT COUNT(*) AS count FROM event_dirty_hours")
+      .get() as Row;
+    expect(remainingDirty.count).toBe(1);
+
+    d1.close();
+  });
+
+  it("writes schema_version 3 overflow rows with bounded JSON when hourly identity payload exceeds inline byte cap", async () => {
+    const { d1, env } = createEnv();
+    const hourMs = 60 * 60 * 1000;
+    const baseHour = 500_000;
+    const scheduledTime = (baseHour + 15) * hourMs;
+
+    d1.db
+      .prepare("INSERT INTO site_identities (site_pk, site_id) VALUES (?, ?)")
+      .run(2, "site-overflow");
+    d1.db.prepare("INSERT INTO sites (id) VALUES (?)").run("site-overflow");
+
+    // 7,500 distinct 64-byte visitor/session IDs exceed the 1,000,000-byte inline cap.
+    const insertEvent = d1.db.prepare(
+      `INSERT INTO events (site_pk, occurred_at, visit_id, session_id, visitor_id)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    d1.db.exec("BEGIN");
+    for (let index = 0; index < 7_500; index++) {
+      const suffix = String(index).padStart(8, "0");
+      insertEvent.run(
+        2,
+        baseHour * hourMs + (index % 3_500_000),
+        null,
+        `${"s".repeat(56)}${suffix}`,
+        `${"v".repeat(56)}${suffix}`,
+      );
+    }
+    d1.db.exec("COMMIT");
+
+    const outcome = await runHourlyAggregation(env, scheduledTime);
+    expect(outcome.status).toBe("success");
+
+    const row = d1.db
+      .prepare(
+        `SELECT views, visitors, sessions, bounces, schema_version,
+                visitor_set_json, session_counts_json,
+                LENGTH(CAST(visitor_set_json AS BLOB)) AS visitorBytes,
+                LENGTH(CAST(session_counts_json AS BLOB)) AS sessionBytes
+         FROM visit_hourly_rollups
+         WHERE site_pk = 2 AND hour_bucket = ?`,
+      )
+      .get(baseHour) as Row;
+    expect(row).toEqual({
+      views: 0,
+      visitors: 7_500,
+      sessions: 7_500,
+      bounces: 0,
+      schema_version: 3,
+      visitor_set_json: "[]",
+      session_counts_json: "[]",
+      visitorBytes: 2,
+      sessionBytes: 2,
+    });
+
+    d1.close();
+  });
+
+  it("clears empty stale schema_version <= 0 placeholders and skips dirty or unsealed hours blocked by open visits", async () => {
+    const { d1, env } = createEnv();
+    const hourMs = 60 * 60 * 1000;
+    const baseHour = 500_000;
+    const scheduledTime = (baseHour + 15) * hourMs;
+
+    // Seed site-1 sealed through baseHour + 1 with an empty schema_version=0 placeholder at baseHour
+    // and an active open visit at baseHour + 1 that blocks dirty recomputation at baseHour + 1
+    // as well as advancing into baseHour + 2.
+    d1.db
+      .prepare(
+        `INSERT INTO visit_hourly_aggregation_state (site_id, site_pk, aggregated_until_hour, lag_hours)
+         VALUES (?, ?, ?, 1)`,
+      )
+      .run("site-1", 1, baseHour + 1);
+    d1.db
+      .prepare(
+        `INSERT INTO visit_hourly_rollups (site_id, site_pk, hour_bucket, input_cutoff_ms, schema_version)
+         VALUES (?, ?, ?, 0, 0)`,
+      )
+      .run("site-1", 1, baseHour);
+    d1.db
+      .prepare(
+        `INSERT INTO event_dirty_hours (site_pk, hour_bucket) VALUES (?, ?)`,
+      )
+      .run(1, baseHour + 1);
+    insertVisit(d1, {
+      visitId: "open-visit-blocks-dirty",
+      visitorId: "v-open",
+      sessionId: "s-open",
+      status: "open",
+      startedAt: (baseHour + 1) * hourMs + 1_000,
+      lastActivityAt: scheduledTime - 5 * 60 * 1000,
+      durationMs: null,
+    });
+    // Also insert a closed visit at baseHour + 2 so startHour <= endHour, blocked by the open visit at baseHour + 1.
+    insertVisit(d1, {
+      visitId: "closed-visit-after-open",
+      visitorId: "v-closed",
+      sessionId: "s-closed",
+      status: "complete",
+      startedAt: (baseHour + 2) * hourMs + 1_000,
+      durationMs: 1_000,
+    });
+
+    const outcome = await runHourlyAggregation(env, scheduledTime);
+    expect(outcome.status).toBe("success");
+    expect(outcome.summary?.sitesProcessed).toBe(1);
+
+    // The empty schema_version = 0 placeholder at baseHour was cleaned up (deleted).
+    const remainingPlaceholder = d1.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM visit_hourly_rollups WHERE site_pk = 1 AND hour_bucket = ?",
+      )
+      .get(baseHour) as Row;
+    expect(remainingPlaceholder.count).toBe(0);
+
+    // Now run again with only the open visit blocking baseHour + 2 (no safe dirty hours left).
+    const blockedRun = await runHourlyAggregation(env, scheduledTime);
+    expect(blockedRun.status).toBe("skipped");
+    expect(blockedRun.summary?.sitesBlockedByOpenVisit).toBe(1);
+
     d1.close();
   });
 });
