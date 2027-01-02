@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
-import type { TrafficAnalyticsEnvironment } from "@/lib/edge/analytics-engine";
 import {
   insertBufferedCustomEvent,
   insertVisit,
@@ -2143,9 +2142,7 @@ describe("LogDO realtime source parity", () => {
 describe("LogDO durable effect adapter", () => {
   function fixture() {
     const { storage, engine } = setup();
-    const traffic = vi.fn(),
-      events = vi.fn(),
-      send = vi.fn(),
+    const send = vi.fn(),
       report = vi.fn();
     const socket = {
       send,
@@ -2158,10 +2155,6 @@ describe("LogDO durable effect adapter", () => {
       }),
     } as unknown as WebSocket;
     const adapter = new LogDoEffects(engine.realtime, {
-      env: {
-        TRAFFIC_ANALYTICS: { writeDataPoint: traffic },
-        EVENT_ANALYTICS: { writeDataPoint: events },
-      } as unknown as TrafficAnalyticsEnvironment,
       sockets: () => [socket],
       report,
     });
@@ -2170,8 +2163,6 @@ describe("LogDO durable effect adapter", () => {
       storage,
       engine,
       adapter,
-      traffic,
-      events,
       send,
       report,
       messages,
@@ -2213,8 +2204,6 @@ describe("LogDO durable effect adapter", () => {
       await e();
       await i();
       await e();
-      expect(f.traffic).toHaveBeenCalledTimes(1);
-      expect(f.events).toHaveBeenCalledTimes(1);
       expect(f.messages().map((m) => m.data.eventKind)).toEqual([
         "pageview",
         "custom_event",
@@ -2241,7 +2230,7 @@ describe("LogDO durable effect adapter", () => {
     }
   });
 
-  it("delivers visibility, route finalization, explicit leave and expired sessions with the V1 writers", async () => {
+  it("delivers visibility, route finalization and explicit leave, and nothing for an expired session", async () => {
     const f = fixture();
     const clock = vi.spyOn(Date, "now").mockReturnValue(4_000);
     try {
@@ -2310,7 +2299,6 @@ describe("LogDO durable effect adapter", () => {
         cold: [],
         sess: ["session"],
       });
-      expect(f.traffic).toHaveBeenCalledTimes(5);
       expect(
         f
           .messages()
@@ -2349,7 +2337,7 @@ describe("LogDO durable effect adapter", () => {
       const prepared = f.adapter.prepareDependencies([{ record, parent }]);
       parent.pathname = "/changed";
       await prepared();
-      expect(f.events).toHaveBeenCalledTimes(1);
+      expect(f.messages()).toHaveLength(1);
       expect(f.messages()[0].data).toMatchObject({
         visitId: "parent",
         visitorId: "persisted-visitor",

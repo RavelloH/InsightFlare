@@ -57,7 +57,7 @@ export interface EventState {
   /** V1 snapshot ordering gives this custom event the special-event rank. */
   presenceLeave?: boolean;
   importedClean?: true;
-  /** Trusted system fact (Revenue): no realtime or AE side effects. */
+  /** Trusted system fact (Revenue): no realtime side effects. */
   system?: true;
   /** What a purchase or refund says, to tell a changed replay from a repeat. */
   business?: string;

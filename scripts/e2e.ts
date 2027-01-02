@@ -223,14 +223,6 @@ bucket_name = ${tomlString(input.archiveBucketName)}
 [[analytics_engine_datasets]]
 binding = "REQUEST_ANALYTICS"
 dataset = "insightflare_e2e_request_events"
-
-[[analytics_engine_datasets]]
-binding = "TRAFFIC_ANALYTICS"
-dataset = "insightflare_e2e_traffic_events"
-
-[[analytics_engine_datasets]]
-binding = "EVENT_ANALYTICS"
-dataset = "insightflare_e2e_event_facts"
 `;
 }
 

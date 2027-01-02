@@ -135,12 +135,8 @@ export class LogDoEngine {
   constructor(private readonly host: LogDoHost) {
     this.storageEngine = new LogDoStorageEngine(host.storage, host.abort);
     const effects = new LogDoEffects(this.storageEngine.realtime, {
-      env: host.env,
       sockets: host.sockets,
       report: (error) => host.report("effect", error),
-      get logger() {
-        return currentInvocationLogger();
-      },
     });
     this.maintenance = new LogDoMaintenance({
       storage: host.storage,
@@ -156,8 +152,6 @@ export class LogDoEngine {
       prepareEffects: (line, descriptions) =>
         effects.prepare(line, descriptions),
       prepareDependencyEffects: (events) => effects.prepareDependencies(events),
-      committedStandaloneAnalytics: (events) =>
-        effects.prepareCommittedStandalone(events)(),
       report: (kind, error) => {
         host.report(kind, error);
         if (kind === "fatal") host.abort(error);
@@ -251,13 +245,6 @@ export class LogDoEngine {
             r: {
               v: 4,
               ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
-              // Only /submit sends ordinary browser Standalone envelopes here.
-              // Optional approved identities do not make a Visit or prove a new insert.
-              ...(envelope.source === "browser" &&
-              envelope.systemId === null &&
-              envelope.visitId === null
-                ? { deferStandaloneAnalytics: true as const }
-                : {}),
               siteId: this.host.siteId,
               eventId: envelope.eventId,
               eventName: envelope.name,
@@ -455,7 +442,7 @@ export class LogDoEngine {
         return { completion: this.reconcile().then(response) };
       }
       // No-op lifecycle reports have neither a durable business change nor
-      // an AE/WS effect. Keep cold active records on the normal path: the
+      // a WS effect. Keep cold active records on the normal path: the
       // compact directory cannot prove their visibility timestamps.
       if (input.k === "vis" || (input.k === "leave" && !input.r.performance)) {
         const visit = engine.state.visits.get(input.r.visitId);

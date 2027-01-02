@@ -1,18 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  decodeDimensionCode,
-  encodeDimensionCode,
-  EVENT_ANALYTICS_BLOBS,
-  EVENT_ANALYTICS_DOUBLES,
   hasRequestFlag,
   isAnalyticsEnginePointWithinLimits,
   REQUEST_ANALYTICS_BLOBS,
   REQUEST_ANALYTICS_DOUBLES,
   REQUEST_ANALYTICS_FLAGS,
   safeStringify,
-  TRAFFIC_ANALYTICS_BLOBS,
-  TRAFFIC_ANALYTICS_DOUBLES,
   writeRequestAnalyticsPoint,
 } from "@/lib/edge/analytics-engine/index";
 import type { RequestAnalyticsEnvironment } from "@/lib/edge/analytics-engine/request-writer";
@@ -69,61 +63,9 @@ describe("Analytics Engine v2 contract", () => {
       "metadataJson",
     ]);
     expect(REQUEST_ANALYTICS_DOUBLES).toHaveLength(20);
-    expect(TRAFFIC_ANALYTICS_BLOBS).toHaveLength(20);
-    expect(TRAFFIC_ANALYTICS_DOUBLES).toHaveLength(20);
-    expect(EVENT_ANALYTICS_BLOBS).toHaveLength(20);
-    expect(EVENT_ANALYTICS_DOUBLES).toHaveLength(20);
   });
 
-  it("round-trips supported dimension codes and rejects unknown values", () => {
-    for (const input of [
-      ["country", "US"],
-      ["continent", "NA"],
-      ["deviceType", "mobile"],
-      ["trafficChannel", "organic"],
-    ] as const) {
-      const code = encodeDimensionCode(input[0], input[1]);
-      expect(code).toBeGreaterThan(0);
-      expect(decodeDimensionCode(code)).toEqual({
-        dimension: input[0],
-        value: input[1],
-      });
-    }
-    expect(encodeDimensionCode("deviceType", "not-a-device")).toBe(0);
-    expect(decodeDimensionCode(0)).toBeNull();
-  });
-
-  it("handles every supported dimension input shape and invalid code boundary", () => {
-    expect(encodeDimensionCode("country")).toBe(0);
-    expect(encodeDimensionCode("country", " us ")).toBe(
-      encodeDimensionCode({ dimension: "country", value: "US" }),
-    );
-    expect(encodeDimensionCode({ family: "continent", value: " na " })).toBe(
-      encodeDimensionCode("continent", "NA"),
-    );
-    expect(encodeDimensionCode({ kind: "deviceType", value: " MOBILE " })).toBe(
-      encodeDimensionCode("deviceType", "mobile"),
-    );
-    expect(encodeDimensionCode({ trafficChannel: "organic" })).toBe(
-      encodeDimensionCode("trafficChannel", "organic"),
-    );
-    expect(encodeDimensionCode({ country: "US", continent: "NA" })).toBe(
-      encodeDimensionCode("country", "US"),
-    );
-
-    expect(encodeDimensionCode({})).toBe(0);
-    expect(encodeDimensionCode("country", "USA")).toBe(0);
-    expect(encodeDimensionCode("country", "U1")).toBe(0);
-    expect(encodeDimensionCode("deviceType", "not-a-device")).toBe(0);
-    expect(encodeDimensionCode("trafficChannel", "not-a-channel")).toBe(0);
-
-    expect(decodeDimensionCode(Number.NaN)).toBeNull();
-    expect(decodeDimensionCode(1.5)).toBeNull();
-    expect(decodeDimensionCode(2 ** 32)).toBeNull();
-    expect(decodeDimensionCode(2 ** 32 + 5 * 2 ** 24 + 1)).toBeNull();
-    expect(decodeDimensionCode(2 ** 32 + 1 * 2 ** 24 + 27)).toBeNull();
-    expect(decodeDimensionCode(2 ** 32 + 3 * 2 ** 24 + 100)).toBeNull();
-
+  it("limits a point to 20 blobs and exactly 20 doubles", () => {
     expect(
       isAnalyticsEnginePointWithinLimits({ blobs: [], doubles: Array(20) }),
     ).toBe(true);

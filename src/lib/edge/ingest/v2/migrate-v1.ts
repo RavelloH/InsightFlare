@@ -307,7 +307,7 @@ function visitState(row: Row, pv: NormalizedPageview, seq: number): VisitState {
 }
 
 /** Initial activation or re-entry. V1 tables are untouched, and marker, WAL and
- * checkpoint become visible together or not at all. No AE/WS is emitted. */
+ * checkpoint become visible together or not at all. No WS is emitted. */
 export function importV1(
   storage: WalStorage,
   prepared: PreparedV1Migration,

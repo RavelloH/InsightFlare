@@ -1,14 +1,5 @@
-import {
-  type TrafficAnalyticsEnvironment,
-  type TrafficAnalyticsLogger,
-  writeEventAnalyticsPoint,
-  writeTrafficPageviewFact,
-  writeTrafficSessionEndedFact,
-  writeTrafficVisitFinalizedFact,
-} from "@/lib/edge/analytics-engine";
 import { WS_PRESENCE_LEAVE_EVENT } from "@/lib/edge/ingest/constants";
 import type { RealtimeSnapshotRecord } from "@/lib/edge/ingest/normalize";
-import { pageviewTrafficSnapshot } from "@/lib/edge/ingest/pageview-snapshot";
 import {
   pushDurationFinalizationToSockets,
   pushRealtimeRecordToSockets,
@@ -19,12 +10,7 @@ import type {
 } from "@/lib/edge/types";
 
 import type { ResolvedDependencyEvent } from "./dependency-consumer";
-import {
-  type CoreLine,
-  type EventRecord,
-  type EventRecordV4,
-  isEventRecordV4,
-} from "./lines";
+import { type CoreLine, type EventRecord, isEventRecordV4 } from "./lines";
 import type { LogDoRealtimeView } from "./realtime-view";
 import type { ReducerEffect } from "./reducer";
 
@@ -32,9 +18,7 @@ type Action = () => void | Promise<void>;
 export type PreparedEffects = () => Promise<void>;
 
 interface EffectHost {
-  env: TrafficAnalyticsEnvironment;
   sockets: () => Iterable<WebSocket>;
-  logger?: TrafficAnalyticsLogger;
   report: (error: unknown) => void;
 }
 
@@ -161,7 +145,6 @@ export class LogDoEffects {
     actions: Action[],
     event: EventRecord,
     context: NormalizedVisitContext,
-    realtime = true,
   ) {
     const record: NormalizedCustomEvent = {
       ...context,
@@ -180,11 +163,6 @@ export class LogDoEffects {
         ? context.userId
         : event.userId || context.userId,
     };
-    const frozen = structuredClone(record);
-    actions.push(() =>
-      writeEventAnalyticsPoint(this.host.env, frozen, this.host.logger),
-    );
-    if (!realtime) return;
     this.record(actions, {
       ...wsContext(record),
       id: event.eventId,
@@ -200,29 +178,6 @@ export class LogDoEffects {
       previousVisitId: "",
       previousVisitStartedAt: null,
     });
-  }
-
-  private standaloneEvent(actions: Action[], event: EventRecordV4) {
-    this.event(
-      actions,
-      event,
-      {
-        ...emptyContext,
-        siteId: event.siteId,
-        sessionId: event.sessionId ?? "",
-        visitorId: event.visitorId ?? "",
-        userId: event.userId ?? "",
-      },
-      false,
-    );
-  }
-
-  prepareCommittedStandalone(
-    events: readonly EventRecordV4[],
-  ): PreparedEffects {
-    const actions: Action[] = [];
-    for (const event of events) this.standaloneEvent(actions, event);
-    return this.prepared(actions);
   }
 
   private prepared(actions: Action[]): PreparedEffects {
@@ -257,18 +212,6 @@ export class LogDoEffects {
           case "pageview": {
             if (line.k !== "pv") throw new Error("Invalid pageview effect");
             const record = structuredClone(line.r);
-            const sessionPageIndex = effect.sessionPageIndex;
-            actions.push(() =>
-              writeTrafficPageviewFact(
-                this.host.env,
-                {
-                  record,
-                  sessionPageIndex,
-                  sessionViewCount: sessionPageIndex,
-                },
-                this.host.logger,
-              ),
-            );
             this.record(actions, {
               ...wsContext(record),
               id: record.visitId,
@@ -278,44 +221,6 @@ export class LogDoEffects {
               status: "open",
               visibilityState: "visible",
             });
-            break;
-          }
-          case "visit_finalized": {
-            const { pageview } = context(effect.visit.visitId);
-            const f = effect.visit;
-            const snapshot = {
-              ...pageviewTrafficSnapshot(pageview),
-              perfTtfbMs: f.perfTtfbMs,
-              perfFcpMs: f.perfFcpMs,
-              perfLcpMs: f.perfLcpMs,
-              perfCls: f.perfCls,
-              perfInpMs: f.perfInpMs,
-            };
-            // Explicit leave AE historically uses supplied performance even
-            // when performanceVisitId refers to a different Visit.
-            if (line.k === "leave" && line.r.performance) {
-              const p = line.r.performance;
-              snapshot.perfTtfbMs = p.ttfb ?? snapshot.perfTtfbMs;
-              snapshot.perfFcpMs = p.fcp ?? snapshot.perfFcpMs;
-              snapshot.perfLcpMs = p.lcp ?? snapshot.perfLcpMs;
-              snapshot.perfCls = p.cls ?? snapshot.perfCls;
-              snapshot.perfInpMs = p.inp ?? snapshot.perfInpMs;
-            }
-            const input = {
-              visit: snapshot,
-              receivedAt: effect.receivedAt,
-              endedAt: f.endedAt,
-              durationMs: f.durationMs,
-              durationSource: f.durationSource,
-              exitReason: f.exitReason,
-            };
-            actions.push(() =>
-              writeTrafficVisitFinalizedFact(
-                this.host.env,
-                input,
-                this.host.logger,
-              ),
-            );
             break;
           }
           case "duration_finalized": {
@@ -419,31 +324,7 @@ export class LogDoEffects {
                 userId: local.visit.userId,
                 userName: local.visit.userName,
               });
-            } else if (isEventRecordV4(event)) {
-              // A standalone or not-yet-local M3 event: AE gets its explicit
-              // identity only. Realtime stays Visit-centric and is skipped.
-              if (!event.deferStandaloneAnalytics)
-                this.standaloneEvent(actions, event);
             }
-            break;
-          }
-          case "session_ended": {
-            const last = this.view.visitContext(
-              effect.session.lastVisitId,
-            )?.pageview;
-            const input = structuredClone({
-              ...effect.session,
-              receivedAt: effect.receivedAt,
-              endedAt: effect.endedAt,
-              lastVisit: last,
-            });
-            actions.push(() =>
-              writeTrafficSessionEndedFact(
-                this.host.env,
-                input,
-                this.host.logger,
-              ),
-            );
             break;
           }
         }

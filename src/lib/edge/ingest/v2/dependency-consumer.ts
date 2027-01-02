@@ -143,7 +143,7 @@ export async function consumeDependencies(input: {
   onEventChange?: (id: string) => void;
   confirmQuarantine?: () => Promise<void>;
   dictionaries?: ConfirmedDictionaryCache;
-  /** Queue eligible AE/WS effects before attempting the dependency D1 batch. */
+  /** Queue eligible WS effects before attempting the dependency D1 batch. */
   onPreparedEvents?: (
     events: readonly ResolvedDependencyEvent[],
   ) => void | Promise<void>;

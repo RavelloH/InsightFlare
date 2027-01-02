@@ -39,7 +39,7 @@ const WRANGLER = {
     bindings: [{ name: "INGEST_DO", class_name: "IngestDurableObject" }],
   },
   kv_namespaces: [{ binding: "SITE_SETTINGS_KV", id: "x" }],
-  analytics_engine_datasets: [{ binding: "TRAFFIC_ANALYTICS", dataset: "x" }],
+  analytics_engine_datasets: [{ binding: "REQUEST_ANALYTICS", dataset: "x" }],
   triggers: { crons: ["*/30 * * * *"] },
 };
 
@@ -284,7 +284,7 @@ describe.runIf(canRun)("configuration of workerd", () => {
     )) as { default: unknown };
     const { text } = await config({ INSIGHTFLARE_E2E: "1" }, extend);
     expect(text).toContain("Austin");
-    expect(text).toContain(`(name="TRAFFIC_ANALYTICS",service="metrics")`);
+    expect(text).toContain(`(name="REQUEST_ANALYTICS",service="metrics")`);
     expect(text).toContain(
       `(name="INSIGHTFLARE_E2E",fromEnvironment="INSIGHTFLARE_E2E")`,
     );

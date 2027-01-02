@@ -59,10 +59,14 @@ const ev = (visitId: string, eventId: string) => ({
   eventName: "click",
   eventData: { button: "buy" },
 });
-function viewer(until = Number.MAX_SAFE_INTEGER, readyState = 1) {
+function viewer(
+  until = Number.MAX_SAFE_INTEGER,
+  readyState = 1,
+  send = vi.fn<(message: string) => void>(),
+) {
   return {
     readyState,
-    send: vi.fn(),
+    send,
     close: vi.fn(),
     deserializeAttachment: () => ({
       version: 2,
@@ -76,7 +80,10 @@ function viewer(until = Number.MAX_SAFE_INTEGER, readyState = 1) {
 // Existing 60s tests exercise the observed-site contract. New tests also
 // cover the real unattended default with no valid sockets.
 function fixture(viewed = true) {
-  const sockets: WebSocket[] = viewed ? [viewer()] : [];
+  const socketSend = vi.fn<(message: string) => void>();
+  const sockets: WebSocket[] = viewed
+    ? [viewer(Number.MAX_SAFE_INTEGER, 1, socketSend)]
+    : [];
   const storage = new DurableSqlHarness();
   initializeWalSchema(storage);
   initializeWalMeta(storage);
@@ -84,12 +91,9 @@ function fixture(viewed = true) {
   d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
   d1.db.exec("INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')");
   const db = createDatabaseRuntime(d1 as unknown as D1Database);
-  const writeDataPoint = vi.fn();
   const env = {
     DAILY_SALT_SECRET: "test-secret",
     SESSION_WINDOW_MINUTES: "30",
-    TRAFFIC_ANALYTICS: { writeDataPoint },
-    EVENT_ANALYTICS: { writeDataPoint },
     DB: d1 as unknown as D1Database,
     INGEST_DO: {} as DurableObjectNamespace,
   } as Env;
@@ -128,7 +132,7 @@ function fixture(viewed = true) {
     abort,
     report,
     resolveDatabase,
-    writeDataPoint,
+    socketSend,
     sockets,
     setTime,
     close,
@@ -169,7 +173,7 @@ describe("LogDO host engine", () => {
     },
   );
 
-  it("preserves prior metrics in explicit leave AE without changing the D1 replacement group", async () => {
+  it("replaces the whole D1 metric group on an explicit leave", async () => {
     const f = fixture();
     try {
       await f.engine.ingest(request(pv("one")));
@@ -197,11 +201,6 @@ describe("LogDO host engine", () => {
           Date.now(),
         ),
       );
-      const facts = f.writeDataPoint.mock.calls
-        .map(([point]) => point)
-        .filter((p) => p.doubles?.[0] === 2);
-      expect(facts).toHaveLength(1);
-      expect(facts[0].doubles.slice(12, 17)).toEqual([11, 22, 123, 0.1, 55]);
       await f.engine.forceFlush();
       expect(
         f.d1.db
@@ -305,8 +304,8 @@ describe("LogDO host engine", () => {
         "ok",
       );
       expect(f.resolveDatabase).not.toHaveBeenCalled();
-      // The Visit-less event is delivered to AE at ingest, before its Visit.
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(2);
+      // The Visit-less event has no realtime context; only the pageview is sent.
+      expect(f.socketSend).toHaveBeenCalledTimes(1);
       expect(await f.engine.active().json()).toEqual({
         ok: true,
         activeNow: 1,
@@ -340,7 +339,7 @@ describe("LogDO host engine", () => {
       expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
         { event_id: "event" },
       ]);
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(2);
+      expect(f.socketSend).toHaveBeenCalledTimes(1);
       expect(f.abort).not.toHaveBeenCalled();
       expect(f.report).not.toHaveBeenCalled();
       const recovered = new LogDoEngine({
@@ -359,7 +358,7 @@ describe("LogDO host engine", () => {
           recovery: { walLinesRead: expect.any(Number) },
         },
       });
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(2);
+      expect(f.socketSend).toHaveBeenCalledTimes(1);
     } finally {
       f.close();
     }
@@ -686,15 +685,12 @@ describe("LogDO formal Durable Object routing", () => {
     d1.db.exec(
       "INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')",
     );
-    const writeDataPoint = vi.fn();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     const base = {
       DB: d1 as unknown as D1Database,
       INGEST_DO: {} as DurableObjectNamespace,
       DAILY_SALT_SECRET: "test-secret",
       SESSION_WINDOW_MINUTES: "30",
-      TRAFFIC_ANALYTICS: { writeDataPoint },
-      EVENT_ANALYTICS: { writeDataPoint },
       INSIGHTFLARE_E2E: "1",
     } as Env;
     const open = (
@@ -739,7 +735,6 @@ describe("LogDO formal Durable Object routing", () => {
       open,
       get,
       post,
-      writeDataPoint,
       clock,
       close: () => {
         clock.mockRestore();
@@ -1163,7 +1158,7 @@ describe("LogDO development closeout", () => {
       core.demote(["one"], now + 31 * 60_000);
       const seq = core.state.seq;
       const writes = f.storage.counters.rowsWritten;
-      const effects = f.writeDataPoint.mock.calls.length;
+      const effects = f.socketSend.mock.calls.length;
       const logger = createInvocationLogger({
         source: "do",
         trigger: "request",
@@ -1179,7 +1174,7 @@ describe("LogDO development closeout", () => {
       expect(core.state.seq).toBe(seq);
       expect(core.state.coldDirectory.has("one")).toBe(true);
       expect(f.storage.counters.rowsWritten).toBe(writes);
-      expect(f.writeDataPoint).toHaveBeenCalledTimes(effects);
+      expect(f.socketSend).toHaveBeenCalledTimes(effects);
       expect(logger.build().performance).toMatchObject({
         logdoDuplicateSkips: 2,
       });
@@ -1315,13 +1310,13 @@ describe("LogDO runtime failure and lifecycle boundaries", () => {
       );
       expect(f.abort).toHaveBeenCalledWith(error);
       expect(f.report).toHaveBeenCalledWith("fatal", error);
-      expect(f.writeDataPoint).not.toHaveBeenCalled();
+      expect(f.socketSend).not.toHaveBeenCalled();
       const recovered = new LogDoEngine({
         ...f.host,
         storage: f.storage.restart(),
       });
       expect(recovered.storageEngine.state.visits.has("visit")).toBe(true);
-      expect(f.writeDataPoint).not.toHaveBeenCalled();
+      expect(f.socketSend).not.toHaveBeenCalled();
       f.durable.mockRejectedValueOnce(error);
       await expect(recovered.reconcile()).rejects.toThrow(
         "output gate unavailable",
@@ -2235,23 +2230,23 @@ describe("LogDO redundant lifecycle admission", () => {
       const skip = async (req: Request) => {
         const seq = core.state.seq,
           writes = f.storage.counters.rowsWritten,
-          effects = f.writeDataPoint.mock.calls.length;
+          effects = f.socketSend.mock.calls.length;
         expect(await (await f.engine.ingest(req)).text()).toBe("ok");
         expect(core.state.seq).toBe(seq);
         expect(f.storage.counters.rowsWritten).toBe(writes);
-        expect(f.writeDataPoint.mock.calls.length).toBe(effects);
+        expect(f.socketSend.mock.calls.length).toBe(effects);
       };
       await skip(visibility("missing", "hidden", now));
       await skip(leave("missing", now));
       await f.engine.ingest(request(pv("visit")));
-      const effectsBeforeVisible = f.writeDataPoint.mock.calls.length;
+      const effectsBeforeVisible = f.socketSend.mock.calls.length;
       expect(
         await (
           await f.engine.ingest(visibility("visit", "visible", now))
         ).text(),
       ).toBe("ok");
       expect(core.state.visits.get("visit")?.visibilityAt).toBe(now);
-      expect(f.writeDataPoint.mock.calls.length).toBe(effectsBeforeVisible);
+      expect(f.socketSend.mock.calls.length).toBe(effectsBeforeVisible);
       await skip(visibility("visit", "visible", now));
       f.setTime(now + 2000);
       await f.engine.ingest(visibility("visit", "hidden", now + 2000));
@@ -2430,7 +2425,7 @@ describe("LogDO demand-aware D1 deadlines", () => {
 
 describe("LogDO lifecycle during slow D1", () => {
   it.each(["resolve", "batch"] as const)(
-    "finalizes hidden visits and emits AE while %s is still pending",
+    "finalizes hidden visits and tells viewers while %s is still pending",
     async (where) => {
       const f = fixture();
       let release!: () => void;
@@ -2469,8 +2464,8 @@ describe("LogDO lifecycle during slow D1", () => {
             return { db: f.db, sitePk: 1 };
           });
         const finalized = () =>
-          f.writeDataPoint.mock.calls.filter(
-            ([point]) => point.doubles?.[0] === 2,
+          f.socketSend.mock.calls.filter(([message]) =>
+            message.includes("duration-finalized-v1"),
           ).length;
         expect(finalized()).toBe(0);
         f.setTime(now + 60_000);

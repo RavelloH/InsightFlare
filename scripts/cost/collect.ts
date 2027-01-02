@@ -14,6 +14,12 @@ const PARALLEL = 4;
 const ATTEMPTS = 12;
 /** Most rows one group of a GraphQL query returns. */
 const PAGE = 5000;
+/** Written once per pageview, visit end, session end and custom event up to
+ * v0.8. Later versions have neither; a window across the update has both. */
+const RETIRED_DATASETS = [
+  "insightflare_traffic_events",
+  "insightflare_event_facts",
+];
 /** Tables the Durable Object flushes to; the rest belongs to cron and admin. */
 const WRITE_TABLES = new Set([
   "visits",
@@ -454,10 +460,12 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
   });
   const requestPoints = points(["insightflare_request_events"]);
   const ingest = objectStep("ingest");
-  const factPoints = points([
-    "insightflare_traffic_events",
-    "insightflare_event_facts",
-  ]);
+  // No row at all means no longer written, which is not the same as zero.
+  const factPoints = usage.points!.some((row) =>
+    RETIRED_DATASETS.includes(row.dimensions.dataset!),
+  )
+    ? points(RETIRED_DATASETS)
+    : null;
   const kvReads =
     (await sum([ours, own, route("/submit")], "performance.kvOperations")) +
     (await sum([ours, own, route("/collect")], "performance.kvOperations"));
@@ -473,7 +481,7 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
       aePoints: measured.submit.records + requestPoints,
       invocationPoints: measured.submit.records,
     },
-    ingest: { ...ingest, aePoints: ingest.aePoints! + factPoints },
+    ingest: { ...ingest, aePoints: ingest.aePoints! + (factPoints ?? 0) },
     alarm: {
       ...objectStep("alarm"),
       d1RowsWritten: writePathRows,
@@ -570,6 +578,7 @@ export async function collect(options: CollectOptions): Promise<Snapshot> {
     ),
     checks: {
       logEventsSampled: sampled,
+      retiredDatasetPoints: factPoints ?? "not written",
       workerCallsInLogs: measured.submit.calls,
       objectCallsInLogs:
         measured.ingest.calls + measured.alarm.calls + measured.reconcile.calls,

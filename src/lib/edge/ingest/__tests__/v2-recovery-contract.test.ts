@@ -105,12 +105,9 @@ function createFixture(viewed = true) {
   d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
   d1.db.exec("INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')");
   const db = createDatabaseRuntime(d1 as unknown as D1Database);
-  const writeDataPoint = vi.fn();
   const env = {
     DAILY_SALT_SECRET: "test-secret",
     SESSION_WINDOW_MINUTES: "30",
-    TRAFFIC_ANALYTICS: { writeDataPoint },
-    EVENT_ANALYTICS: { writeDataPoint },
     DB: d1 as unknown as D1Database,
     INGEST_DO: {} as DurableObjectNamespace,
   } as Env;
