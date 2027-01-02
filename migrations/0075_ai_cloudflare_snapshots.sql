@@ -70,3 +70,6 @@ CREATE TABLE ai_cf_hour_blocks (
   response_bytes_count INTEGER NOT NULL CHECK (response_bytes_count BETWEEN 0 AND request_count),
   PRIMARY KEY (host_id, hour_bucket, revision, block_id)
 );
+
+INSERT OR IGNORE INTO scheduled_task_schedule_state (task_key, enabled, next_run_at, schedule_anchor_at)
+VALUES ('ai_requests_sync', 1, 0, unixepoch());
