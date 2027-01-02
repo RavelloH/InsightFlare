@@ -41,7 +41,12 @@ import { normalizeNotificationSeverity } from "@/lib/notifications/message-types
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 
-import { queueChannelDeliveries } from "./channel-deliveries";
+import {
+  type InsightItems,
+  queueChannelDeliveries,
+  queuePersonalDeliveries,
+} from "./channel-deliveries";
+import { listPersonalSendingChannels } from "./channel-store";
 import { loadNotificationChart } from "./chart-data";
 import { notificationRecipientRows } from "./database-projections";
 import { deliverNotificationMessage } from "./delivery";
@@ -170,7 +175,13 @@ async function recipientDrafts(
   rule: NotificationRule,
   { message, insights }: TriggeredEvaluation,
   pendingDelivery?: PendingNotificationDelivery,
-): Promise<{ user: NotificationRecipient; draft: NotificationMessageDraft }[]> {
+): Promise<
+  {
+    user: NotificationRecipient;
+    draft: NotificationMessageDraft;
+    items?: InsightItems;
+  }[]
+> {
   const recipients = await resolveNotificationRecipients(env, rule);
   if (!insights || recipients.length === 0)
     return recipients.map((user) => ({ user, draft: message }));
@@ -190,7 +201,7 @@ async function recipientDrafts(
       canAccessMemberSite(user.siteIds ?? [], siteId),
     );
     const draft = insightMessageDraft(rule, items, heard);
-    return draft ? [{ user, draft }] : [];
+    return draft ? [{ user, draft, items }] : [];
   });
 }
 export interface PendingNotificationDelivery {
@@ -453,10 +464,31 @@ async function createAndDeliverMessages(
     overviews.set(locale, overview);
     return overview;
   };
+  let ownChannels: Awaited<ReturnType<typeof listPersonalSendingChannels>>;
+  try {
+    ownChannels = await listPersonalSendingChannels(
+      env,
+      rule.teamId,
+      recipients.map(({ user }) => user.id),
+    );
+  } catch (error) {
+    if (isSubrequestLimitError(error)) {
+      return {
+        messages,
+        told: false,
+        stopped: true,
+        stopReason: "subrequest_limit",
+        ...(lastUserId ? { lastUserId } : {}),
+        batchId,
+        ...(pendingDelivery ? { pendingDelivery } : {}),
+      };
+    }
+    throw error;
+  }
   let stopped = false;
   let stopReason: ScheduledTaskStopReason | undefined;
   let deliveredCount = 0;
-  for (const { user, draft: shared } of recipients) {
+  for (const { user, draft: shared, items } of recipients) {
     if (context.shouldStop?.()) {
       stopped = true;
       break;
@@ -599,6 +631,36 @@ async function createAndDeliverMessages(
         collectDeliveryStats(summary, createdMessage);
         messages.push(createdMessage);
       } else {
+        const userChannels = ownChannels.get(user.id) ?? [];
+        if (userChannels.length > 0) {
+          // At once: what this person has heard is not told to them again.
+          try {
+            summary.channelsQueued += await queuePersonalDeliveries(env, {
+              rule,
+              eventKey: input.eventKey,
+              evaluation,
+              ...course,
+              overviewFor: overviewIn,
+              retention,
+              channels: userChannels,
+              user,
+              draft: shared,
+              items,
+            });
+          } catch (error) {
+            if (isSubrequestLimitError(error)) throw error;
+            // Their email, and everybody after them, are still to be told.
+            await context.logger.error(
+              "notification_delivery_failed",
+              "Personal channel deliveries could not be queued",
+              {
+                ruleId: rule.id,
+                userId: user.id,
+                error: error instanceof Error ? error.name : "unknown",
+              },
+            );
+          }
+        }
         const delivered = await deliverNotificationMessage(
           env,
           createdMessage,

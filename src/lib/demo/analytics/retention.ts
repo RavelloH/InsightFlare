@@ -33,6 +33,136 @@ function parseDemoRetentionGranularity(
   }
   return "week";
 }
+/** The visitors of a period who are in no later one of their cohort. */
+function lastVisitorIds(
+  periods: ReadonlyMap<number, ReadonlySet<string>>,
+  index: number,
+  visitorIds: ReadonlySet<string>,
+): string[] {
+  const later = [...periods].filter(([other]) => other > index);
+  return [...visitorIds].filter((id) => !later.some(([, ids]) => ids.has(id)));
+}
+const SEGMENT_LIMIT = 8;
+const BREAKDOWN_FIELDS = {
+  referrer: "referrerHost",
+  country: "country",
+  device: "deviceType",
+} as const;
+
+/** The visitors of each entry value, as the D1 provider groups them. */
+function demoSegments<T extends { readonly visitorId: string }>(
+  entries: readonly (T & { readonly at: number; readonly value: string })[],
+): { value: string; other?: true; ids: Set<string> }[] {
+  const first = new Map<string, { at: number; value: string }>();
+  for (const { visitorId, at, value } of entries) {
+    const current = first.get(visitorId);
+    if (!current || at < current.at) first.set(visitorId, { at, value });
+  }
+  const groups = new Map<string, Set<string>>();
+  for (const [visitorId, { value }] of first) {
+    const ids = groups.get(value) ?? new Set<string>();
+    ids.add(visitorId);
+    groups.set(value, ids);
+  }
+  const sorted = [...groups].sort(
+    ([a, left], [b, right]) => right.size - left.size || a.localeCompare(b),
+  );
+  const rest = sorted.slice(SEGMENT_LIMIT).flatMap(([, ids]) => [...ids]);
+  return [
+    ...sorted.slice(0, SEGMENT_LIMIT).map(([value, ids]) => ({ value, ids })),
+    ...(rest.length
+      ? [{ value: "", other: true as const, ids: new Set(rest) }]
+      : []),
+  ];
+}
+
+/** Visits of identified people, each known by their user ID alone. */
+function byUser<T extends { visitorId: string; userId?: string }>(
+  visits: readonly T[],
+  countBy: string | number | undefined,
+): T[] {
+  if (countBy !== "user") return [...visits];
+  return visits.flatMap((visit) =>
+    visit.userId?.trim() ? [{ ...visit, visitorId: visit.userId }] : [],
+  );
+}
+
+/** The visitors of one cell, as the D1 provider picks them. */
+export function demoRetentionMembers(
+  siteId: string,
+  params: Record<string, string | number>,
+): Set<string> {
+  const from = parseDemoNumber(params.from, Date.now() - 30 * 24 * 3600 * 1000);
+  const to = parseDemoNumber(params.to, Date.now());
+  const buckets = buildDemoTimeBuckets(
+    from,
+    to,
+    parseDemoRetentionGranularity(params.granularity),
+    parseDemoTimeZone(params),
+  );
+  const filtered = applyDemoFilters(
+    buildDemoFactDataset(siteId, from, to),
+    parseDemoFilters(params),
+  );
+  const startEvent = demoRetentionEventKey(params.startEvent);
+  const returnEvent = demoRetentionEventKey(params.returnEvent);
+  const observations =
+    startEvent || returnEvent
+      ? createDemoSiteEventFacts(
+          siteId,
+          byUser(filtered.visits, params.countBy),
+          from,
+          to,
+        ).map((event) => ({
+          visitorId: event.visit.visitorId.trim(),
+          at: event.occurredAt,
+          key: eventKey(event.eventName, !!event.system),
+        }))
+      : byUser(filtered.visits, params.countBy).map((visit) => ({
+          visitorId: visit.visitorId.trim(),
+          at: visit.startedAt,
+          key: "",
+        }));
+  const located = observations.flatMap((item) => {
+    const bucket = findDemoTimeBucketIndex(buckets, item.at);
+    return item.visitorId && bucket !== null ? [{ ...item, bucket }] : [];
+  });
+  const entered = new Map<string, number>();
+  for (const { visitorId, bucket, key } of located) {
+    if (startEvent && key !== startEvent) continue;
+    entered.set(
+      visitorId,
+      Math.min(bucket, entered.get(visitorId) ?? Infinity),
+    );
+  }
+  const cohort = buckets.findIndex(
+    (bucket) => bucket.timestampMs === Number(params.retentionCohort),
+  );
+  const target = cohort + Number(params.retentionPeriod);
+  const onOrAfter = params.retentionMode === "onOrAfter";
+  const returned = new Set(
+    located
+      .filter(
+        ({ bucket, key }) =>
+          (onOrAfter ? bucket >= target : bucket === target) &&
+          (!returnEvent || key === returnEvent),
+      )
+      .map(({ visitorId }) => visitorId),
+  );
+  const wanted = params.analysisOutcome !== "notReturned";
+  const people = new Set(
+    [...entered]
+      .filter(([id, at]) => at === cohort && returned.has(id) === wanted)
+      .map(([id]) => id),
+  );
+  if (params.countBy !== "user") return people;
+  return new Set(
+    filtered.visits
+      .filter((visit) => people.has(visit.userId ?? ""))
+      .map((visit) => visit.visitorId.trim()),
+  );
+}
+
 export function generateDemoRetention(
   siteId: string,
   params: Record<string, string | number>,
@@ -45,21 +175,81 @@ export function generateDemoRetention(
   const filters = parseDemoFilters(params);
   const dataset = buildDemoFactDataset(siteId, from, to);
   const filtered = applyDemoFilters(dataset, filters);
+  const visits = byUser(filtered.visits, params.countBy);
   const startEvent = demoRetentionEventKey(params.startEvent);
   const returnEvent = demoRetentionEventKey(params.returnEvent);
-  if (startEvent || returnEvent) {
-    return demoEventRetention(
-      createDemoSiteEventFacts(siteId, filtered.visits, from, to),
-      buckets,
-      granularity,
-      (ids) => weightedVisitorCount(dataset, ids),
-      startEvent,
-      returnEvent,
-    );
-  }
+  const field =
+    BREAKDOWN_FIELDS[
+      String(params.breakdown ?? "") as keyof typeof BREAKDOWN_FIELDS
+    ];
+  const weight = (ids: Iterable<string>) => weightedVisitorCount(dataset, ids);
+  const events =
+    startEvent || returnEvent
+      ? createDemoSiteEventFacts(siteId, visits, from, to)
+      : null;
+  const cohortsOf = (ids?: ReadonlySet<string>) =>
+    events
+      ? demoEventCohorts(
+          ids
+            ? events.filter((event) => ids.has(event.visit.visitorId.trim()))
+            : events,
+          buckets,
+          weight,
+          startEvent,
+          returnEvent,
+        )
+      : demoVisitCohorts(
+          ids
+            ? visits.filter((visit) => ids.has(visit.visitorId.trim()))
+            : visits,
+          buckets,
+          weight,
+        );
 
+  const entries = !field
+    ? []
+    : events
+      ? events
+          .filter(
+            (event) =>
+              !startEvent ||
+              eventKey(event.eventName, !!event.system) === startEvent,
+          )
+          .map((event) => ({
+            visitorId: event.visit.visitorId.trim(),
+            at: event.occurredAt,
+            value: String(event.visit[field] ?? ""),
+          }))
+      : visits.map((visit) => ({
+          visitorId: visit.visitorId.trim(),
+          at: visit.startedAt,
+          value: String(visit[field] ?? ""),
+        }));
+
+  return {
+    ok: true,
+    granularity,
+    cohorts: cohortsOf(),
+    ...(field
+      ? {
+          segments: demoSegments(
+            entries.filter((entry) => entry.visitorId),
+          ).map(({ ids, ...segment }) => ({
+            ...segment,
+            cohorts: cohortsOf(ids),
+          })),
+        }
+      : {}),
+  };
+}
+
+function demoVisitCohorts(
+  visits: ReturnType<typeof applyDemoFilters>["visits"],
+  buckets: ReturnType<typeof buildDemoTimeBuckets>,
+  weight: (visitorIds: Iterable<string>) => number,
+) {
   const cohortByVisitor = new Map<string, number>();
-  for (const visit of filtered.visits) {
+  for (const visit of visits) {
     const visitorId = visit.visitorId.trim();
     if (!visitorId) continue;
     const bucket = findDemoTimeBucketIndex(buckets, visit.startedAt);
@@ -71,7 +261,7 @@ export function generateDemoRetention(
   }
 
   const periodsByCohort = new Map<number, Map<number, Set<string>>>();
-  for (const visit of filtered.visits) {
+  for (const visit of visits) {
     const visitorId = visit.visitorId.trim();
     if (!visitorId) continue;
     const cohortBucket = cohortByVisitor.get(visitorId);
@@ -87,38 +277,30 @@ export function generateDemoRetention(
     periodsByCohort.set(cohortBucket, cohortPeriods);
   }
 
-  const cohorts = Array.from(periodsByCohort.entries())
+  return Array.from(periodsByCohort.entries())
     .sort(([leftBucket], [rightBucket]) => leftBucket - rightBucket)
     .map(([bucket, periods]) => {
-      const size = Math.max(
-        0,
-        Math.round(weightedVisitorCount(dataset, periods.get(0) ?? [])),
-      );
+      const size = Math.max(0, Math.round(weight(periods.get(0) ?? [])));
       return {
         bucket: buckets[bucket]?.timestampMs ?? 0,
         size,
         periods: Array.from(periods.entries())
           .sort(([leftIndex], [rightIndex]) => leftIndex - rightIndex)
           .map(([index, visitorIds]) => {
-            const visitors = Math.max(
-              0,
-              Math.round(weightedVisitorCount(dataset, visitorIds)),
-            );
+            const visitors = Math.max(0, Math.round(weight(visitorIds)));
+            const last = lastVisitorIds(periods, index, visitorIds);
             return {
               index,
               visitors,
               rate: size > 0 ? visitors / size : 0,
+              ...(last.length
+                ? { lastVisitors: Math.round(weight(last)) }
+                : {}),
             };
           }),
       };
     })
     .filter((cohort) => cohort.size > 0);
-
-  return {
-    ok: true,
-    granularity,
-    cohorts,
-  };
 }
 
 function demoRetentionEventKey(
@@ -128,14 +310,13 @@ function demoRetentionEventKey(
 }
 
 /** Event cohorts, matching the D1 provider: first start event joins, later return events count. */
-function demoEventRetention(
+function demoEventCohorts(
   events: readonly DemoCustomEventFact[],
   buckets: ReturnType<typeof buildDemoTimeBuckets>,
-  granularity: DemoRetentionGranularity,
   weight: (visitorIds: Iterable<string>) => number,
   startEvent: string | undefined,
   returnEvent: string | undefined,
-): Record<string, unknown> {
+) {
   const located = events.flatMap((event) => {
     const visitorId = event.visit.visitorId.trim();
     const bucket = findDemoTimeBucketIndex(buckets, event.occurredAt);
@@ -173,7 +354,7 @@ function demoEventRetention(
     periodsByCohort.set(cohortBucket, periods);
   }
 
-  const cohorts = Array.from(membersByCohort.entries())
+  return Array.from(membersByCohort.entries())
     .sort(([left], [right]) => left - right)
     .map(([bucket, members]) => {
       const size = Math.max(0, Math.round(weight(members)));
@@ -184,11 +365,21 @@ function demoEventRetention(
           .sort(([left], [right]) => left - right)
           .map(([index, visitorIds]) => {
             const visitors = Math.max(0, Math.round(weight(visitorIds)));
-            return { index, visitors, rate: size > 0 ? visitors / size : 0 };
+            const last = lastVisitorIds(
+              periodsByCohort.get(bucket)!,
+              index,
+              visitorIds,
+            );
+            return {
+              index,
+              visitors,
+              rate: size > 0 ? visitors / size : 0,
+              ...(last.length
+                ? { lastVisitors: Math.round(weight(last)) }
+                : {}),
+            };
           }),
       };
     })
     .filter((cohort) => cohort.size > 0);
-
-  return { ok: true, granularity, cohorts };
 }

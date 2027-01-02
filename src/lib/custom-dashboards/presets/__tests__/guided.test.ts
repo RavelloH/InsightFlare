@@ -8,8 +8,10 @@ import {
   pairCandidates,
   privateField,
   redundantFields,
+  repeatedFields,
   sensitiveField,
   unitHints,
+  withheldField,
   yesValues,
 } from "@/lib/custom-dashboards/presets/guided";
 
@@ -59,6 +61,32 @@ describe("what the fields of an event hold", () => {
     );
     expect(environmentField("/screen/width")).toBe(true);
     expect(environmentField("/plan")).toBe(false);
+    // What was sent as one value was sent to be looked at.
+    expect(environmentField("/device")).toBe(false);
+    expect(environmentField("/device/type")).toBe(true);
+  });
+
+  it("shows how long or how many something personal is, and no secret", () => {
+    const number = (path: string): GuidedField => field(path, "number", [3, 8]);
+    for (const path of ["/queryLength", "/email_count"]) {
+      expect(privateField(eventKey, number(path)), path).toBe(false);
+      expect(withheldField(eventKey, number(path)).values).toHaveLength(2);
+      // Text there is not what the name says.
+      expect(privateField(eventKey, text(path, ["a b"])), path).toBe(true);
+      expect(
+        privateField(eventKey, { ...number(path), mixed: true }),
+        path,
+      ).toBe(true);
+    }
+    for (const path of [
+      "/passwordLength",
+      "/auth~1passwordLength",
+      "/auth~0secret_count",
+      "/密码Length",
+      "/query",
+      "/phone",
+    ])
+      expect(privateField(eventKey, number(path)), path).toBe(true);
   });
 
   it("puts what was recorded with two types into one entry", () => {
@@ -151,6 +179,46 @@ describe("fields that only rename each other", () => {
       [text("/account_id", ["1", "2"]), text("/plan", ["plan1", "plan2"])],
     ] as const)
       expect(merged(first, second).size, second.path).toBe(0);
+  });
+
+  it("are the same split under another name, and the best name is kept", () => {
+    const link = text("/link_name", ["gh", "blog", "docs"]);
+    const target = text("/destination", ["https://a", "https://b", "c"]);
+    const id = text("/link_id", ["1", "2", "3"]);
+    const pairs = [
+      [id.path, target.path],
+      [link.path, target.path],
+    ] as const;
+    expect(repeatedFields([id, link, target], pairs)).toEqual(
+      new Map([
+        ["/destination", "/link_name"],
+        ["/link_id", "/link_name"],
+      ]),
+    );
+    // Each of a group goes to the one that is kept, in any order of the pairs.
+    const group = Object.entries({ a: 8, b: 1, c: 3, d: 4, e: 5, f: 2 }).map(
+      ([name, length]) =>
+        text(
+          "/" + name,
+          ["x", "y", "z"].map((letter) => letter.repeat(length)),
+        ),
+    );
+    expect(
+      repeatedFields(
+        group,
+        ["ab", "ac", "ad", "ae", "af", "bc", "bd", "be"].map(
+          ([first, second]) => [`/${first}`, `/${second}`] as const,
+        ),
+      ),
+    ).toEqual(
+      new Map(["/a", "/c", "/d", "/e", "/f"].map((path) => [path, "/b"])),
+    );
+    expect(
+      repeatedFields(
+        [text("/a", ["zh", "en"]), text("/b", ["en", "zh"])],
+        [["/a", "/b"]],
+      ).size,
+    ).toBe(0);
   });
 
   it("are looked for among fields whose values come as often", () => {

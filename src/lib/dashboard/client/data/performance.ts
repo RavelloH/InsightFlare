@@ -78,6 +78,8 @@ export async function fetchRetention(
     /** Event keys; with either set, cohorts come from events. */
     startEvent?: string;
     returnEvent?: string;
+    breakdown?: string;
+    countBy?: string;
     signal?: AbortSignal;
   },
 ): Promise<RetentionData> {
@@ -91,6 +93,8 @@ export async function fetchRetention(
       granularity,
       ...(options?.startEvent ? { startEvent: options.startEvent } : {}),
       ...(options?.returnEvent ? { returnEvent: options.returnEvent } : {}),
+      ...(options?.breakdown ? { breakdown: options.breakdown } : {}),
+      ...(options?.countBy ? { countBy: options.countBy } : {}),
     },
     filters,
   );

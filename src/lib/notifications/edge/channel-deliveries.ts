@@ -11,7 +11,6 @@ import type { NotificationChart } from "@/lib/notifications/chart";
 import { insightMessageDraft } from "@/lib/notifications/insight-message";
 import { safeJsonStringify } from "@/lib/notifications/json";
 import { resolveNotificationLocale } from "@/lib/notifications/locale";
-import { buildLocalizedNotificationMessageFields } from "@/lib/notifications/localized-message";
 import type { NotificationMessageDraft } from "@/lib/notifications/message";
 import { notificationRuleExpiresAtSeconds } from "@/lib/notifications/schedule";
 import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
@@ -19,7 +18,7 @@ import type { ScheduledTaskRetentionConfig } from "@/lib/scheduled-tasks";
 import { listSendingChannels, type SendingChannel } from "./channel-store";
 import type { NotificationRuleEvaluationResult } from "./evaluator";
 import { readUnheardInsights } from "./insight-rule";
-import type { NotificationRule } from "./rule-store";
+import type { NotificationRecipient, NotificationRule } from "./rule-store";
 
 /** What was already sent at once is looked up for this long. */
 const LEAST_KEPT_SECONDS = 3 * 24 * 60 * 60;
@@ -28,6 +27,19 @@ type TriggeredEvaluation = Extract<
   NotificationRuleEvaluationResult,
   { status: "triggered" }
 >;
+
+export type InsightItems = Parameters<typeof insightMessageDraft>[1];
+
+/** Numbers over several sites cannot be cut down to some of them. */
+const seesAll = (rule: NotificationRule, { siteIds }: SendingChannel) =>
+  siteIds === null || (rule.siteId !== null && siteIds.includes(rule.siteId));
+
+type Insights = NonNullable<TriggeredEvaluation["insights"]>;
+
+const heardUntil = (insights: Insights) =>
+  "liveUpTo" in insights
+    ? { liveUpTo: insights.liveUpTo }
+    : { upTo: insights.upTo };
 
 /** What each channel is told, without what it may not see. */
 async function channelDrafts(
@@ -46,20 +58,12 @@ async function channelDrafts(
   if (!insights) {
     return channels.map((channel) => ({
       channel,
-      // Numbers over several sites cannot be cut down to some of them.
-      draft:
-        channel.siteIds === null ||
-        (rule.siteId !== null && channel.siteIds.includes(rule.siteId))
-          ? message
-          : null,
+      draft: seesAll(rule, channel) ? message : null,
       siteIds: rule.siteId ? [rule.siteId] : [],
     }));
   }
   const unheard = await readUnheardInsights(env, rule, insights, "channel");
-  const heard =
-    "liveUpTo" in insights
-      ? { liveUpTo: insights.liveUpTo }
-      : { upTo: insights.upTo };
+  const heard = heardUntil(insights);
   return channels.map((channel) => {
     const items = unheard(channel.id).filter(
       ({ siteId }) =>
@@ -73,49 +77,47 @@ async function channelDrafts(
   });
 }
 
-/**
- * Keeps what the channels of a rule are to be told. Returns how many channels
- * have it, whether it was written now or by an earlier run of the same event.
- */
-export async function queueChannelDeliveries(
+/** One message for one channel, as it waits to be sent. */
+interface QueuedMessage {
+  channel: SendingChannel;
+  draft: NotificationMessageDraft;
+  /** The sites the draft is about. */
+  siteIds: string[];
+  locale: Locale;
+  timeZone: string;
+}
+
+interface QueueRun {
+  rule: NotificationRule;
+  eventKey: string;
+  evaluation: TriggeredEvaluation;
+  chart?: NotificationChart;
+  overviewFor: (locale: Locale) => Promise<{ overview?: string[] }>;
+  retention: ScheduledTaskRetentionConfig;
+}
+
+async function queue(
   env: Env,
-  input: {
-    rule: NotificationRule;
-    eventKey: string;
-    evaluation: TriggeredEvaluation;
-    chart?: NotificationChart;
-    overviewFor: (locale: Locale) => Promise<{ overview?: string[] }>;
-    retention: ScheduledTaskRetentionConfig;
-  },
+  { rule, eventKey, evaluation, chart, overviewFor, retention }: QueueRun,
+  messages: readonly QueuedMessage[],
 ): Promise<number> {
-  const { rule, eventKey, evaluation, chart, retention } = input;
-  const channels = await listSendingChannels(
-    env,
-    rule.teamId,
-    rule.recipient.channels ?? [],
-  );
-  if (channels.length === 0) return 0;
-  const drafts = await channelDrafts(env, rule, evaluation, channels);
   const { insights } = evaluation;
   // A run done again may have more to tell than the one that broke off.
   const key =
     insights && "upTo" in insights ? `${eventKey}:${insights.upTo}` : eventKey;
   const now = Math.floor(appNow() / 1000);
   const client = createD1DatabaseClient(env.DB);
-  let queued = 0;
-  for (const { channel, draft: shared, siteIds } of drafts) {
-    if (!shared) continue;
-    const locale = resolveNotificationLocale(channel.locale);
+  for (const {
+    channel,
+    draft: shared,
+    siteIds,
+    locale,
+    timeZone,
+  } of messages) {
     const draft = {
       ...shared,
-      data: { ...shared.data, ...(await input.overviewFor(locale)) },
+      data: { ...shared.data, ...(await overviewFor(locale)) },
     };
-    const { title, summary, bodyText } =
-      buildLocalizedNotificationMessageFields({
-        draft,
-        locale,
-        timeZone: channel.timeZone || undefined,
-      });
     const expiresAt = notificationRuleExpiresAtSeconds({
       type: draft.type,
       severity: draft.severity,
@@ -135,11 +137,8 @@ export async function queueChannelDeliveries(
           type: draft.type,
           content_json: safeJsonStringify({
             severity: draft.severity,
-            title,
-            summary,
-            bodyText,
             locale,
-            timeZone: channel.timeZone,
+            timeZone,
             siteIds,
           }),
           data_json: safeJsonStringify({
@@ -153,7 +152,86 @@ export async function queueChannelDeliveries(
         { tag: "notifications.deliveries.insert" },
       ),
     );
-    queued += 1;
   }
-  return queued;
+  return messages.length;
+}
+
+/**
+ * Keeps what the channels of a rule are to be told. Returns how many channels
+ * have it, whether it was written now or by an earlier run of the same event.
+ */
+export async function queueChannelDeliveries(
+  env: Env,
+  run: QueueRun,
+): Promise<number> {
+  const { rule, evaluation } = run;
+  const channels = await listSendingChannels(
+    env,
+    rule.teamId,
+    rule.recipient.channels ?? [],
+  );
+  if (channels.length === 0) return 0;
+  const drafts = await channelDrafts(env, rule, evaluation, channels);
+  return queue(
+    env,
+    run,
+    drafts.flatMap(({ channel, draft, siteIds }) =>
+      draft
+        ? {
+            channel,
+            draft,
+            siteIds,
+            locale: resolveNotificationLocale(channel.locale),
+            timeZone: channel.timeZone,
+          }
+        : [],
+    ),
+  );
+}
+
+/**
+ * Keeps what the own channels of a member are to be told: what the message in
+ * their inbox says, within what each channel takes.
+ */
+export async function queuePersonalDeliveries(
+  env: Env,
+  run: QueueRun & {
+    channels: readonly SendingChannel[];
+    user: NotificationRecipient;
+    draft: NotificationMessageDraft;
+    /** The insights the draft was made of. */
+    items?: InsightItems;
+  },
+): Promise<number> {
+  const { rule, user, draft, items, channels } = run;
+  const { insights } = run.evaluation;
+  return queue(
+    env,
+    run,
+    channels.flatMap((channel) => {
+      let own: NotificationMessageDraft | null = draft;
+      let siteIds = rule.siteId ? [rule.siteId] : [];
+      if (insights && items) {
+        const seen = items.filter(
+          ({ siteId }) =>
+            channel.siteIds === null || channel.siteIds.includes(siteId),
+        );
+        own = insightMessageDraft(rule, seen, heardUntil(insights));
+        siteIds = [...new Set(seen.map(({ siteId }) => siteId))];
+      } else if (!seesAll(rule, channel)) {
+        own = null;
+      }
+      return own
+        ? {
+            channel,
+            draft: own,
+            siteIds,
+            locale: resolveNotificationLocale(
+              channel.locale || user.preferredLocale,
+            ),
+            timeZone: channel.timeZone || user.timeZone || "",
+          }
+        : [];
+    }),
+  );
 }

@@ -921,13 +921,13 @@ describe("edge journey retention coverage", () => {
             size: 1,
             periods: [
               { index: 0, visitors: 1, rate: 1 },
-              { index: 1, visitors: 1, rate: 1 },
+              { index: 1, visitors: 1, rate: 1, lastVisitors: 1 },
             ],
           },
           {
             bucket: baseMs + 60 * 60 * 1000,
             size: 1,
-            periods: [{ index: 0, visitors: 1, rate: 1 }],
+            periods: [{ index: 0, visitors: 1, rate: 1, lastVisitors: 1 }],
           },
         ],
       });

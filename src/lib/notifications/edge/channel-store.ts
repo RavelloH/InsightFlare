@@ -355,6 +355,10 @@ export async function createNotificationChannel(
   if (!isNotificationChannelProvider(input.provider)) {
     throw new Error("Invalid notification channel provider");
   }
+  // People already get emails at their own address; this one is not verified.
+  if (input.provider === "email" && !("teamId" in owner)) {
+    throw new Error("Invalid notification channel provider");
+  }
   const existing = await listNotificationChannels(env, actor, owner);
   if (existing.length >= CHANNELS_PER_OWNER) {
     throw new Error("Too many notification channels");
@@ -418,9 +422,11 @@ export async function readChannelForSending(env: Env, channelId: string) {
   return (
     row && {
       teamId: row.teamId,
+      userId: row.userId,
       enabled: row.enabled === 1,
       targetVersion: row.targetVersion,
-      siteIds: readScope(row.scopeJson).siteIds,
+      ...readScope(row.scopeJson),
+      disclosure: row.disclosure as NotificationChannelDisclosure,
       config: await savedConfig(env, row),
     }
   );
@@ -557,7 +563,7 @@ export async function testNotificationChannel(
   const { title, text } =
     NOTIFICATION_EMAIL_MESSAGES[resolveNotificationLocale(row.locale)]
       .channelTest;
-  return sendToNotificationChannel(config, {
+  return sendToNotificationChannel(env, config, {
     type: "test",
     id: crypto.randomUUID(),
     sentAt: new Date(appNow()).toISOString(),
@@ -625,13 +631,48 @@ export async function listSendingChannels(
   const { results } = await database(env).all(
     compileD1Query(matching, { tag: "notifications.channels.sending" }),
   );
-  return results.map((row) => ({
+  return results.map(toSendingChannel);
+}
+
+function toSendingChannel(row: ChannelRow): SendingChannel {
+  return {
     id: String(row.id),
     locale: row.locale,
     timeZone: row.timeZone,
     siteIds: readScope(row.scopeJson).siteIds,
     targetVersion: row.targetVersion,
-  }));
+  };
+}
+
+/** The own channels of these people that take news of the team. */
+export async function listPersonalSendingChannels(
+  env: Env,
+  teamId: string,
+  userIds: readonly string[],
+): Promise<Map<string, SendingChannel[]>> {
+  const found = new Map<string, SendingChannel[]>();
+  if (!notificationChannelsEnabled(env)) return found;
+  for (let offset = 0; offset < userIds.length; offset += 90) {
+    const rows = channelRows();
+    const matching = filter(
+      rows,
+      and(
+        inList(rows.columns.userId, userIds.slice(offset, offset + 90)),
+        eq(rows.columns.enabled, param(1)),
+      ),
+    );
+    const { results } = await database(env).all(
+      compileD1Query(matching, { tag: "notifications.channels.personal" }),
+    );
+    for (const row of results) {
+      const { teamIds } = readScope(row.scopeJson);
+      if (teamIds && !teamIds.includes(teamId)) continue;
+      const list = found.get(String(row.userId)) ?? [];
+      list.push(toSendingChannel(row));
+      found.set(String(row.userId), list);
+    }
+  }
+  return found;
 }
 
 /** Refuses channels a rule of this team and site may not send to. */

@@ -101,6 +101,8 @@ export interface RetentionChartProps {
   readonly selectedCohorts: readonly number[];
   readonly onClearCohorts: () => void;
   readonly loading?: boolean;
+  /** For rows that are not dates, which have no trend over time. */
+  readonly curveOnly?: boolean;
 }
 
 export const RetentionChart = memo(function RetentionChart({
@@ -118,6 +120,7 @@ export const RetentionChart = memo(function RetentionChart({
   selectedCohorts,
   onClearCohorts,
   loading = false,
+  curveOnly = false,
 }: RetentionChartProps) {
   const data = useMemo<RetentionChartData>(
     () =>
@@ -197,15 +200,17 @@ export const RetentionChart = memo(function RetentionChart({
               {labels.clearSelection}
             </Button>
           ) : null}
-          <Tabs
-            value={view}
-            onValueChange={(next) => onViewChange(next as RetentionChartView)}
-          >
-            <TabsList>
-              <TabsTrigger value="curve">{labels.viewCurve}</TabsTrigger>
-              <TabsTrigger value="trend">{labels.viewTrend}</TabsTrigger>
-            </TabsList>
-          </Tabs>
+          {curveOnly ? null : (
+            <Tabs
+              value={view}
+              onValueChange={(next) => onViewChange(next as RetentionChartView)}
+            >
+              <TabsList>
+                <TabsTrigger value="curve">{labels.viewCurve}</TabsTrigger>
+                <TabsTrigger value="trend">{labels.viewTrend}</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
           <Tabs
             value={valueMode}
             onValueChange={(next) =>

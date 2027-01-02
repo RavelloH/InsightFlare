@@ -17,6 +17,7 @@ import {
   checkSessionPathInput,
   sessionPathShape,
 } from "@/lib/api-v1/contract/dto/session-path-options";
+import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
   EXPLORE_SOURCES,
@@ -174,6 +175,11 @@ const goal = {
       'Instead of goalId: a condition in filter DSL that is not saved, such as event.name eq "signup".',
     ),
 };
+const retentionEventKey = z
+  .string()
+  .max(512)
+  .refine((key) => parseEventKey(key) !== null, "Invalid event key");
+
 export const options = {
   "traffic.summary": z.strictObject({}),
   "traffic.timeseries": z.strictObject({ interval }),
@@ -239,6 +245,9 @@ export const options = {
   funnel: z.strictObject({ funnelId: resourceId }),
   retention: z.strictObject({
     granularity: z.enum(["day", "week", "month"]).default("day"),
+    startEvent: retentionEventKey.optional(),
+    returnEvent: retentionEventKey.optional(),
+    calculation: z.enum(["exact", "onOrAfter"]).default("exact"),
   }),
   realtime: z.strictObject({}),
   "realtime.events": z.strictObject({ limit: pageLimit }),
@@ -305,10 +314,8 @@ export const compareTo = z
     "Answer with current, reference and change. params.sort is like {by:change.views.absolute,direction:asc}.",
   );
 export const query = z.strictObject({
-  type: queryTopics.describe("What the query is about."),
-  view: queryViewNames
-    .optional()
-    .describe("How to look at it. Default is the first of the type."),
+  type: queryTopics,
+  view: queryViewNames.optional().describe("Default is the first of the type."),
   params: z.record(z.string(), z.unknown()).optional(),
   subject: z.strictObject({ type: z.enum(["site", "team"]), id: resourceId }),
   mode: z.enum(["execute", "validate", "explain"]).default("execute"),

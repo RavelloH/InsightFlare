@@ -246,6 +246,7 @@ describe("reading an event for the generator", () => {
       sessions: "none",
       pages: false,
       records: 7,
+      distinct: { visitors: 0, sessions: 0 },
       twins: [["/code", "/plan"]],
     });
   });
@@ -305,7 +306,15 @@ describe("reading an event for the generator", () => {
 
   it("knows the events whose records have visits", async () => {
     await expect(readFields("signup")).resolves.toMatchObject({
-      context: { visitors: "all", sessions: "all", pages: true },
+      context: {
+        visitors: "all",
+        sessions: "all",
+        pages: true,
+        distinct: {
+          visitors: expect.toSatisfy((count: number) => count > 0),
+          sessions: expect.toSatisfy((count: number) => count > 0),
+        },
+      },
     });
     // Without any record, nothing says that anything is missing.
     await expect(readFields("never")).resolves.toEqual({
@@ -315,6 +324,7 @@ describe("reading an event for the generator", () => {
         sessions: "all",
         pages: true,
         records: 0,
+        distinct: { visitors: 0, sessions: 0 },
         twins: [],
       },
       open: false,

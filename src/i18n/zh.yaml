@@ -2359,6 +2359,39 @@ retention:
   searchEvents: 搜索事件
   loadingEvents: 正在加载事件
   noEvents: 没有事件
+  exportCsv: 导出 CSV
+  exportRange: 范围
+  exportPeriod: 周期序号
+  exportComplete: 周期已结束
+  exportYes: 是
+  exportNo: 否
+  calculation: 计算方式
+  calculationExact: 当期回访
+  calculationOnOrAfter: 当期或之后
+  onOrAfterHint: 在该周期或之后回访过的比例，统计到所选范围末端。越早的群组跟踪时间越长。
+  breakdown: "拆分"
+  breakdownNone: "不拆分"
+  breakdownReferrer: "按来源"
+  breakdownCountry: "按国家/地区"
+  breakdownDevice: "按设备"
+  dimensionReferrer: "来源"
+  dimensionCountry: "国家/地区"
+  dimensionDevice: "设备"
+  segmentOther: "其他"
+  segmentDirect: "直接访问"
+  segmentUnknown: "未知"
+  breakdownHint: "每行是访客进入时的取值，各周期按已走完该周期的进入日期加权平均。"
+  cellVisitors: "该格的访客"
+  cellReturned: "已回访"
+  cellNotReturned: "未回访"
+  cellNotReturnedYet: "尚未回访"
+  countBy: '身份'
+  countByVisitor: '按访客'
+  countByUser: '按登录用户'
+  emptyUserHint: '只统计带 user ID 的记录，可通过 identify() 上报。'
+  identityDaily: '本站访客标识每天轮换（跟踪强度“弱”），无法识别跨天回访。按登录用户统计不受影响。'
+  identityDailyEu: '欧盟访客的标识每天轮换（跟踪强度“智能”），他们的跨天回访无法识别，会拉低留存率。可过滤 geo.isEU 为 false 排除。'
+  dailyIdMark: '（按天标识）'
 geo:
   title: 位置分析
   subtitle: 分析各地点的访问表现
@@ -3462,6 +3495,13 @@ notificationCenter:
   preferencesSaveFailed: 保存通知偏好失败。
   detailFields: {}
 notificationEmail:
+  channelAlert:
+    title: InsightFlare 提醒
+    text: 有一条通知规则被触发，请打开 InsightFlare 查看。
+  channelInsights:
+    title: 洞察更新
+    titleSite: "{site}：洞察更新"
+    text: 洞察 {count} 条，请打开 InsightFlare 查看。
   channelTest:
     title: InsightFlare 测试消息
     text: 此渠道可以接收通知。本消息不包含任何站点数据。
@@ -7442,6 +7482,7 @@ customAnalyses:
     questionsHint: "这些答案会改变数字，记录本身看不出来。跳过的部分不会生成。"
     skip: "不确定，先不算"
     nameSuggests: "从名字看可能是：{answer}"
+    restarted: "“{field}”为 {value} 的记录有 {events} 条，而这里总共只有 {count} 个。如果其中有的重新计过数，合计会偏少。"
     memory:
       title: "已记住的回答"
       hint: "保留这些回答，下次分析该事件时直接使用。所有能管理此站点的人都会用到，也可以修改。"
@@ -7472,7 +7513,7 @@ customAnalyses:
           hint: "有多少记录达成了结果，数值之间有什么关系"
       numbers: "使用哪些数值"
       splits: "按什么分组"
-      fieldsHint: "默认使用记录最多的字段。"
+      fieldsHint: "默认使用多数记录都有的字段，只是重复其他字段的编号不会选上。"
       previewHint: "这里用的是你的真实数据，打开草稿时就是这些卡片。"
       first: "排到最前"
       notFirst: "不再排到最前"

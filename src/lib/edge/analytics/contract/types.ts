@@ -636,16 +636,27 @@ export interface FunnelAnalysis {
     readonly largestDropOffStepIndex: number | null;
   };
 }
+export type RetentionBreakdown = "referrer" | "country" | "device";
+export interface RetentionCohortResult {
+  readonly bucket: number;
+  readonly size: number;
+  readonly periods: readonly {
+    readonly index: number;
+    readonly visitors: number;
+    readonly rate: number;
+    /** Of those, the ones who did not return again in the range. */
+    readonly lastVisitors?: number;
+  }[];
+}
 export interface RetentionResult {
   readonly granularity: CalendarGranularity;
-  readonly cohorts: readonly {
-    readonly bucket: number;
-    readonly size: number;
-    readonly periods: readonly {
-      readonly index: number;
-      readonly visitors: number;
-      readonly rate: number;
-    }[];
+  readonly cohorts: readonly RetentionCohortResult[];
+  /** The same counts for each value of the breakdown, largest first. */
+  readonly segments?: readonly {
+    readonly value: string;
+    /** Every value without its own entry. */
+    readonly other?: true;
+    readonly cohorts: readonly RetentionCohortResult[];
   }[];
 }
 export type PerformanceMetricKey = "ttfb" | "fcp" | "lcp" | "cls" | "inp";

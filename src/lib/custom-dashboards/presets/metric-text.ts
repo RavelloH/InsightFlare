@@ -337,9 +337,11 @@ function axisText(metric: Metric, copy: Copy): MetricLabels["axis"] {
   const [group] = groups;
   const objects =
     each &&
-    formatI18nTemplate(copy.titles.distinct, {
-      field: objectName(each.by, copy),
-    });
+    (each.by === "session" || each.by === "visitor"
+      ? copy.titles[`${each.by}s`]
+      : formatI18nTemplate(copy.titles.distinct, {
+          field: objectName(each.by, copy),
+        }));
   return {
     value: operation === "reach" ? copy.titles.share : field,
     ...(other

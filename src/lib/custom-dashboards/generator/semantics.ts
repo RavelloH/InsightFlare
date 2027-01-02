@@ -298,6 +298,50 @@ export function carrierQuestion({
     : undefined;
 }
 
+/** One of each thing would hold a value once. Well above that, they either said
+ * it again or counted from the start again, and then their highest value is not
+ * all there was. The records do not tell which, so it is only a doubt. */
+const RESTARTED = 1.2;
+
+export interface Restart {
+  readonly path: string;
+  readonly value: string;
+  readonly events: number;
+  /** How many things there are to hold it. */
+  readonly carriers: number;
+}
+
+/** A running total that its carriers may count from the start again. */
+export function restartOf(
+  profile: EventProfile,
+  answers: Answers,
+): Restart | undefined {
+  const question = carrierQuestion(profile);
+  const said = question && answerTo(question, answers);
+  const carrier = said?.state === "known" ? said.values[0]! : NO_OBJECT;
+  const thing = profile.at(carrier);
+  const carriers =
+    carrier === "session" || carrier === "visitor"
+      ? profile.read.context.distinct?.[`${carrier}s`]
+      : thing?.counted
+        ? thing.kinds
+        : undefined;
+  if (!carriers) return undefined;
+  for (const entry of profile.numbers) {
+    const role = answerTo(roleQuestion(entry), answers);
+    if (role.state !== "known" || role.values[0] !== "grows") continue;
+    const [top] = [...entry.field.values].sort((a, b) => b.events - a.events);
+    if (top && top.events >= carriers * RESTARTED)
+      return {
+        path: entry.path,
+        value: String(top.value),
+        events: top.events,
+        carriers,
+      };
+  }
+  return undefined;
+}
+
 /** Which number is held against a goal. */
 export function goalQuestion(
   entry: FieldProfile,

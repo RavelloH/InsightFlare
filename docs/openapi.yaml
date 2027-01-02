@@ -21125,6 +21125,25 @@ paths:
                     - month
                   description: "Cohort size: visitors are grouped by the `minute`, `hour`, `day`,
                     `week`, or `month` of their first visit."
+                startEvent:
+                  description: Event key (`custom:<name>` or `system:<name>`) that puts a visitor
+                    in a cohort. Without startEvent and returnEvent, cohorts
+                    come from page visits; with only one of them, the other is
+                    any event.
+                  type: string
+                  maxLength: 512
+                returnEvent:
+                  description: Event key that counts as a return.
+                  type: string
+                  maxLength: 512
+                calculation:
+                  description: "`exact` (default) counts a return in the period. `onOrAfter`
+                    counts one in the period or later, up to the end of the
+                    range, so earlier cohorts are followed longer."
+                  type: string
+                  enum:
+                    - exact
+                    - onOrAfter
               required:
                 - timeRange
                 - granularity

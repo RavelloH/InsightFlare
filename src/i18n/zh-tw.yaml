@@ -2362,6 +2362,39 @@ retention:
   searchEvents: 搜尋事件
   loadingEvents: 正在載入事件
   noEvents: 沒有事件
+  exportCsv: 匯出 CSV
+  exportRange: 範圍
+  exportPeriod: 週期序號
+  exportComplete: 週期已結束
+  exportYes: 是
+  exportNo: 否
+  calculation: 計算方式
+  calculationExact: 當期回訪
+  calculationOnOrAfter: 當期或之後
+  onOrAfterHint: 在該週期或之後回訪過的比例，統計到所選範圍末端。越早的群組追蹤時間越長。
+  breakdown: "拆分"
+  breakdownNone: "不拆分"
+  breakdownReferrer: "依來源"
+  breakdownCountry: "依國家/地區"
+  breakdownDevice: "依裝置"
+  dimensionReferrer: "來源"
+  dimensionCountry: "國家/地區"
+  dimensionDevice: "裝置"
+  segmentOther: "其他"
+  segmentDirect: "直接造訪"
+  segmentUnknown: "未知"
+  breakdownHint: "每一列是訪客進入時的取值，各週期依已走完該週期的進入日期加權平均。"
+  cellVisitors: "此格的訪客"
+  cellReturned: "已回訪"
+  cellNotReturned: "未回訪"
+  cellNotReturnedYet: "尚未回訪"
+  countBy: '身分'
+  countByVisitor: '依訪客'
+  countByUser: '依登入使用者'
+  emptyUserHint: '僅統計帶有 user ID 的記錄，可透過 identify() 回報。'
+  identityDaily: '本站訪客識別碼每天輪替（追蹤強度「弱」），無法辨識跨天回訪。依登入使用者統計不受影響。'
+  identityDailyEu: '歐盟訪客的識別碼每天輪替（追蹤強度「智慧」），他們的跨天回訪無法辨識，會拉低留存率。可篩選 geo.isEU 為 false 排除。'
+  dailyIdMark: '（按天識別）'
 geo:
   title: 位置分析
   subtitle: 分析各地點的造訪表現
@@ -3465,6 +3498,13 @@ notificationCenter:
   preferencesSaveFailed: 儲存通知偏好失敗。
   detailFields: {}
 notificationEmail:
+  channelAlert:
+    title: InsightFlare 提醒
+    text: 有一條通知規則被觸發，請開啟 InsightFlare 查看。
+  channelInsights:
+    title: 洞察更新
+    titleSite: "{site}：洞察更新"
+    text: 洞察 {count} 則，請開啟 InsightFlare 查看。
   channelTest:
     title: InsightFlare 測試訊息
     text: 此管道可以接收通知。本訊息不包含任何網站資料。
@@ -7445,6 +7485,7 @@ customAnalyses:
     questionsHint: "這些答案會改變數字，紀錄本身看不出來。跳過的部分不會產生。"
     skip: "不確定，先不算"
     nameSuggests: "從名稱看可能是：{answer}"
+    restarted: "「{field}」為 {value} 的記錄有 {events} 筆，而這裡總共只有 {count} 個。如果其中有的重新計過數，合計會偏少。"
     memory:
       title: "已記住的回答"
       hint: "保留這些回答，下次分析該事件時直接使用。所有能管理此網站的人都會用到，也可以修改。"
@@ -7475,7 +7516,7 @@ customAnalyses:
           hint: "有多少紀錄達成了結果，數值之間有什麼關係"
       numbers: "使用哪些數值"
       splits: "依什麼分組"
-      fieldsHint: "預設使用紀錄最多的欄位。"
+      fieldsHint: "預設使用多數記錄都有的欄位，只是重複其他欄位的編號不會選上。"
       previewHint: "這裡用的是你的真實資料，開啟草稿時就是這些卡片。"
       first: "排到最前"
       notFirst: "不再排到最前"

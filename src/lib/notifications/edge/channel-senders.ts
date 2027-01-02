@@ -1,18 +1,47 @@
+import { decryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
+import { readConfig } from "@/lib/edge/system-config";
+import type { Env } from "@/lib/edge/types";
 import type { NotificationChannelConfig } from "@/lib/notifications/channel-config";
+import {
+  channelContentBlocks,
+  fitNotificationText,
+  type NotificationChannelContent,
+} from "@/lib/notifications/channel-content";
 import {
   type NotificationSendResult,
   postNotification,
 } from "@/lib/notifications/edge/outbound";
+import {
+  normalizeNotificationEmailConfig,
+  SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY,
+} from "@/lib/notifications/email-config";
 import { safeParseRecord } from "@/lib/notifications/json";
-import type { NotificationRuleType } from "@/lib/notifications/message-types";
+import type {
+  NotificationRuleType,
+  NotificationSeverity,
+} from "@/lib/notifications/message-types";
 
-export interface NotificationChannelMessage {
+import { buildResendFromAddress } from "./resend-client";
+
+const RESEND_URL = "https://api.resend.com/emails";
+
+/** Telegram counts this many characters at most. */
+const TELEGRAM_LIMIT = 4096;
+const DISCORD_TITLE_LIMIT = 256;
+const DISCORD_LIMIT = 4096;
+const SLACK_BLOCKS = 50;
+const SLACK_TEXT_LIMIT = 3000;
+/** ntfy turns a longer message, counted in bytes, into a file. */
+const NTFY_LIMIT = 4000;
+
+export interface NotificationChannelMessage extends NotificationChannelContent {
   type: "test" | NotificationRuleType;
   /** Stays the same when a message is sent again. */
   id: string;
+  /** Shared by all deliveries of one event. */
+  eventId?: string;
   sentAt: string;
-  title: string;
-  text: string;
+  severity?: NotificationSeverity;
 }
 
 async function signature(secret: string, value: string): Promise<string> {
@@ -66,7 +95,13 @@ async function sendTelegram(
       ...(settings.topicId
         ? { message_thread_id: Number(settings.topicId) }
         : {}),
-      text: `${message.title}\n\n${message.text}`,
+      // A name from a site must not call anyone in the chat.
+      text: fitNotificationText(
+        [message.title, ...channelContentBlocks(message)].map((block) =>
+          block.replace(/@(?=\w)/g, "@\u2060"),
+        ),
+        TELEGRAM_LIMIT,
+      ),
       link_preview_options: { is_disabled: true },
     }),
   );
@@ -81,11 +116,168 @@ async function sendTelegram(
   return result;
 }
 
-export function sendToNotificationChannel(
+// Also takes the meaning from mentions and from links that hide their address.
+const discordText = (value: string) =>
+  value.replace(/[\\`*_~|<>[\]#]/g, "\\$&");
+
+async function sendDiscord(
+  settings: { url: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  const url = new URL(settings.url);
+  // Without this a message that is not saved is answered as a success.
+  url.searchParams.set("wait", "true");
+  const { body: _, ...result } = await postNotification(
+    url.toString(),
+    { "content-type": "application/json" },
+    JSON.stringify({
+      embeds: [
+        {
+          title: fitNotificationText(
+            [discordText(message.title)],
+            DISCORD_TITLE_LIMIT,
+          ),
+          description: fitNotificationText(
+            channelContentBlocks(message).map(discordText),
+            DISCORD_LIMIT,
+          ),
+        },
+      ],
+      allowed_mentions: { parse: [] },
+    }),
+  );
+  return result;
+}
+
+async function sendSlack(
+  settings: { url: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  const blocks = [message.title, ...channelContentBlocks(message)].filter(
+    Boolean,
+  );
+  if (blocks.length > SLACK_BLOCKS)
+    blocks.splice(SLACK_BLOCKS - 1, Infinity, "…");
+  const { body: _, ...result } = await postNotification(
+    settings.url,
+    { "content-type": "application/json" },
+    JSON.stringify({
+      // Shown in the notification of the device, where markup still counts.
+      text: message.title
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;"),
+      // Plain text mentions nobody and needs no escaping.
+      blocks: blocks.map((block) => ({
+        type: "section",
+        text: {
+          type: "plain_text",
+          text: fitNotificationText([block], SLACK_TEXT_LIMIT),
+          emoji: false,
+        },
+      })),
+    }),
+  );
+  return result;
+}
+
+async function sendNtfy(
+  settings: { server: string; topic: string; token?: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  const encoder = new TextEncoder();
+  const bytes = (value: string) => encoder.encode(value).length;
+  const { body: _, ...result } = await postNotification(
+    settings.server,
+    {
+      "content-type": "application/json",
+      ...(settings.token ? { authorization: `Bearer ${settings.token}` } : {}),
+    },
+    JSON.stringify({
+      topic: settings.topic,
+      title: fitNotificationText([message.title], 250, bytes),
+      message: fitNotificationText(
+        channelContentBlocks(message),
+        NTFY_LIMIT,
+        bytes,
+      ),
+    }),
+  );
+  return result;
+}
+
+/** One request through the email settings of the instance. */
+async function sendEmail(
+  env: Env,
+  settings: { to: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  let saved: Record<string, unknown> | null;
+  try {
+    saved = await readConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY);
+  } catch {
+    // Nothing has left yet.
+    return { outcome: "retryable" };
+  }
+  const config = normalizeNotificationEmailConfig(saved);
+  const url =
+    env.INSIGHTFLARE_E2E === "1"
+      ? env.INSIGHTFLARE_E2E_RESEND_API_URL
+      : RESEND_URL;
+  if (
+    !url ||
+    !config.enabled ||
+    config.provider !== "resend" ||
+    !config.fromEmail ||
+    !config.resend.configured
+  ) {
+    return { outcome: "permanent" };
+  }
+  let apiKey: string;
+  try {
+    apiKey = await decryptNotificationSecret(
+      env,
+      config.resend.apiKeyEncrypted,
+    );
+  } catch {
+    return { outcome: "permanent" };
+  }
+  const { body: _, ...result } = await postNotification(
+    url,
+    {
+      authorization: `Bearer ${apiKey}`,
+      "content-type": "application/json",
+      // A new key for each test, the same one for each try of a delivery.
+      "idempotency-key": message.id,
+    },
+    JSON.stringify({
+      from: buildResendFromAddress(config),
+      to: [settings.to],
+      subject: message.title,
+      text: channelContentBlocks(message).join("\n\n"),
+      ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+    }),
+  );
+  return result;
+}
+
+export async function sendToNotificationChannel(
+  env: Env,
   config: NotificationChannelConfig,
   message: NotificationChannelMessage,
 ): Promise<NotificationSendResult> {
-  return config.provider === "webhook"
-    ? sendWebhook(config.settings, message)
-    : sendTelegram(config.settings, message);
+  switch (config.provider) {
+    case "webhook":
+      return sendWebhook(config.settings, message);
+    case "telegram":
+      return sendTelegram(config.settings, message);
+    case "email":
+      return sendEmail(env, config.settings, message);
+    case "discord":
+      return sendDiscord(config.settings, message);
+    case "slack":
+      return sendSlack(config.settings, message);
+    case "ntfy":
+      return sendNtfy(config.settings, message);
+  }
 }

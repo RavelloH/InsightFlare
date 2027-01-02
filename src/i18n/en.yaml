@@ -2378,6 +2378,39 @@ retention:
   searchEvents: Search events
   loadingEvents: Loading events
   noEvents: No events
+  exportCsv: Export CSV
+  exportRange: Range
+  exportPeriod: Period
+  exportComplete: Complete
+  exportYes: "Yes"
+  exportNo: "No"
+  calculation: Calculation
+  calculationExact: In the period
+  calculationOnOrAfter: Period or later
+  onOrAfterHint: Share returning in the period or later, up to the end of the range. Earlier cohorts have been followed longer.
+  breakdown: "Breakdown"
+  breakdownNone: "No breakdown"
+  breakdownReferrer: "By source"
+  breakdownCountry: "By country"
+  breakdownDevice: "By device"
+  dimensionReferrer: "Source"
+  dimensionCountry: "Country"
+  dimensionDevice: "Device"
+  segmentOther: "Other"
+  segmentDirect: "Direct"
+  segmentUnknown: "Unknown"
+  breakdownHint: "Each row is the value a visitor entered with, averaged over the entry dates that completed the period."
+  cellVisitors: "Visitors of this cell"
+  cellReturned: "Returned"
+  cellNotReturned: "Did not return"
+  cellNotReturnedYet: "Not returned yet"
+  countBy: 'Identity'
+  countByVisitor: 'By visitor'
+  countByUser: 'By signed-in user'
+  emptyUserHint: 'Only records with a user ID count. Send one with identify().'
+  identityDaily: 'Visitor IDs on this site change daily (weak tracking), so a return on a later day is not recognised. Counting by signed-in user is not affected.'
+  identityDailyEu: 'Visitor IDs of EU visitors change daily (smart tracking), so their returns on later days are not recognised and lower the rates. Filter geo.isEU to false to leave them out.'
+  dailyIdMark: '(daily ID)'
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.
@@ -3531,6 +3564,13 @@ notificationCenter:
   preferencesSaveFailed: Failed to save notification preferences.
   detailFields: {}
 notificationEmail:
+  channelAlert:
+    title: InsightFlare alert
+    text: A notification rule was triggered. Open InsightFlare to see it.
+  channelInsights:
+    title: Insight updates
+    titleSite: "{site}: insight updates"
+    text: "Insights: {count}. Open InsightFlare to see them."
   channelTest:
     title: InsightFlare test message
     text: This channel can receive notifications. No site data is included.
@@ -7565,6 +7605,7 @@ customAnalyses:
     questionsHint: "These answers change the figures, and the records do not say them. Anything you skip is left out."
     skip: "Not sure, leave it out"
     nameSuggests: "The name suggests: {answer}"
+    restarted: "“{field}” was {value} in {events} records, but there are only {count} of these. If counting started again in some of them, the total is too low."
     memory:
       title: "Remembered answers"
       hint: "Keep these answers for the next analysis of this event. Everyone who can manage this site will use them, and can change them."
@@ -7595,7 +7636,7 @@ customAnalyses:
           hint: "How many records reached a result, and how numbers go together"
       numbers: "Numbers to use"
       splits: "Split by"
-      fieldsHint: "By default, the fields that are recorded most are used."
+      fieldsHint: "By default, the fields found in most records are used. A code that only repeats another field is left out."
       previewHint: "Read from your own data. The draft opens with exactly these cards."
       first: "Show first"
       notFirst: "Do not show first"

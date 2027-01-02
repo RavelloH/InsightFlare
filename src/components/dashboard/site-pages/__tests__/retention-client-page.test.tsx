@@ -1,9 +1,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { buildRetentionCsv } from "@/components/dashboard/site-pages/retention/export";
 import { RetentionClientPage } from "@/components/dashboard/site-pages/retention/retention-client-page";
 import { EMPTY_DASHBOARD_FILTER_DOCUMENT } from "@/lib/dashboard/filter-state";
 import { getMessages } from "@/lib/i18n/messages";
@@ -50,12 +52,14 @@ async function render(siteId: string) {
     root.render(
       <QueryClientProvider client={new QueryClient()}>
         <LayerManagerProvider>
-          <RetentionClientPage
-            locale="en"
-            messages={messages}
-            siteId={siteId}
-            pathname="/retention"
-          />
+          <TooltipProvider>
+            <RetentionClientPage
+              locale="en"
+              messages={messages}
+              siteId={siteId}
+              pathname="/retention"
+            />
+          </TooltipProvider>
         </LayerManagerProvider>
       </QueryClientProvider>,
     );
@@ -112,6 +116,51 @@ describe("RetentionClientPage", () => {
     expect(container.textContent).toContain(labels.anyEvent);
   });
 
+  it("lists breakdown values instead of entry dates", async () => {
+    const cohort = (size: number) => ({
+      bucket: START + 3 * DAY,
+      size,
+      periods: [{ index: 0, visitors: size, rate: 1 }],
+    });
+    fetchRetention.mockResolvedValue({
+      granularity: "day",
+      cohorts: [cohort(5)],
+      segments: [
+        { value: "search.test", cohorts: [cohort(3)] },
+        { value: "", cohorts: [cohort(2)] },
+      ],
+    });
+    window.history.replaceState(null, "", "/retention?breakdown=referrer");
+    const labels = await render("site-1");
+    expect(fetchRetention).toHaveBeenLastCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ breakdown: "referrer" }),
+    );
+    // The matrix takes over from its skeleton once that has faded out.
+    const rows = () =>
+      Array.from(container.querySelectorAll("tbody th[title]")).map(
+        (cell) => cell.textContent,
+      );
+    for (let attempt = 0; attempt < 40 && rows().length === 0; attempt += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
+    expect(rows()).toEqual(["search.test", labels.segmentDirect]);
+  });
+
+  it("warns that daily visitor IDs hide later returns", async () => {
+    fetchRetention.mockResolvedValue({
+      granularity: "day",
+      visitorIdentity: "dailyEu",
+      cohorts: [],
+    });
+    const labels = await render("site-1");
+    expect(container.textContent).toContain(labels.identityDailyEu);
+  });
+
   it("offers no behaviour choice on a shared dashboard", async () => {
     const labels = await render("public:demo");
     expect(fetchRetention).toHaveBeenLastCalledWith(
@@ -123,5 +172,36 @@ describe("RetentionClientPage", () => {
     expect(
       container.querySelector(`[aria-label^="${labels.startBehavior}:"]`),
     ).toBeNull();
+  });
+
+  it("exports one line per observed cohort period", () => {
+    const csv = buildRetentionCsv(
+      [
+        {
+          viewModel: {
+            columns: [0, 1],
+            periodAverages: [],
+            summary: { cohortCount: 1, totalVisitors: 4 },
+            cohorts: [
+              {
+                bucket: START,
+                label: "Jan 1",
+                size: 4,
+                cells: [
+                  { index: 0, visitors: 4, rate: 1, available: true },
+                  { index: 1, visitors: 0, rate: 0, available: false },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      getMessages("en").retention,
+      "UTC",
+    );
+    expect(csv.split("\r\n")).toEqual([
+      "Cohort date,Cohort size,Period,Visitors,Retention,Complete",
+      "2026-01-01 00:00,4,0,4,1.0000,Yes",
+    ]);
   });
 });

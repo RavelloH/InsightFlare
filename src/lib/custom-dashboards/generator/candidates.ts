@@ -63,6 +63,8 @@ export interface Candidate {
   /** Two fields that are not put together, because their units differ. */
   readonly unlike?: readonly [path: string, other: string];
   readonly metric?: Metric;
+  /** Its second field only says more about the first, as an address does. */
+  readonly detailed?: true;
   /** The field whose values are units that one axis cannot hold. */
   readonly split?: string;
   /** The questions it depends on, as far as they can be asked yet. */
@@ -81,7 +83,10 @@ export interface Wishes {
 }
 
 const NUMBERS = 3;
-const DIMENSIONS = 3;
+const DIMENSIONS = 5;
+const MAIN_DIMENSIONS = 3;
+/** Texts longer than this say more than a name does. */
+const LONG = 20;
 const OUTCOMES = 2;
 const UNITS = 2;
 /** Fewer different values than these are no spread. */
@@ -130,6 +135,49 @@ const picked = (
   const wanted = list.filter(({ path }) => fields.includes(path));
   return wanted.length ? wanted : list.slice(0, limit);
 };
+
+/** For each field the one that goes along with it and says more, such as where
+ * a link leads to. Both are one list, and not two with the same figures. */
+function detailsOf(profile: EventProfile, fields: readonly string[]) {
+  const wanted = profile.dimensions.some(({ path }) => fields.includes(path));
+  const details = new Map<string, FieldProfile>();
+  for (const entry of profile.dimensions) {
+    const kept = profile.repeats.get(entry.path);
+    if (
+      kept !== undefined &&
+      !details.has(kept) &&
+      (wanted
+        ? fields.includes(entry.path) && fields.includes(kept)
+        : entry.field.valueType === "string" && entry.longest > LONG)
+    )
+      details.set(kept, entry);
+  }
+  return details;
+}
+
+/** More of them only where no other card tells what they say: how many reached
+ * a result is a figure of its own. */
+function splitsOf(
+  profile: EventProfile,
+  list: readonly FieldProfile[],
+  fields: readonly string[],
+) {
+  const details = [...detailsOf(profile, fields).values()];
+  return picked(
+    list.filter(
+      (entry) =>
+        !details.includes(entry) &&
+        (fields.includes(entry.path) || !profile.repeats.has(entry.path)),
+    ),
+    fields,
+    DIMENSIONS,
+  ).filter(
+    (entry, index) =>
+      index < MAIN_DIMENSIONS ||
+      fields.includes(entry.path) ||
+      !profile.outcomes.includes(entry),
+  );
+}
 
 export function collectCandidates(
   profile: EventProfile,
@@ -266,7 +314,7 @@ export function collectCandidates(
   const dimensions = [
     ...profile.dimensions,
     ...codes.filter((entry) => !profile.dimensions.includes(entry)),
-  ];
+  ].filter(({ path }) => fields.includes(path) || !profile.repeats.has(path));
   /** Fields that only say what an amount is in tell little by themselves. */
   const units = new Set(
     numbers.flatMap((entry) => {
@@ -275,11 +323,11 @@ export function collectCandidates(
       return split && !fields.includes(split) ? [split] : [];
     }),
   );
-  for (const [index, entry] of picked(
-    dimensions,
-    fields,
-    DIMENSIONS,
-  ).entries()) {
+  const shown = splitsOf(profile, dimensions, fields);
+  const details = detailsOf(profile, fields);
+  /** The days are split by the first of them that leaves lines to be seen. */
+  const lines = shown.find(({ counted, kinds }) => counted && kinds <= LINES);
+  for (const [index, entry] of shown.entries()) {
     const metric = make({ operation: "count", groups: [by(entry.path)] });
     const about = { direction: "categories", subject: entry.path } as const;
     suggest(
@@ -287,11 +335,27 @@ export function collectCandidates(
         ...about,
         key: `count:by:${entry.path}`,
         part: "breakdown",
-        worth: 66 - index * 5 - (units.has(entry.path) ? 20 : 0),
+        worth:
+          66 -
+          index * 4 -
+          (units.has(entry.path) ? 20 : 0) -
+          // Of two results, the share of one says it all.
+          (entry.kinds <= 2 && profile.outcomes.includes(entry) ? 15 : 0),
       },
-      () => ({ metric }),
+      () => {
+        const detail = details.get(entry.path);
+        return detail
+          ? {
+              metric: {
+                ...metric,
+                groups: [...metric.groups, by(detail.path)],
+              },
+              detailed: true,
+            }
+          : { metric };
+      },
     );
-    if (!index && entry.counted && entry.kinds <= LINES)
+    if (entry === lines)
       suggest(
         {
           ...about,
@@ -319,14 +383,20 @@ export function collectCandidates(
         }),
       );
   }
-  const [across, down] = picked(
+  // What only says more about a field is no second one to cross it with.
+  const further = [...details.values()];
+  const [across, ...others] = picked(
     dimensions.filter(
-      ({ path, kinds, counted }) =>
-        counted && kinds <= CROSSED && !units.has(path),
+      (entry) =>
+        entry.counted &&
+        entry.kinds <= MOST_GROUPS &&
+        !units.has(entry.path) &&
+        !further.includes(entry),
     ),
     fields,
-    2,
+    Infinity,
   );
+  const down = others.find(({ kinds }) => kinds <= CROSSED);
   if (across && down)
     suggest(
       {
@@ -334,7 +404,8 @@ export function collectCandidates(
         subject: `${across.path} ${down.path}`,
         key: `count:by:${across.path}:${down.path}`,
         part: "breakdown",
-        worth: 50,
+        // Each field by itself comes before two of them at once.
+        worth: 49,
       },
       () => ({
         metric: make({
@@ -348,6 +419,7 @@ export function collectCandidates(
     ({ field }) => field.valueType === "string",
   );
   const [ending] = textOutcomes;
+  const keptOf = (path: string) => profile.repeats.get(path) ?? path;
   /** What the `nth` number is split by, never what it is already about. Each
    * number takes another field, so that no single one fills the page. */
   const splitFor = (
@@ -357,7 +429,7 @@ export function collectCandidates(
   ) => {
     const free = dimensions.filter(
       ({ path, kinds }) =>
-        !taken.includes(path) &&
+        !taken.some((other) => other && keptOf(other) === keptOf(path)) &&
         kinds <= most &&
         !profile.outcomes.some((entry) => entry.path === path),
     );
@@ -1099,19 +1171,24 @@ export function fieldChoices(
   profile: EventProfile,
   { fields = [] }: Wishes = {},
 ): { readonly numbers: readonly Choice[]; readonly splits: readonly Choice[] } {
-  const choices = (list: readonly FieldProfile[], limit: number) => {
-    const shown = picked(list, fields, limit);
-    return list
+  const choices = (
+    list: readonly FieldProfile[],
+    shown: readonly FieldProfile[],
+  ) =>
+    list
       .map((entry) => ({ path: entry.path, chosen: shown.includes(entry) }))
       .sort((a, b) => byCodePoint(a.path, b.path));
-  };
+  const numbers = profile.numbers.filter(
+    ({ path }) => fields.includes(path) || !isCode(path),
+  );
+  const shownSplits = splitsOf(profile, profile.dimensions, fields);
   return {
-    numbers: choices(
-      profile.numbers.filter(
-        ({ path }) => fields.includes(path) || !isCode(path),
+    numbers: choices(numbers, picked(numbers, fields, NUMBERS)),
+    splits: choices(profile.dimensions, [
+      ...shownSplits,
+      ...[...detailsOf(profile, fields)].flatMap(([kept, detail]) =>
+        shownSplits.some(({ path }) => path === kept) ? [detail] : [],
       ),
-      NUMBERS,
-    ),
-    splits: choices(profile.dimensions, DIMENSIONS),
+    ]),
   };
 }

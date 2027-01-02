@@ -5,9 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import type { Actor } from "@/lib/edge/admin/auth";
+import { encryptNotificationSecret } from "@/lib/edge/auth/secret-encryption";
 import { runDatabaseMaintenance } from "@/lib/edge/scheduled-tasks/database-maintenance";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
+import { upsertConfig } from "@/lib/edge/system-config";
 import type { Env } from "@/lib/edge/types";
+import { buildChannelContent } from "@/lib/notifications/channel-content";
 import {
   createNotificationChannel,
   updateNotificationChannel,
@@ -20,6 +23,7 @@ import {
   createNotificationRule,
   getNotificationRule,
 } from "@/lib/notifications/edge/rule-store";
+import { SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY } from "@/lib/notifications/email-config";
 import { DEFAULT_RETENTION_CONFIG } from "@/lib/retention";
 
 const HOUR = 3600;
@@ -162,8 +166,7 @@ const tick = (seconds = NOW) => {
 const deliveries = () =>
   db
     .prepare(
-      `SELECT channel_id AS channel, status, content_json AS content,
-         data_json AS data
+      `SELECT channel_id AS channel, status, data_json AS data
        FROM notification_deliveries ORDER BY rowid`,
     )
     .all()
@@ -171,10 +174,17 @@ const deliveries = () =>
       const data = JSON.parse(String(row.data)) as {
         insights?: { site: string }[];
       };
+      const { title } = buildChannelContent({
+        disclosure: "summary",
+        type: "insight",
+        severity: "info",
+        data,
+        locale: "en",
+      });
       return {
         channel: String(row.channel),
         status: String(row.status),
-        title: (JSON.parse(String(row.content)) as { title: string }).title,
+        title,
         sites: (data.insights ?? []).map(({ site }) => site).sort(),
       };
     });
@@ -334,6 +344,19 @@ describe("sending what is queued", () => {
     expect(rows()).toMatchObject([{ status: "accepted", attempts: 1 }]);
   });
 
+  it("says no more than the channel may be told by now", async () => {
+    const { ops } = await queued();
+    await updateNotificationChannel(env, actor, ops.id, {
+      disclosure: "alert",
+    });
+    await tick(NOW + 60);
+
+    const body = String(posted.mock.calls[0]![1]!.body);
+    expect(JSON.parse(body)).toMatchObject({ title: "InsightFlare alert" });
+    expect(body).not.toContain("one.example");
+    expect(body).not.toContain("Visitors");
+  });
+
   it("tries again later, four times in all", async () => {
     await queued();
     posted.mockImplementation(
@@ -402,5 +425,179 @@ describe("sending what is queued", () => {
     await tick(NOW + 60);
     expect(posted).not.toHaveBeenCalled();
     expect(rows()).toMatchObject([{ status: "unknown" }]);
+  });
+});
+
+describe("an email channel of a team", () => {
+  const emailChannel = (to = "Alerts@Example.test") =>
+    createNotificationChannel(
+      env,
+      actor,
+      { teamId: "team" },
+      { provider: "email", name: "Mail", config: { to } },
+    );
+
+  const configureEmail = async () =>
+    upsertConfig(env, SYSTEM_NOTIFICATION_EMAIL_CONFIG_KEY, {
+      enabled: true,
+      provider: "resend",
+      fromEmail: "from@example.test",
+      resend: {
+        apiKeyEncrypted: await encryptNotificationSecret(env, "re_key"),
+        configured: true,
+      },
+    });
+
+  it("is sent through the email settings of the instance", async () => {
+    await configureEmail();
+    const mail = await emailChannel();
+    expect(mail.hint).toBe("Al***@Example.test");
+    await rule([mail.id]);
+    found("a");
+    await tick();
+
+    expect(posted).toHaveBeenCalledTimes(1);
+    const [url, init] = posted.mock.calls[0]!;
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(init!.headers).toMatchObject({
+      authorization: "Bearer re_key",
+      "idempotency-key": db
+        .prepare("SELECT id FROM notification_deliveries")
+        .get()!.id,
+    });
+    expect(JSON.parse(String(init!.body))).toMatchObject({
+      to: ["Alerts@Example.test"],
+      subject: "one.example · Visitors: clearly up",
+    });
+    expect(deliveries()).toMatchObject([{ status: "accepted" }]);
+  });
+
+  it("fails while the instance cannot send email", async () => {
+    const mail = await emailChannel();
+    await rule([mail.id]);
+    found("a");
+    await tick();
+
+    expect(posted).not.toHaveBeenCalled();
+    expect(deliveries()).toMatchObject([{ status: "failed" }]);
+  });
+
+  it("takes one address, and only for a team", async () => {
+    await expect(emailChannel("a@b.test,c@d.test")).rejects.toThrow(
+      "config.to",
+    );
+    await expect(
+      createNotificationChannel(
+        env,
+        actor,
+        { userId: "owner" },
+        { provider: "email", name: "Mail", config: { to: "a@b.test" } },
+      ),
+    ).rejects.toThrow("provider");
+  });
+});
+
+describe("the own channels of a member", () => {
+  const person = { user: { id: "member" }, isAdmin: false } as unknown as Actor;
+
+  beforeEach(() => {
+    db.exec(`
+      INSERT INTO users (id, username, email, password_hash, created_at,
+        updated_at)
+      VALUES ('member', 'member', 'member@example.test', 'x', 1, 1);
+      INSERT INTO team_members (team_id, user_id, role, joined_at)
+      VALUES ('team', 'member', 'member', 1);
+    `);
+  });
+
+  const own = (scope: Record<string, unknown> = { teamIds: null }) =>
+    createNotificationChannel(
+      env,
+      person,
+      { userId: "member" },
+      {
+        provider: "webhook",
+        name: "Mine",
+        config: { url: "https://hooks.example.com/mine" },
+        scope,
+      },
+    );
+
+  const forMembers = () =>
+    createNotificationRule(env, actor, {
+      teamId: "team",
+      siteId: null,
+      name: "Rule",
+      type: "health",
+      schedule: DAILY,
+      condition: INSIGHTS,
+      recipient: { mode: "users", userIds: ["member"] } as never,
+    });
+
+  it("is told what their inbox is told, once", async () => {
+    const mine = await own();
+    await forMembers();
+    found("a");
+    const summary = await tick();
+
+    expect(summary).toMatchObject({
+      summary: { messagesCreated: 1, channelsQueued: 1 },
+    });
+    expect(deliveries()).toMatchObject([
+      { channel: mine.id, status: "accepted", sites: ["one.example"] },
+    ]);
+    expect(posted).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails without keeping anything else from being told", async () => {
+    await own();
+    await forMembers();
+    found("a");
+    db.exec(`CREATE TRIGGER broken BEFORE INSERT ON notification_deliveries
+             BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+    const summary = await tick();
+
+    expect(summary).toMatchObject({
+      summary: { messagesCreated: 1, channelsQueued: 0 },
+    });
+    expect(context.logger.error).toHaveBeenCalledWith(
+      "notification_delivery_failed",
+      "Personal channel deliveries could not be queued",
+      expect.objectContaining({ userId: "member" }),
+    );
+  });
+
+  it("takes only the sites and teams it was given", async () => {
+    const two = await own({ teamIds: ["team"], siteIds: ["site-2"] });
+    await forMembers();
+    found("a");
+    found("b", "site-2");
+    await tick();
+
+    expect(deliveries()).toMatchObject([
+      { channel: two.id, sites: ["two.example"] },
+    ]);
+  });
+
+  it.each([
+    [
+      "the site",
+      `UPDATE team_members SET site_ids_json = '["site-2"]'
+       WHERE user_id = 'member'`,
+    ],
+    ["the team", `DELETE FROM team_members WHERE user_id = 'member'`],
+  ])("is not told after its owner lost %s", async (_, change) => {
+    posted.mockResolvedValue(new Response(null, { status: 503 }));
+    await own();
+    await forMembers();
+    found("a");
+    await tick();
+    expect(deliveries()).toMatchObject([{ status: "pending" }]);
+
+    db.exec(change);
+    posted.mockClear();
+    await tick(NOW + HOUR);
+    expect(posted).not.toHaveBeenCalled();
+    expect(deliveries()[0]).toMatchObject({ status: "canceled" });
   });
 });

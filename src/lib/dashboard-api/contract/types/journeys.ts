@@ -158,16 +158,27 @@ export interface SessionDetailData {
     performance: JourneyPerformanceSummary;
   } | null;
 }
+export interface RetentionCohortData {
+  bucket: number;
+  size: number;
+  periods: Array<{
+    index: number;
+    visitors: number;
+    rate: number;
+    /** Of those, the ones who did not return again in the range. */
+    lastVisitors?: number;
+  }>;
+}
 export interface RetentionData {
   ok: boolean;
   granularity: string;
-  cohorts: Array<{
-    bucket: number;
-    size: number;
-    periods: Array<{
-      index: number;
-      visitors: number;
-      rate: number;
-    }>;
+  cohorts: RetentionCohortData[];
+  /** How long the site's visitor IDs last. */
+  visitorIdentity?: "persistent" | "dailyEu" | "daily";
+  /** Present with a breakdown, largest value first. */
+  segments?: Array<{
+    value: string;
+    other?: boolean;
+    cohorts: RetentionCohortData[];
   }>;
 }

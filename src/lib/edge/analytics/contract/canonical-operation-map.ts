@@ -91,6 +91,7 @@ import type {
   ReferrersQuery,
   ReferrersResult,
   ReferrerSummaryResult,
+  RetentionBreakdown,
   RetentionResult,
   SessionListSortKey,
   Sort,
@@ -235,6 +236,15 @@ export interface RetentionQuery extends BaseQuery {
    */
   readonly startEvent?: string;
   readonly returnEvent?: string;
+  /** Also splits the visitors by a value of their first visit or event. */
+  readonly breakdown?: RetentionBreakdown;
+  /**
+   * `onOrAfter` answers each period with everyone who was back in it or
+   * later in the range. The dashboard converts the counts itself.
+   */
+  readonly calculation?: "exact" | "onOrAfter";
+  /** Counts people by user ID instead of visitor ID. */
+  readonly countBy?: "user";
 }
 
 export interface RevenueReportQuery extends BaseQuery {

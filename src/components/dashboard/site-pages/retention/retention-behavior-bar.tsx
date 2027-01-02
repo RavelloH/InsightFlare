@@ -1,7 +1,15 @@
 import { useState } from "react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
 import { useQuery } from "@tanstack/react-query";
 
 import { SearchablePicker } from "@/components/dashboard/common/searchable-picker";
+import type { RetentionCalculation } from "@/components/dashboard/site-pages/retention/model";
 import { fetchEventTypesTab } from "@/lib/dashboard/client/data/tabs";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
@@ -9,6 +17,7 @@ import {
   eventKey,
   parseEventKey,
 } from "@/lib/edge/analytics/contract/event-identity";
+import type { RetentionBreakdown } from "@/lib/edge/analytics/contract/types";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 function keyName(key: string): string {
@@ -76,6 +85,85 @@ function EventChoice({
       onSearch={setSearch}
       onChange={onChange}
     />
+  );
+}
+
+export function RetentionCalculationSelect({
+  labels,
+  value,
+  onChange,
+}: {
+  readonly labels: AppMessages["retention"];
+  readonly value: RetentionCalculation;
+  readonly onChange: (value: RetentionCalculation) => void;
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => onChange(next as RetentionCalculation)}
+    >
+      <SelectTrigger aria-label={labels.calculation}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="exact">{labels.calculationExact}</SelectItem>
+        <SelectItem value="onOrAfter">{labels.calculationOnOrAfter}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function RetentionBreakdownSelect({
+  labels,
+  value,
+  onChange,
+}: {
+  readonly labels: AppMessages["retention"];
+  readonly value: RetentionBreakdown | "";
+  readonly onChange: (value: RetentionBreakdown | "") => void;
+}) {
+  return (
+    <Select
+      value={value || "none"}
+      onValueChange={(next) =>
+        onChange(next === "none" ? "" : (next as RetentionBreakdown))
+      }
+    >
+      <SelectTrigger aria-label={labels.breakdown}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="none">{labels.breakdownNone}</SelectItem>
+        <SelectItem value="referrer">{labels.breakdownReferrer}</SelectItem>
+        <SelectItem value="country">{labels.breakdownCountry}</SelectItem>
+        <SelectItem value="device">{labels.breakdownDevice}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function RetentionCountBySelect({
+  labels,
+  value,
+  onChange,
+}: {
+  readonly labels: AppMessages["retention"];
+  readonly value: "user" | "";
+  readonly onChange: (value: "user" | "") => void;
+}) {
+  return (
+    <Select
+      value={value || "visitor"}
+      onValueChange={(next) => onChange(next === "user" ? "user" : "")}
+    >
+      <SelectTrigger aria-label={labels.countBy}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="visitor">{labels.countByVisitor}</SelectItem>
+        <SelectItem value="user">{labels.countByUser}</SelectItem>
+      </SelectContent>
+    </Select>
   );
 }
 

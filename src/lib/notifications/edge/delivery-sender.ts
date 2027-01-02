@@ -15,10 +15,17 @@ import {
   sort,
   update,
 } from "@/lib/db";
+import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { ScheduledTaskContext } from "@/lib/edge/scheduled-tasks/runner";
 import type { Env } from "@/lib/edge/types";
+import { buildChannelContent } from "@/lib/notifications/channel-content";
 import { safeParseRecord } from "@/lib/notifications/json";
+import { resolveNotificationLocale } from "@/lib/notifications/locale";
+import {
+  normalizeNotificationMessageType,
+  normalizeNotificationSeverity,
+} from "@/lib/notifications/message-types";
 
 import {
   type NotificationChannelMessage,
@@ -29,7 +36,10 @@ import {
   readChannelForSending,
 } from "./channel-store";
 import type { NotificationSendResult } from "./outbound";
-import { getNotificationRule } from "./rule-store";
+import {
+  getNotificationRule,
+  resolveNotificationRecipients,
+} from "./rule-store";
 
 const ATTEMPTS = 4;
 const BATCH = 50;
@@ -71,6 +81,7 @@ async function readDue(env: Env, now: number, ruleId?: string) {
           attempts: oldest.columns.attempts,
           type: oldest.columns.type,
           contentJson: oldest.columns.content_json,
+          dataJson: oldest.columns.data_json,
           createdAt: oldest.columns.created_at,
         }),
         BATCH,
@@ -179,33 +190,52 @@ async function destination(env: Env, delivery: Delivery, now: number) {
     !rule ||
     rule.teamId !== delivery.teamId ||
     // A rule that is off can still be run by hand.
-    (!rule.enabled && !delivery.eventKey.includes(":manual:")) ||
-    !rule.recipient.channels?.includes(delivery.channelId)
+    (!rule.enabled && !delivery.eventKey.includes(":manual:"))
   ) {
     return { reason: "rule_changed" };
   }
   const channel = await readChannelForSending(env, delivery.channelId);
   if (
     !channel ||
-    channel.teamId !== delivery.teamId ||
     !channel.enabled ||
     channel.targetVersion !== delivery.targetVersion
   ) {
     return { reason: "channel_changed" };
   }
+  // The sites the owner of a personal channel may see; empty means all.
+  let readable: string[] = [];
+  if (channel.userId) {
+    if (channel.teamIds && !channel.teamIds.includes(delivery.teamId)) {
+      return { reason: "out_of_scope" };
+    }
+    // They have to be told by this rule still.
+    const owner = (await resolveNotificationRecipients(env, rule)).find(
+      ({ id }) => id === channel.userId,
+    );
+    if (!owner) return { reason: "recipient_changed" };
+    readable = owner.siteIds ?? [];
+  } else if (
+    channel.teamId !== delivery.teamId ||
+    !rule.recipient.channels?.includes(delivery.channelId)
+  ) {
+    return { reason: "rule_changed" };
+  }
   const { siteIds } = safeParseRecord(delivery.contentJson);
   const own = await teamSites(env, delivery.teamId);
   if (
     !Array.isArray(siteIds) ||
+    // No sites named means numbers of all of them.
+    (siteIds.length === 0 && channel.siteIds !== null) ||
     !siteIds.every(
       (id: string) =>
         own.has(id) &&
+        canAccessMemberSite(readable, id) &&
         (channel.siteIds === null || channel.siteIds.includes(id)),
     )
   ) {
     return { reason: "out_of_scope" };
   }
-  return { config: channel.config };
+  return { config: channel.config, disclosure: channel.disclosure };
 }
 
 /** Seconds until the next attempt, or null when there is none. */
@@ -214,10 +244,11 @@ function retryDelay(
   provider: string,
   attempt: number,
 ): number | null {
-  // A webhook can tell a repeated delivery by its id, others cannot.
+  // Webhooks and Resend can tell a repeated delivery by its id.
   const again =
     result.outcome === "retryable" ||
-    (result.outcome === "unknown" && provider === "webhook");
+    (result.outcome === "unknown" &&
+      (provider === "webhook" || provider === "email"));
   if (!again || attempt >= ATTEMPTS) return null;
   const backoff = FIRST_RETRY_SECONDS * 2 ** (attempt - 1);
   return Math.min(
@@ -266,12 +297,22 @@ async function send(
     return;
   }
   const content = safeParseRecord(delivery.contentJson);
-  const result = await sendToNotificationChannel(target.config, {
+  const severity = normalizeNotificationSeverity(content.severity);
+  const result = await sendToNotificationChannel(env, target.config, {
     type: delivery.type as NotificationChannelMessage["type"],
     id: delivery.id,
+    eventId: delivery.eventKey,
     sentAt: new Date(appNow()).toISOString(),
-    title: String(content.title ?? ""),
-    text: String(content.summary ?? ""),
+    severity,
+    // The cap of the channel as it is now, also when tried again.
+    ...buildChannelContent({
+      disclosure: target.disclosure,
+      type: normalizeNotificationMessageType(delivery.type),
+      severity,
+      data: safeParseRecord(delivery.dataJson),
+      locale: resolveNotificationLocale(String(content.locale ?? "")),
+      timeZone: String(content.timeZone ?? "") || undefined,
+    }),
   });
   const delay = retryDelay(
     result,
