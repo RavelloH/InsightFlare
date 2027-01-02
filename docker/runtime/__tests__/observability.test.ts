@@ -635,7 +635,7 @@ describe.runIf(canRun)("answers", () => {
               );
             } catch (error) {
               failures.push(String(error));
-              return new Response(String(error), { status: 400 });
+              return new Response("", { status: 400 });
             }
           },
         },
