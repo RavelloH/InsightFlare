@@ -24,13 +24,11 @@ export function PersonalChannelsCard({
   // System admins also see teams they are not in, which cannot be chosen.
   const teams = visibleTeams.filter((team) => team.membershipRole);
   const channels = useNotificationChannels(userId);
-  const shown = channels.enabled || channels.channels.length > 0;
   const siteQueries = useQueries({
     queries: teams.map((team) => ({
       queryKey: ["dashboard", "notification-channel-sites", userId, team.id],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         fetchAdminSites(team.id, { signal }),
-      enabled: shown,
     })),
   });
   const sites = siteQueries.flatMap((query) => query.data ?? []);
@@ -44,7 +42,6 @@ export function PersonalChannelsCard({
       sites={sites}
       sitesReady={siteQueries.every((query) => query.isSuccess)}
       channels={channels.channels}
-      enabled={channels.enabled}
       loading={channels.loading}
       failed={channels.failed}
       reload={channels.reload}

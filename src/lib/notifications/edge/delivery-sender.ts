@@ -32,10 +32,7 @@ import {
   type NotificationChannelMessage,
   sendToNotificationChannel,
 } from "./channel-senders";
-import {
-  notificationChannelsEnabled,
-  readChannelForSending,
-} from "./channel-store";
+import { readChannelForSending } from "./channel-store";
 import type { NotificationSendResult } from "./outbound";
 import {
   getNotificationRule,
@@ -414,7 +411,6 @@ export async function sendDueDeliveries(
 ): Promise<DeliveryStats> {
   const { env, logger } = context;
   const stats: DeliveryStats = { sent: 0, failed: 0 };
-  if (!notificationChannelsEnabled(env)) return stats;
   const now = Math.floor(appNow() / 1000);
   let due: Delivery[];
   try {

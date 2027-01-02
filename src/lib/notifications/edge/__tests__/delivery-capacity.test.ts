@@ -51,7 +51,6 @@ beforeEach(() => {
       },
     },
     MAIN_SECRET: "test-secret",
-    INSIGHTFLARE_NOTIFICATION_CHANNELS: "1",
   } as unknown as Env;
   const log = vi.fn(async () => {});
   context = {

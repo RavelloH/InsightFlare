@@ -702,7 +702,7 @@ export function handleDemoAdminRoutes(
   }
   // The demo never sends, so it has no channels to set up.
   if (path.includes("/admin/notification-channels")) {
-    return { ok: true, data: { enabled: false, channels: [] } };
+    return { ok: true, data: { channels: [] } };
   }
   if (path.includes("/admin/notification-rules")) {
     return {

@@ -45,6 +45,18 @@ vi.mock("@/lib/edge/ai/report-summary", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   summarizeReport,
 }));
+// Channels have tests of their own, against a real database.
+vi.mock("@/lib/notifications/edge/channel-store", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  listPersonalSendingChannels: vi.fn(async () => new Map()),
+}));
+vi.mock("@/lib/notifications/edge/channel-deliveries", () => ({
+  queueChannelDeliveries: vi.fn(async () => 0),
+  queuePersonalDeliveries: vi.fn(async () => 0),
+}));
+vi.mock("@/lib/notifications/edge/delivery-sender", () => ({
+  sendDueDeliveries: vi.fn(async () => ({ sent: 0, failed: 0 })),
+}));
 vi.mock("@/lib/notifications/edge/delivery", () => ({
   deliverNotificationMessage,
 }));

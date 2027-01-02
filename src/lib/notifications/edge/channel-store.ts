@@ -96,16 +96,6 @@ export interface NotificationChannelInput {
   disclosure?: unknown;
 }
 
-export function notificationChannelsEnabled(env: Env): boolean {
-  return env.INSIGHTFLARE_NOTIFICATION_CHANNELS === "1";
-}
-
-export function requireNotificationChannelsEnabled(env: Env): void {
-  if (!notificationChannelsEnabled(env)) {
-    throw new Error("Notification channels are not enabled");
-  }
-}
-
 function database(env: Env) {
   return createD1DatabaseClient(env.DB);
 }
@@ -358,7 +348,6 @@ export async function createNotificationChannel(
   owner: NotificationChannelOwner,
   input: NotificationChannelInput & { provider?: unknown },
 ): Promise<NotificationChannel> {
-  requireNotificationChannelsEnabled(env);
   if (!(await canManage(env, actor, owner))) throw new Error("Forbidden");
   if (!isNotificationChannelProvider(input.provider)) {
     throw new Error("Invalid notification channel provider");
@@ -466,8 +455,6 @@ export async function updateNotificationChannel(
 
   let configValues = {};
   if (input.config !== undefined) {
-    // Turning channels off must still allow disabling and renaming them.
-    requireNotificationChannelsEnabled(env);
     if (!isNotificationChannelProvider(row.provider)) {
       throw new Error("Invalid notification channel provider");
     }
@@ -557,7 +544,6 @@ export async function testNotificationChannel(
   actor: Actor,
   channelId: string,
 ): Promise<NotificationSendResult> {
-  requireNotificationChannelsEnabled(env);
   const row = await requireManageable(env, actor, channelId);
   const config = await savedConfig(env, row);
   if (!config) {
@@ -629,7 +615,7 @@ export async function listSendingChannels(
   teamId: string,
   channelIds: readonly string[],
 ): Promise<SendingChannel[]> {
-  if (!notificationChannelsEnabled(env) || channelIds.length === 0) return [];
+  if (channelIds.length === 0) return [];
   const rows = channelRows();
   const matching = filter(
     rows,
@@ -662,7 +648,6 @@ export async function listPersonalSendingChannels(
   userIds: readonly string[],
 ): Promise<Map<string, SendingChannel[]>> {
   const found = new Map<string, SendingChannel[]>();
-  if (!notificationChannelsEnabled(env)) return found;
   for (let offset = 0; offset < userIds.length; offset += 90) {
     const rows = channelRows();
     const matching = filter(

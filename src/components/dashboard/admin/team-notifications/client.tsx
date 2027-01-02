@@ -720,7 +720,6 @@ function TeamNotificationsClientContent({
         teamId={teamId}
         sites={sites}
         channels={channels.channels}
-        enabled={channels.enabled}
         loading={channels.loading}
         failed={channels.failed}
         reload={channels.reload}
@@ -992,9 +991,7 @@ function TeamNotificationsClientContent({
               currentUserId={currentUserId}
               channels={channels.channels}
               channelNames={channelNames}
-              onCreateChannel={
-                channels.enabled ? () => showChannelDialog(true) : undefined
-              }
+              onCreateChannel={() => showChannelDialog(true)}
               onChange={(patch) =>
                 setForm((current) => ({
                   ...current,

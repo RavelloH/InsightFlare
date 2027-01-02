@@ -19,7 +19,6 @@ vi.mock("@/lib/notifications/edge/channel-store", () => ({
   createNotificationChannel: vi.fn(),
   deleteNotificationChannel: vi.fn(),
   listNotificationChannels: vi.fn(),
-  notificationChannelsEnabled: vi.fn(() => true),
   testNotificationChannel: vi.fn(),
   updateNotificationChannel: vi.fn(),
 }));
