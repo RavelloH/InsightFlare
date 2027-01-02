@@ -100,4 +100,87 @@ describe("notification channel senders", () => {
       retryAfterSeconds: 30,
     });
   });
+
+  const sent = (fetched: ReturnType<typeof answer>) => {
+    const [url, init] = fetched.mock.calls[0]!;
+    return {
+      url,
+      headers: init.headers as Record<string, string>,
+      body: JSON.parse(init.body as string),
+    };
+  };
+  const hostile = {
+    ...message,
+    title: "[x](https://evil.test) <!channel> & co",
+    text: "@everyone *bold*",
+  };
+
+  it("sends Discord an embed that mentions and hides nothing", async () => {
+    const fetched = answer(Response.json({ id: "1" }));
+    await sendToNotificationChannel(
+      env,
+      {
+        provider: "discord",
+        settings: {
+          url: "https://discord.com/api/webhooks/1/token?thread_id=2",
+        },
+      },
+      hostile,
+    );
+    const { url, body } = sent(fetched);
+    expect(url).toBe(
+      "https://discord.com/api/webhooks/1/token?thread_id=2&wait=true",
+    );
+    expect(body).toEqual({
+      embeds: [
+        {
+          title: "\\[x\\](https://evil.test) \\<!channel\\> & co",
+          description: "@everyone \\*bold\\*",
+        },
+      ],
+      allowed_mentions: { parse: [] },
+    });
+  });
+
+  it("sends Slack plain text", async () => {
+    const fetched = answer(new Response("ok"));
+    await sendToNotificationChannel(
+      env,
+      {
+        provider: "slack",
+        settings: { url: "https://hooks.slack.com/services/T/B/x" },
+      },
+      { ...hostile, text: "a".repeat(5000) },
+    );
+    const { body } = sent(fetched);
+    expect(body.text).toBe("[x](https://evil.test) &lt;!channel&gt; &amp; co");
+    expect(body.blocks[0]).toEqual({
+      type: "section",
+      text: { type: "plain_text", text: hostile.title, emoji: false },
+    });
+    expect(body.blocks[1].text.text).toHaveLength(3000);
+  });
+
+  it("keeps an ntfy message within its bytes", async () => {
+    const fetched = answer(Response.json({ id: "1" }));
+    await sendToNotificationChannel(
+      env,
+      {
+        provider: "ntfy",
+        settings: {
+          server: "https://ntfy.example.com/",
+          topic: "alerts",
+          token: "tk_1",
+        },
+      },
+      { ...message, text: "访".repeat(3000) },
+    );
+    const { url, headers, body } = sent(fetched);
+    expect(url).toBe("https://ntfy.example.com/");
+    expect(headers.authorization).toBe("Bearer tk_1");
+    expect(body).toMatchObject({ topic: "alerts", title: "Title" });
+    const size = new TextEncoder().encode(body.message).length;
+    expect(size).toBeLessThanOrEqual(4000);
+    expect(size).toBeGreaterThan(3990);
+  });
 });

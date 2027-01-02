@@ -27,6 +27,12 @@ const RESEND_URL = "https://api.resend.com/emails";
 
 /** Telegram counts this many characters at most. */
 const TELEGRAM_LIMIT = 4096;
+const DISCORD_TITLE_LIMIT = 256;
+const DISCORD_LIMIT = 4096;
+const SLACK_BLOCKS = 50;
+const SLACK_TEXT_LIMIT = 3000;
+/** ntfy turns a longer message, counted in bytes, into a file. */
+const NTFY_LIMIT = 4000;
 
 export interface NotificationChannelMessage extends NotificationChannelContent {
   type: "test" | NotificationRuleType;
@@ -110,6 +116,96 @@ async function sendTelegram(
   return result;
 }
 
+// Also takes the meaning from mentions and from links that hide their address.
+const discordText = (value: string) =>
+  value.replace(/[\\`*_~|<>[\]#]/g, "\\$&");
+
+async function sendDiscord(
+  settings: { url: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  const url = new URL(settings.url);
+  // Without this a message that is not saved is answered as a success.
+  url.searchParams.set("wait", "true");
+  const { body: _, ...result } = await postNotification(
+    url.toString(),
+    { "content-type": "application/json" },
+    JSON.stringify({
+      embeds: [
+        {
+          title: fitNotificationText(
+            [discordText(message.title)],
+            DISCORD_TITLE_LIMIT,
+          ),
+          description: fitNotificationText(
+            channelContentBlocks(message).map(discordText),
+            DISCORD_LIMIT,
+          ),
+        },
+      ],
+      allowed_mentions: { parse: [] },
+    }),
+  );
+  return result;
+}
+
+async function sendSlack(
+  settings: { url: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  const blocks = [message.title, ...channelContentBlocks(message)].filter(
+    Boolean,
+  );
+  if (blocks.length > SLACK_BLOCKS)
+    blocks.splice(SLACK_BLOCKS - 1, Infinity, "…");
+  const { body: _, ...result } = await postNotification(
+    settings.url,
+    { "content-type": "application/json" },
+    JSON.stringify({
+      // Shown in the notification of the device, where markup still counts.
+      text: message.title
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;"),
+      // Plain text mentions nobody and needs no escaping.
+      blocks: blocks.map((block) => ({
+        type: "section",
+        text: {
+          type: "plain_text",
+          text: fitNotificationText([block], SLACK_TEXT_LIMIT),
+          emoji: false,
+        },
+      })),
+    }),
+  );
+  return result;
+}
+
+async function sendNtfy(
+  settings: { server: string; topic: string; token?: string },
+  message: NotificationChannelMessage,
+): Promise<NotificationSendResult> {
+  const encoder = new TextEncoder();
+  const bytes = (value: string) => encoder.encode(value).length;
+  const { body: _, ...result } = await postNotification(
+    settings.server,
+    {
+      "content-type": "application/json",
+      ...(settings.token ? { authorization: `Bearer ${settings.token}` } : {}),
+    },
+    JSON.stringify({
+      topic: settings.topic,
+      title: fitNotificationText([message.title], 250, bytes),
+      message: fitNotificationText(
+        channelContentBlocks(message),
+        NTFY_LIMIT,
+        bytes,
+      ),
+    }),
+  );
+  return result;
+}
+
 /** One request through the email settings of the instance. */
 async function sendEmail(
   env: Env,
@@ -170,10 +266,18 @@ export async function sendToNotificationChannel(
   config: NotificationChannelConfig,
   message: NotificationChannelMessage,
 ): Promise<NotificationSendResult> {
-  if (config.provider === "webhook") {
-    return sendWebhook(config.settings, message);
+  switch (config.provider) {
+    case "webhook":
+      return sendWebhook(config.settings, message);
+    case "telegram":
+      return sendTelegram(config.settings, message);
+    case "email":
+      return sendEmail(env, config.settings, message);
+    case "discord":
+      return sendDiscord(config.settings, message);
+    case "slack":
+      return sendSlack(config.settings, message);
+    case "ntfy":
+      return sendNtfy(config.settings, message);
   }
-  return config.provider === "telegram"
-    ? sendTelegram(config.settings, message)
-    : sendEmail(env, config.settings, message);
 }
