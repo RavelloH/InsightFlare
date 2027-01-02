@@ -356,7 +356,8 @@ export async function createNotificationChannel(
     throw new Error("Invalid notification channel provider");
   }
   // People already get emails at their own address; this one is not verified.
-  if (input.provider === "email" && !("teamId" in owner)) {
+  // Email belongs to teams only, and Bark to a person's own device.
+  if (input.provider === ("teamId" in owner ? "bark" : "email")) {
     throw new Error("Invalid notification channel provider");
   }
   const existing = await listNotificationChannels(env, actor, owner);

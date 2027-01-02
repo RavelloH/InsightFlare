@@ -233,8 +233,9 @@ function ChannelForm({
                 </SelectTrigger>
                 <SelectContent>
                   {NOTIFICATION_CHANNEL_PROVIDERS.filter(
-                    // People already get emails at their own address.
-                    (provider) => !teams || provider !== "email",
+                    // People already get emails at their own address, and
+                    // Bark is one person's own device.
+                    (provider) => provider !== (teams ? "email" : "bark"),
                   ).map((provider) => (
                     <SelectItem key={provider} value={provider}>
                       {copy.providers[provider]}
