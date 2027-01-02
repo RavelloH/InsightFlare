@@ -3507,10 +3507,8 @@ notificationCenter:
   severityFilterLabel: 严重程度
   allTypes: 全部类型
   allSeverities: 全部严重程度
-  preferencesTitle: 通知偏好
-  preferencesDescription: 这些设置控制邮件投递，以及哪些消息会保持未读以提醒关注。
-  emailNotificationsLabel: 邮件通知
-  emailNotificationsDescription: 规则触发时发送邮件。
+  preferencesTitle: "未读设置"
+  preferencesDescription: "选择哪些站内消息保持未读。"
   reportsUnreadLabel: 报告保持未读
   reportsUnreadDescription: 报告创建后保持未读状态。
   milestonesUnreadLabel: 里程碑保持未读
@@ -7917,6 +7915,13 @@ customAnalyses:
     resultCount: "结果数"
 
 notificationChannels:
+  emailChannel:
+    defaultTag: "默认"
+    editTitle: "编辑邮件渠道"
+    dialogDescription: "邮件发送到你的账户邮箱。"
+    accountLanguage: "跟随账户语言"
+    notConfigured: "系统邮件尚未配置"
+    testSent: "测试邮件已交给邮件服务"
   title: "通知渠道"
   subtitle: "将规则发现的内容发送到聊天工具、Webhook 等位置。"
   add: "添加渠道"

@@ -573,6 +573,9 @@ describe("edge client request wrappers", () => {
     await expect(fetchNotificationPreferences()).resolves.toEqual({
       inApp: true,
       email: false,
+      emailScope: { teamIds: null, siteIds: null },
+      emailLocale: "",
+      emailLastDelivery: null,
       webPush: false,
       attention: {
         reportsCreateUnread: false,

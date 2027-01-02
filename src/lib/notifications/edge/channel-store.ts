@@ -250,7 +250,7 @@ function selection(value: unknown, field: string): string[] | null {
   return [...new Set(value as string[])];
 }
 
-async function scopeForWrite(
+export async function scopeForWrite(
   env: Env,
   actor: Actor,
   owner: NotificationChannelOwner,

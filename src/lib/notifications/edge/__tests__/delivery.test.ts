@@ -105,6 +105,26 @@ describe("notification delivery", () => {
     );
   });
 
+  it("mails nothing the person left out of the email channel", async () => {
+    await deliverNotificationMessage(
+      {} as never,
+      message(),
+      { id: "user-1", email: "user@example.test", preferencesJson: "{}" },
+      { email: null },
+    );
+
+    expect(renderNotificationEmail).not.toHaveBeenCalled();
+    expect(updateNotificationDeliveryResult).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        status: "sent",
+        deliveryResults: expect.objectContaining({
+          email: { status: "skipped", reason: "user_scope_excluded" },
+        }),
+      }),
+    );
+  });
+
   it("marks delivery sent when system email is unconfigured", async () => {
     readConfig.mockResolvedValue(null);
 

@@ -3510,10 +3510,8 @@ notificationCenter:
   severityFilterLabel: 嚴重程度
   allTypes: 全部型別
   allSeverities: 全部嚴重程度
-  preferencesTitle: 通知偏好
-  preferencesDescription: 這些設定控制郵件投遞，以及哪些訊息會保持未讀以提醒關注。
-  emailNotificationsLabel: 郵件通知
-  emailNotificationsDescription: 規則觸發時傳送郵件。
+  preferencesTitle: "未讀設定"
+  preferencesDescription: "選擇哪些站內訊息保持未讀。"
   reportsUnreadLabel: 報告保持未讀
   reportsUnreadDescription: 報告建立後保持未讀狀態。
   milestonesUnreadLabel: 里程碑保持未讀
@@ -7920,6 +7918,13 @@ customAnalyses:
     resultCount: "結果數"
 
 notificationChannels:
+  emailChannel:
+    defaultTag: "預設"
+    editTitle: "編輯郵件管道"
+    dialogDescription: "郵件寄到你的帳戶信箱。"
+    accountLanguage: "跟隨帳戶語言"
+    notConfigured: "系統郵件尚未設定"
+    testSent: "測試郵件已交給郵件服務"
   title: "通知管道"
   subtitle: "將規則發現的內容傳送到聊天工具、Webhook 等位置。"
   add: "新增管道"

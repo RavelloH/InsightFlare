@@ -16,7 +16,8 @@ import { PersonalChannelsCard } from "./personal-channels-card";
 vi.mock("@/lib/dashboard-api/client/admin-service", () => ({
   requestAdminService: vi.fn(),
 }));
-vi.mock("@/lib/dashboard-api/client/edge", () => ({
+vi.mock("@/lib/dashboard-api/client/edge", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   fetchAdminSites: vi.fn(),
 }));
 vi.mock("@/components/time-zone-provider", () => ({
@@ -55,18 +56,20 @@ describe("the personal channels", () => {
   let client: QueryClient;
   let list: { channels: unknown[] };
   let reply: (path: string, method: string) => unknown;
+  let preferences: Record<string, unknown>;
   const request = vi.mocked(requestAdminService);
 
   beforeEach(() => {
     vi.clearAllMocks();
     list = { channels: [channel] };
     reply = () => ({});
+    preferences = { email: true };
     request.mockImplementation((async (
       path: string,
       options?: { method?: string },
     ) => {
       if (options?.method) return reply(path, options.method);
-      return list;
+      return path === "notifications/preferences" ? preferences : list;
     }) as never);
     vi.mocked(fetchAdminSites).mockResolvedValue([
       { id: "site-1", name: "Site", domain: "example.com", teamId: "team-1" },
@@ -95,6 +98,7 @@ describe("the personal channels", () => {
                 locale="en"
                 messages={messages}
                 userId="user-1"
+                email="me@example.test"
                 teams={[
                   { id: "team-1", name: "Mine", membershipRole: "owner" },
                   { id: "team-2", name: "Not joined" },
@@ -176,7 +180,10 @@ describe("the personal channels", () => {
   it("offers to add the first channel", async () => {
     list = { channels: [] };
     await render();
-    expect(document.body.textContent).toContain(copy.empty);
+    // The email channel is there without anything being added.
+    expect(document.body.textContent).not.toContain(copy.empty);
+    expect(document.body.textContent).toContain("me@example.test");
+    expect(named(`${copy.delete}: ${copy.providers.email}`)).toHaveLength(0);
     await click(copy.add, -1);
     expect(document.body.textContent).toContain(copy.createTitle);
   });
@@ -294,5 +301,60 @@ describe("the personal channels", () => {
     await click(copy.confirm);
     expect(toast.error).toHaveBeenLastCalledWith(copy.changedElsewhere);
     await vi.waitFor(() => expect(named(copy.confirm)).toHaveLength(0));
+  });
+
+  it("pauses the email channel without touching its range", async () => {
+    preferences = {
+      email: true,
+      emailScope: { teamIds: ["left-team"], siteIds: null },
+      emailLastDelivery: { status: "accepted", at: 1_800_000_000 },
+    };
+    await render();
+    expect(document.body.textContent).toContain(
+      copy.lastDelivery.statuses.accepted,
+    );
+    await click(`${copy.edit}: ${copy.providers.email}`);
+    await press(copy.enabledLabel);
+    reply = () => ({ email: false });
+    await click(copy.save);
+    expect(writes().at(-1)).toEqual([
+      "notifications/preferences",
+      { method: "PATCH", body: { email: false, emailLocale: "" } },
+    ]);
+    expect(toast.success).toHaveBeenLastCalledWith(copy.saved);
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(copy.disabled),
+    );
+  });
+
+  it("saves the range chosen for the email channel", async () => {
+    await render();
+    await click(`${copy.edit}: ${copy.providers.email}`);
+    await press(copy.allTeams);
+    await click(copy.save);
+    expect(toast.error).toHaveBeenLastCalledWith(copy.teamsRequired);
+    await press("Mine");
+    await click(copy.save);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      body: { emailScope: { teamIds: ["team-1"], siteIds: null } },
+    });
+  });
+
+  it("reports what a test email came to", async () => {
+    await render();
+    const test = `${copy.test}: ${copy.providers.email}`;
+    reply = () => ({ outcome: "accepted" });
+    await click(test);
+    expect(writes().at(-1)?.[1]).toMatchObject({
+      body: { channelId: "email" },
+    });
+    expect(toast.success).toHaveBeenLastCalledWith(copy.emailChannel.testSent);
+    reply = () => {
+      throw new Error("System email is not configured");
+    };
+    await click(test);
+    expect(toast.error).toHaveBeenLastCalledWith(
+      copy.emailChannel.notConfigured,
+    );
   });
 });

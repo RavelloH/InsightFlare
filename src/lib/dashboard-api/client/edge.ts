@@ -799,6 +799,13 @@ export async function markAllNotificationMessagesRead(input: {
 export interface NotificationPreferencesData {
   inApp: boolean;
   email: boolean;
+  emailScope: { teamIds: string[] | null; siteIds: string[] | null };
+  emailLocale: string;
+  /** Only read; what was last mailed to the account. */
+  emailLastDelivery?: {
+    status: "accepted" | "failed" | "unknown";
+    at: number;
+  } | null;
   webPush: boolean;
   attention: {
     reportsCreateUnread: boolean;
@@ -810,6 +817,8 @@ export const DEFAULT_NOTIFICATION_PREFERENCES_DATA: NotificationPreferencesData 
   {
     inApp: true,
     email: true,
+    emailScope: { teamIds: null, siteIds: null },
+    emailLocale: "",
     webPush: false,
     attention: {
       reportsCreateUnread: false,
@@ -832,6 +841,13 @@ export function normalizeNotificationPreferencesData(
   return {
     inApp: true,
     email: booleanOr(raw.email, defaults.email),
+    emailScope: isRecord(raw.emailScope)
+      ? (raw.emailScope as NotificationPreferencesData["emailScope"])
+      : defaults.emailScope,
+    emailLocale: typeof raw.emailLocale === "string" ? raw.emailLocale : "",
+    emailLastDelivery:
+      (raw.emailLastDelivery as NotificationPreferencesData["emailLastDelivery"]) ??
+      null,
     webPush: booleanOr(raw.webPush, defaults.webPush),
     attention: {
       reportsCreateUnread: booleanOr(
