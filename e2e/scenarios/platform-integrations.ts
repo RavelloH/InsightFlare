@@ -27,9 +27,101 @@ export function registerPlatformIntegrationScenarios(context: E2eContext) {
     }
   });
 
+  const selfHosted = process.env.INSIGHTFLARE_E2E_SELF_HOSTED === "1";
+
+  test("21. the self-hosted image keeps its own observations and shows them", async ({
+    page,
+  }) => {
+    test.skip(!selfHosted, "Cloudflare has Analytics Engine for this.");
+    test.setTimeout(180_000);
+    await signIn(page, "admin", context.adminPassword);
+    const range = () =>
+      `from=${Date.now() - 3_600_000}&to=${Date.now()}&interval=hour&timeZone=Asia%2FShanghai`;
+
+    // The sign-in and the tests before this one have left their traces.
+    await expect
+      .poll(
+        async () => {
+          const { payload } = await apiRequest<{
+            status: string;
+            data: { summary: { retainedSamples: number } | null };
+          }>(
+            page,
+            "GET",
+            `/api/private/admin/system-performance?view=overview&${range()}`,
+          );
+          return payload.data?.data.summary?.retainedSamples ?? 0;
+        },
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0);
+    const observed = await apiRequest<unknown>(
+      page,
+      "GET",
+      `/api/private/admin/request-observation?${range()}&limit=10`,
+    );
+    expect(observed.status).toBe(200);
+    expect(observed.payload).toMatchObject({
+      configured: true,
+      overview: { includedRequests: expect.any(Number) },
+      includedEvents: expect.arrayContaining([
+        expect.objectContaining({ disposition: "included" }),
+      ]),
+    });
+    const dimension = await apiRequest<unknown>(
+      page,
+      "GET",
+      `/api/private/admin/request-observation?${range()}&dimensionGroup=target&dimensionTab=hostname&dimensionSource=included`,
+    );
+    expect(dimension.payload).toMatchObject({
+      dimension: {
+        rows: expect.arrayContaining([
+          expect.objectContaining({ count: expect.any(Number) }),
+        ]),
+      },
+    });
+    const runtime = async () =>
+      (
+        await apiRequest<{
+          available: boolean;
+          status: unknown;
+          series: { processesMemoryBytes: number | null }[];
+        }>(
+          page,
+          "GET",
+          `/api/private/admin/system-performance?view=runtime&from=${Date.now() - 3_600_000}&to=${Date.now()}`,
+        )
+      ).payload.data;
+    // The server measures itself once a minute, for the first time after one.
+    await expect
+      .poll(
+        async () => (await runtime())?.series.at(-1)?.processesMemoryBytes ?? 0,
+        { timeout: 75_000, intervals: [1_000, 5_000] },
+      )
+      .toBeGreaterThan(0);
+    expect(await runtime()).toMatchObject({
+      available: true,
+      status: { paused: null, damaged: [] },
+    });
+
+    await page.goto("/zh/app/manage/system-performance", {
+      waitUntil: "domcontentloaded",
+    });
+    await expect(page.getByText("观测数据占用")).toBeVisible({
+      timeout: 25_000,
+    });
+    await page.goto("/zh/app/manage/system-settings", {
+      waitUntil: "domcontentloaded",
+    });
+    await expect(
+      page.locator("#analytics-engine").getByText("数据保存在这台服务器上"),
+    ).toBeVisible({ timeout: 25_000 });
+  });
+
   test("21. request observation reads blocked and included events from the local Cloudflare mock", async ({
     page,
   }) => {
+    test.skip(selfHosted, "The self-hosted image has no Analytics Engine.");
     test.setTimeout(60_000);
     await signIn(page, "admin", context.adminPassword);
     await page.goto("/zh/app/manage/system-settings", {

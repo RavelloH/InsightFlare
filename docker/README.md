@@ -36,6 +36,7 @@ Set them in the shell or in a file `docker/.env`, and run `up --detach` again.
 | `INSIGHTFLARE_DB_TIMEOUT_SECONDS` | `30` | Longest time for one database request. A report that takes longer is ended. |
 | `INSIGHTFLARE_DB_QUEUE_SECONDS` | `10` | Longest time a write or a short read waits for its turn. |
 | `INSIGHTFLARE_DB_REPORT_QUEUE_SECONDS` | `30` | Longest time a report waits for its turn. |
+| `INSIGHTFLARE_OBSERVABILITY` | `light` | How much is kept for the pages "Request observation" and "System performance", see [below](#requests-and-performance). `off` keeps nothing. |
 | `INSIGHTFLARE_IMAGE` | `insightflare` | Image to run. |
 | `INSIGHTFLARE_LOGS` | `0` | `1` also logs requests without a problem. |
 
@@ -70,6 +71,41 @@ Any other proxy has to keep the `Host` header, pass on WebSockets, and set
 `X-Forwarded-Proto` and `X-Forwarded-For` itself, whatever a visitor sent. Never
 set `INSIGHTFLARE_TRUST_PROXY` when visitors can reach the port directly: they
 could then claim any address.
+
+## Requests and performance
+
+On Cloudflare, the pages "Request observation" and "System performance" read
+from Analytics Engine. Here the server keeps the same data itself, in SQLite
+files of their own beside the main database:
+
+| `INSIGHTFLARE_OBSERVABILITY` | At most | Requests | Work of the application | Server |
+| --- | --- | --- | --- | --- |
+| `light` | 256 MB | 7 days | 14 days | 30 days |
+| `standard` | 1 GB | 30 days | 90 days | 90 days |
+| `detailed` | 4 GB | 90 days | 90 days | 365 days |
+| `off` | nothing | | | |
+
+Whichever ends first counts, and the oldest files are deleted. A page view takes
+about 1 KB, so that `light` holds a week of a site with a million page views a
+month.
+
+- **Cost:** in a test with 100 page views a second on one processor, it took
+  about 5% of that processor and 30 to 35 MB of memory. Opening one of the pages
+  takes about 150 MB more for a few seconds. Of a week of that site, a page took
+  2 to 8 seconds on one processor.
+- **Collection goes first:** data points wait in memory and are dropped when
+  there are too many, errors last. Nothing else waits for them. The page shows
+  how many were dropped.
+- **When something goes wrong:** a hard stop loses the last second or two of
+  this data. Below 512 MB of free space, nothing more is recorded. A damaged
+  file is set aside as `damaged-...`, and the other days stay readable.
+- **Not in a backup.** A restore moves this data to `replaced-...` with the rest,
+  and `restore --undo` brings it back.
+- **What is not kept:** the query and fragment of addresses. The address of a
+  visitor is kept only for a request that was blocked as a bot, as on Cloudflare.
+
+The number of rows that a query read is missing, because SQLite does not count
+them: the page says that it is not available.
 
 ## Backup
 
@@ -148,8 +184,8 @@ docker compose -f docker/compose.yaml run --rm insightflare restore --undo
 
 ## How it works
 
-The image contains the same build as Cloudflare gets. Three programs run as an
-unprivileged user:
+The image contains the same source as Cloudflare gets, with the parts that read
+the data below. These programs run as an unprivileged user:
 
 - `docker/runtime/start.mjs` prepares the volume, applies missing migrations,
   starts the other two and restarts them if they stop.
@@ -162,6 +198,12 @@ unprivileged user:
   those of a sign-in, and others for the reports, which have a lower priority.
   `docker/runtime/readers.mjs` tells them apart by the tables that SQLite says a
   statement reads. A new table has to be added there.
+- `docker/runtime/observability.mjs` keeps the data about requests and
+  performance, unless that is off. It has the lowest priority and may stop
+  without any effect on the other two. `observability-binding.mjs` runs inside
+  workerd and sends it what the application would write to Analytics Engine.
+  `observability-queries.mjs` is a process that reads, started when somebody
+  opens a page. The application sends it the name of a question and never SQL.
 
 `docker/runtime/backup.mjs` and `restore.mjs` are the two commands. The Durable
 Objects and the main database both count what was handed over, so a backup has to
@@ -178,6 +220,7 @@ On the volume:
 | `kv/` | Site settings that collection reads |
 | `cache/` | Cache, can be deleted while stopped |
 | `backups/` | Backups, also those before each upgrade |
+| `observability/` | Requests and performance, can be deleted while stopped |
 | `replaced-.../` | What a restore replaced |
 | `secrets.json` | The secret, if you did not set one |
 | `lock` | Keeps two containers from using the volume at once |
@@ -202,8 +245,8 @@ CI does both for every pull request, the second with the image of `main`.
 
 The E2E tests run against the image before it is published, and from the E2E
 workflow with its option `docker`. They mount a test build of the application.
-They also add a place for each visitor and an Analytics Engine that drops
-everything, both from `e2e/self-hosted/`, which is not in the image:
+They also add a place for each visitor and an archive, both from
+`e2e/self-hosted/`, which is not in the image:
 
 ```bash
 docker build -f docker/Dockerfile -t insightflare .
@@ -216,8 +259,7 @@ pnpm test:e2e --self-hosted insightflare
   therefore not tell who is outside the EU and treats everyone like a visitor
   from the EU: whoever comes back on a later day counts as a new visitor.
   Choose "Strong" to recognise them, where the law allows it.
-- No score for bots, no Workers AI and no performance figures from Analytics
-  Engine.
+- No score for bots and no Workers AI.
 - Backups are not made on a schedule and not sent to other storage.
 - Smart Index does not build indexes, because SQLite does not report how many
   rows a query read.

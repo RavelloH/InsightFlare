@@ -5,6 +5,7 @@ import {
 import { REQUEST_ANALYTICS_DATASET } from "@/lib/analytics-engine-config";
 import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
 import type { requireActor } from "@/lib/edge/admin/auth";
+import { localStore } from "@/lib/edge/analytics-engine/local-store";
 import type {
   RequestAnalyticsCategory,
   RequestAnalyticsDisposition,
@@ -33,6 +34,8 @@ export const INCLUDED_DISPOSITION_SQL_FILTER = `intDiv(double19, ${DISPOSITION_B
 export const MAX_WORKER_LATENCY_MS = 60_000;
 export const REQUEST_LATENCY_SQL_FILTER = `double20 = ${REQUEST_ANALYTICS_SCHEMA_VERSION} AND intDiv(double19, ${REQUEST_ANALYTICS_FLAGS.edgeLatencyPresent}) % 2 != 0 AND double3 BETWEEN 0 AND ${MAX_WORKER_LATENCY_MS}`;
 export function analyticsEngineSqlEndpoint(env: Env): string | null {
+  // Only a name: localStoreFetch() takes the request.
+  if (localStore(env)) return "http://observability";
   if (env.INSIGHTFLARE_E2E === "1") {
     const mockUrl = env.INSIGHTFLARE_E2E_CLOUDFLARE_API_URL?.trim();
     return mockUrl ? mockUrl.replace(/\/+$/, "") : null;

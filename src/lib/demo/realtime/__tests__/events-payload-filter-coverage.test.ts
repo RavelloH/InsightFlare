@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { resolveDemoComparison } from "@/lib/demo/realtime/comparison";
 import {
@@ -69,6 +69,10 @@ function withPayload(
     ],
   });
 }
+// Two of these need 4 of the usual 5 seconds on a free runner, and more on a
+// busy one.
+vi.setConfig({ testTimeout: 20_000 });
+
 describe("events payload filter complete operator coverage", () => {
   it("evaluates payload scalar, set, string, ordering, and presence operators", () => {
     const visit = makeVisit({

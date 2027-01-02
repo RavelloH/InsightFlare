@@ -5209,6 +5209,8 @@ systemSettings:
     Analytics Engine is enabled and the Worker is redeployed.
   analyticsEngineManagedTitle: "Analytics Engine reader is managed by the deployment"
   analyticsEngineManagedDescription: "The account ID and API token come from the INSIGHTFLARE_AE_ACCOUNT_ID and INSIGHTFLARE_AE_API_TOKEN Worker variables. Change them where InsightFlare is deployed."
+  analyticsEngineLocalTitle: "This server keeps the data itself"
+  analyticsEngineLocalDescription: "Request observations and performance figures are stored on this server's own disk, so no Cloudflare account is needed. INSIGHTFLARE_OBSERVABILITY sets how much is kept."
   analyticsEngineOpenCloudflare: Open Cloudflare Analytics Engine
   analyticsEngineGuideTitle: Get Analytics Engine credentials
   analyticsEngineGuideDescription: Analytics Engine needs Cloudflare account
@@ -5317,6 +5319,25 @@ systemPerformance:
   title: "System Performance"
   subtitle: "Invocation latency, D1 cost and errors for Workers and Durable Objects."
   sampledHint: "Data comes from Analytics Engine sampling. Counts and costs are estimates."
+  localHint: "Every request is recorded on this server."
+  server:
+    title: "Server"
+    description: "The container this installation runs in, measured once a minute."
+    highest: "Highest {value}"
+    cpu: "Processor"
+    memory: "Memory"
+    database: "Main database"
+    free: "{value} free on the volume"
+    writeWait: "Longest wait to write"
+    reportWait: "Longest wait for a report"
+    ended: "{count} given up or refused"
+    store: "Space for this data"
+    since: "Since {day} (UTC)"
+    unavailable: "These figures cannot be read right now. Collection is not affected."
+    paused: "Recording is paused because the disk is almost full or cannot be written. Collection is not affected."
+    dropped: "{count} records were dropped since the service started."
+    damaged: "Files of these days are damaged and left out: {days}."
+    noData: "No figures in this time range yet. The first ones appear after a minute."
   refresh: "Refresh"
   loading: "Loading…"
   emptyValue: "—"

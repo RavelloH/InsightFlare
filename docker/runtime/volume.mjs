@@ -22,6 +22,8 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { OBSERVABILITY } from "./observability-schema.mjs";
+
 export const DATABASE = "insightflare.sqlite";
 export const BACKUPS = "backups";
 /** What a backup holds and a restore replaces. */
@@ -46,7 +48,9 @@ export const WORKERD_CONFIG = "config.capnp";
 
 const held = new Set();
 const RESTORE_NOTE = "restore.json";
-const SIDECARS = [`${DATABASE}-wal`, `${DATABASE}-shm`];
+// Not in a backup, but what was observed belongs to the data it was observed
+// with: another instance must not show it.
+const ALONGSIDE = [`${DATABASE}-wal`, `${DATABASE}-shm`, OBSERVABILITY];
 const pause = (ms) =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -347,7 +351,7 @@ export function completeRestore(data) {
   const from = path.join(data, note.from);
   const to = path.join(data, note.to);
   const move = (source, target) => {
-    for (const name of [...CONTENT, ...SIDECARS])
+    for (const name of [...CONTENT, ...ALONGSIDE])
       if (existsSync(path.join(source, name)))
         renameSync(path.join(source, name), path.join(target, name));
     sync(source);

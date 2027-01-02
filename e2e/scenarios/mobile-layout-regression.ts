@@ -166,16 +166,19 @@ export function registerMobileLayoutRegressionScenario(context: E2eContext) {
     );
     expect(configResponse.status).toBe(200);
 
-    const analyticsEngineConfig = await apiRequest(
-      page,
-      "PATCH",
-      "/api/private/admin/analytics-engine-config",
-      {
-        accountId: "0123456789abcdef0123456789abcdef",
-        apiToken: "e2e-cloudflare-token",
-      },
-    );
-    expect(analyticsEngineConfig.status).toBe(200);
+    // The self-hosted image keeps these observations itself: nothing to set.
+    if (process.env.INSIGHTFLARE_E2E_SELF_HOSTED !== "1") {
+      const analyticsEngineConfig = await apiRequest(
+        page,
+        "PATCH",
+        "/api/private/admin/analytics-engine-config",
+        {
+          accountId: "0123456789abcdef0123456789abcdef",
+          apiToken: "e2e-cloudflare-token",
+        },
+      );
+      expect(analyticsEngineConfig.status).toBe(200);
+    }
 
     // Generate a multi-event visit so both Session ID and Since previous rows render.
     const visitorContext = await browser.newContext();

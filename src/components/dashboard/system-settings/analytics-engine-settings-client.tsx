@@ -263,6 +263,13 @@ export function AnalyticsEngineSettingsClient({
                   {messages.notificationCenter.refresh}
                 </Button>
               </div>
+            ) : config.local ? (
+              <div className="border border-dashed bg-muted/40 p-4 text-sm text-muted-foreground">
+                <p className="font-medium text-foreground">
+                  {copy.analyticsEngineLocalTitle}
+                </p>
+                <p className="mt-1">{copy.analyticsEngineLocalDescription}</p>
+              </div>
             ) : (
               <div className="space-y-4">
                 {needsSetup && (

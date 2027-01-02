@@ -331,6 +331,7 @@ export async function queryAnalyticsRows(input: {
   accountId: string;
   token: string;
   sql: string;
+  fetchImpl?: typeof fetch;
 }) {
   const result = await queryCloudflareAnalyticsEngine(input);
   if (!result.ok) return result;

@@ -230,7 +230,11 @@ const echo :Workerd.Worker = (
 });
 
 describe.runIf(canRun)("configuration of workerd", () => {
-  async function config(env: Record<string, string>, extend?: unknown) {
+  async function config(
+    env: Record<string, string>,
+    extend?: unknown,
+    observabilitySocket?: string,
+  ) {
     const { writeConfig } = await load("config.mjs");
     const root = temporaryDirectory();
     const file = writeConfig({
@@ -240,6 +244,7 @@ describe.runIf(canRun)("configuration of workerd", () => {
       port: 8787,
       env,
       extend,
+      observabilitySocket,
     });
     return { text: readFileSync(file, "utf8"), root };
   }
@@ -278,13 +283,25 @@ describe.runIf(canRun)("configuration of workerd", () => {
     ]);
   });
 
+  it("observes requests only when there is a service for that", async () => {
+    const { text } = await config({}, undefined, "/run/o.sock");
+    expect(text).toContain(
+      `(name="REQUEST_ANALYTICS",wrapped=(moduleName="insightflare:metrics",innerBindings=[(name="dataset",text="requests"),(name="service",service="observability")]))`,
+    );
+    // This one is not in the build: E2E builds name only the first.
+    expect(text).toContain(`(name="INVOCATION_METRICS",wrapped=`);
+    expect(text).toContain(`address="unix:/run/o.sock"`);
+    expect((await config({})).text).not.toMatch(/insightflare:metrics|o\.sock/);
+  });
+
   it("takes the stand-ins from the module of the E2E tests", async () => {
     const { default: extend } = (await import(
       /* @vite-ignore */ path.resolve("e2e/self-hosted/extension.mjs")
     )) as { default: unknown };
     const { text } = await config({ INSIGHTFLARE_E2E: "1" }, extend);
     expect(text).toContain("Austin");
-    expect(text).toContain(`(name="REQUEST_ANALYTICS",service="metrics")`);
+    // Requests and work are observed as in the image, without a stand-in.
+    expect(text).not.toContain("ANALYTICS");
     expect(text).toContain(
       `(name="INSIGHTFLARE_E2E",fromEnvironment="INSIGHTFLARE_E2E")`,
     );
@@ -401,6 +418,32 @@ describe.runIf(canRun)("start", { timeout: 30_000 }, () => {
       ended,
     };
   }
+  it("goes on when the service that observes cannot run", async () => {
+    const { data, env } = prepare();
+    mkdirSync(data);
+    // A file where its directory should be.
+    writeFileSync(path.join(data, "observability"), "");
+    const { words, child, stop } = await launch(env);
+    await until(
+      () => words().split("observability stopped").length > 2,
+      "the service has stopped twice",
+    );
+    expect(words()).toContain("again in 5 s");
+    expect(child.exitCode).toBeNull();
+    expect(await stop()).toBe(0);
+  });
+
+  it("observes nothing when that is off", async () => {
+    const { root, data, env } = prepare();
+    const { stop } = await launch({
+      ...env,
+      INSIGHTFLARE_OBSERVABILITY: "off",
+    });
+    expect(readFileSync(path.join(root, "seen"), "utf8")).toMatch(/ 1\n$/);
+    expect(existsSync(path.join(data, "observability"))).toBe(false);
+    expect(await stop()).toBe(0);
+  });
+
   it("makes a secret and a password once, and keeps both private", async () => {
     const { root, data, env } = prepare();
     const first = await launch(env);
@@ -417,7 +460,7 @@ describe.runIf(canRun)("start", { timeout: 30_000 }, () => {
     expect(mainSecret).toMatch(/^[0-9a-f]{64}$/);
     expect(first.words()).not.toContain(mainSecret);
     expect(readFileSync(path.join(root, "seen"), "utf8")).toBe(
-      `${mainSecret} 1\n`,
+      `${mainSecret} 0\n`,
     );
     for (const name of [
       "secrets.json",
@@ -430,7 +473,7 @@ describe.runIf(canRun)("start", { timeout: 30_000 }, () => {
     expect(second.words()).not.toContain("first sign-in");
     await second.stop();
     expect(readFileSync(path.join(root, "seen"), "utf8")).toBe(
-      `${mainSecret} 1\n`,
+      `${mainSecret} 0\n`,
     );
   });
 

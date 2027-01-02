@@ -12,9 +12,10 @@ export interface AnalyticsEngineConfig {
   updatedByUserId?: string;
   /**
    * In memory only, never persisted: "environment" when the reader comes from
-   * the INSIGHTFLARE_AE_* Worker variables instead of the admin setting.
+   * the INSIGHTFLARE_AE_* Worker variables instead of the admin setting,
+   * "local" when the self-hosted runtime keeps the data itself.
    */
-  source?: "stored" | "environment";
+  source?: "stored" | "environment" | "local";
 }
 
 export interface PublicAnalyticsEngineConfig {
@@ -26,6 +27,8 @@ export interface PublicAnalyticsEngineConfig {
   apiTokenHint: string;
   /** The reader is provided by the deployment and cannot be edited here. */
   managedByEnvironment: boolean;
+  /** Self-hosted: the server keeps the data itself and there is no reader. */
+  local?: boolean;
   updatedAt: number;
 }
 
@@ -85,6 +88,7 @@ export function redactAnalyticsEngineConfig(
     apiTokenConfigured: config.configured,
     apiTokenHint: config.apiTokenHint,
     managedByEnvironment: config.source === "environment",
+    ...(config.source === "local" ? { local: true } : {}),
     updatedAt: config.updatedAt,
   };
 }
@@ -117,7 +121,8 @@ export function validateAnalyticsEngineConfig(
   if (
     config.configured &&
     !config.apiTokenEncrypted &&
-    config.source !== "environment"
+    config.source !== "environment" &&
+    config.source !== "local"
   ) {
     return "Cloudflare API token is required";
   }

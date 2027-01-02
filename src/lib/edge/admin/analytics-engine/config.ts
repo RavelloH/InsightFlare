@@ -17,7 +17,10 @@ import {
   parseJson,
 } from "@/lib/edge/admin/response";
 import { analyticsEngineAvailability } from "@/lib/edge/analytics-engine/config";
-import { environmentAnalyticsEngineConfig } from "@/lib/edge/analytics-engine/reader-config";
+import {
+  environmentAnalyticsEngineConfig,
+  localAnalyticsEngineConfig,
+} from "@/lib/edge/analytics-engine/reader-config";
 import { encryptSecret } from "@/lib/edge/auth/secret-encryption";
 import {
   deleteConfig,
@@ -75,7 +78,8 @@ export async function handleAnalyticsEngineConfigAdmin(
     ? normalizeAnalyticsEngineConfig(rawConfig)
     : defaultAnalyticsEngineConfig();
 
-  const managed = environmentAnalyticsEngineConfig(env);
+  const managed =
+    localAnalyticsEngineConfig(env) ?? environmentAnalyticsEngineConfig(env);
   if (req.method === "GET") {
     return jsonResponseFor(req, responseData(env, managed ?? current));
   }

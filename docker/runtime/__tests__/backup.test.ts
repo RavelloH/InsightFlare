@@ -213,6 +213,17 @@ describe.runIf(canRun)("backup and restore", { timeout: 30_000 }, () => {
   });
 
   describe("replacing data", () => {
+    it("does not show what was observed before with the restored data", async () => {
+      const note = (directory: string) =>
+        path.join(directory, "observability", "note");
+      mkdirSync(path.dirname(note(data)));
+      writeFileSync(note(data), "before");
+      await run("restore.mjs", ["-"], env(), backup);
+      expect(existsSync(note(data))).toBe(false);
+      await run("restore.mjs", ["--undo"], env());
+      expect(readFileSync(note(data), "utf8")).toBe("before");
+    });
+
     it("keeps what was there, and brings it back as often as asked", async () => {
       const before = contentOf(data);
       const after = contentOf(original);

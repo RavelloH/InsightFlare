@@ -171,6 +171,10 @@ export default defineConfig(async ({ mode }) => {
       "import.meta.env.VITE_APP_VERSION": JSON.stringify(packageJson.version),
       "import.meta.env.VITE_COMMIT_SHA": JSON.stringify(resolveCommitSha()),
       "import.meta.env.VITE_DEMO_MODE": JSON.stringify(demoMode),
+      // For the self-hosted image; the build for Cloudflare leaves it out.
+      "import.meta.env.VITE_LOCAL_OBSERVABILITY": JSON.stringify(
+        mode === "development" ? "1" : "0",
+      ),
       "import.meta.env.VITE_GITHUB_API_BASE": JSON.stringify(
         e2eGithubApiBase || "https://api.github.com",
       ),

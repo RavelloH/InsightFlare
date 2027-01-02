@@ -5,6 +5,10 @@ import { isAnalyticsEngineDisabled } from "@/lib/edge/analytics-engine/config";
 import { INVOCATION_METRICS_DATASET } from "@/lib/edge/analytics-engine/invocation-schema";
 import { INVOCATION_METRICS_SCHEMA_V2 } from "@/lib/edge/analytics-engine/invocation-schema-v2";
 import {
+  localQuestion,
+  localStoreFetch,
+} from "@/lib/edge/analytics-engine/local-store";
+import {
   analyticsEngineReaderToken,
   readAnalyticsEngineReaderConfig,
 } from "@/lib/edge/analytics-engine/reader-config";
@@ -92,6 +96,13 @@ export async function handleInvocationMetricsAdmin(
   if (req.method !== "GET") return na(req);
 
   const generatedAt = Date.now();
+  if (
+    import.meta.env.VITE_LOCAL_OBSERVABILITY === "1" &&
+    url.searchParams.get("view") === "runtime"
+  ) {
+    const { handleLocalRuntime } = await import("./local-runtime");
+    return handleLocalRuntime(req, env, url, generatedAt);
+  }
   const built = buildInvocationStatements(url.searchParams, generatedAt);
   if (!built)
     return bad(
@@ -100,6 +111,7 @@ export async function handleInvocationMetricsAdmin(
       req,
     );
   const { query, statements } = built;
+  const fetchImpl = localStoreFetch(env);
   const { view, window, interval, timeZone, limit } = query;
   const metadata: ReadMetadata = {
     dataset: INVOCATION_METRICS_DATASET,
@@ -210,8 +222,11 @@ export async function handleInvocationMetricsAdmin(
       apiUrl,
       accountId: config.accountId,
       token,
-      sql,
+      sql: fetchImpl
+        ? localQuestion("invocations", name, { query, limit: rowLimit })
+        : sql,
       limit: rowLimit,
+      fetchImpl,
       signal: deadline,
     });
     if (!result.ok)
