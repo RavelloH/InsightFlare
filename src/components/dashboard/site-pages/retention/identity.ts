@@ -1,12 +1,7 @@
 import type { RetentionData } from "@/lib/dashboard-api/client/edge";
+import { EU_COUNTRIES } from "@/lib/eu-presence";
 
-// Where `smart` tracking keeps visitor IDs for a day only.
-const EU_COUNTRIES = new Set(
-  "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE".split(
-    " ",
-  ),
-);
-
+/** Where `smart` tracking keeps visitor IDs for a day only. */
 export function hasDailyVisitorIds(
   identity: RetentionData["visitorIdentity"],
   country: string,

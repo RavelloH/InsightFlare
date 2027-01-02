@@ -24,6 +24,7 @@ import {
   resolveSessionWindowMinutes,
   safeHostname,
 } from "@/lib/edge/utils";
+import { isEuFlag } from "@/lib/eu-presence";
 import { visitorDailySaltSecret } from "@/lib/secrets";
 
 import { expandCustomEventData } from "./custom-event-json";
@@ -188,7 +189,7 @@ export async function normalizeIngestRecord(
     client.uaClientHints,
   );
   const ua = await new UAParser(uaHeaders).getResult().withClientHints();
-  const isEU = Boolean(cf.isEUCountry);
+  const isEU = isEuFlag(cf.isEUCountry);
 
   // 是否采用客户端的访客 ID 由采集端按站点跟踪强度决定（见 applyTrackingStrength）：
   // 需要降级时那里已清空 visitorId；这里只在没有 ID 时派生每日标识。

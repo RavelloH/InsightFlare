@@ -136,6 +136,7 @@ function req(
     collectorUrl?: string;
     headers?: Record<string, string>;
     raw?: BodyInit;
+    cf?: unknown;
   } = {},
 ) {
   const headers = new Headers({
@@ -145,11 +146,16 @@ function req(
     ...init.headers,
   });
   if (init.origin) headers.set("origin", init.origin);
-  return new Request(init.collectorUrl ?? "https://collector.test/submit", {
-    method: "POST",
-    headers,
-    body: init.raw ?? (typeof body === "string" ? body : JSON.stringify(body)),
-  });
+  const request = new Request(
+    init.collectorUrl ?? "https://collector.test/submit",
+    {
+      method: "POST",
+      headers,
+      body:
+        init.raw ?? (typeof body === "string" ? body : JSON.stringify(body)),
+    },
+  );
+  return Object.defineProperty(request, "cf", { value: init.cf });
 }
 /** Submit, then wait for the delivery left running behind the response. */
 async function submitAndSettle(request: Request, env: Env) {
@@ -1045,6 +1051,41 @@ describe("POST /submit success and mapping", () => {
     await submit(req(await batch()));
     expect(sent()[0].body.client.visitorId).toBe("");
   });
+
+  it.each([
+    ["an unknown place", undefined, false],
+    ["the EU", { country: "DE", isEUCountry: "1" }, false],
+    ["outside the EU", { country: "US" }, true],
+  ])(
+    "uses a stored ID from %s only when smart tracking allows it",
+    async (_name, cf, kept) => {
+      readSettings.mockResolvedValue({
+        ...settings,
+        trackingStrength: "smart",
+      });
+      const event = {
+        kind: "event",
+        recordId: "solo-4",
+        occurredAt: Date.now(),
+        context,
+        name: "newsletter",
+        properties: {},
+        identity: {
+          kind: "standalone",
+          visitorId: "client-visitor",
+          sessionId: "s-9",
+        },
+      };
+      await submit(req(await batch([records()[0], event]), { cf }));
+      const [pageview, standalone] = sent();
+      expect(pageview.body.client.visitorId).toBe(kept ? "client-visitor" : "");
+      const { visitorId, sessionId } = standalone.body.events[0];
+      expect(visitorId).toEqual(
+        kept ? "client-visitor" : expect.stringMatching(/^[0-9a-f]{64}$/),
+      );
+      expect(sessionId).toBe(kept ? "s-9" : null);
+    },
+  );
 });
 
 describe("POST /submit public validation", () => {
