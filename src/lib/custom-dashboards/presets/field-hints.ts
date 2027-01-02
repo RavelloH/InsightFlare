@@ -93,9 +93,20 @@ export const isPrice = (path: string) => named(path, ["price"], /单价|單價/)
 /** What a record was marked as at its end, not what it is about. */
 export const isGrade = (path: string) =>
   named(path, ["grade", "level", "tier", "rank"], /等级|等級/);
+/** A country, and after it only what still is about the country: codes of other
+ * things in one, such as its states, look the same. */
+const COUNTRY =
+  /(?:(?<![a-z])(?:country|countries|nation)|国家|國家|国|國)(?:[^\p{L}\p{N}]|iso|codes?|alpha|[23]|id|name|region|of[^\p{L}\p{N}]*(?:origin|residence|birth)|或|地区|地區|地域|代码|代碼|编码|編碼|名称|名稱|名|コード)*$/u;
 /** Where something is, if its values are codes of countries as well. */
 export const isCountry = (path: string) =>
-  named(path, ["country", "nation"], /国家|國家|国$|國$/);
+  COUNTRY.test(
+    path
+      // A key may hold what stands between two of them, and is written out then.
+      .replaceAll("~1", "/")
+      .replaceAll("~0", "~")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .toLowerCase(),
+  );
 /** What a thing is called, which reads better than a code for it. */
 export const isName = (path: string) =>
   ["name", "title", "label", "slug"].includes(words(path).at(-1)!) ||

@@ -8,6 +8,7 @@ import {
   shownRows,
 } from "@/lib/custom-dashboards/presets/__tests__/business-events";
 import { openPresetDatabase } from "@/lib/custom-dashboards/presets/__tests__/real-data";
+import { isCountry } from "@/lib/custom-dashboards/presets/field-hints";
 import { daily } from "@/lib/custom-dashboards/presets/metric-groups";
 import type { Metric } from "@/lib/custom-dashboards/presets/metrics";
 
@@ -190,6 +191,46 @@ describe("what a link event shows", () => {
     );
   });
 
+  it("tells by its name whether a field is about countries", () => {
+    for (const path of [
+      "/country",
+      "/countryCode",
+      "/geo/country",
+      "/ship_country_iso2",
+      "/Country~1Region",
+      "/国家",
+      "/国家~1地区",
+      "/访客国家代码",
+      "/国コード",
+      "/国家或地区",
+      "/国家名称",
+      "/country_地区",
+      "/countryISOCode",
+      "/countryISO2",
+      "/country_of_origin",
+      "/countryOfOrigin",
+      "/country/countryCode",
+    ])
+      expect(isCountry(path), path).toBe(true);
+    for (const path of [
+      "/country_state",
+      "/country_states",
+      "/country~1state",
+      "/country/city",
+      "/countryLanguage",
+      "/state",
+      "/国家_省份",
+      "/国家语言",
+      "/county",
+      "/destination",
+      "/country_省份",
+      "/country_语言",
+      "/country/countryState",
+      "/country_of_origin_state",
+    ])
+      expect(isCountry(path), path).toBe(false);
+  });
+
   it("shows codes of countries as their names, in every chart", () => {
     const { displays } = cardOf("count:by:/country");
     expect(displays.length).toBeGreaterThan(2);
@@ -255,6 +296,38 @@ describe("what a link event shows", () => {
     expect(
       last.styles!.filter(({ style }) => style.valueDisplay === "country"),
     ).toEqual([expect.objectContaining({ field: last.bind.dimensions![1] })]);
+    expect(
+      JSON.stringify(
+        planOf(
+          readOf(
+            links.map(({ link_name, country }) => ({
+              link_name,
+              "国家/地区": country,
+            })),
+          ),
+        ).config,
+      ),
+    ).toContain('"valueDisplay":"country"');
+    // Codes of states are none, whether by the name or by one of them.
+    for (const [name, codes] of [
+      ["country_state", ["CA", "DE"]],
+      ["country", ["CA", "NY"]],
+      ["国家_省份", ["CA", "DE"]],
+      ["国家语言", ["CA", "DE"]],
+    ] as const)
+      expect(
+        JSON.stringify(
+          planOf(
+            readOf(
+              links.map(({ link_name }, i) => ({
+                link_name,
+                [name]: codes[i % 2],
+              })),
+            ),
+          ).config,
+        ),
+        name,
+      ).not.toContain('"valueDisplay":"country"');
     // A name or any other code is left as it was sent.
     const other = planOf(
       readOf(links.map((row) => ({ ...row, country: row.country + "1" }))),

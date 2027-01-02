@@ -47,16 +47,22 @@ const LABEL_LENGTH = 80;
 /** A usual name of a country, which its code is shown as. */
 const COUNTRY_NAME = 14;
 
+const COUNTRIES = new Intl.DisplayNames("en", {
+  type: "region",
+  fallback: "none",
+});
+/** Cloudflare has two codes of its own, for Tor and for an unknown one. */
+const isCountryCode = (text: string) =>
+  text === "T1" ||
+  text === "XX" ||
+  (/^[A-Z]{2}$/.test(text) && COUNTRIES.of(text) !== undefined);
+
 /** Whether a field holds codes of countries, which read better as names. */
 function countries({ path, field }: FieldProfile) {
   const texts = field.values.flatMap(({ value }) =>
     value === null || value === "" ? [] : [String(value)],
   );
-  return (
-    isCountry(path) &&
-    texts.length > 0 &&
-    texts.every((text) => /^[A-Z][A-Z0-9]$/.test(text))
-  );
+  return isCountry(path) && texts.length > 0 && texts.every(isCountryCode);
 }
 
 /** What the groups of a figure look like, as far as it is known. */
