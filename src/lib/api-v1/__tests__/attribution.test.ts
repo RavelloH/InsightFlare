@@ -451,4 +451,142 @@ describe("attribution of API v1", () => {
       }
     },
   );
+
+  it("scopes ranking, limit, and other totals to requested models", async () => {
+    const order = (
+      orderId: string,
+      visitId: string | null,
+      amountMinor: number,
+      currency: string,
+    ) =>
+      event(`p-${orderId}`, -1, FROM + DAY + 600, visitId, {
+        orderId,
+        amountMinor,
+        currency,
+      });
+
+    // Scenario 1 (EUR): first-touch leaders have zero `last` credit while 5
+    // referrers receive `last` credit (7 attributed + 1 unattributed).
+    const pairs: [string, string][] = [
+      ["first-big-1.example", "last-1.example"],
+      ["first-big-1.example", "last-1.example"],
+      ["first-big-1.example", "last-2.example"],
+      ["first-big-1.example", "last-3.example"],
+      ["first-big-2.example", "last-2.example"],
+      ["first-big-2.example", "last-4.example"],
+      ["first-big-2.example", "last-5.example"],
+    ];
+    pairs.forEach(([firstHost, lastHost], index) => {
+      const visitor = `eur-${index}`;
+      visit(`${visitor}-1`, visitor, FROM - DAY, firstHost);
+      visit(`${visitor}-2`, visitor, FROM + DAY, lastHost);
+      order(`eur-${index}`, `${visitor}-2`, 100, "EUR");
+    });
+    order("eur-unattributed", null, 50, "EUR");
+
+    const singleModel = await report({
+      conversion: purchase,
+      dimension: "referrer",
+      currency: "EUR",
+      models: ["last"],
+      limit: 2,
+    });
+    expect(singleModel.data.groups).toHaveLength(1);
+    const eur = singleModel.data.groups[0]!;
+    expect(eur.items).toEqual([
+      {
+        value: "last-1.example",
+        credits: {
+          last: {
+            conversions: 2,
+            grossMinor: "200",
+            refundsMinor: "0",
+            netMinor: "200",
+          },
+        },
+      },
+      {
+        value: "last-2.example",
+        credits: {
+          last: {
+            conversions: 2,
+            grossMinor: "200",
+            refundsMinor: "0",
+            netMinor: "200",
+          },
+        },
+      },
+    ]);
+    expect(eur.other).toEqual({
+      values: 3,
+      credits: {
+        last: {
+          conversions: 3,
+          grossMinor: "300",
+          refundsMinor: "0",
+          netMinor: "300",
+        },
+      },
+    });
+    expect(eur.unattributed).toEqual({
+      credits: {
+        last: {
+          conversions: 1,
+          grossMinor: "50",
+          refundsMinor: "0",
+          netMinor: "50",
+        },
+      },
+    });
+
+    // Scenario 2 (GBP): distinct leaders on conversions, gross, and net with limit: 1.
+    for (let i = 0; i < 3; i += 1) {
+      visit(`gbp-conv-${i}`, `gbp-conv-${i}`, FROM + DAY, "conv.example");
+      order(`gbp-conv-${i}`, `gbp-conv-${i}`, 100, "GBP");
+    }
+    visit("gbp-gross", "gbp-gross", FROM + DAY, "gross.example");
+    order("gbp-gross", "gbp-gross", 5000, "GBP");
+    event("r-gbp-gross", -2, FROM + 2 * DAY, null, {
+      refundId: "r-gbp-gross",
+      orderId: "gbp-gross",
+      amountMinor: 4800,
+      currency: "GBP",
+    });
+    visit("gbp-net", "gbp-net", FROM + DAY, "net.example");
+    order("gbp-net", "gbp-net", 2000, "GBP");
+
+    const capped = await report({
+      conversion: purchase,
+      dimension: "referrer",
+      currency: "GBP",
+      models: ["last"],
+      limit: 1,
+    });
+    expect(capped.data.groups).toHaveLength(1);
+    const gbp = capped.data.groups[0]!;
+    expect(gbp.items).toEqual([
+      {
+        value: "conv.example",
+        credits: {
+          last: {
+            conversions: 3,
+            grossMinor: "300",
+            refundsMinor: "0",
+            netMinor: "300",
+          },
+        },
+      },
+    ]);
+    expect(gbp.other).toEqual({
+      values: 2,
+      credits: {
+        last: {
+          conversions: 2,
+          grossMinor: "7000",
+          refundsMinor: "4800",
+          netMinor: "2200",
+        },
+      },
+    });
+  });
 });

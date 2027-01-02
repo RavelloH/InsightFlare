@@ -5,6 +5,7 @@ import type {
   AttributionDimension,
   AttributionLookback,
   AttributionMatch,
+  AttributionModel,
   AttributionReport,
 } from "@/lib/attribution/report";
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
@@ -318,6 +319,8 @@ export interface AttributionQuery extends BaseQuery {
   readonly currency?: string;
   /** Read the visitors under the filter without a trend. */
   readonly visitors?: boolean;
+  /** When set, rank, cap to `limit`, and roll up `other` using only these models. */
+  readonly models?: readonly AttributionModel[];
   readonly limit: number;
 }
 
@@ -618,7 +621,10 @@ export interface CanonicalOperationMap {
     readonly result: AttributionReport;
   };
   readonly "attribution-paths": {
-    readonly query: Omit<AttributionQuery, "interval" | "match" | "visitors">;
+    readonly query: Omit<
+      AttributionQuery,
+      "interval" | "match" | "models" | "visitors"
+    >;
     readonly result: AttributionPathReport;
   };
   readonly "session-paths": {

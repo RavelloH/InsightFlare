@@ -277,7 +277,9 @@ export function buildAttributionReport(
   reporting: RevenueReporting | null,
   limit: number,
   trend?: AttributionTrend,
+  models?: readonly AttributionModel[],
 ): AttributionReport {
+  const scopedModels = models?.length ? models : null;
   const row = (
     value: string | null,
     members: readonly AttributionValueCredits[],
@@ -301,24 +303,64 @@ export function buildAttributionReport(
           (credit) => credit.value,
         );
         const unknown = values.get(null);
-        const known = [...values].flatMap(([value, members]) =>
-          value === null ? [] : [{ value, members, sizes: sizesOf(members) }],
-        );
-        const largest = (["net", "gross", "conversions"] as const).map((key) =>
-          [...known].sort(
-            (a, b) => b.sizes[key] - a.sizes[key] || byText(a.value, b.value),
-          ),
-        );
-        const byConversions = largest.at(-1)!;
-        // Without an amount, an order by it would only be an order by name.
-        const kept = new Set(
-          (["net", "gross", "conversions"] as const).flatMap((key, index) =>
-            largest[index]!.slice(0, limit).filter(
-              (item) => item.sizes[key] > 0,
+        let keptItems: {
+          readonly value: string;
+          readonly members: readonly AttributionValueCredits[];
+        }[];
+        let rest: {
+          readonly value: string;
+          readonly members: readonly AttributionValueCredits[];
+        }[];
+        if (scopedModels) {
+          const primaryModel = scopedModels[0]!;
+          const ranked = [...values]
+            .flatMap(([value, members]) => {
+              if (value === null) return [];
+              const modelCredits = creditsOf(members);
+              const maxConversions = Math.max(
+                ...scopedModels.map((model) => modelCredits[model].conversions),
+              );
+              if (maxConversions <= 0) return [];
+              return [
+                {
+                  value,
+                  members,
+                  primary: modelCredits[primaryModel].conversions,
+                  maxConversions,
+                },
+              ];
+            })
+            .sort(
+              (a, b) =>
+                b.primary - a.primary ||
+                b.maxConversions - a.maxConversions ||
+                byText(a.value, b.value),
+            );
+          keptItems = ranked.slice(0, limit);
+          rest = ranked.slice(limit);
+        } else {
+          const known = [...values].flatMap(([value, members]) =>
+            value === null ? [] : [{ value, members, sizes: sizesOf(members) }],
+          );
+          const largest = (["net", "gross", "conversions"] as const).map(
+            (key) =>
+              [...known].sort(
+                (a, b) =>
+                  b.sizes[key] - a.sizes[key] || byText(a.value, b.value),
+              ),
+          );
+          const byConversions = largest.at(-1)!;
+          // Without an amount, an order by it would only be an order by name.
+          const kept = new Set(
+            (["net", "gross", "conversions"] as const).flatMap((key, index) =>
+              largest[index]!.slice(0, limit).filter(
+                (item) => item.sizes[key] > 0,
+              ),
             ),
-          ),
-        );
-        const rest = byConversions.filter((item) => !kept.has(item));
+          );
+          keptItems = byConversions.filter((item) => kept.has(item));
+          rest = byConversions.filter((item) => !kept.has(item));
+        }
         return {
           currency: total.currency,
           exponent:
@@ -336,9 +378,7 @@ export function buildAttributionReport(
             ? total.delayMs / total.attributed
             : null,
           items: [
-            ...byConversions
-              .filter((item) => kept.has(item))
-              .map(({ value, members }) => row(value, members)),
+            ...keptItems.map(({ value, members }) => row(value, members)),
             ...(unknown ? [row(null, unknown)] : []),
           ],
           other: rest.length

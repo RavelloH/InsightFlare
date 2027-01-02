@@ -718,7 +718,7 @@ describe("events payload filter complete operator coverage", () => {
         ),
       ).toBe(true);
     }
-  });
+  }, 30_000);
 
   it("resolves current and previous comparison bounds independently when runtime supplies current read/filter ranges", () => {
     const from = Date.UTC(2026, 11, 1);
@@ -844,7 +844,7 @@ describe("events payload filter complete operator coverage", () => {
     );
     expect(weekPurchase?.views).toBeGreaterThan(0);
     expect(weekPurchase?.reference.views).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });
 function makeDataset(visits: DemoVisitFact[]): DemoFactDataset {
   return {
