@@ -222,13 +222,12 @@ describe("repeated deliveries", () => {
 
   async function run(path: "/submit" | "/collect", loseReplies: boolean) {
     const f = fixture(false, true);
-    // The waits between attempts.
-    const timer = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
-      callback: () => void,
-    ) => {
-      queueMicrotask(callback);
-      return 0;
-    }) as unknown as typeof setTimeout);
+    // Skip the waits between attempts, but not the limit on an attempt.
+    const schedule = globalThis.setTimeout;
+    const timer = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((callback: () => void, ms = 0) =>
+        schedule(callback, ms < 3_000 ? 0 : ms)) as typeof setTimeout);
     try {
       let calls = 0;
       const env = {
