@@ -384,6 +384,7 @@ describe("admin handler low branches", () => {
     const transferSharedFilters = statement();
     const deletePrivateDashboards = statement();
     const transferSharedDashboards = statement();
+    const deleteInviteTokens = statement();
     const deleteUser = statement();
     const deleteEnv = createEnv([
       ownedTeams,
@@ -391,6 +392,7 @@ describe("admin handler low branches", () => {
       transferSharedFilters,
       deletePrivateDashboards,
       transferSharedDashboards,
+      deleteInviteTokens,
       deleteUser,
     ]);
     const removed = await handleUsersAdmin(
@@ -408,11 +410,15 @@ describe("admin handler low branches", () => {
       transferSharedFilters,
       deletePrivateDashboards,
       transferSharedDashboards,
+      deleteInviteTokens,
       deleteUser,
     ]);
     expect(deletePrivateDashboards.sql).toContain('DELETE FROM "dashboards"');
     expect(deletePrivateFilters.sql).toContain('DELETE FROM "saved_filters"');
     expect(transferSharedFilters.sql).toContain('UPDATE "saved_filters"');
+    expect(deleteInviteTokens.sql).toContain(
+      'DELETE FROM "account_action_tokens"',
+    );
     expect(deleteUser.bind).toHaveBeenCalledWith("target-1");
     await expect(jsonOf(removed)).resolves.toMatchObject({
       data: { userId: "target-1", removed: true },
@@ -428,7 +434,7 @@ describe("admin handler low branches", () => {
     });
     const deleteEnv = createEnv([
       statement({ first: { count: 0 } }),
-      ...Array.from({ length: 5 }, () => statement()),
+      ...Array.from({ length: 6 }, () => statement()),
     ]);
     deleteEnv.batch.mockRejectedValueOnce(
       new Error("D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT"),
@@ -445,7 +451,7 @@ describe("admin handler low branches", () => {
     byIdMock.mockResolvedValueOnce({ ...actor.user, id: "target-2" });
     const failingEnv = createEnv([
       statement({ first: { count: 0 } }),
-      ...Array.from({ length: 5 }, () => statement()),
+      ...Array.from({ length: 6 }, () => statement()),
     ]);
     failingEnv.batch.mockRejectedValueOnce(new Error("D1 unavailable"));
     await expect(

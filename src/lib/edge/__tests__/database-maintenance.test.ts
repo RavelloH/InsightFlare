@@ -81,6 +81,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_account_emails (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE account_action_tokens (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
     d1.db.exec(readFileSync("migrations/0053_oauth.sql", "utf8"));
     d1.db.exec(
@@ -126,6 +127,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         notificationsDeleted: 1,
         deliveriesDeleted: 0,
         accountEmailsDeleted: 0,
+        accountActionTokensDeleted: 0,
         oauthDeleted: 1,
         staleRunsMarkedFailed: 1,
       },
@@ -229,6 +231,7 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
       CREATE TABLE notification_account_emails (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE account_action_tokens (id TEXT PRIMARY KEY, expires_at INTEGER);
     `);
     for (let index = 0; index < 105; index += 1)
       d1.db
@@ -249,9 +252,71 @@ CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
         notificationsDeleted: 0,
         deliveriesDeleted: 0,
         accountEmailsDeleted: 0,
+        accountActionTokensDeleted: 0,
       },
       stopped: "requested",
     });
+    d1.close();
+  });
+
+  it("deletes expired account_action_tokens in batches and preserves active invites", async () => {
+    const d1 = new FakeD1Database();
+    d1.db.exec(`
+      CREATE TABLE users(id TEXT PRIMARY KEY);
+      CREATE TABLE team_members(team_id TEXT, user_id TEXT, PRIMARY KEY(team_id, user_id));
+      CREATE TABLE sites(id TEXT PRIMARY KEY);
+      CREATE TABLE scheduled_task_run_logs (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE scheduled_task_runs (
+        id TEXT PRIMARY KEY,
+        expires_at INTEGER,
+        status TEXT NOT NULL,
+        started_at_ms INTEGER NOT NULL,
+        finished_at_ms INTEGER,
+        duration_ms INTEGER,
+        error_name TEXT,
+        error_message TEXT
+      );
+      CREATE TABLE notification_messages (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_deliveries (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE notification_account_emails (id TEXT PRIMARY KEY, expires_at INTEGER);
+      CREATE TABLE account_action_tokens (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        email TEXT,
+        expires_at INTEGER NOT NULL
+      );
+    `);
+    d1.db.exec(readFileSync("migrations/0053_oauth.sql", "utf8"));
+    d1.db.exec(
+      readFileSync("migrations/0054_oauth_login_requests.sql", "utf8"),
+    );
+
+    const now = Math.floor(Date.now() / 1000);
+    const insertToken = d1.db.prepare(
+      "INSERT INTO account_action_tokens (id, type, email, expires_at) VALUES (?, 'team_invite', ?, ?)",
+    );
+    for (let index = 0; index < 105; index += 1) {
+      insertToken.run(
+        `expired-invite-${index}`,
+        `expired-${index}@example.test`,
+        now - 1,
+      );
+    }
+    insertToken.run("active-invite", "active@example.test", now + 3600);
+
+    const result = await runDatabaseMaintenance(context(d1));
+
+    expect(result).toMatchObject({
+      status: "success",
+      summary: {
+        accountActionTokensDeleted: 105,
+      },
+    });
+    expect(
+      d1.db
+        .prepare("SELECT id, email FROM account_action_tokens ORDER BY id")
+        .all(),
+    ).toEqual([{ id: "active-invite", email: "active@example.test" }]);
     d1.close();
   });
 

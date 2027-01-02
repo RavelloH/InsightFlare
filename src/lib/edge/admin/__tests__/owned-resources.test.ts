@@ -19,6 +19,7 @@ import {
   memberDepartureMutations,
   siteTransferMutations,
 } from "@/lib/edge/admin/owned-resources";
+import { listTeamInviteTokens } from "@/lib/edge/auth/account-action-tokens";
 import type { Env } from "@/lib/edge/types";
 
 const databases = new Set<DatabaseSync>();
@@ -176,6 +177,259 @@ describe("owned resource lifecycle", () => {
     expect(dashboards()).toEqual([
       { id: "a-shared", owner: "owner-a", revision: 4 },
       { id: "b-shared", owner: "owner-b", revision: 4 },
+    ]);
+  });
+
+  it("deletes a user's accepted, pending, and expired invite tokens on account deletion while preserving other users' tokens", async () => {
+    const { database, env } = fixture();
+    const insertToken = database.prepare(
+      `INSERT INTO account_action_tokens (
+        id, type, token_hash, team_id, user_id, email,
+        created_by_user_id, created_at, expires_at, used_at, used_by_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    // Accepted invite whose original email differs after the user changed their email.
+    insertToken.run(
+      "tok-accepted-old-email",
+      "team_invite",
+      "hash-accepted-old-email",
+      "team-a",
+      null,
+      "member-old@example.test",
+      "owner-a",
+      100,
+      900,
+      200,
+      "member",
+    );
+    // Pending invite matching the user's current email.
+    insertToken.run(
+      "tok-pending-current-email",
+      "team_invite",
+      "hash-pending-current-email",
+      "team-b",
+      null,
+      "member@example.test",
+      "owner-b",
+      100,
+      900,
+      null,
+      null,
+    );
+    // Expired invite matching the user's current email.
+    insertToken.run(
+      "tok-expired-current-email",
+      "team_invite",
+      "hash-expired-current-email",
+      "team-a",
+      null,
+      "member@example.test",
+      "owner-a",
+      100,
+      200,
+      null,
+      null,
+    );
+    // Another user's pending invite (even if created by the deleted user) must stay.
+    insertToken.run(
+      "tok-other-user",
+      "team_invite",
+      "hash-other-user",
+      "team-a",
+      null,
+      "other@example.test",
+      "member",
+      100,
+      900,
+      null,
+      null,
+    );
+    // A token with NULL email belonging to another user must stay.
+    insertToken.run(
+      "tok-other-null-email",
+      "password_reset",
+      "hash-other-null-email",
+      null,
+      "owner-a",
+      null,
+      "owner-a",
+      100,
+      900,
+      null,
+      null,
+    );
+    // Another user's consumed invite whose original email was later reassigned to member must stay.
+    insertToken.run(
+      "tok-other-accepted-reassigned-email",
+      "team_invite",
+      "hash-other-accepted-reassigned-email",
+      "team-a",
+      null,
+      "member@example.test",
+      "owner-b",
+      100,
+      900,
+      200,
+      "owner-a",
+    );
+
+    await createD1DatabaseClient(env.DB).batch([
+      ...accountDeletionMutations("member"),
+      compileD1Mutation(
+        deleteFrom(schema.users, (columns) => eq(columns.id, param("member"))),
+      ),
+    ]);
+
+    expect(
+      database
+        .prepare(
+          "SELECT id, email, created_by_user_id AS createdBy, used_by_user_id AS usedBy FROM account_action_tokens ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      {
+        id: "tok-other-accepted-reassigned-email",
+        email: "member@example.test",
+        createdBy: "owner-b",
+        usedBy: "owner-a",
+      },
+      {
+        id: "tok-other-null-email",
+        email: null,
+        createdBy: "owner-a",
+        usedBy: null,
+      },
+      {
+        id: "tok-other-user",
+        email: "other@example.test",
+        createdBy: null,
+        usedBy: null,
+      },
+    ]);
+  });
+
+  it("preserves another user's used invite after email reassignment and rolls back atomically on batch failure", async () => {
+    const { database, env } = fixture();
+    const insertToken = database.prepare(
+      `INSERT INTO account_action_tokens (
+        id, type, token_hash, team_id, user_id, email,
+        created_by_user_id, created_at, expires_at, used_at, used_by_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    // A (owner-a) consumes an invite sent to their old email, then changes email.
+    database
+      .prepare("UPDATE users SET email = ? WHERE id = ?")
+      .run("released@example.test", "owner-a");
+    insertToken.run(
+      "tok-a-used",
+      "team_invite",
+      "hash-a-used",
+      "team-a",
+      null,
+      "released@example.test",
+      "owner-b",
+      100,
+      900,
+      200,
+      "owner-a",
+    );
+    database
+      .prepare("UPDATE users SET email = ? WHERE id = ?")
+      .run("owner-a-new@example.test", "owner-a");
+
+    // B (member) subsequently takes over the released email and has an unused invite.
+    database
+      .prepare("UPDATE users SET email = ? WHERE id = ?")
+      .run("released@example.test", "member");
+    insertToken.run(
+      "tok-b-unused",
+      "team_invite",
+      "hash-b-unused",
+      "team-b",
+      null,
+      "released@example.test",
+      "owner-b",
+      150,
+      900,
+      null,
+      null,
+    );
+    // Consumed token without used_by_user_id and another user's user_id-owned token
+    // must not be deleted by email matching.
+    insertToken.run(
+      "tok-consumed-unattributed",
+      "team_invite",
+      "hash-consumed-unattributed",
+      "team-b",
+      null,
+      "released@example.test",
+      "owner-b",
+      120,
+      900,
+      250,
+      null,
+    );
+    insertToken.run(
+      "tok-a-user-owned",
+      "password_reset",
+      "hash-a-user-owned",
+      null,
+      "owner-a",
+      "released@example.test",
+      "owner-b",
+      130,
+      900,
+      null,
+      null,
+    );
+
+    await createD1DatabaseClient(env.DB).batch([
+      ...accountDeletionMutations("member"),
+      compileD1Mutation(
+        deleteFrom(schema.users, (columns) => eq(columns.id, param("member"))),
+      ),
+    ]);
+
+    expect(
+      database
+        .prepare("SELECT id FROM account_action_tokens ORDER BY id")
+        .all(),
+    ).toEqual([
+      { id: "tok-a-used" },
+      { id: "tok-a-user-owned" },
+      { id: "tok-consumed-unattributed" },
+    ]);
+
+    const teamAInvites = await listTeamInviteTokens(env, "team-a");
+    expect(teamAInvites).toHaveLength(1);
+    expect(teamAInvites[0]).toMatchObject({
+      id: "tok-a-used",
+      status: "used",
+      usedByUserId: "owner-a",
+      usedAt: 200,
+    });
+
+    // If the user-delete batch fails (owner-a still owns team-a), token cleanup rolls back.
+    await expect(
+      createD1DatabaseClient(env.DB).batch([
+        ...accountDeletionMutations("owner-a"),
+        compileD1Mutation(
+          deleteFrom(schema.users, (columns) =>
+            eq(columns.id, param("owner-a")),
+          ),
+        ),
+      ]),
+    ).rejects.toThrow(/FOREIGN KEY/);
+
+    expect(
+      database
+        .prepare("SELECT id FROM account_action_tokens ORDER BY id")
+        .all(),
+    ).toEqual([
+      { id: "tok-a-used" },
+      { id: "tok-a-user-owned" },
+      { id: "tok-consumed-unattributed" },
     ]);
   });
 

@@ -1509,7 +1509,8 @@ describe("private admin edge handler", () => {
         statement({ first: userRow() }),
         statement({ first: userRow({ id: "target-1" }) }),
         statement({ first: { count: 0 } }),
-        // Owned-resource cleanup (filters, dashboards) shares the batch.
+        // Owned-resource cleanup (filters, dashboards, invite tokens) shares the batch.
+        statement(),
         statement(),
         statement(),
         statement(),
