@@ -624,8 +624,10 @@ function deriveVisitorDetailRows(
 } {
   const visits = rows.filter((row) => row.sourceType === "visit");
   const customEvents = rows.filter((row) => row.sourceType === "custom");
-  // Event observations supply identity and timestamps only when the entity has
-  // no pageview within the window, matching the journey list aggregation.
+  // In bounded mode, standalone in-window events (direct server events or
+  // events whose visit started before the window) contribute timestamps and
+  // sessions alongside visits, while visit-only attributes stay sourced from
+  // visits when pageviews exist.
   const observation = (
     event: VisitorDetailSourceRow,
   ): VisitorDetailSourceRow => ({
@@ -634,14 +636,24 @@ function deriveVisitorDetailRows(
     endedAt: event.occurredAt,
     lastActivityAt: event.occurredAt,
   });
-  const visitorObservations =
-    visits.length || !bounded ? visits : customEvents.map(observation);
+  const visitIds = new Set(
+    visits.map((visit) => detailText(visit, "visitId")).filter(Boolean),
+  );
+  const standaloneEvents = bounded
+    ? customEvents.filter((event) => {
+        const visitId = detailText(event, "visitId").trim();
+        return !visitId || !visitIds.has(visitId);
+      })
+    : [];
+  const visitorObservations = [...visits, ...standaloneEvents.map(observation)];
   if (visitorObservations.length === 0)
     return { visitor: null, sessions: [], events: [] };
   visits.sort(compareDetailVisits);
   visitorObservations.sort(compareDetailVisits);
-  const firstVisit = visitorObservations[0]!;
-  const latestVisit = visitorObservations.at(-1)!;
+  const firstObservation = visitorObservations[0]!;
+  const latestObservation = visitorObservations.at(-1)!;
+  const firstVisit = visits[0] ?? firstObservation;
+  const latestVisit = visits.at(-1) ?? latestObservation;
   const identityVisit = latestIdentityVisit(visitorObservations);
   const sessionsById = new Map<string, Record<string, unknown>[]>();
   const eventCountBySession = new Map<string, number>();
@@ -672,15 +684,18 @@ function deriveVisitorDetailRows(
       sessionsById.set(sessionId, observations);
     }
   }
+  const latestSessionId = detailText(latestObservation, "sessionId").trim()
+    ? detailText(latestObservation, "sessionId")
+    : detailText(latestVisit, "sessionId");
   const visitor = mapVisitorRow({
-    visitorId: detailText(firstVisit, "visitorId"),
-    sessionId: detailText(latestVisit, "sessionId"),
+    visitorId: detailText(firstObservation, "visitorId"),
+    sessionId: latestSessionId,
     userId: identityVisit ? detailText(identityVisit, "userId") : "",
     userName: identityVisit ? detailText(identityVisit, "userName") : "",
-    firstSeenAt: detailNumber(firstVisit, "startedAt"),
-    lastSeenAt: detailNumber(latestVisit, "startedAt"),
+    firstSeenAt: detailNumber(firstObservation, "startedAt"),
+    lastSeenAt: detailNumber(latestObservation, "startedAt"),
     views: visits.length,
-    sessions: visits.length ? visitSessionIds.size : sessionsById.size,
+    sessions: sessionsById.size,
     events: customEvents.length,
     country: detailText(latestVisit, "country"),
     region: detailText(latestVisit, "region"),
@@ -712,7 +727,8 @@ function deriveVisitorDetailRows(
           Math.abs(longitude) <= 180
         );
       });
-      const views = visitSessionIds.has(sessionId) ? sessionVisits.length : 0;
+      const hasVisits = visitSessionIds.has(sessionId);
+      const views = hasVisits ? sessionVisits.length : 0;
       return mapSessionRow({
         sessionId,
         visitorId: detailText(first, "visitorId"),
@@ -726,10 +742,14 @@ function deriveVisitorDetailRows(
             ),
           ),
         ),
-        totalDurationMs: sessionVisits.reduce(
-          (total, visit) => total + detailNumber(visit, "durationMs"),
-          0,
-        ),
+        ...(hasVisits
+          ? {
+              totalDurationMs: sessionVisits.reduce(
+                (total, visit) => total + detailNumber(visit, "durationMs"),
+                0,
+              ),
+            }
+          : {}),
         active: sessionVisits.some(
           (visit) => detailText(visit, "status").toLowerCase() === "open",
         )

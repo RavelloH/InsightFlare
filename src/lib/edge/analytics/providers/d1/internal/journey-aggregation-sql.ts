@@ -218,10 +218,11 @@ scope_visitor_facts AS (
  * Detail readers continue to use the unpaged aggregation.
  *
  * With `pageDetailsCte`, the page comes from `page_facts`: one narrow row for
- * each visit and event. An entity with visits is measured by them alone, and
- * its events only count; an entity without any is measured by its events. That
- * one pass settles the event counts too, and `pageDetailsCte` then reads the
- * full rows of the page.
+ * each visit and event. For sessions, a visit-backed session is measured by
+ * its visits alone and an event-only session by its events (with span
+ * duration). For visitors, standalone in-window events (`is_observation = 1`)
+ * contribute timestamps and sessions alongside visits, while visit-only
+ * attributes stay sourced from visits when pageviews exist.
  */
 function buildPageEntityCtes(
   options: VisitorAggregationOptions | SessionAggregationOptions,
@@ -232,48 +233,118 @@ function buildPageEntityCtes(
   const alias = entity === "visitor" ? "vm" : "sm";
   const key = entity === "visitor" ? "visitorId" : "sessionId";
   const facts = options.pageDetailsCte !== undefined;
-  // An aggregate over the visits of the entity or, without any, its events.
-  const measured = (aggregate: (value: string) => string, value: string) => {
+  // For sessions, an aggregate over the visits of the session or, without any,
+  // its events. For visitors, visits plus standalone in-window events.
+  const measuredSession = (
+    aggregate: (value: string) => string,
+    value: string,
+  ) => {
     if (!facts) return aggregate(value);
     const of = (isVisit: 0 | 1) =>
       aggregate(`CASE WHEN is_visit = ${isVisit} THEN ${value} END`);
     return `CASE WHEN MAX(is_visit) = 1 THEN ${of(1)} ELSE ${of(0)} END`;
   };
+  const measuredVisitor = (
+    aggregate: (value: string) => string,
+    value: string,
+  ) =>
+    facts
+      ? aggregate(`CASE WHEN is_observation = 1 THEN ${value} END`)
+      : aggregate(value);
   const min = (value: string) => `MIN(${value})`;
   const max = (value: string) => `MAX(${value})`;
-  const distinct = (value: string) => `COUNT(DISTINCT ${value})`;
   const views = facts
     ? "SUM(is_visit) AS views"
     : "COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) AS views";
+  const sessionDurationMs = facts
+    ? `CASE
+        WHEN MAX(is_visit) = 1 THEN SUM(CASE WHEN is_visit = 1 THEN COALESCE(duration_ms, 0) ELSE 0 END)
+        WHEN MAX(CASE WHEN is_visit = 0 THEN started_at END) > MIN(CASE WHEN is_visit = 0 THEN started_at END)
+          THEN MAX(CASE WHEN is_visit = 0 THEN started_at END) - MIN(CASE WHEN is_visit = 0 THEN started_at END)
+        ELSE 0
+      END AS totalDurationMs`
+    : `CASE
+        WHEN MAX(is_visit_observation) = 1 THEN SUM(COALESCE(duration_ms, 0))
+        WHEN MAX(COALESCE(ended_at, last_activity_at, started_at)) > MIN(started_at)
+          THEN MAX(COALESCE(ended_at, last_activity_at, started_at)) - MIN(started_at)
+        ELSE 0
+      END AS totalDurationMs`;
   // The first page only needs the primary sort and its stable time tie-break.
   // Full metrics are still calculated from the selected entities below.
   const sortKey = options.pageSortKey;
   const allMetrics =
     entity === "visitor"
       ? {
-          firstSeenAt: `${measured(min, "started_at")} AS firstSeenAt`,
-          lastSeenAt: `${measured(max, "started_at")} AS lastSeenAt`,
+          firstSeenAt: `${measuredVisitor(min, "started_at")} AS firstSeenAt`,
+          lastSeenAt: `${measuredVisitor(max, "started_at")} AS lastSeenAt`,
           views,
-          sessions: `${measured(distinct, "NULLIF(session_id, '')")} AS sessions`,
+          sessions:
+            "COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions",
         }
       : {
-          startedAt: `${measured(min, "started_at")} AS startedAt`,
-          durationMs: "SUM(COALESCE(duration_ms, 0)) AS totalDurationMs",
+          startedAt: `${measuredSession(min, "started_at")} AS startedAt`,
+          durationMs: sessionDurationMs,
           views,
         };
   const tieBreak = entity === "visitor" ? "lastSeenAt" : "startedAt";
+  const pageExtraColumns = !facts
+    ? []
+    : entity === "visitor"
+      ? [
+          "MAX(is_visit) AS hasVisit",
+          "MAX(CASE WHEN is_visit = 0 AND is_observation = 1 THEN 1 ELSE 0 END) AS hasStandaloneEvent",
+          "COUNT(CASE WHEN is_visit = 0 THEN 1 END) AS events",
+        ]
+      : [
+          "MAX(is_visit) AS hasVisit",
+          "COUNT(CASE WHEN is_visit = 0 THEN 1 END) AS events",
+        ];
+  const entityExtraCols = !facts
+    ? ""
+    : entity === "visitor"
+      ? `, ${alias}.hasStandaloneEvent, ${alias}.events`
+      : `, ${alias}.hasVisit, ${alias}.events`;
   const metrics = Object.entries(allMetrics)
     .filter(([key]) => !sortKey || key === sortKey || key === tieBreak)
     .map(([, expression]) => expression)
-    .concat(
-      facts
-        ? [
-            "MAX(is_visit) AS hasVisit",
-            "COUNT(CASE WHEN is_visit = 0 THEN 1 END) AS events",
-          ]
-        : [],
-    )
+    .concat(pageExtraColumns)
     .join(",\n      ");
+  if (facts && entity === "visitor") {
+    const visitorOuterMetrics = Object.entries({
+      firstSeenAt: "MIN(min_started_at) AS firstSeenAt",
+      lastSeenAt: "MAX(max_started_at) AS lastSeenAt",
+      views: "SUM(views) AS views",
+      sessions:
+        "COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id END) AS sessions",
+    })
+      .filter(([key]) => !sortKey || key === sortKey || key === tieBreak)
+      .map(([, expression]) => expression)
+      .concat([
+        "MAX(is_visit) AS hasVisit",
+        "MAX(has_standalone) AS hasStandaloneEvent",
+        "SUM(events) AS events",
+      ])
+      .join(",\n      ");
+    return `
+page_metrics AS NOT MATERIALIZED (
+  SELECT fv.visitor_id, ${visitorOuterMetrics}
+  FROM page_facts fv
+  WHERE 1 = 1
+  ${options.searchWhere ?? ""}
+  GROUP BY fv.visitor_id
+  HAVING MAX(is_visit) = 1 OR TRIM(fv.visitor_id) != ''
+),
+page_entities AS MATERIALIZED (
+  SELECT ${alias}.${id} AS ${key}${entityExtraCols}
+  FROM page_metrics ${alias}
+  WHERE 1 = 1
+  ${options.cursorWhere ?? ""}
+  ORDER BY ${options.orderBy}
+  ${options.limitOffset ?? ""}
+),
+${options.pageDetailsCte},
+`;
+  }
   return `
 page_metrics AS NOT MATERIALIZED (
   SELECT fv.${id}, ${metrics}
@@ -284,7 +355,7 @@ page_metrics AS NOT MATERIALIZED (
   ${facts ? `HAVING MAX(is_visit) = 1 OR TRIM(fv.${id}) != ''` : ""}
 ),
 page_entities AS MATERIALIZED (
-  SELECT ${alias}.${id} AS ${key}${facts ? `, ${alias}.hasVisit, ${alias}.events` : ""}
+  SELECT ${alias}.${id} AS ${key}${entityExtraCols}
   FROM page_metrics ${alias}
   WHERE 1 = 1
   ${options.cursorWhere ?? ""}
@@ -309,18 +380,22 @@ ${buildPageEntityCtes(options, "visitor")}ranked_visits AS (
     fv.*,
     ROW_NUMBER() OVER (
       PARTITION BY fv.visitor_id
-      ORDER BY fv.started_at ASC, fv.visit_id ASC
-    ) AS first_rank,
+      ORDER BY fv.is_visit_observation DESC, fv.started_at ASC, COALESCE(fv.visit_id, '') ASC
+    ) AS first_visit_rank,
     ROW_NUMBER() OVER (
       PARTITION BY fv.visitor_id
-      ORDER BY fv.started_at DESC, fv.visit_id DESC
+      ORDER BY fv.is_visit_observation DESC, fv.started_at DESC, COALESCE(fv.visit_id, '') DESC
+    ) AS latest_visit_rank,
+    ROW_NUMBER() OVER (
+      PARTITION BY fv.visitor_id
+      ORDER BY fv.started_at DESC, COALESCE(fv.visit_id, '') DESC
     ) AS latest_rank,
     ROW_NUMBER() OVER (
       PARTITION BY fv.visitor_id
       ORDER BY
         CASE WHEN TRIM(COALESCE(fv.user_id, '')) != '' THEN 0 ELSE 1 END,
         fv.started_at DESC,
-        fv.visit_id DESC
+        COALESCE(fv.visit_id, '') DESC
     ) AS identity_rank
   FROM filtered_visits fv
   WHERE fv.visitor_id != ''
@@ -330,26 +405,30 @@ ${buildPageEntityCtes(options, "visitor")}ranked_visits AS (
 visitor_metrics AS (
   SELECT
     visitor_id,
-    MAX(CASE WHEN latest_rank = 1 THEN session_id END) AS sessionId,
+    CASE
+      WHEN TRIM(COALESCE(MAX(CASE WHEN latest_rank = 1 THEN session_id END), '')) != ''
+        THEN MAX(CASE WHEN latest_rank = 1 THEN session_id END)
+      ELSE MAX(CASE WHEN latest_visit_rank = 1 THEN session_id END)
+    END AS sessionId,
     MAX(CASE WHEN identity_rank = 1 THEN user_id END) AS userId,
     MAX(CASE WHEN identity_rank = 1 THEN user_name END) AS userName,
     MIN(started_at) AS firstSeenAt,
     MAX(started_at) AS lastSeenAt,
     COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) AS views,
-    COUNT(DISTINCT CASE WHEN session_id != '' THEN session_id ELSE NULL END) AS sessions,
-    MAX(CASE WHEN latest_rank = 1 THEN country END) AS country,
-    MAX(CASE WHEN latest_rank = 1 THEN region END) AS region,
-    MAX(CASE WHEN latest_rank = 1 THEN region_code END) AS regionCode,
-    MAX(CASE WHEN latest_rank = 1 THEN city END) AS city,
-    MAX(CASE WHEN first_rank = 1 THEN referrer_host END) AS referrerHost,
-    MAX(CASE WHEN first_rank = 1 THEN referrer_url END) AS referrerUrl,
-    MAX(CASE WHEN latest_rank = 1 THEN browser END) AS browser,
-    MAX(CASE WHEN latest_rank = 1 THEN ${browserVersion} END) AS browserVersion,
-    MAX(CASE WHEN latest_rank = 1 THEN os END) AS os,
-    MAX(CASE WHEN latest_rank = 1 THEN os_version END) AS osVersion,
-    MAX(CASE WHEN latest_rank = 1 THEN device_type END) AS deviceType,
-    MAX(CASE WHEN latest_rank = 1 THEN screen_width END) AS screenWidth,
-    MAX(CASE WHEN latest_rank = 1 THEN screen_height END) AS screenHeight
+    COUNT(DISTINCT CASE WHEN TRIM(COALESCE(session_id, '')) != '' THEN session_id ELSE NULL END) AS sessions,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN country END) AS country,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN region END) AS region,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN region_code END) AS regionCode,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN city END) AS city,
+    MAX(CASE WHEN first_visit_rank = 1 THEN referrer_host END) AS referrerHost,
+    MAX(CASE WHEN first_visit_rank = 1 THEN referrer_url END) AS referrerUrl,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN browser END) AS browser,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN ${browserVersion} END) AS browserVersion,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN os END) AS os,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN os_version END) AS osVersion,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN device_type END) AS deviceType,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN screen_width END) AS screenWidth,
+    MAX(CASE WHEN latest_visit_rank = 1 THEN screen_height END) AS screenHeight
   FROM ranked_visits
   GROUP BY visitor_id
 ),
@@ -485,7 +564,12 @@ ${
     MAX(CASE WHEN identity_rank = 1 THEN user_name END) AS userName,
     MIN(started_at) AS startedAt,
     MAX(COALESCE(ended_at, last_activity_at, started_at)) AS endedAt,
-    SUM(COALESCE(duration_ms, 0)) AS totalDurationMs,
+    CASE
+      WHEN MAX(is_visit_observation) = 1 THEN SUM(COALESCE(duration_ms, 0))
+      WHEN MAX(COALESCE(ended_at, last_activity_at, started_at)) > MIN(started_at)
+        THEN MAX(COALESCE(ended_at, last_activity_at, started_at)) - MIN(started_at)
+      ELSE 0
+    END AS totalDurationMs,
     MAX(CASE WHEN LOWER(COALESCE(status, '')) = 'open' THEN 1 ELSE 0 END) AS active,
     COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) AS views,
     CASE WHEN COUNT(CASE WHEN is_visit_observation = 1 THEN 1 END) = 1 THEN 1 ELSE 0 END AS bounce,

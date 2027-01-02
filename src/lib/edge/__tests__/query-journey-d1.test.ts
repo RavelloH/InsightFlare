@@ -17,7 +17,10 @@ import {
   handleVisitorDetailContract as handleVisitorDetail,
   handleVisitorsContract as handleVisitors,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/journeys";
-import { M3_EVENT_FIXTURE_DDL } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
+import {
+  insertFixtureEvent,
+  M3_EVENT_FIXTURE_DDL,
+} from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import type { QueryWindow } from "@/lib/edge/analytics/providers/d1/internal/core";
 import {
   buildSessionAggregationSql,
@@ -706,6 +709,311 @@ describe("edge journey detail D1 queries", () => {
       baseMs + 60_000,
     ]);
     expect(calls).toHaveLength(4);
+  });
+
+  it("includes direct-event sessions in bounded visitor summary metrics and computes direct-event spans", async () => {
+    const sqlite = createSqliteDetailEnv();
+    const targetWindow = queryWindow();
+    const earlyDirectAt = baseMs + 5_000;
+    const visitStartAt = baseMs + 10_000;
+    const directStartAt = baseMs + 60_000;
+    const directEndAt = baseMs + 360_000;
+    const blankSessionEventAt = baseMs + 400_000;
+    try {
+      sqlite.database
+        .prepare(
+          `INSERT INTO visits (
+            visit_id, site_id, visitor_id, session_id, status, started_at,
+            last_activity_at, ended_at, duration_ms, pathname, hostname,
+            referrer_host, referrer_url, country, region, region_code, city,
+            browser, browser_version, os, os_version, device_type,
+            screen_width, screen_height, user_id, user_name
+          ) VALUES (
+            ?, ?, ?, ?, 'closed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          )`,
+        )
+        .run(
+          "visit-mixed-1",
+          siteId,
+          "visitor-mixed",
+          "session-visit",
+          visitStartAt,
+          visitStartAt + 20_000,
+          visitStartAt + 20_000,
+          20_000,
+          "/home",
+          "example.test",
+          "ref.example",
+          "https://ref.example/start",
+          "US",
+          "California",
+          "CA",
+          "San Francisco",
+          "Chrome",
+          "124",
+          "macOS",
+          "14",
+          "desktop",
+          1440,
+          900,
+          "user-1",
+          "Alice",
+        );
+      sqlite.database
+        .prepare("INSERT INTO event_names (id, site_pk, name) VALUES (?, 1, ?)")
+        .run(1, "renewed");
+      // Single direct event earlier than the visit (single-event session -> durationMs: 0).
+      insertFixtureEvent(sqlite.database, {
+        sitePk: 1,
+        eventId: "direct-single",
+        eventNameId: 1,
+        occurredAt: earlyDirectAt,
+        source: "server",
+        sessionId: "session-direct-single",
+        visitorId: "visitor-mixed",
+      });
+      // Multi-event direct session with a 300_000 ms span.
+      insertFixtureEvent(sqlite.database, {
+        sitePk: 1,
+        eventId: "direct-span-1",
+        eventNameId: 1,
+        occurredAt: directStartAt,
+        source: "server",
+        sessionId: "session-direct-span",
+        visitorId: "visitor-mixed",
+      });
+      insertFixtureEvent(sqlite.database, {
+        sitePk: 1,
+        eventId: "direct-span-2",
+        eventNameId: 1,
+        occurredAt: directEndAt,
+        source: "server",
+        sessionId: "session-direct-span",
+        visitorId: "visitor-mixed",
+      });
+      // Blank sessionId direct event updates lastSeenAt without creating a session.
+      insertFixtureEvent(sqlite.database, {
+        sitePk: 1,
+        eventId: "direct-blank-session",
+        eventNameId: 1,
+        occurredAt: blankSessionEventAt,
+        source: "server",
+        sessionId: "   ",
+        visitorId: "visitor-mixed",
+      });
+
+      const visitorDetail = await queryVisitorDetailFromD1(
+        sqlite.env,
+        siteId,
+        "visitor-mixed",
+        "UTC",
+        targetWindow,
+      );
+
+      expect(visitorDetail).not.toBeNull();
+      expect(visitorDetail?.visitor).toMatchObject({
+        visitorId: "visitor-mixed",
+        sessionId: "session-visit",
+        firstSeenAt: earlyDirectAt,
+        lastSeenAt: blankSessionEventAt,
+        views: 1,
+        sessions: 3,
+        events: 4,
+        country: "US",
+        region: "California",
+        regionCode: "CA",
+        city: "San Francisco",
+        referrerHost: "ref.example",
+        referrerUrl: "https://ref.example/start",
+        browser: "Chrome",
+        browserVersion: "124",
+        os: "macOS",
+        osVersion: "14",
+        deviceType: "desktop",
+        screenWidth: 1440,
+        screenHeight: 900,
+        userId: "user-1",
+        userName: "Alice",
+      });
+      expect(visitorDetail?.sessions).toHaveLength(3);
+      expect(
+        visitorDetail?.sessions.map((session) => ({
+          sessionId: session.sessionId,
+          views: session.views,
+          events: session.events,
+          durationMs: session.durationMs,
+        })),
+      ).toEqual([
+        {
+          sessionId: "session-direct-span",
+          views: 0,
+          events: 2,
+          durationMs: 300_000,
+        },
+        {
+          sessionId: "session-visit",
+          views: 1,
+          events: 0,
+          durationMs: 20_000,
+        },
+        {
+          sessionId: "session-direct-single",
+          views: 0,
+          events: 1,
+          durationMs: 0,
+        },
+      ]);
+      // Durations are [0, 20_000, 300_000] -> avg = round(320_000 / 3) = 106_667, p90 = 300_000.
+      expect(visitorDetail?.metrics).toMatchObject({
+        sessions: 3,
+        views: 1,
+        totalEvents: 4,
+        firstSeenAt: earlyDirectAt,
+        lastSeenAt: blankSessionEventAt,
+        avgDurationMs: 106_667,
+        p90DurationMs: 300_000,
+      });
+
+      const spanSession = await querySessionDetailFromD1(
+        sqlite.env,
+        siteId,
+        "session-direct-span",
+        targetWindow,
+      );
+      expect(spanSession?.session).toMatchObject({
+        sessionId: "session-direct-span",
+        startedAt: directStartAt,
+        endedAt: directEndAt,
+        durationMs: 300_000,
+        views: 0,
+        events: 2,
+      });
+
+      const singleSession = await querySessionDetailFromD1(
+        sqlite.env,
+        siteId,
+        "session-direct-single",
+        targetWindow,
+      );
+      expect(singleSession?.session).toMatchObject({
+        sessionId: "session-direct-single",
+        startedAt: earlyDirectAt,
+        endedAt: earlyDirectAt,
+        durationMs: 0,
+        views: 0,
+        events: 1,
+      });
+
+      // Bounded visitor/session lists (including search and sorting) match detail.
+      const visitorFilters = prepareScopedFilters(
+        "visitors",
+        "visitor",
+        null,
+        targetWindow,
+      );
+      const sessionFilters = prepareScopedFilters(
+        "sessions",
+        "session",
+        null,
+        targetWindow,
+      );
+      for (const sort of [
+        { key: "firstSeenAt", direction: "asc" },
+        { key: "firstSeenAt", direction: "desc" },
+        { key: "lastSeenAt", direction: "asc" },
+        { key: "lastSeenAt", direction: "desc" },
+        { key: "sessions", direction: "asc" },
+        { key: "sessions", direction: "desc" },
+        { key: "views", direction: "asc" },
+        { key: "views", direction: "desc" },
+      ] as const) {
+        const listedVisitors = await queryVisitorsFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          visitorFilters,
+          10,
+          undefined,
+          sort,
+        );
+        expect(listedVisitors).toEqual([visitorDetail?.visitor]);
+      }
+      const searchedVisitors = await queryVisitorsFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        visitorFilters,
+        10,
+        undefined,
+        { key: "lastSeenAt", direction: "desc" },
+        "Alice",
+      );
+      expect(searchedVisitors).toEqual([visitorDetail?.visitor]);
+
+      const sessionsByDurationDesc = await querySessionsFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        sessionFilters,
+        10,
+        undefined,
+        { key: "durationMs", direction: "desc" },
+      );
+      expect(sessionsByDurationDesc.map((s) => s.sessionId)).toEqual([
+        "session-direct-span",
+        "session-visit",
+        "session-direct-single",
+      ]);
+      expect(sessionsByDurationDesc[0]).toEqual(spanSession?.session);
+      expect(sessionsByDurationDesc[2]).toEqual(singleSession?.session);
+
+      // Keyset cursor pagination by durationMs matches the unpaged ordering.
+      const pagedByDuration = [];
+      let sessionCursor = null;
+      do {
+        const page = await querySessionListPageFromD1(
+          sqlite.env,
+          siteId,
+          targetWindow,
+          sessionFilters,
+          {
+            limit: 1,
+            sort: { key: "durationMs", direction: "desc" },
+            cursor: sessionCursor,
+          },
+        );
+        pagedByDuration.push(...page.rows);
+        sessionCursor = page.nextCursor;
+      } while (sessionCursor);
+      expect(pagedByDuration).toEqual(sessionsByDurationDesc);
+
+      const visitorScopedSessions = await querySessionsFromD1(
+        sqlite.env,
+        siteId,
+        targetWindow,
+        sessionFilters,
+        10,
+        { type: "visitor", value: "visitor-mixed" },
+        { key: "startedAt", direction: "desc" },
+      );
+      expect(visitorScopedSessions).toEqual(visitorDetail?.sessions);
+
+      // Unbounded detail preserves existing visit-only behavior.
+      const unboundedVisitor = await queryVisitorDetailFromD1(
+        sqlite.env,
+        siteId,
+        "visitor-mixed",
+        "UTC",
+      );
+      expect(unboundedVisitor?.visitor).toMatchObject({
+        firstSeenAt: visitStartAt,
+        lastSeenAt: visitStartAt,
+        views: 1,
+        sessions: 1,
+      });
+    } finally {
+      sqlite.close();
+    }
   });
 
   it("uses target-visit and target-event indexes from the shared detail source", async () => {

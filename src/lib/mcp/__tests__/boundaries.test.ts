@@ -1559,6 +1559,192 @@ describe("MCP site resource operations", () => {
     }
   });
 
+  it("reports same-ID list/detail parity for mixed PV and direct-event visitors and sessions across search_records and get_record", async () => {
+    const { db, run } = harness();
+    const windowStart = now - 3_600_000;
+    const windowEnd = now;
+    const visitAt = windowStart + 600_000;
+    const directStartAt = windowStart + 1_000_000;
+    const directEndAt = directStartAt + 300_000;
+    const shortDirectStartAt = windowStart + 1_500_000;
+    const shortDirectEndAt = shortDirectStartAt + 400;
+    const zeroDwellVisitAt = windowStart + 1_800_000;
+    db.exec(`INSERT OR IGNORE INTO site_identities(site_pk,site_id) VALUES(1,'s'),(2,'other');
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,ended_at,duration_ms,status,pathname,hostname,referrer_host,country,device_type)
+        VALUES(1,'s','visit-1','session-visit','visitor-mixed',${visitAt},${visitAt + 10_000},${visitAt + 10_000},10000,'complete','/home','site.example.org','search.example','JP','mobile'),
+              (1,'s','visit-zero-dwell','session-zero-dwell','visitor-zero-dwell',${zeroDwellVisitAt},${zeroDwellVisitAt + 25_000},${zeroDwellVisitAt + 25_000},0,'complete','/pricing','site.example.org','docs.example','US','desktop'),
+              (1,'s','visit-at-end','session-at-end','visitor-mixed',${windowEnd},${windowEnd + 5_000},${windowEnd + 5_000},5000,'complete','/excluded','site.example.org','search.example','JP','mobile'),
+              (2,'other','visit-other-site','session-other-site','visitor-mixed',${visitAt + 5_000},${visitAt + 9_000},${visitAt + 9_000},4000,'complete','/other','other.example.org','other.example','DE','desktop');
+      INSERT INTO event_names(id,site_pk,name) VALUES(1,1,'renewed'),(2,2,'renewed');
+      INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,session_id,visitor_id,node_count,payload_bytes)
+        VALUES(1,'direct-1',1,${directStartAt},${directStartAt},'server','session-direct','visitor-mixed',1,2),
+              (1,'direct-2',1,${directEndAt},${directEndAt},'server','session-direct','visitor-mixed',1,2),
+              (1,'direct-short-1',1,${shortDirectStartAt},${shortDirectStartAt},'server','session-direct-short','visitor-direct-only',1,2),
+              (1,'direct-short-2',1,${shortDirectEndAt},${shortDirectEndAt},'server','session-direct-short','visitor-direct-only',1,2),
+              (1,'direct-at-end',1,${windowEnd},${windowEnd},'server','session-direct','visitor-mixed',1,2),
+              (2,'direct-other-site',2,${directEndAt + 10_000},${directEndAt + 10_000},'server','session-direct-other','visitor-mixed',1,2)`);
+    const request = {
+      subject,
+      timeRange: {
+        kind: "absolute" as const,
+        from: new Date(windowStart).toISOString(),
+        to: new Date(windowEnd).toISOString(),
+      },
+    };
+
+    const visitorList = await run("search_records", {
+      ...request,
+      type: "visitor",
+    });
+    const visitor = await run("get_record", {
+      ...request,
+      type: "visitor",
+      id: "visitor-mixed",
+    });
+    const expectedMixedVisitor = {
+      visitorId: "visitor-mixed",
+      firstSeenAt: visitAt,
+      lastSeenAt: directEndAt,
+      sessions: 2,
+      views: 1,
+      referrerHost: "search.example",
+      country: "JP",
+      deviceType: "mobile",
+    };
+    expect(visitor.data).toEqual(expectedMixedVisitor);
+    expect(
+      (visitorList.data as Array<{ visitorId: string }>).find(
+        (row) => row.visitorId === "visitor-mixed",
+      ),
+    ).toEqual(visitor.data);
+
+    const directOnlyVisitor = await run("get_record", {
+      ...request,
+      type: "visitor",
+      id: "visitor-direct-only",
+    });
+    expect(
+      (visitorList.data as Array<{ visitorId: string }>).find(
+        (row) => row.visitorId === "visitor-direct-only",
+      ),
+    ).toEqual(directOnlyVisitor.data);
+    expect(directOnlyVisitor.data).toEqual({
+      visitorId: "visitor-direct-only",
+      firstSeenAt: shortDirectStartAt,
+      lastSeenAt: shortDirectEndAt,
+      sessions: 1,
+      views: 0,
+      referrerHost: null,
+      country: null,
+      deviceType: null,
+    });
+
+    const sessionList = await run("search_records", {
+      ...request,
+      type: "session",
+    });
+    const relatedSessionList = await run("search_records", {
+      ...request,
+      type: "session",
+      relatedTo: { type: "visitor", id: "visitor-mixed" },
+    });
+
+    const directSession = await run("get_record", {
+      ...request,
+      type: "session",
+      id: "session-direct",
+    });
+    expect(directSession.data).toEqual({
+      sessionId: "session-direct",
+      startedAt: directStartAt,
+      endedAt: directEndAt,
+      durationMs: 300_000,
+      views: 0,
+      events: 2,
+      entryPath: null,
+      referrerHost: null,
+      country: null,
+      deviceType: null,
+    });
+
+    const shortDirectSession = await run("get_record", {
+      ...request,
+      type: "session",
+      id: "session-direct-short",
+    });
+    expect(shortDirectSession.data).toEqual({
+      sessionId: "session-direct-short",
+      startedAt: shortDirectStartAt,
+      endedAt: shortDirectEndAt,
+      durationMs: 400,
+      views: 0,
+      events: 2,
+      entryPath: null,
+      referrerHost: null,
+      country: null,
+      deviceType: null,
+    });
+
+    const visitSession = await run("get_record", {
+      ...request,
+      type: "session",
+      id: "session-visit",
+    });
+    expect(visitSession.data).toEqual({
+      sessionId: "session-visit",
+      startedAt: visitAt,
+      endedAt: visitAt + 10_000,
+      durationMs: 10_000,
+      views: 1,
+      events: 0,
+      entryPath: "/home",
+      referrerHost: "search.example",
+      country: "JP",
+      deviceType: "mobile",
+    });
+
+    const zeroDwellSession = await run("get_record", {
+      ...request,
+      type: "session",
+      id: "session-zero-dwell",
+    });
+    expect(zeroDwellSession.data).toEqual({
+      sessionId: "session-zero-dwell",
+      startedAt: zeroDwellVisitAt,
+      endedAt: zeroDwellVisitAt + 25_000,
+      durationMs: 0,
+      views: 1,
+      events: 0,
+      entryPath: "/pricing",
+      referrerHost: "docs.example",
+      country: "US",
+      deviceType: "desktop",
+    });
+
+    const sessionsById = new Map(
+      (sessionList.data as Array<{ sessionId: string }>).map((row) => [
+        row.sessionId,
+        row,
+      ]),
+    );
+    expect(sessionsById.get("session-direct")).toEqual(directSession.data);
+    expect(sessionsById.get("session-direct-short")).toEqual(
+      shortDirectSession.data,
+    );
+    expect(sessionsById.get("session-visit")).toEqual(visitSession.data);
+    expect(sessionsById.get("session-zero-dwell")).toEqual(
+      zeroDwellSession.data,
+    );
+    expect(sessionsById.has("session-at-end")).toBe(false);
+    expect(sessionsById.has("session-other-site")).toBe(false);
+    expect(sessionsById.has("session-direct-other")).toBe(false);
+
+    expect(relatedSessionList.data).toEqual([
+      directSession.data,
+      visitSession.data,
+    ]);
+  });
+
   it("requires journey access for visitor records", async () => {
     const { run } = harness(["analytics_detail:read"]);
     await expect(
