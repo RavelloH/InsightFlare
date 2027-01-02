@@ -7949,6 +7949,28 @@ notificationChannels:
   testWait: "请等一分钟后再测试此渠道"
   enabled: "已启用"
   disabled: "已停用"
+  records:
+    title: "发送记录"
+    subtitle: "最近的消息及其结果。"
+    time: "时间"
+    rule: "规则"
+    channel: "渠道"
+    result: "结果"
+    statuses:
+      pending: "等待发送"
+      sending: "发送中"
+      accepted: "已接受"
+      failed: "失败"
+      unknown: "结果未知"
+      canceled: "未发送"
+    reasons:
+      stale: "等待过久"
+      rule_changed: "规则已变更"
+      channel_changed: "渠道已变更"
+      out_of_scope: "超出渠道可见范围"
+      recipient_changed: "已不是接收人"
+      not_checked: "无法核对权限"
+      unreadable_settings: "无法读取已保存的设置"
   columns:
     name: "名称"
     platform: "平台"

@@ -13,6 +13,7 @@ import {
 import {
   handleNotificationChannelsAdmin,
   handleNotificationChannelTestAdmin,
+  handleNotificationDeliveriesAdmin,
 } from "@/lib/edge/admin/notifications/channels";
 import {
   handleNotificationEmailConfigAdmin,
@@ -111,6 +112,8 @@ export async function executeRealAdminService(
       return handleNotificationEmailPreviewAdmin(request, env, url);
     case "notification-channels":
       return handleNotificationChannelsAdmin(request, env, url);
+    case "notification-channels/deliveries":
+      return handleNotificationDeliveriesAdmin(request, env, url);
     case "notification-channels/test":
       return handleNotificationChannelTestAdmin(request, env);
     case "notification-rules":

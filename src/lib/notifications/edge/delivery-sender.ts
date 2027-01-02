@@ -121,6 +121,8 @@ async function claim(
       update(schema.notification_deliveries, (columns) => ({
         set: {
           status: "sending",
+          // What the last attempt came to says nothing about this one.
+          result_json: "{}",
           attempts: delivery.attempts + 1,
           lease_token: token,
           lease_until: now + LEASE_SECONDS,

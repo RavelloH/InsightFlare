@@ -7952,6 +7952,28 @@ notificationChannels:
   testWait: "請等一分鐘後再測試此管道"
   enabled: "已啟用"
   disabled: "已停用"
+  records:
+    title: "傳送紀錄"
+    subtitle: "最近的訊息及其結果。"
+    time: "時間"
+    rule: "規則"
+    channel: "管道"
+    result: "結果"
+    statuses:
+      pending: "等待傳送"
+      sending: "傳送中"
+      accepted: "已接受"
+      failed: "失敗"
+      unknown: "結果未知"
+      canceled: "未傳送"
+    reasons:
+      stale: "等待過久"
+      rule_changed: "規則已變更"
+      channel_changed: "管道已變更"
+      out_of_scope: "超出管道可見範圍"
+      recipient_changed: "已不是接收者"
+      not_checked: "無法核對權限"
+      unreadable_settings: "無法讀取已儲存的設定"
   columns:
     name: "名稱"
     platform: "平台"

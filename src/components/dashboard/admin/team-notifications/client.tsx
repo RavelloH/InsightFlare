@@ -50,6 +50,7 @@ import { toast } from "sonner";
 
 import { ChannelDialog } from "@/components/dashboard/admin/notification-channels/channel-dialog";
 import { NotificationChannelsCard } from "@/components/dashboard/admin/notification-channels/channels-card";
+import { DeliveryRecordsCard } from "@/components/dashboard/admin/notification-channels/delivery-records-card";
 import { channelSeesSite } from "@/components/dashboard/admin/notification-channels/model";
 import { useNotificationChannels } from "@/components/dashboard/admin/notification-channels/use-channels";
 import {
@@ -719,15 +720,23 @@ function TeamNotificationsClientContent({
           {messages.notificationChannels.loadFailed}
         </p>
       ) : channels.enabled || channels.channels.length > 0 ? (
-        <NotificationChannelsCard
-          locale={locale}
-          messages={messages}
-          teamId={teamId}
-          sites={sites}
-          channels={channels.channels}
-          enabled={channels.enabled}
-          reload={channels.reload}
-        />
+        <>
+          <NotificationChannelsCard
+            locale={locale}
+            messages={messages}
+            teamId={teamId}
+            sites={sites}
+            channels={channels.channels}
+            enabled={channels.enabled}
+            reload={channels.reload}
+          />
+          <DeliveryRecordsCard
+            locale={locale}
+            messages={messages}
+            userId={currentUserId}
+            teamId={teamId}
+          />
+        </>
       ) : null}
 
       <ResponsiveDialog
