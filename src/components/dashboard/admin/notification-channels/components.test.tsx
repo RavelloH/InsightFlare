@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
-import * as React from "react";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { TooltipProvider } from "@insightflare/ui/tooltip";
@@ -27,12 +26,10 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@insightflare/ui/auto-resizer", () => ({
-  AutoResizer: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
+  AutoResizer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("@insightflare/ui/auto-transition", () => ({
-  AutoTransition: ({ children }: { children: React.ReactNode }) => (
+  AutoTransition: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
 }));
