@@ -700,6 +700,10 @@ export function handleDemoAdminRoutes(
   if (path.includes("/admin/request-observation")) {
     return demoRequestObservationResponse(params);
   }
+  // The demo never sends, so it has no channels to set up.
+  if (path.includes("/admin/notification-channels")) {
+    return { ok: true, data: { enabled: false, channels: [] } };
+  }
   if (path.includes("/admin/notification-rules")) {
     return {
       ok: true,

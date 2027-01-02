@@ -48,6 +48,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { ChannelDialog } from "@/components/dashboard/admin/notification-channels/channel-dialog";
+import { NotificationChannelsCard } from "@/components/dashboard/admin/notification-channels/channels-card";
+import { channelSeesSite } from "@/components/dashboard/admin/notification-channels/model";
+import { useTeamChannels } from "@/components/dashboard/admin/notification-channels/use-channels";
 import {
   ResourceEmptyPreview,
   ResourceEmptyState,
@@ -136,6 +140,17 @@ function TeamNotificationsClientContent({
   const [filterConditionId, setFilterConditionId] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const filterOpenRef = useRef(false);
+  const channels = useTeamChannels(currentUserId, teamId);
+  const channelNames = new Map(
+    channels.channels.map(({ id, name }) => [id, name]),
+  );
+  const [channelOpen, setChannelOpen] = useState(false);
+  // Like the filter editor, a dialog of its own beside the rule form.
+  const channelOpenRef = useRef(false);
+  const showChannelDialog = (open: boolean) => {
+    channelOpenRef.current = open;
+    setChannelOpen(open);
+  };
   const editFilter = (conditionId: string) => {
     filterOpenRef.current = true;
     setFilterConditionId(conditionId);
@@ -228,8 +243,21 @@ function TeamNotificationsClientContent({
       toast.error(copy.pleaseChooseSite);
       return;
     }
-    if (form.recipientKind === "custom" && form.recipientUserIds.length === 0) {
+    if (
+      (form.recipientKind === "custom" && form.recipientUserIds.length === 0) ||
+      (form.recipientKind === "channels" && form.channelIds.length === 0)
+    ) {
       toast.error(copy.pleaseChooseRecipients);
+      return;
+    }
+    if (
+      channels.channels.some(
+        (channel) =>
+          form.channelIds.includes(channel.id) &&
+          !channelSeesSite(channel, form.siteId),
+      )
+    ) {
+      toast.error(copy.channelWithoutSite);
       return;
     }
     const reason = formConditionError(form);
@@ -247,6 +275,8 @@ function TeamNotificationsClientContent({
           : { teamId, ...payload },
       });
       await queryClient.invalidateQueries({ queryKey: rulesQueryKey });
+      // How many rules use each channel has changed with it.
+      void channels.reload();
       setDialogOpen(false);
       toast.success(form.id ? copy.ruleUpdated : copy.ruleCreated);
     } catch (error) {
@@ -290,6 +320,7 @@ function TeamNotificationsClientContent({
         },
       );
       await queryClient.invalidateQueries({ queryKey: rulesQueryKey });
+      void channels.reload();
       toast.success(copy.ruleDeleted);
     } catch {
       toast.error(copy.deleteRuleFailed);
@@ -512,6 +543,7 @@ function TeamNotificationsClientContent({
                               copy,
                               rule.recipient,
                               memberByUserId,
+                              channelNames,
                             )}
                           </TableCell>
                           <TableCell>{scheduleLabel(copy, rule)}</TableCell>
@@ -682,6 +714,22 @@ function TeamNotificationsClientContent({
         </ResponsiveDialogContent>
       </ResponsiveDialog>
 
+      {channels.failed ? (
+        <p className="text-sm text-destructive">
+          {messages.notificationChannels.loadFailed}
+        </p>
+      ) : channels.enabled || channels.channels.length > 0 ? (
+        <NotificationChannelsCard
+          locale={locale}
+          messages={messages}
+          teamId={teamId}
+          sites={sites}
+          channels={channels.channels}
+          enabled={channels.enabled}
+          reload={channels.reload}
+        />
+      ) : null}
+
       <ResponsiveDialog
         open={previewDialogOpen}
         onOpenChange={setPreviewDialogOpen}
@@ -759,6 +807,7 @@ function TeamNotificationsClientContent({
                       copy,
                       previewRule.recipient,
                       memberByUserId,
+                      channelNames,
                     )}
                   </p>
                 </div>
@@ -916,7 +965,9 @@ function TeamNotificationsClientContent({
       <ResponsiveDialog
         open={dialogOpen}
         onOpenChange={(open) => {
-          if (open || !filterOpenRef.current) setDialogOpen(open);
+          if (open || (!filterOpenRef.current && !channelOpenRef.current)) {
+            setDialogOpen(open);
+          }
         }}
       >
         <ResponsiveDialogContent
@@ -943,6 +994,11 @@ function TeamNotificationsClientContent({
               sites={sites}
               members={members}
               currentUserId={currentUserId}
+              channels={channels.channels}
+              channelNames={channelNames}
+              onCreateChannel={
+                channels.enabled ? () => showChannelDialog(true) : undefined
+              }
               onChange={(patch) =>
                 setForm((current) => ({
                   ...current,
@@ -976,6 +1032,26 @@ function TeamNotificationsClientContent({
           </ResponsiveDialogFooter>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
+
+      <ChannelDialog
+        open={channelOpen}
+        onOpenChange={showChannelDialog}
+        locale={locale}
+        messages={messages}
+        teamId={teamId}
+        sites={sites}
+        onSaved={async (channel) => {
+          await channels.reload();
+          setForm((current) =>
+            channelSeesSite(channel, current.siteId)
+              ? {
+                  ...current,
+                  channelIds: [...current.channelIds, channel.id],
+                }
+              : current,
+          );
+        }}
+      />
 
       <GoalFilterDialog
         open={filterOpen}
