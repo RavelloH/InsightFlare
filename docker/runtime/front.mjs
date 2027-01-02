@@ -2,10 +2,15 @@
 // sets on a request. Without the visitor's address all visitors without an ID
 // would count as one, and IP rules and sign-in limits would not work.
 
-/** A socket for both versions gives an IPv4 address as ::ffff:192.0.2.1. */
+/**
+ * workerd gives the visitor's address with the port, which changes with each
+ * connection: 192.0.2.1:50000 or [2001:db8::1]:50000. A socket for both
+ * versions gives an IPv4 address as [::ffff:192.0.2.1]:50000.
+ */
 const plainAddress = (address) =>
   address
-    .replace(/^\[(.*)\]$/, "$1")
+    .replace(/^\[([^\]]*)\](?::\d+)?$/, "$1")
+    .replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, "$1")
     .replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
 
 export default {

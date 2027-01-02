@@ -1,4 +1,4 @@
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 
@@ -15,11 +16,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import {
   canRun,
+  copy,
   load,
   mode,
   open,
   query,
   removeTemporaryDirectories,
+  runtimeFile,
   SECRET,
   start,
   temporaryDirectory,
@@ -137,6 +140,9 @@ describe.runIf(canRun)("front of the application", () => {
   });
 
   it.each([
+    ["192.0.2.1:50000", "192.0.2.1"],
+    ["[::ffff:192.0.2.1]:50000", "192.0.2.1"],
+    ["[2001:db8::1]:50000", "2001:db8::1"],
     ["::ffff:192.0.2.1", "192.0.2.1"],
     ["2001:db8::1", "2001:db8::1"],
     ["[2001:db8::1]", "2001:db8::1"],
@@ -164,6 +170,62 @@ describe.runIf(canRun)("front of the application", () => {
       response(),
     );
     expect(secure.answer.headers.getSetCookie()[0]).toContain("Secure");
+  });
+});
+
+describe.runIf(canRun)("front of the application in workerd", () => {
+  let child: ChildProcess | undefined;
+  afterAll(() => child?.kill("SIGKILL"));
+
+  it("gives the application the address alone", async () => {
+    // The version that Wrangler brings; the image has one of its own.
+    const wrangler = createRequire(import.meta.url).resolve(
+      "wrangler/package.json",
+    );
+    const workerd = createRequire(wrangler)("workerd").default as string;
+    const { everyAddress } = await load("config.mjs");
+    const root = temporaryDirectory();
+    copy(runtimeFile("front.mjs"), path.join(root, "front.mjs"));
+    writeFileSync(
+      path.join(root, "workerd.capnp"),
+      `using Workerd = import "/workerd/workerd.capnp";
+const config :Workerd.Config = (
+  services = [(name = "front", worker = .front), (name = "echo", worker = .echo)],
+  sockets = [(name = "http", address = "${everyAddress()}:0", http = (), service = "front")],
+);
+const front :Workerd.Worker = (
+  compatibilityDate = "2026-03-01",
+  modules = [(name = "front.mjs", esModule = embed "front.mjs")],
+  bindings = [(name = "APP", service = "echo"), (name = "PLACE", json = "{}")],
+);
+const echo :Workerd.Worker = (
+  compatibilityDate = "2026-03-01",
+  modules = [(name = "echo.mjs", esModule = "export default { fetch: (request) => new Response(request.headers.get('cf-connecting-ip')) }")],
+);
+`,
+    );
+    child = spawn(
+      workerd,
+      ["serve", "--control-fd=3", path.join(root, "workerd.capnp")],
+      { stdio: ["ignore", "ignore", "inherit", "pipe"] },
+    );
+    let control = "";
+    child.stdio[3]!.on("data", (chunk: Buffer) => (control += chunk));
+    await until(() => control.includes("\n"), "workerd listens");
+    const { port } = JSON.parse(control.split("\n")[0]) as { port: number };
+
+    const addresses = ["127.0.0.1"];
+    // Not every machine that runs the tests has IPv6.
+    if (
+      existsSync("/proc/net/if_inet6") &&
+      readFileSync("/proc/net/if_inet6", "utf8").includes(`${"0".repeat(31)}1 `)
+    )
+      addresses.push("::1");
+    for (const address of addresses) {
+      const host = address.includes(":") ? `[${address}]` : address;
+      const answer = await fetch(`http://${host}:${port}/`);
+      expect(await answer.text()).toBe(address);
+    }
   });
 });
 
@@ -339,13 +401,15 @@ describe.runIf(canRun)("start", { timeout: 30_000 }, () => {
       ended,
     };
   }
-  const password = (words: string) => /password "([^"]+)"/.exec(words)?.[1];
-
   it("makes a secret and a password once, and keeps both private", async () => {
     const { root, data, env } = prepare();
     const first = await launch(env);
     expect(first.words()).toContain("applied 2 migrations");
-    expect(password(first.words())).toMatch(/^[\w-]{16}$/);
+    const note = path.join(data, "first-password.txt");
+    expect(first.words()).toContain(`password in ${note}`);
+    const password = readFileSync(note, "utf8").trim();
+    expect(password).toMatch(/^[\w-]{16}$/);
+    expect(first.words()).not.toContain(password);
     expect(await first.stop()).toBe(0);
     const { mainSecret } = JSON.parse(
       readFileSync(path.join(data, "secrets.json"), "utf8"),
@@ -363,7 +427,7 @@ describe.runIf(canRun)("start", { timeout: 30_000 }, () => {
       expect(mode(path.join(data, name))).toBe("600");
 
     const second = await launch(env);
-    expect(password(second.words())).toBeUndefined();
+    expect(second.words()).not.toContain("first sign-in");
     await second.stop();
     expect(readFileSync(path.join(root, "seen"), "utf8")).toBe(
       `${mainSecret} 1\n`,

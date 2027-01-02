@@ -9,13 +9,12 @@ in ways that need a new start. Do not keep data in it that you cannot lose.
 From the repository root:
 
 ```bash
-docker compose -f docker/compose.yaml up --build --detach
-docker compose -f docker/compose.yaml logs
+docker compose -f docker/compose.yaml up --build --detach --wait
+docker compose -f docker/compose.yaml exec insightflare cat /data/first-password.txt
 ```
 
-Open <http://localhost:8787>. The first start makes a password for the user
-`admin` and writes it to the log and to `/data/first-password.txt`. Change it
-after signing in.
+Open <http://localhost:8787> and sign in as `admin` with the password that the
+second command shows. The first start made it. Change it after signing in.
 
 Everything is kept on the volume `data`. Removing the container keeps it;
 `docker compose down --volumes` deletes it.

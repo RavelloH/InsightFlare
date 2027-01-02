@@ -30,12 +30,13 @@ import {
 } from "./volume.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+/** What the processes get: the settings, and what this one adds to them. */
 const env = { ...process.env };
-const application = env.INSIGHTFLARE_APPLICATION_DIR || "/app/dist";
-const migrations = env.INSIGHTFLARE_MIGRATIONS_DIR || "/app/migrations";
-const workerd = env.INSIGHTFLARE_WORKERD || "/usr/local/bin/workerd";
-const data = path.resolve(env.INSIGHTFLARE_DATA_DIR || "/data");
-const port = Number(env.PORT || 8787);
+const application = process.env.INSIGHTFLARE_APPLICATION_DIR || "/app/dist";
+const migrations = process.env.INSIGHTFLARE_MIGRATIONS_DIR || "/app/migrations";
+const workerd = process.env.INSIGHTFLARE_WORKERD || "/usr/local/bin/workerd";
+const data = path.resolve(process.env.INSIGHTFLARE_DATA_DIR || "/data");
+const port = Number(process.env.PORT || 8787);
 const run = runDirectory();
 const file = path.join(data, DATABASE);
 
@@ -114,9 +115,10 @@ function prepareFirstPassword(firstStart) {
     return;
   }
   env.BOOTSTRAP_ADMIN_PASSWORD = readFileSync(note, "utf8").trim();
+  // The log may be kept and read elsewhere, so it does not say the password.
   if (firstStart)
     console.log(
-      `[start] first sign-in: user "admin", password "${env.BOOTSTRAP_ADMIN_PASSWORD}". Change it after signing in.`,
+      `[start] first sign-in: user "admin", password in ${note}. Change it after signing in.`,
     );
 }
 

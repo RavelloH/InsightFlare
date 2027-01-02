@@ -51,7 +51,8 @@ function files(directory) {
 }
 
 // A host without IPv6 cannot open the socket that serves both versions.
-const everyAddress = () => (existsSync("/proc/net/if_inet6") ? "*" : "0.0.0.0");
+export const everyAddress = () =>
+  existsSync("/proc/net/if_inet6") ? "*" : "0.0.0.0";
 
 /**
  * @param {{
