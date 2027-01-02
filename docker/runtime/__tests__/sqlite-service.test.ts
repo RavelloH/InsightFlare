@@ -1,6 +1,8 @@
 import type { ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import process from "node:process";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -33,6 +35,8 @@ async function serve(env: Record<string, string> = {}) {
   db.exec(`
     CREATE TABLE teams(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL);
     CREATE TABLE sites(id INTEGER PRIMARY KEY, team INTEGER REFERENCES teams(id));
+    CREATE TABLE visits(visit_id TEXT PRIMARY KEY, path TEXT);
+    INSERT INTO visits VALUES ('v1', '/one'), ('v2', '/two');
   `);
   db.close();
   const child = start("sqlite-service.mjs", [file, socketPath], env);
@@ -92,6 +96,7 @@ async function serve(env: Record<string, string> = {}) {
     child,
     ended,
     file,
+    socketPath,
     ready,
     request,
     send,
@@ -102,6 +107,11 @@ async function serve(env: Record<string, string> = {}) {
 
 const slowRead = (rows: number) =>
   `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${rows}) SELECT count(*) FROM n`;
+/** Counts as a report, because it reads the visits. */
+const slowReport = (rows: number) =>
+  `${slowRead(rows)} WHERE (SELECT count(*) FROM visits) = 2`;
+/** Long enough for a request that was sent before to be at work. */
+const moment = () => new Promise((resolve) => setTimeout(resolve, 200));
 const ENDLESS = 20_000_000_000;
 
 describe.runIf(canRun)("database service", { timeout: 30_000 }, () => {
@@ -314,7 +324,18 @@ describe.runIf(canRun)("database service", { timeout: 30_000 }, () => {
     ).toBeUndefined();
   });
 
-  it("says that it is healthy when both kinds of threads answer", async () => {
+  it("reads a batch of short reads and reports in one go", async () => {
+    const answer = await service.send([
+      { sql: "SELECT 1" },
+      { sql: "SELECT path FROM visits WHERE path > ?", params: ["/p"] },
+    ]);
+    expect(answer.map((part: any) => part.results.rows)).toEqual([
+      [[1]],
+      [["/two"]],
+    ]);
+  });
+
+  it("says that it is healthy when it writes and reads", async () => {
     expect((await service.request("GET", "/health")).status).toBe(200);
   });
 });
@@ -328,28 +349,99 @@ describe.runIf(canRun)(
     });
     afterAll(removeTemporaryDirectories);
 
-    it("lets writes pass while every reader is busy", async () => {
-      const { send, rows } = await serve({ INSIGHTFLARE_DB_READERS: "1" });
-      let busy = true;
-      const report = rows(slowRead(8_000_000)).finally(() => (busy = false));
+    it("lets everything but reports pass while every reader for these is busy", async () => {
+      const { request, rows, send } = await serve({
+        INSIGHTFLARE_DB_READERS: "1",
+      });
+      const report = send({ sql: slowReport(ENDLESS) }).catch(() => null);
+      let waits = true;
+      const next = rows("SELECT count(*) FROM visits").finally(
+        () => (waits = false),
+      );
+      next.catch(() => {});
+      await moment();
       const write = await send({ sql: "INSERT INTO teams VALUES (1, 'a')" });
       expect(write[0].meta.changes).toBe(1);
-      expect(busy).toBe(true);
-      expect(await report).toEqual([[8_000_000]]);
+      // Accounts and settings, twice: the second time the text is known.
+      for (let time = 0; time < 2; time += 1)
+        expect(await rows("SELECT name FROM teams")).toEqual([["a"]]);
+      // What collection asks before it writes.
+      expect(
+        await rows("SELECT path FROM visits WHERE visit_id IN (?, ?)", [
+          "v2",
+          "v3",
+        ]),
+      ).toEqual([["/two"]]);
+      expect((await request("GET", "/health")).status).toBe(200);
+      expect(waits).toBe(true);
+      void report;
     });
 
-    it("gives up a long report in D1's words and serves the next one", async () => {
-      const { errors, rows, send } = await serve({
+    it("reads as many reports at once as it is told to", async () => {
+      const { rows, send } = await serve({ INSIGHTFLARE_DB_READERS: "2" });
+      void send({ sql: slowReport(ENDLESS) }).catch(() => null);
+      await moment();
+      expect(await rows("SELECT count(*) FROM visits")).toEqual([[2]]);
+    });
+
+    it.each([
+      ["report", slowReport(ENDLESS), "SELECT count(*) FROM visits", 2],
+      ["short read", slowRead(ENDLESS), "SELECT 1", 1],
+    ])(
+      "gives up a long %s in D1's words and serves the next one",
+      async (_kind, endless, sql, expected) => {
+        const { errors, rows, send } = await serve({
+          INSIGHTFLARE_DB_READERS: "1",
+          INSIGHTFLARE_DB_TIMEOUT_SECONDS: "1",
+        });
+        expect(await send({ sql: endless })).toEqual({
+          success: false,
+          error:
+            "D1 DB storage operation exceeded timeout which caused object to be reset.",
+        });
+        expect(await rows(sql)).toEqual([[expected]]);
+        expect(errors()).toContain("gave up a statement after 1 s");
+      },
+    );
+
+    it("ends the reports of a caller who has hung up", async () => {
+      const { rows, socketPath } = await serve({
         INSIGHTFLARE_DB_READERS: "1",
-        INSIGHTFLARE_DB_TIMEOUT_SECONDS: "1",
       });
-      expect(await send({ sql: slowRead(ENDLESS) })).toEqual({
+      const calls = [1, 2].map((time) => {
+        const call = http.request({
+          socketPath,
+          method: "POST",
+          path: "/query",
+        });
+        call.on("error", () => {});
+        call.end(JSON.stringify({ sql: slowReport(ENDLESS + time) }));
+        return call;
+      });
+      await moment();
+      for (const call of calls) call.destroy();
+      expect(await rows("SELECT count(*) FROM visits")).toEqual([[2]]);
+    });
+
+    it("replaces a reader that was killed, and tells its caller", async () => {
+      const { child, errors, rows, send } = await serve({
+        INSIGHTFLARE_DB_READERS: "1",
+      });
+      const report = send({ sql: slowReport(ENDLESS) });
+      await moment();
+      const children = readFileSync(
+        `/proc/${child.pid}/task/${child.pid}/children`,
+        "utf8",
+      );
+      for (const pid of children.trim().split(" "))
+        process.kill(Number(pid), "SIGKILL");
+      expect(await report).toEqual({
         success: false,
-        error:
-          "D1 DB storage operation exceeded timeout which caused object to be reset.",
+        error: "The database reader ended.",
       });
-      expect(await rows("SELECT 1")).toEqual([[1]]);
-      expect(errors()).toContain("gave up a statement after 1 s");
+      expect(await rows("SELECT name FROM teams")).toEqual([]);
+      expect(await rows("SELECT count(*) FROM visits")).toEqual([[2]]);
+      expect(errors()).toContain("a reader ended (SIGKILL)");
     });
 
     it("starts anew when a write takes too long, and keeps none of it", async () => {
@@ -370,36 +462,47 @@ describe.runIf(canRun)(
       db.close();
     });
 
-    it("refuses what waits too long, in D1's words", async () => {
-      const { rows, send } = await serve({
-        INSIGHTFLARE_DB_READERS: "1",
-        INSIGHTFLARE_DB_TIMEOUT_SECONDS: "3",
-        INSIGHTFLARE_DB_QUEUE_SECONDS: "1",
-      });
-      const report = send({ sql: slowRead(ENDLESS) });
-      expect(await send({ sql: "SELECT 1" })).toEqual({
-        success: false,
-        error:
-          "D1 DB is overloaded. Requests queued for too long.: SQLITE_BUSY",
-      });
-      await report;
-      expect(await rows("SELECT 1")).toEqual([[1]]);
-    });
+    it.each([
+      ["a report", slowReport, "SELECT path FROM visits", "REPORT_QUEUE"],
+      ["a short read", slowRead, "SELECT 1", "QUEUE"],
+    ])(
+      "refuses %s that waits too long, in D1's words",
+      async (_kind, slow, sql, setting) => {
+        const { rows, send } = await serve({
+          INSIGHTFLARE_DB_READERS: "1",
+          INSIGHTFLARE_DB_TIMEOUT_SECONDS: "3",
+          [`INSIGHTFLARE_DB_${setting}_SECONDS`]: "1",
+        });
+        const before = send({ sql: slow(ENDLESS) });
+        await moment();
+        expect(await send({ sql })).toEqual({
+          success: false,
+          error:
+            "D1 DB is overloaded. Requests queued for too long.: SQLITE_BUSY",
+        });
+        await before;
+        expect((await rows(sql)).length).toBeGreaterThan(0);
+      },
+    );
 
-    it("refuses more when 500 requests wait", async () => {
-      const { send } = await serve({
+    it("refuses more when 500 reports wait", async () => {
+      const { rows, send } = await serve({
         INSIGHTFLARE_DB_READERS: "1",
         INSIGHTFLARE_DB_TIMEOUT_SECONDS: "2",
       });
-      const report = send({ sql: slowRead(ENDLESS) });
-      const answers = await Promise.all(
-        Array.from({ length: 520 }, () => send({ sql: "SELECT 1" })),
+      const report = send({ sql: slowReport(ENDLESS) });
+      await moment();
+      const answers = Promise.all(
+        Array.from({ length: 520 }, () =>
+          send({ sql: "SELECT count(*) FROM visits" }),
+        ),
       );
+      expect(await rows("SELECT 1")).toEqual([[1]]);
       await report;
-      const refused = answers.filter((answer) => !Array.isArray(answer));
-      // The report may itself still be one of those that wait.
-      expect(refused.length).toBeGreaterThanOrEqual(19);
-      expect(refused.length).toBeLessThanOrEqual(21);
+      const refused = (await answers).filter(
+        (answer) => !Array.isArray(answer),
+      );
+      expect(refused).toHaveLength(20);
       expect(refused[0].error).toBe(
         "D1 DB is overloaded. Too many requests queued.: SQLITE_BUSY",
       );
@@ -418,8 +521,10 @@ describe.runIf(canRun)(
     it("does not wait for a report when it is told to stop", async () => {
       const { child, ended, file, send } = await serve();
       await send({ sql: "INSERT INTO teams VALUES (1, 'kept')" });
-      const report = send({ sql: slowRead(ENDLESS) }).catch(() => "no answer");
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      const report = send({ sql: slowReport(ENDLESS) }).catch(
+        () => "no answer",
+      );
+      await moment();
       const asked = performance.now();
       child.kill("SIGTERM");
       await ended;

@@ -1,6 +1,6 @@
-// Container health check: the application answers, both kinds of database
-// threads do their work and the volume has room. On a full disk, collection
-// still answers that all is well while the visits are lost.
+// Container health check: the application answers, the database takes writes and
+// short reads, and the volume has room. On a full disk, collection still answers
+// that all is well while the visits are lost.
 import { statfsSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";

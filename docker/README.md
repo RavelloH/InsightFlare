@@ -31,10 +31,11 @@ Set them in the shell or in a file `docker/.env`, and run `up --detach` again.
 | `INSIGHTFLARE_TRUST_PROXY` | `0` | `1` behind your own HTTPS proxy, see [below](#behind-a-proxy). |
 | `INSIGHTFLARE_CLIENT_IP_HEADER` | `x-forwarded-for` | Header with the visitor's address. Its last entry counts. |
 | `INSIGHTFLARE_ALLOW_PRIVATE_NETWORK` | `0` | `1` lets the application call private addresses. |
-| `INSIGHTFLARE_DB_READERS` | `2` | Reports that can read at the same time. |
-| `INSIGHTFLARE_DB_CACHE_MB` | `64` | Cache of each database thread. |
-| `INSIGHTFLARE_DB_TIMEOUT_SECONDS` | `30` | Longest time for one database request. |
-| `INSIGHTFLARE_DB_QUEUE_SECONDS` | `10` | Longest time a request waits for a free database thread. |
+| `INSIGHTFLARE_DB_READERS` | `2`, or `1` with fewer than 2 processors | Reports that can read at the same time. |
+| `INSIGHTFLARE_DB_CACHE_MB` | `64` | Cache of each part of the database service: one that writes, one for short reads, and one for each report at the same time. |
+| `INSIGHTFLARE_DB_TIMEOUT_SECONDS` | `30` | Longest time for one database request. A report that takes longer is ended. |
+| `INSIGHTFLARE_DB_QUEUE_SECONDS` | `10` | Longest time a write or a short read waits for its turn. |
+| `INSIGHTFLARE_DB_REPORT_QUEUE_SECONDS` | `30` | Longest time a report waits for its turn. |
 | `INSIGHTFLARE_LOGS` | `0` | `1` also logs requests without a problem. |
 
 The application calls public addresses only. Without HTTPS the session cookie is
@@ -142,7 +143,7 @@ docker compose -f docker/compose.yaml run --rm insightflare restore --undo
 
 ## How it works
 
-The image contains the same build as Cloudflare gets. Three processes run as an
+The image contains the same build as Cloudflare gets. Three programs run as an
 unprivileged user:
 
 - `docker/runtime/start.mjs` prepares the volume, applies missing migrations,
@@ -152,7 +153,10 @@ unprivileged user:
   `docker/runtime/config.mjs` writes its configuration.
   `docker/runtime/front.mjs` runs in front and sets the visitor's address.
 - `docker/runtime/sqlite-service.mjs` answers the D1 binding from an ordinary
-  SQLite file, with one thread that writes and several that read.
+  SQLite file. One thread writes. Processes read: one for short requests, like
+  those of a sign-in, and others for the reports, which have a lower priority.
+  `docker/runtime/readers.mjs` tells them apart by the tables that SQLite says a
+  statement reads. A new table has to be added there.
 
 `docker/runtime/backup.mjs` and `restore.mjs` are the two commands. The Durable
 Objects and the main database both count what was handed over, so a backup has to
@@ -200,8 +204,8 @@ pnpm test:e2e --self-hosted insightflare
 - Backups are not made on a schedule and not sent to other storage.
 - Smart Index does not build indexes, because SQLite does not report how many
   rows a query read.
-- Long reports share their threads with short requests, so that on a small
-  server with a large database a page can wait for another page's reports.
+- On a small server with a large database, reports wait for each other. Leaving
+  a page does not end the reports that it has asked for.
 - Where Docker hides the sender, as Docker Desktop can, every visitor has the
   address of Docker's gateway. Visitors without an ID then count as one.
 

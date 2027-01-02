@@ -1,11 +1,17 @@
 // The database of the Docker build: serves the HTTP protocol of workerd's D1
 // binding (POST /query and /execute) from an ordinary SQLite file.
 //
-// One thread writes; several read. In WAL mode they do not wait for each other,
-// so a slow report cannot hold up collection. A thread runs one request at a
-// time and each request is one transaction, as in D1.
+// A thread writes and processes read. In WAL mode they do not wait for each
+// other, so a slow report cannot hold up collection. Short reads have a process
+// of their own, so that it cannot hold up a sign-in either. Each of them runs
+// one request at a time and each request is one transaction, as in D1.
+//
+// Readers are processes because nothing else can end a statement of SQLite from
+// outside: a thread would go on with a report that was given up.
+import { fork } from "node:child_process";
 import { rmSync } from "node:fs";
 import { createServer } from "node:http";
+import os from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
@@ -15,17 +21,22 @@ import {
   workerData,
 } from "node:worker_threads";
 
+import { findsRowsByKey, processors, SHORT_TABLES } from "./readers.mjs";
+
 const BOOKMARK = "x-cf-d1-session-commit-token";
 // D1's own words: the application recognises them and repeats small reads.
 const QUEUED_TOO_LONG =
   "D1 DB is overloaded. Requests queued for too long.: SQLITE_BUSY";
 const QUEUE_FULL =
   "D1 DB is overloaded. Too many requests queued.: SQLITE_BUSY";
+const NOBODY_WAITS = "The request was given up.";
 const TIMED_OUT =
   "D1 DB storage operation exceeded timeout which caused object to be reset.";
+const READER = "--reader";
 
-if (isMainThread) await serve();
-else await runThread();
+if (!isMainThread) await work(workerData, parentPort);
+else if (process.argv[2] === READER) await read();
+else await serve();
 
 function setting(name, fallback, min, max) {
   const text = process.env[name]?.trim();
@@ -41,56 +52,87 @@ function setting(name, fallback, min, max) {
 async function serve() {
   const [file, socket] = process.argv.slice(2);
   const cacheMb = setting("INSIGHTFLARE_DB_CACHE_MB", 64, 1, 65_536);
-  const readers = setting("INSIGHTFLARE_DB_READERS", 2, 1, 64);
+  const reports = setting(
+    "INSIGHTFLARE_DB_READERS",
+    processors() < 2 ? 1 : 2,
+    1,
+    64,
+  );
   const timeoutMs =
     setting("INSIGHTFLARE_DB_TIMEOUT_SECONDS", 30, 1, 3_600) * 1_000;
   const queueMs =
     setting("INSIGHTFLARE_DB_QUEUE_SECONDS", 10, 1, 3_600) * 1_000;
+  const reportQueueMs =
+    setting("INSIGHTFLARE_DB_REPORT_QUEUE_SECONDS", 30, 1, 3_600) * 1_000;
   const maxQueued = 500;
-  const maxAbandoned = 4;
 
-  let abandoned = 0;
   let calls = 0;
 
-  function pool(write, size) {
+  /** @param {"write" | "short" | "report"} kind */
+  function pool(kind, size, waitMs) {
+    const write = kind === "write";
     const queue = [];
     const idle = [];
     const threads = new Set();
 
     async function add() {
-      const worker = new Worker(fileURLToPath(import.meta.url), {
-        workerData: { file, write, cacheMb },
-      });
+      const self = fileURLToPath(import.meta.url);
+      const worker = write
+        ? new Worker(self, { workerData: { file, kind, cacheMb } })
+        : fork(self, [READER, file, kind, String(cacheMb)], {
+            serialization: "advanced",
+          });
       const thread = { worker, job: null };
       threads.add(thread);
       await new Promise((resolve, reject) => {
         worker.once("message", resolve);
         worker.once("error", reject);
+        worker.once("exit", () =>
+          reject(new Error(`The worker "${kind}" ended while it started.`)),
+        );
       });
       worker.on("error", (error) => {
+        // Of a reader, this only says early that it has ended.
+        if (!write) return;
         // SQLite recovers a half-written file when it is opened again, so a
         // fresh process is the safe answer to a broken thread.
         console.error("[database] a thread failed", error);
         leave(1);
       });
       worker.on("message", (answer) => {
-        const { job } = thread;
-        thread.job = null;
-        if (job) {
-          clearTimeout(job.timer);
-          job.resolve(answer);
-        } else {
-          // Its request was given up and another thread has taken its place.
-          abandoned -= 1;
-          threads.delete(thread);
-          void worker.terminate();
-          return;
-        }
+        if (thread.stopped) return;
+        finish(thread, answer);
         idle.push(thread);
         next();
       });
+      // A reader was stopped below, or needed more memory than there is.
+      worker.on("exit", (code, signal) => {
+        if (!thread.stopped)
+          console.error(`[database] a reader ended (${signal ?? code})`);
+        finish(thread, failure("The database reader ended."));
+        threads.delete(thread);
+        if (idle.includes(thread)) idle.splice(idle.indexOf(thread), 1);
+        add().catch((error) => {
+          console.error("[database] cannot start a reader", error);
+          leave(1);
+        });
+      });
       idle.push(thread);
       next();
+    }
+
+    function finish(thread, answer) {
+      const { job } = thread;
+      thread.job = null;
+      if (!job) return;
+      clearTimeout(job.timer);
+      job.resolve(answer);
+    }
+
+    /** The exit brings a new reader. */
+    function stop(thread) {
+      thread.stopped = true;
+      thread.worker.kill("SIGKILL");
     }
 
     function next() {
@@ -100,33 +142,37 @@ async function serve() {
         const thread = idle.pop();
         thread.job = job;
         job.timer = setTimeout(() => giveUp(thread), timeoutMs);
-        thread.worker.postMessage(job.request);
+        if (write) thread.worker.postMessage(job.request);
+        else thread.worker.send(job.request);
       }
     }
 
-    // SQLite cannot be interrupted from here. The caller gets an error now, the
-    // thread goes once its statement ends, and a new one serves the queue.
     function giveUp(thread) {
-      const { job } = thread;
-      thread.job = null;
-      abandoned += 1;
       console.error(
         `[database] gave up a statement after ${timeoutMs / 1_000} s`,
       );
-      job.resolve(failure(TIMED_OUT));
-      if (write || abandoned > maxAbandoned) return leave(1);
-      void add();
+      if (write) return leave(1);
+      finish(thread, failure(TIMED_OUT));
+      stop(thread);
     }
 
-    function run(request) {
+    /** @param {import("node:http").ServerResponse} [client] who may hang up */
+    function run(request, client) {
+      if (client?.destroyed) return failure(NOBODY_WAITS);
       if (queue.length >= maxQueued) return failure(QUEUE_FULL);
       return new Promise((resolve) => {
         const job = { request, resolve };
-        job.timer = setTimeout(() => {
+        const unqueue = (answer) => {
           queue.splice(queue.indexOf(job), 1);
-          resolve(failure(QUEUED_TOO_LONG));
-        }, queueMs);
+          clearTimeout(job.timer);
+          resolve(answer);
+        };
+        job.timer = setTimeout(() => unqueue(failure(QUEUED_TOO_LONG)), waitMs);
         queue.push(job);
+        client?.once("close", () => {
+          if (queue.includes(job)) unqueue(failure(NOBODY_WAITS));
+          for (const thread of threads) if (thread.job === job) stop(thread);
+        });
         next();
       });
     }
@@ -135,26 +181,48 @@ async function serve() {
       run,
       start: () => Promise.all(Array.from({ length: size }, add)),
       busy: () => [...threads].some(({ job }) => job),
+      end: () => threads.forEach(stop),
     };
   }
 
-  const writer = pool(true, 1);
-  const reader = pool(false, readers);
+  const writer = pool("write", 1, queueMs);
+  const short = pool("short", 1, queueMs);
+  const report = pool("report", reports, reportQueueMs);
 
   /**
-   * process.exit() waits for every thread, also for one that is in the middle
-   * of a statement. Ending at once is safe: an unfinished write is undone when
-   * the file is opened again.
+   * process.exit() waits for the writer, also in the middle of a statement.
+   * Ending at once is safe: an unfinished write is undone when the file is
+   * opened again.
    */
   function leave(code) {
-    if (abandoned > 0 || writer.busy() || reader.busy())
-      process.kill(process.pid, "SIGKILL");
+    short.end();
+    report.end();
+    if (writer.busy()) process.kill(process.pid, "SIGKILL");
     else process.exit(code);
+  }
+
+  /**
+   * Only SQLite can tell which tables a statement reads, and only by compiling
+   * it. The process for short reads does that with each text that is new, and
+   * hands back what is a report. These are the texts that it handed back.
+   */
+  const knownReports = new Set();
+  async function readOnly(job, client) {
+    if (!job.queries.some(({ sql }) => knownReports.has(sql))) {
+      const answer = await short.run(job);
+      if (!answer.reports) return answer;
+      for (const sql of answer.reports) {
+        if (knownReports.size >= 500)
+          knownReports.delete(knownReports.values().next().value);
+        knownReports.add(sql);
+      }
+    }
+    return report.run(job, client);
   }
 
   // The writer creates the files that a read-only connection expects to find.
   await writer.start();
-  await reader.start();
+  await Promise.all([short.start(), report.start()]);
 
   const server = createServer((request, response) => {
     const chunks = [];
@@ -164,10 +232,8 @@ async function serve() {
       let answer;
       if (request.method === "GET" && url.pathname === "/health") {
         const probe = { queries: [{ sql: "SELECT 1" }], columns: true };
-        const checks = await Promise.all([
-          writer.run(probe),
-          reader.run(probe),
-        ]);
+        // Not the reports: being busy with long ones is no fault.
+        const checks = await Promise.all([writer.run(probe), short.run(probe)]);
         answer = checks.find(({ ok }) => !ok) ?? checks[0];
         response.statusCode = answer.ok ? 200 : 503;
       } else if (
@@ -181,9 +247,9 @@ async function serve() {
             columns:
               url.searchParams.get("resultsFormat") === "ROWS_AND_COLUMNS",
           };
-          const readOnly = job.queries.every(({ sql }) => onlyReads(sql));
-          answer = await (readOnly ? reader : writer).run(job);
-          if (readOnly && answer.readonly) answer = await writer.run(job);
+          if (job.queries.every(({ sql }) => onlyReads(sql)))
+            answer = await readOnly(job, response);
+          if (!answer || answer.readonly) answer = await writer.run(job);
         } catch (error) {
           answer = failure(String(error?.message ?? error));
         }
@@ -210,7 +276,7 @@ async function serve() {
   });
   process.send?.("ready");
   console.log(
-    `[database] serving with 1 writer and ${readers} readers, ${cacheMb} MB of cache each`,
+    `[database] serving with 1 writer, 1 reader for short requests and ${reports} for reports, ${cacheMb} MB of cache each`,
   );
 
   let stopping = false;
@@ -258,7 +324,23 @@ function hasSeveralStatements(sql) {
   return false;
 }
 
-async function runThread() {
+async function read() {
+  const [file, kind, cacheMb] = process.argv.slice(3);
+  // The service is gone, and with it whoever waited for an answer.
+  process.on("disconnect", () => process.exit());
+  // Where processors are short, everything else goes before a report.
+  if (kind === "report")
+    os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
+  await work(
+    { file, kind, cacheMb: Number(cacheMb) },
+    {
+      on: (event, listener) => process.on(event, listener),
+      postMessage: (message) => process.send(message),
+    },
+  );
+}
+
+async function work({ file, kind, cacheMb }, port) {
   const { DatabaseSync, constants } = await import("node:sqlite");
   const codes = Object.fromEntries(
     // Primary result codes, which node:sqlite reports as numbers only.
@@ -266,7 +348,7 @@ async function runThread() {
       .split(" ")
       .map((name, index) => [index + 1, `SQLITE_${name}`]),
   );
-  const { file, write, cacheMb } = workerData;
+  const write = kind === "write";
   const db = new DatabaseSync(file, { readOnly: !write, timeout: 5_000 });
   db.exec(`PRAGMA cache_size = -${cacheMb * 1_024}`);
   if (write)
@@ -274,12 +356,16 @@ async function runThread() {
     db.exec(
       "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA journal_size_limit = 67108864",
     );
-  // What D1 refuses too: a statement must not reach other files.
-  db.setAuthorizer((action) =>
-    action === constants.SQLITE_ATTACH || action === constants.SQLITE_DETACH
+  // SQLite asks for each table that a statement reads while it compiles it.
+  const tables = new Set();
+  db.setAuthorizer((action, name) => {
+    if (action === constants.SQLITE_READ) tables.add(name);
+    // What D1 refuses too: a statement must not reach other files.
+    return action === constants.SQLITE_ATTACH ||
+      action === constants.SQLITE_DETACH
       ? constants.SQLITE_DENY
-      : constants.SQLITE_OK,
-  );
+      : constants.SQLITE_OK;
+  });
 
   const statements = new Map();
   const counters = db.prepare(
@@ -289,6 +375,7 @@ async function runThread() {
   const fileSize = db.prepare(
     "SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size",
   );
+  const isTable = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?");
 
   function prepare(sql) {
     let statement = statements.get(sql);
@@ -307,6 +394,31 @@ async function runThread() {
     return statement;
   }
 
+  // JSON turns a blob into a list of its bytes, in both directions.
+  const valuesOf = (params) =>
+    (params ?? []).map((value) =>
+      Array.isArray(value) ? Uint8Array.from(value) : value,
+    );
+
+  function isReport({ sql, params }) {
+    if (statements.has(sql)) return false;
+    if (hasSeveralStatements(sql)) return true;
+    try {
+      tables.clear();
+      prepare(sql);
+      const short = [...tables].every(
+        // Names of WITH and functions of SQLite, like json_each, are there too.
+        (name) => SHORT_TABLES.has(name) || !isTable.get(name),
+      );
+      if (short || findsRowsByKey(db, sql, valuesOf(params))) return false;
+      statements.delete(sql);
+      return true;
+    } catch {
+      // Running it will say what is wrong with it.
+      return true;
+    }
+  }
+
   function run({ sql, params }, columns) {
     const started = performance.now();
     const before = write ? counters.get() : null;
@@ -318,10 +430,7 @@ async function runThread() {
       );
     if (script) db.exec(sql);
     const statement = script ? null : prepare(sql);
-    // JSON turns a blob into a list of its bytes, in both directions.
-    const values = (params ?? []).map((value) =>
-      Array.isArray(value) ? Uint8Array.from(value) : value,
-    );
+    const values = valuesOf(params);
     const names = statement?.columns().map(({ name }) => name) ?? [];
     let rows = [];
     if (names.length === 0) {
@@ -368,11 +477,15 @@ async function runThread() {
     };
   }
 
-  parentPort.on("message", ({ queries, columns, close }) => {
+  port.on("message", ({ queries, columns, close }) => {
     if (close) {
       db.close();
-      parentPort.postMessage({ ok: true, text: "" });
+      port.postMessage({ ok: true, text: "" });
       return;
+    }
+    if (kind === "short") {
+      const reports = queries.filter(isReport).map(({ sql }) => sql);
+      if (reports.length > 0) return port.postMessage({ reports });
     }
     let answer;
     try {
@@ -394,7 +507,7 @@ async function runThread() {
         readonly: code === "SQLITE_READONLY",
       };
     }
-    parentPort.postMessage(answer);
+    port.postMessage(answer);
   });
-  parentPort.postMessage("ready");
+  port.postMessage("ready");
 }
