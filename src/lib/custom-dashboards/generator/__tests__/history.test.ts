@@ -207,6 +207,8 @@ describe("what a link event shows", () => {
       "/country_地区",
       "/countryISOCode",
       "/countryISO2",
+      "/country_of_origin",
+      "/countryOfOrigin",
       "/country/countryCode",
     ])
       expect(isCountry(path), path).toBe(true);
@@ -224,6 +226,7 @@ describe("what a link event shows", () => {
       "/country_省份",
       "/country_语言",
       "/country/countryState",
+      "/country_of_origin_state",
     ])
       expect(isCountry(path), path).toBe(false);
   });

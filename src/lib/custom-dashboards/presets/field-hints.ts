@@ -96,7 +96,7 @@ export const isGrade = (path: string) =>
 /** A country, and after it only what still is about the country: codes of other
  * things in one, such as its states, look the same. */
 const COUNTRY =
-  /(?:(?<![a-z])(?:country|countries|nation)|国家|國家|国|國)(?:[^\p{L}\p{N}]|iso|codes?|alpha|[23]|id|name|region|或|地区|地區|地域|代码|代碼|编码|編碼|名称|名稱|名|コード)*$/u;
+  /(?:(?<![a-z])(?:country|countries|nation)|国家|國家|国|國)(?:[^\p{L}\p{N}]|iso|codes?|alpha|[23]|id|name|region|of[^\p{L}\p{N}]*(?:origin|residence|birth)|或|地区|地區|地域|代码|代碼|编码|編碼|名称|名稱|名|コード)*$/u;
 /** Where something is, if its values are codes of countries as well. */
 export const isCountry = (path: string) =>
   COUNTRY.test(
