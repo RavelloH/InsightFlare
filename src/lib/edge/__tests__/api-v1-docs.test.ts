@@ -118,7 +118,7 @@ describe("api v1 public docs", () => {
       ["202", 1, 0],
     ] as const) {
       expect(
-        op.responses?.[status].content?.["application/json"].example,
+        op.responses?.[status].content?.["application/json"]?.example,
       ).toMatchObject({
         data: {
           accepted: newCount,
