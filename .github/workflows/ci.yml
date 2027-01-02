@@ -331,12 +331,19 @@ jobs:
         run: docker build -f docker/Dockerfile -t insightflare:new .
       - name: Start it with an empty volume and use it
         run: node scripts/docker-image-smoke.mjs insightflare:new
-      # The first parent of the merge commit is main.
+      # The first parent of the merge commit is main. Should its image not build,
+      # the repair still has to pass.
       - name: Build the image of main
+        id: main-image
+        continue-on-error: true
         run: |
           git worktree add --detach "$RUNNER_TEMP/main" HEAD^1
           docker build -f "$RUNNER_TEMP/main/docker/Dockerfile" -t insightflare:main "$RUNNER_TEMP/main"
+      - name: Say that the upgrade is not checked
+        if: steps.main-image.outcome == 'failure'
+        run: echo "::warning::The upgrade was not checked, because the image of main does not build."
       - name: Let it take over a volume of main
+        if: steps.main-image.outcome == 'success'
         run: node scripts/docker-image-smoke.mjs insightflare:new insightflare:main
 
   docker-e2e:

@@ -28,6 +28,11 @@ jobs:
       startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # One after the other, so that an older release does not overwrite the
+    # shared tags of a newer one.
+    concurrency:
+      group: docker-publish
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
