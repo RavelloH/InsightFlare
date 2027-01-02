@@ -21,7 +21,11 @@ export interface ChannelField {
     | "to"
     | "server"
     | "topic"
-    | "token";
+    | "token"
+    | "deviceKey"
+    | "sendKey"
+    | "key"
+    | "tag";
   optional?: boolean;
   secret?: boolean;
   placeholder?: string;
@@ -60,6 +64,52 @@ export const CHANNEL_FIELDS: Record<
     { key: "server", optional: true, placeholder: "https://ntfy.sh" },
     { key: "topic", secret: true },
     { key: "token", secret: true, optional: true },
+  ],
+  bark: [
+    { key: "server", optional: true, placeholder: "https://api.day.app" },
+    { key: "deviceKey", secret: true },
+  ],
+  serverchan: [
+    { key: "sendKey", secret: true, placeholder: "SCT… / sctp… / scx-…" },
+  ],
+  feishu: [
+    {
+      key: "url",
+      secret: true,
+      placeholder: "https://open.feishu.cn/open-apis/bot/v2/hook/…",
+    },
+    { key: "signingSecret", secret: true, optional: true },
+  ],
+  lark: [
+    {
+      key: "url",
+      secret: true,
+      placeholder: "https://open.larksuite.com/open-apis/bot/v2/hook/…",
+    },
+    { key: "signingSecret", secret: true, optional: true },
+  ],
+  wecom: [
+    {
+      key: "url",
+      secret: true,
+      placeholder: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…",
+    },
+  ],
+  teams: [
+    {
+      key: "url",
+      secret: true,
+      placeholder: "https://….environment.api.powerplatform.com/…",
+    },
+  ],
+  gotify: [
+    { key: "server", placeholder: "https://gotify.example.com" },
+    { key: "token", secret: true },
+  ],
+  apprise: [
+    { key: "server", placeholder: "https://apprise.example.com" },
+    { key: "key", secret: true },
+    { key: "tag", optional: true },
   ],
 };
 
