@@ -36,6 +36,13 @@ const FIELD_BY_DIMENSION: Readonly<
   channel: "traffic.channel",
   referrer: "referrer.domain",
   campaign: "utm.campaign",
+  utmSource: "utm.source",
+  utmMedium: "utm.medium",
+  utmContent: "utm.content",
+  utmTerm: "utm.term",
+  entryPage: "session.entryPath",
+  purchasePage: "page.path",
+  hostname: "page.hostname",
   country: "geo.country",
   device: "client.deviceType",
 };
