@@ -50,6 +50,7 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/events-summary";
 import { queryFilterValuesPageFromD1 } from "@/lib/edge/analytics/providers/d1/internal/filter-values";
 import {
+  onOrAfterRetention,
   parseRetentionGranularity,
   queryRetentionFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/journey-retention";
@@ -888,21 +889,26 @@ export function registerSiteContractProviders(
       "retention",
       typedQueryProviderFor("retention", async (input) => {
         const request = input;
-        return {
-          value: await queryRetentionFromD1(
-            options.env,
-            options.siteId,
-            timeWindow(request.time),
-            request.filters ?? EMPTY_FILTER_DOCUMENT,
-            parseRetentionGranularity(
-              stringField(request, "granularity", "week"),
-            ),
-            {
-              startEvent: request.startEvent,
-              returnEvent: request.returnEvent,
-              breakdown: request.breakdown,
-            },
+        const report = await queryRetentionFromD1(
+          options.env,
+          options.siteId,
+          timeWindow(request.time),
+          request.filters ?? EMPTY_FILTER_DOCUMENT,
+          parseRetentionGranularity(
+            stringField(request, "granularity", "week"),
           ),
+          {
+            startEvent: request.startEvent,
+            returnEvent: request.returnEvent,
+            breakdown: request.breakdown,
+            countBy: request.countBy,
+          },
+        );
+        return {
+          value:
+            request.calculation === "onOrAfter"
+              ? onOrAfterRetention(report)
+              : report,
         };
       }),
     )

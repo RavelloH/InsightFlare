@@ -679,6 +679,11 @@ export const queryDetails = {
   retention: {
     parameters: {
       granularity: "day/week/month; default day. Range at most 90 days.",
+      startEvent:
+        "Event key (custom:<name> or system:<name>) that puts a visitor in a cohort. Without startEvent and returnEvent, cohorts come from page visits; with only one, the other is any event.",
+      returnEvent: "Event key that counts as a return.",
+      calculation:
+        "exact (default) counts a return in the period; onOrAfter counts one in the period or later, up to the end of the range, so earlier cohorts are followed longer.",
     },
     resultFields: {
       "data.granularity": "Cohort interval.",

@@ -45,6 +45,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
 import { buildRetentionCsv } from "./export";
+import { retentionIdentityNotice } from "./identity";
 import {
   buildRetentionComparisonViewModel,
   buildRetentionSegmentViewModel,
@@ -55,6 +56,7 @@ import {
   RetentionBehaviorBar,
   RetentionBreakdownSelect,
   RetentionCalculationSelect,
+  RetentionCountBySelect,
 } from "./retention-behavior-bar";
 import {
   type ListedRetentionCell,
@@ -94,6 +96,8 @@ export function RetentionClientPage({
       breakdownParam === "device")
       ? breakdownParam
       : "";
+  const countBy =
+    privateView && searchParams.get("countBy") === "user" ? "user" : "";
   // Rows are values rather than dates with a breakdown, which has no
   // counterpart in another period.
   const comparisonQuery = breakdown ? null : requestedComparison;
@@ -168,6 +172,7 @@ export function RetentionClientPage({
       startEvent,
       returnEvent,
       breakdown,
+      countBy,
       filtersKey,
       comparisonQuery?.mode ?? "none",
       comparisonQuery?.window.from ?? null,
@@ -181,6 +186,7 @@ export function RetentionClientPage({
         startEvent,
         returnEvent,
         breakdown,
+        countBy,
         signal,
       };
       const currentRequest = fetchRetention(
@@ -263,13 +269,22 @@ export function RetentionClientPage({
     timeWindow,
     viewModel,
   ]);
+  // User IDs do not rotate, so only visitor counting needs the warning.
+  const identity = countBy ? undefined : currentData?.visitorIdentity;
+  const identityNotice = retentionIdentityNotice(identity, granularity, labels);
   const segments = currentData?.segments;
   const segmentViewModel = useMemo(() => {
     if (!breakdown || !segments) return null;
     return buildRetentionSegmentViewModel(
       viewModel,
       segments.map((segment) => ({
-        label: retentionSegmentLabel(breakdown, segment, locale, messages),
+        label: retentionSegmentLabel(
+          breakdown,
+          segment,
+          locale,
+          messages,
+          identity,
+        ),
         viewModel: buildRetentionViewModel(
           { ok: true, granularity, cohorts: segment.cohorts },
           locale,
@@ -291,6 +306,7 @@ export function RetentionClientPage({
     granularity,
     timeWindow,
     calculation,
+    identity,
   ]);
   /** What the chart and the matrix list: dates, or breakdown values. */
   const rowViewModel = segmentViewModel ?? viewModel;
@@ -309,6 +325,7 @@ export function RetentionClientPage({
         ...(calculation === "onOrAfter" ? { onOrAfter: true } : {}),
         ...(startEvent ? { startEvent } : {}),
         ...(returnEvent ? { returnEvent } : {}),
+        ...(countBy ? { countBy } : {}),
       },
       cohortLabel: cohort.label,
       size: cohort.size,
@@ -415,6 +432,13 @@ export function RetentionClientPage({
                 }}
               />
             ) : null}
+            {privateView ? (
+              <RetentionCountBySelect
+                labels={labels}
+                value={countBy}
+                onChange={(value) => setParam("countBy", value)}
+              />
+            ) : null}
             <RetentionCalculationSelect
               labels={labels}
               value={calculation}
@@ -425,6 +449,10 @@ export function RetentionClientPage({
           </>
         }
       />
+
+      {identityNotice && !resolvedLoading ? (
+        <p className="text-sm text-muted-foreground">{identityNotice}</p>
+      ) : null}
 
       {resolvedLoading || (!error && !isEmpty) ? (
         <MetricSummaryGrid
@@ -526,7 +554,7 @@ export function RetentionClientPage({
           ) : (
             <RetentionStateCard
               title={labels.empty}
-              subtitle={labels.emptyHint}
+              subtitle={countBy ? labels.emptyUserHint : labels.emptyHint}
               icon={RiRepeat2Line}
             />
           )}

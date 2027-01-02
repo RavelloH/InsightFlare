@@ -173,6 +173,8 @@ export interface RetentionData {
   ok: boolean;
   granularity: string;
   cohorts: RetentionCohortData[];
+  /** How long the site's visitor IDs last. */
+  visitorIdentity?: "persistent" | "dailyEu" | "daily";
   /** Present with a breakdown, largest value first. */
   segments?: Array<{
     value: string;

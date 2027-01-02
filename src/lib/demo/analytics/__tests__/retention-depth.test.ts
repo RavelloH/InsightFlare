@@ -82,6 +82,30 @@ describe("demo retention breakdown and cell visitors", () => {
     }
   });
 
+  it("counts identified people alone by user ID", () => {
+    const everyone = report(PARAMS).cohorts;
+    const users = report({ ...PARAMS, countBy: "user" }).cohorts;
+    const total = (cohorts: Cohort[]) =>
+      cohorts.reduce((sum, cohort) => sum + cohort.size, 0);
+    expect(total(users)).toBeLessThan(total(everyone));
+    for (const events of eventChoices()) {
+      const [cohort] = report({
+        ...PARAMS,
+        ...events,
+        countBy: "user",
+      }).cohorts;
+      if (!cohort) continue;
+      demoRetentionMembers(SITE, {
+        ...PARAMS,
+        ...events,
+        countBy: "user",
+        retentionCohort: cohort.bucket,
+        retentionPeriod: 0,
+        analysisOutcome: "returned",
+      });
+    }
+  });
+
   it("lists only the visitors of the cell", () => {
     const [cohort] = report(PARAMS).cohorts;
     const params = {

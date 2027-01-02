@@ -38,6 +38,8 @@ export type JourneyAnalysisContext =
       readonly outcome: "returned" | "notReturned";
       /** A return in the period or any later one. */
       readonly onOrAfter?: boolean;
+      /** The report counted user IDs; this lists their visitors. */
+      readonly countBy?: "user";
       readonly startEvent?: string;
       readonly returnEvent?: string;
     };

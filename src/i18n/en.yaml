@@ -2404,6 +2404,13 @@ retention:
   cellReturned: "Returned"
   cellNotReturned: "Did not return"
   cellNotReturnedYet: "Not returned yet"
+  countBy: 'Identity'
+  countByVisitor: 'By visitor'
+  countByUser: 'By signed-in user'
+  emptyUserHint: 'Only records with a user ID count. Send one with identify().'
+  identityDaily: 'Visitor IDs on this site change daily (weak tracking), so a return on a later day is not recognised. Counting by signed-in user is not affected.'
+  identityDailyEu: 'Visitor IDs of EU visitors change daily (smart tracking), so their returns on later days are not recognised and lower the rates. Filter geo.isEU to false to leave them out.'
+  dailyIdMark: '(daily ID)'
 geo:
   title: Location Analysis
   subtitle: Analyze traffic performance by location.

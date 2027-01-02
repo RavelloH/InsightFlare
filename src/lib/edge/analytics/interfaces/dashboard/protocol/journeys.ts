@@ -50,8 +50,11 @@ function parseRetentionCell(url: URL): JourneyAnalysisContext | null {
   if (!Number.isSafeInteger(period) || period < 0) return null;
   for (const key of [startEvent, returnEvent])
     if (key !== undefined && !parseEventKey(key)) return null;
+  const countBy = read("countBy");
+  if (countBy !== undefined && countBy !== "user") return null;
   return {
     type: "retention",
+    ...(countBy ? { countBy } : {}),
     granularity,
     cohort,
     period,
