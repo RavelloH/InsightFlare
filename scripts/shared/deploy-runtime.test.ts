@@ -134,37 +134,59 @@ describe("parseCommonOptions", () => {
     expect(pinned.INSIGHTFLARE_ENV).toBe("canary");
   });
 
-  it("rejects valued boolean flags in hasFlag and parseCommonOptions while preserving bare flags and valued string options", () => {
+  it("rejects valued boolean flags (equals and separated) in hasFlag and parseCommonOptions while preserving bare flags and valued string options", () => {
     expect(hasFlag(["--dry-run"], "dry-run")).toBe(true);
+    expect(hasFlag(["--dry-run", "--target", "cf"], "dry-run")).toBe(true);
     expect(hasFlag(["--target", "cf"], "dry-run")).toBe(false);
     expect(hasFlag(["--skip-packages"], "skip-packages")).toBe(true);
+    expect(
+      hasFlag(["--skip-packages", "--target", "cf"], "skip-packages"),
+    ).toBe(true);
 
-    for (const [flag, arg] of [
-      ["dry-run", "--dry-run=true"],
-      ["dry-run", "--dry-run=false"],
-      ["dry-run", "--dry-run="],
-      ["allow-remote", "--allow-remote=true"],
-      ["skip-prebuild", "--skip-prebuild=true"],
-      ["skip-sdk", "--skip-sdk=false"],
-      ["skip-packages", "--skip-packages=true"],
+    for (const [flag, args] of [
+      ["dry-run", ["--dry-run=true"]],
+      ["dry-run", ["--dry-run=false"]],
+      ["dry-run", ["--dry-run="]],
+      ["dry-run", ["--dry-run", "true"]],
+      ["dry-run", ["--dry-run", "false"]],
+      ["dry-run", ["--dry-run", "FALSE"]],
+      ["allow-remote", ["--allow-remote=true"]],
+      ["allow-remote", ["--allow-remote=false"]],
+      ["allow-remote", ["--allow-remote", "true"]],
+      ["allow-remote", ["--allow-remote", "false"]],
+      ["allow-remote", ["--allow-remote", "0"]],
+      ["allow-remote", ["--allow-remote", ""]],
+      ["skip-prebuild", ["--skip-prebuild=true"]],
+      ["skip-prebuild", ["--skip-prebuild", "false"]],
+      ["skip-sdk", ["--skip-sdk=false"]],
+      ["skip-sdk", ["--skip-sdk", "true"]],
+      ["skip-packages", ["--skip-packages=true"]],
+      ["skip-packages", ["--skip-packages", "false"]],
     ] as const) {
-      expect(() => hasFlag([arg], flag)).toThrow(
+      expect(() => hasFlag([...args], flag)).toThrow(
         `Use --${flag} without a value`,
       );
-      expect(() => hasFlag([`--${flag}`, arg], flag)).toThrow(
+      expect(() => hasFlag([`--${flag}`, ...args], flag)).toThrow(
         `Use --${flag} without a value`,
       );
     }
 
-    for (const [flag, arg] of [
-      ["dry-run", "--dry-run=true"],
-      ["dry-run", "--dry-run=false"],
-      ["dry-run", "--dry-run="],
-      ["allow-remote", "--allow-remote=true"],
-      ["skip-prebuild", "--skip-prebuild=true"],
-      ["skip-sdk", "--skip-sdk=true"],
+    for (const [flag, args] of [
+      ["dry-run", ["--dry-run=true"]],
+      ["dry-run", ["--dry-run=false"]],
+      ["dry-run", ["--dry-run="]],
+      ["dry-run", ["--dry-run", "true"]],
+      ["dry-run", ["--dry-run", "false"]],
+      ["allow-remote", ["--allow-remote=true"]],
+      ["allow-remote", ["--allow-remote=false"]],
+      ["allow-remote", ["--allow-remote", "true"]],
+      ["allow-remote", ["--allow-remote", "false"]],
+      ["skip-prebuild", ["--skip-prebuild=true"]],
+      ["skip-prebuild", ["--skip-prebuild", "false"]],
+      ["skip-sdk", ["--skip-sdk=true"]],
+      ["skip-sdk", ["--skip-sdk", "false"]],
     ] as const) {
-      expect(() => parseCommonOptions(["--target", "cf", arg])).toThrow(
+      expect(() => parseCommonOptions(["--target", "cf", ...args])).toThrow(
         `Use --${flag} without a value`,
       );
     }
@@ -187,6 +209,30 @@ describe("parseCommonOptions", () => {
       envName: "staging",
       skipPrebuild: true,
       skipSdk: true,
+      target: "cf",
+    });
+
+    const validSeparatedStringOptions = parseCommonOptions([
+      "--allow-remote",
+      "--target",
+      "cf",
+      "--dry-run",
+      "--database",
+      "false",
+      "--env",
+      "true",
+      "--skip-prebuild",
+      "--config",
+      "wrangler.custom.toml",
+    ]);
+    expect(validSeparatedStringOptions).toEqual({
+      allowRemote: true,
+      config: "wrangler.custom.toml",
+      database: "false",
+      dryRun: true,
+      envName: "true",
+      skipPrebuild: true,
+      skipSdk: false,
       target: "cf",
     });
   });

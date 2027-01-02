@@ -3740,37 +3740,83 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
     expect(output).not.toContain("Dry run: enabled");
   });
 
-  it("rejects --dry-run and --dry-run=* in db.ts without logging a dry-run header or spawning Wrangler", async () => {
+  it("rejects --dry-run and valued boolean flags (separated and equals) in db.ts and ops.ts without logging headers or spawning Wrangler", async () => {
     const actions: Array<string[]> = [
       ["--target", "cf", "--action", "migrate"],
       ["--target", "cf", "--action", "create"],
       ["--target", "cf", "--action", "audit:events"],
       ["--target", "cf", "--action", "events:repair"],
     ];
-    const dryRunFlags = [
-      "--dry-run",
-      "--dry-run=true",
-      "--dry-run=false",
-      "--dry-run=",
+    const dryRunArgsList: Array<string[]> = [
+      ["--dry-run"],
+      ["--dry-run=true"],
+      ["--dry-run=false"],
+      ["--dry-run="],
+      ["--dry-run", "true"],
+      ["--dry-run", "false"],
     ];
 
     for (const actionArgs of actions) {
-      for (const flag of dryRunFlags) {
-        expect(() => parseDbOptions([...actionArgs, flag])).toThrow(
+      for (const flagArgs of dryRunArgsList) {
+        expect(() => parseDbOptions([...actionArgs, ...flagArgs])).toThrow(
           /Database commands do not support dry-run/,
         );
       }
     }
 
-    expect(() =>
+    for (const remoteArgs of [
+      ["--allow-remote=true"],
+      ["--allow-remote=false"],
+      ["--allow-remote="],
+      ["--allow-remote", "true"],
+      ["--allow-remote", "false"],
+    ]) {
+      expect(() => parseDbOptions(["--target", "cf", ...remoteArgs])).toThrow(
+        "Use --allow-remote without a value",
+      );
+      expect(() =>
+        parseDbOptions([
+          "--target",
+          "cf",
+          "--action",
+          "migrate",
+          ...remoteArgs,
+        ]),
+      ).toThrow("Use --allow-remote without a value");
+      expect(() =>
+        parseOpsOptions(["--target", "cf", "--action", "tail", ...remoteArgs]),
+      ).toThrow("Use --allow-remote without a value");
+    }
+
+    expect(
+      parseDbOptions([
+        "--allow-remote",
+        "--target",
+        "cf",
+        "--action",
+        "migrate",
+        "--database",
+        "custom-db",
+      ]),
+    ).toMatchObject({
+      action: "migrate",
+      allowRemote: true,
+      database: "custom-db",
+      target: "cf",
+    });
+    expect(
       parseDbOptions([
         "--target",
         "cf",
         "--action",
         "migrate",
-        "--allow-remote=true",
-      ]),
-    ).toThrow("Use --allow-remote without a value");
+        "--allow-remote",
+      ]).allowRemote,
+    ).toBe(true);
+    expect(
+      parseOpsOptions(["--allow-remote", "--target", "cf", "--action", "tail"])
+        .allowRemote,
+    ).toBe(true);
 
     const baseRuntime = createRuntime("db", "Database");
     const runCommand = vi.fn<typeof baseRuntime.runCommand>(async () => {});
@@ -3800,7 +3846,14 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
       "dist",
       "cli.mjs",
     );
-    for (const flag of ["--dry-run", "--dry-run=true", "--dry-run="]) {
+    for (const [extraArgs, expectedError] of [
+      [["--dry-run"], "Database commands do not support dry-run"],
+      [["--dry-run=true"], "Database commands do not support dry-run"],
+      [["--dry-run="], "Database commands do not support dry-run"],
+      [["--dry-run", "false"], "Database commands do not support dry-run"],
+      [["--allow-remote=false"], "Use --allow-remote without a value"],
+      [["--allow-remote", "false"], "Use --allow-remote without a value"],
+    ] as const) {
       const cliResult = spawnSync(
         process.execPath,
         [
@@ -3810,7 +3863,7 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
           "cf",
           "--action",
           "migrate",
-          flag,
+          ...extraArgs,
         ],
         {
           cwd: ROOT_DIR,
@@ -3819,13 +3872,17 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
       );
       const output = cliResult.stdout + cliResult.stderr;
       expect(cliResult.status).toBe(1);
-      expect(output).toContain("Database commands do not support dry-run");
+      expect(output).toContain(expectedError);
       expect(output).not.toContain("Dry run: enabled");
       expect(output).not.toContain("Action: migrate");
     }
   }, 30_000);
 
-  it("fails closed on valued boolean flags in publish.ts, build.ts, and prebuild.ts before running child commands", async () => {
+  it("fails closed on valued boolean flags (separated and equals) in deploy.ts, publish.ts, build.ts, and prebuild.ts before running child commands", async () => {
+    const deployBase = createRuntime("deploy", "Deploy");
+    const deployRun = vi.fn<typeof deployBase.runCommand>(async () => {});
+    const deployRuntime = { ...deployBase, runCommand: deployRun };
+
     const publishBase = createRuntime("publish", "Publish");
     const publishRun = vi.fn<typeof publishBase.runCommand>(async () => {});
     const publishRuntime = { ...publishBase, runCommand: publishRun };
@@ -3834,19 +3891,36 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
     const buildRun = vi.fn<typeof buildBase.runCommand>(async () => {});
     const buildRuntime = { ...buildBase, runCommand: buildRun };
 
-    for (const [flag, arg] of [
-      ["dry-run", "--dry-run=true"],
-      ["dry-run", "--dry-run=false"],
-      ["dry-run", "--dry-run="],
-      ["allow-remote", "--allow-remote=true"],
+    for (const [flag, extraArgs] of [
+      ["dry-run", ["--dry-run=true"]],
+      ["dry-run", ["--dry-run=false"]],
+      ["dry-run", ["--dry-run="]],
+      ["dry-run", ["--dry-run", "true"]],
+      ["dry-run", ["--dry-run", "false"]],
+      ["allow-remote", ["--allow-remote=true"]],
+      ["allow-remote", ["--allow-remote=false"]],
+      ["allow-remote", ["--allow-remote", "true"]],
+      ["allow-remote", ["--allow-remote", "false"]],
     ] as const) {
       await expect(
-        publishWorker(["--target", "cf", arg], publishRuntime, {}),
+        deployWorker(["--target", "cf", ...extraArgs], deployRuntime),
       ).rejects.toThrow(`Use --${flag} without a value`);
       await expect(
-        buildWorker(["--target", "cf", arg], buildRuntime, {}),
+        publishWorker(["--target", "cf", ...extraArgs], publishRuntime, {}),
+      ).rejects.toThrow(`Use --${flag} without a value`);
+      await expect(
+        buildWorker(["--target", "cf", ...extraArgs], buildRuntime, {}),
       ).rejects.toThrow(`Use --${flag} without a value`);
     }
+    for (const skipArgs of [
+      ["--skip-packages=false"],
+      ["--skip-packages", "false"],
+    ]) {
+      await expect(
+        buildWorker(["--target", "cf", ...skipArgs], buildRuntime, {}),
+      ).rejects.toThrow("Use --skip-packages without a value");
+    }
+    expect(deployRun).not.toHaveBeenCalled();
     expect(publishRun).not.toHaveBeenCalled();
     expect(buildRun).not.toHaveBeenCalled();
 
@@ -3858,26 +3932,32 @@ describe("db.ts and ops.ts D1 resolution, safeguards, and interactive stdio", ()
       "cli.mjs",
     );
     for (const scriptName of ["publish.ts", "build.ts", "prebuild.ts"]) {
-      const cliResult = spawnSync(
-        process.execPath,
-        [
-          tsxCli,
-          path.join(ROOT_DIR, "scripts", scriptName),
-          "--target",
-          "cf",
-          "--dry-run=true",
-        ],
-        {
-          cwd: ROOT_DIR,
-          encoding: "utf8",
-        },
-      );
-      const output = cliResult.stdout + cliResult.stderr;
-      expect(cliResult.status).toBe(1);
-      expect(output).toContain("Use --dry-run without a value");
-      expect(output).not.toContain("Dry run:");
+      for (const [extraArgs, expectedError] of [
+        [["--dry-run=true"], "Use --dry-run without a value"],
+        [["--dry-run", "false"], "Use --dry-run without a value"],
+        [["--allow-remote", "false"], "Use --allow-remote without a value"],
+      ] as const) {
+        const cliResult = spawnSync(
+          process.execPath,
+          [
+            tsxCli,
+            path.join(ROOT_DIR, "scripts", scriptName),
+            "--target",
+            "cf",
+            ...extraArgs,
+          ],
+          {
+            cwd: ROOT_DIR,
+            encoding: "utf8",
+          },
+        );
+        const output = cliResult.stdout + cliResult.stderr;
+        expect(cliResult.status).toBe(1);
+        expect(output).toContain(expectedError);
+        expect(output).not.toContain("Dry run:");
+      }
     }
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("check-env.ts secret validation and package.json deploy metadata", () => {

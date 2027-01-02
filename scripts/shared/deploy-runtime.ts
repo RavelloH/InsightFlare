@@ -992,10 +992,21 @@ export function readOption(argv: string[], name: string): string | undefined {
 export function hasFlag(argv: string[], name: string): boolean {
   const flag = `--${name}`;
   const valuedPrefix = `${flag}=`;
-  if (argv.some((arg) => arg.startsWith(valuedPrefix))) {
-    throw new Error(`Use ${flag} without a value`);
+  let found = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg.startsWith(valuedPrefix)) {
+      throw new Error(`Use ${flag} without a value`);
+    }
+    if (arg === flag) {
+      const next = argv[index + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        throw new Error(`Use ${flag} without a value`);
+      }
+      found = true;
+    }
   }
-  return argv.includes(flag);
+  return found;
 }
 
 export function parseTarget(value: string | undefined): DeployTarget {
